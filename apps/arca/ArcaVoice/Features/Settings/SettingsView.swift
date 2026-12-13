@@ -983,6 +983,13 @@ struct SettingsView: View {
                 SyncSettingsRowLabel()
             }
             .accessibilityIdentifier("settings.sync")
+            #if os(iOS)
+            NavigationLink {
+                PrivateMeetingPairingView()
+            } label: {
+                Label(L("비공개 회의 사본", "Private meeting copies"), systemImage: "iphone.and.arrow.forward")
+            }
+            #endif
         }
         Section {
             NavigationLink(L("고급 설정", "Advanced")) {

@@ -43,6 +43,8 @@ public final class RecordingSession {
     /// separate `@Model` would buy relational queries nobody makes and cost a
     /// migration.
     public var participantsJSON: Data?
+    /// Set at local capture creation, never by a replica import. Nil only for migrated rows.
+    public var locallyAuthoredForSharing: Bool?
     /// Last local mutation — relay merge is last-writer-wins.
     public var updatedAt: Date = Date.now
 
@@ -77,6 +79,7 @@ public final class RecordingSession {
         self.directoryName = directoryName
         self.processingError = nil
         self.meetingApp = nil
+        self.locallyAuthoredForSharing = false
         self.audioAssets = []
         self.segments = []
         self.note = nil
@@ -93,7 +96,7 @@ extension RecordingSession {
     /// The label the transcript UI shows for a segment — kept in sync with
     /// `SessionDetailView.displayName(for:)` so an export reads like the screen.
     private func exportSpeakerName(for segment: StoredSegment) -> String {
-        segment.speakerKey ?? (segment.channelRaw == "microphone" ? "Me" : "Other")
+        segment.relaySpeakerName ?? segment.speakerKey ?? (segment.channelRaw == "microphone" ? "Me" : "Other")
     }
 
     private static func timecode(_ seconds: TimeInterval) -> String {
@@ -178,6 +181,8 @@ public final class StoredSegment {
     public var end: TimeInterval
     public var channelRaw: String
     public var speakerKey: String?
+    /// A paired device's label, independent of the local voice profile.
+    public var relaySpeakerName: String?
     /// false while only the live pass has run; true once the final pass replaced it.
     public var isFinal: Bool
 
@@ -217,6 +222,11 @@ public final class SessionNote {
     public var roughMarkdown: String
     public var enhancedMarkdown: String?
     public var summaryMarkdown: String?
+    public var relayTopicsJSON: Data?
+    public var relayTopics: [SessionWire.TopicWire] {
+        get { relayTopicsJSON.flatMap { try? JSONDecoder().decode([SessionWire.TopicWire].self, from: $0) } ?? [] }
+        set { relayTopicsJSON = newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue) }
+    }
     public var decisionsJSON: Data?
     public var actionItemsJSON: Data?
     /// Set once `autoRememberMeetingIfEnabled` has extracted memories for this
@@ -233,11 +243,13 @@ public final class SessionNote {
     /// every app launch.
     public var summaryEmailedAt: Date?
     /// "Approve and send": set the moment the user taps, before anything goes
-    /// out, and relayed to the other devices. Once set it never clears except
-    /// when every target failed — so a retry, relaunch, or the Mac approving
-    /// the same meeting can't send it twice. Separate from `summaryEmailedAt`,
+    /// out, and relayed to the other devices. A published claim survives retries.
+    /// Separate from `summaryEmailedAt`,
     /// which is the Mac's own copy to the owner.
     public var sharedAt: Date?
+    public var sharedNeedsReconciliation: Bool = false
+    /// Local claim provenance. This field is deliberately absent from SessionWire.
+    public var locallyClaimedForSharingAt: Date?
     /// Who actually got it, comma-separated. nil with `sharedAt` set means the
     /// app stopped mid-send; we don't guess and resend.
     public var sharedTo: String?

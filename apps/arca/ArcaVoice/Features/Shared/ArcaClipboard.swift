@@ -143,7 +143,7 @@ enum SessionClipboardText {
         guard !turns.isEmpty else { return "" }
         var lines = ["# \(session.title)", ""]
         for turn in turns {
-            let speaker = turn.speakerKey ?? (turn.channelRaw == "microphone" ? L("나", "Me") : L("상대", "Other"))
+            let speaker = turn.relaySpeakerName ?? turn.speakerKey ?? (turn.channelRaw == "microphone" ? L("나", "Me") : L("상대", "Other"))
             lines.append("**\(speaker)**: \(turn.text)")
         }
         return lines.joined(separator: "\n")

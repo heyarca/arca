@@ -18,23 +18,37 @@ public struct MeetingParticipant: Sendable, Codable, Equatable, Hashable, Identi
         case calendar
         /// Read off a meeting app's participant tiles (macOS).
         case screen
+        /// A name extracted from the transcript, not a verified recipient.
+        case transcript
+        case legacy
+
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Self(rawValue: raw) ?? .legacy
+        }
     }
 
     public var name: String
     public var email: String?
     public var origin: Origin
-    #if os(macOS)
     /// Address provenance can differ from the name when a calendar invite
     /// supplies an email for a name the user typed. Optional for older records.
     public var emailOrigin: Origin?
+    public var confirmed: Bool?
+    public var rosterId: UUID?
+    /// A paired device supplied this row, not this device's email editor.
+    public var relayed: Bool?
 
+    #if os(macOS)
     public var isCalendarAddress: Bool {
         email != nil && (emailOrigin ?? origin) == .calendar
     }
 
     public var isInitiallySelectedForEmail: Bool {
-        email?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false && !isCalendarAddress
+        email?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            && (emailOrigin ?? origin) == .typed && relayed != true
     }
+    #endif
 
     /// Editing one field does not confirm the other field's calendar value.
     public func editing(name: String, email: String?) -> Self {
@@ -45,14 +59,15 @@ public struct MeetingParticipant: Sendable, Codable, Equatable, Hashable, Identi
         if let email = updated.email, self.email?.caseInsensitiveCompare(email) == .orderedSame {
             updated.emailOrigin = emailOrigin ?? origin
         }
+        updated.rosterId = rosterId
+        updated.confirmed = true
+        updated.relayed = relayed
         return updated
     }
-    #endif
 
-    /// Email wins when present: the same person typed by hand and pulled from a
-    /// calendar invite must collapse to one entry, and their display names
-    /// routinely differ ("민성" vs "박민성").
+    /// The relay ID survives edits. Legacy rows identify by email or name.
     public var id: String {
+        if let rosterId { return rosterId.uuidString }
         if let email, !email.isEmpty { return email.lowercased() }
         return name.lowercased()
     }
@@ -62,9 +77,7 @@ public struct MeetingParticipant: Sendable, Codable, Equatable, Hashable, Identi
         let trimmedEmail = email?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.email = (trimmedEmail?.isEmpty == false) ? trimmedEmail : nil
         self.origin = origin
-        #if os(macOS)
         self.emailOrigin = self.email == nil ? nil : origin
-        #endif
     }
 }
 
@@ -95,18 +108,14 @@ extension Array where Element == MeetingParticipant {
             }
             if result[index].email == nil, let email = candidate.email {
                 result[index].email = email
-                #if os(macOS)
                 result[index].emailOrigin = candidate.emailOrigin ?? candidate.origin
-                #endif
             }
             // A hand-typed name is the one the user will recognize; never let a
             // calendar's "MIN SUNG PARK" overwrite it.
             if result[index].origin != .typed, candidate.origin == .typed {
-                #if os(macOS)
                 if result[index].email != nil, result[index].emailOrigin == nil {
                     result[index].emailOrigin = result[index].origin
                 }
-                #endif
                 result[index].name = candidate.name
                 result[index].origin = .typed
             }

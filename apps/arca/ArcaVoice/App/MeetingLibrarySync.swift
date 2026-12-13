@@ -7,7 +7,20 @@ import SwiftData
 enum MeetingLibrarySync {
     typealias Object = [String: Any]
     typealias Exchange = @MainActor (Object) async throws -> Object
-    enum SyncError: Error { case invalidRecord, conflict }
+    enum SyncError: Error, Equatable { case invalidRecord, conflict, actionConflict }
+
+    private static let actionKey = "actionItemsJSON"
+    private static let authorityKey = ".shareAuthorityV1"
+    private static let shareKeys: Set<String> = [
+        "sharedAt", "sharedTo", "sharedSlackChannel", "sharedReceipts", "sharedNeedsReconciliation"
+    ]
+    private static let localOnlyKeys: Set<String> = ["uid", "sourceRaw", "roughMarkdown", "enhancedMarkdown"]
+
+    private static func actionSync<T>(_ block: () throws -> T) throws -> T {
+        do { return try block() }
+        catch MeetingActionSync.MergeError.conflict { throw SyncError.actionConflict }
+        catch { throw SyncError.invalidRecord }
+    }
 
     private static func bytes(_ value: Any) throws -> Data {
         try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed])
@@ -20,34 +33,77 @@ enum MeetingLibrarySync {
     }
 
     private static func payload(_ session: RecordingSession) throws -> Object? {
-        guard let wire = SessionWire.forFinishedSession(session) else { return nil }
+        guard var wire = SessionWire.forFinishedSession(session) else { return nil }
+        // A local typed draft is not a library edit. Existing legacy relay
+        // text stays on its record without replacing a device's private draft.
+        wire.roughMarkdown = nil
+        wire.enhancedMarkdown = nil
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .millisecondsSince1970
         guard var row = try JSONSerialization.jsonObject(with: encoder.encode(wire)) as? Object else { throw SyncError.invalidRecord }
-        row["participants"] = try JSONSerialization.jsonObject(with: encoder.encode(session.participants))
+        var participants = session.participants
+        for index in participants.indices { participants[index].relayed = nil }
+        row["participants"] = try JSONSerialization.jsonObject(with: encoder.encode(participants))
+        if let instant = wire.sharedAt { row["sharedAt"] = (instant.timeIntervalSince1970 * 1000).rounded() }
         return row
     }
 
-    private static func apply(_ row: Object, uid: String, to local: RecordingSession?, context: ModelContext) throws -> RecordingSession {
+    private static func decode(_ row: Object, uid: String) throws -> SessionWire {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .millisecondsSince1970
-        let wire = try decoder.decode(SessionWire.self, from: bytes(row))
-        guard key(wire.uid) == key(uid), wire.stateRaw == SessionState.ready.rawValue,
+        guard let wire = try? decoder.decode(SessionWire.self, from: bytes(row)),
+              key(wire.uid) == key(uid), wire.stateRaw == SessionState.ready.rawValue,
               SyncRecordingID.isValid(wire.uid) else { throw SyncError.invalidRecord }
-        let participants = try decoder.decode([MeetingParticipant].self, from: bytes(row["participants"] ?? []))
-        let session = local ?? RecordingSession(title: wire.title, source: .shared, directoryName: uid)
+        return wire
+    }
+
+    private static func apply(_ row: Object, uid: String, to local: RecordingSession?, context: ModelContext) throws -> RecordingSession {
+        var update = try decode(row, uid: uid)
+        let participants: [MeetingParticipant]?
+        do {
+            participants = try row["participants"].map { try JSONDecoder().decode([MeetingParticipant].self, from: bytes($0)) }
+        } catch { throw SyncError.invalidRecord }
+        update.actionItemsJSON = try actionSync {
+            try MeetingActionSync.preserveLocalLinks(incoming: update.actionItemsJSON, local: local?.note?.actionItemsJSON)
+        }
+        let session = local ?? RecordingSession(title: update.title, source: .shared, directoryName: uid)
         if local == nil { context.insert(session) }
-        // An edit to a note should keep the existing segment objects and their local speaker links.
-        var update = wire
-        if let local, let current = try payload(local),
-           try bytes(current["segments"] ?? []) == bytes(row["segments"] ?? []) { update.segments = [] }
-        update.apply(to: session, context: context)
-        session.participants = participants
+        update.roughMarkdown = nil
+        update.enhancedMarkdown = nil
+        update.sourceRaw = session.sourceRaw
+        update.apply(to: session, context: context, libraryRelay: true)
+        if let participants {
+            session.participants = participants.map { incoming in
+                var incoming = incoming
+                let current = session.participants.first { participantIdentity($0) == participantIdentity(incoming) }
+                incoming.relayed = current.map { $0.email == incoming.email && $0.relayed != true } == true ? nil : true
+                let emailOrigin = incoming.emailOrigin ?? incoming.origin
+                if emailOrigin != .typed && emailOrigin != .calendar {
+                    incoming.email = nil
+                    incoming.emailOrigin = nil
+                }
+                return incoming
+            }
+        }
         try context.save()
         return session
     }
 
+    private static func participantIdentity(_ p: MeetingParticipant) -> String {
+        p.rosterId?.uuidString ?? p.email?.lowercased() ?? p.name.lowercased()
+    }
+
     private static func key(_ uid: String) -> String { UUID(uuidString: uid)?.uuidString ?? uid }
+
+    static func hasUnsupportedSharePeer(for uid: String, defaults: UserDefaults = .standard) -> Bool {
+        let marker = "." + key(uid)
+        let prefix = AccountDefaults.key("meetingLibrary.v1.")
+        return defaults.dictionaryRepresentation().keys.contains { checkpoint in
+            guard checkpoint.hasPrefix(prefix), checkpoint.hasSuffix(marker) else { return false }
+            let scope = String(checkpoint.dropLast(marker.count))
+            return !defaults.bool(forKey: scope + authorityKey)
+        }
+    }
 
     private static func pull(_ uid: String, rev: String, exchange: Exchange) async throws -> Object {
         var data = Data()
@@ -60,7 +116,7 @@ enum MeetingLibrarySync {
             data.append(chunk)
             if data.count == size { break }
         } while true
-        guard let object = try JSONSerialization.jsonObject(with: data) as? Object else { throw SyncError.invalidRecord }
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? Object else { throw SyncError.invalidRecord }
         return object
     }
 
@@ -75,6 +131,7 @@ enum MeetingLibrarySync {
                              "data":data[offset..<end].base64EncodedString()]
             q["base"] = base
             let reply = try await exchange(q)
+            if reply["reason"] as? String == "actionItems" { throw SyncError.actionConflict }
             if end == data.count, let rev = reply["rev"] as? String { return rev }
             guard end < data.count, reply["offset"] as? Int == end else { throw SyncError.conflict }
             offset = end
@@ -82,68 +139,187 @@ enum MeetingLibrarySync {
         throw SyncError.invalidRecord
     }
 
-    static func run(context: ModelContext, scope: String, exchange: Exchange) async throws {
+    static func run(context: ModelContext, scope: String, reportActionConflict: (String, Bool) -> Void = { _, _ in },
+                    exchange: Exchange) async throws {
         let prefix = AccountDefaults.key("meetingLibrary.v1." + scope)
         let defaults = UserDefaults.standard
         var locals = Dictionary(try context.fetch(FetchDescriptor<RecordingSession>()).map { (key($0.directoryName), $0) },
                                 uniquingKeysWith: { $0.updatedAt >= $1.updatedAt ? $0 : $1 })
-        var firstError: Error?
+        var firstError: SyncError?
+        func reconcileRecord(uid: String, rev: String?, local: RecordingSession?, supported: Bool) async throws {
+            do {
+                try await reconcile(uid: uid, rev: rev, local: local, context: context, defaults: defaults,
+                                    marker: prefix + "." + key(uid), shareSupported: supported, exchange: exchange)
+                reportActionConflict(key(uid), false)
+            } catch let error as SyncError {
+                if error == .actionConflict { reportActionConflict(key(uid), true) }
+                firstError = firstError ?? error
+            }
+        }
         var after = ""
+        var supported = false
         repeat {
-            let page = try await exchange(["op":"list","after":after])
-            guard let rows = page["rows"] as? [[String:String]] else { throw SyncError.invalidRecord }
-            for entry in rows {
-                guard let uid = entry["uid"], SyncRecordingID.isValid(uid), let rev = entry["rev"],
-                      let id = entry["id"], id > after else { throw SyncError.invalidRecord }
+            let page = try await exchange(["op":"list", "after":after])
+            guard let rows = page["rows"] as? [Any] else { throw SyncError.invalidRecord }
+            supported = page["shareAuthorityV1"] as? Bool == true
+            defaults.set(supported, forKey: prefix + authorityKey)
+            let pageStart = after
+            for raw in rows {
+                guard let entry = raw as? Object else { firstError = firstError ?? .invalidRecord; continue }
+                let uid = entry["uid"] as? String
+                let local = uid.flatMap { locals.removeValue(forKey: key($0)) }
+                guard let id = entry["id"] as? String, id > after else {
+                    firstError = firstError ?? .invalidRecord
+                    continue
+                }
                 after = id
-                let local = locals.removeValue(forKey: key(uid))
-                if let local, local.state != .ready { continue }
-                do {
-                    try await reconcile(uid: uid, rev: rev, local: local, context: context, defaults: defaults,
-                                        marker: prefix + "." + key(uid), exchange: exchange)
-                } catch let error as SyncError { firstError = firstError ?? error }
+                guard let uid, SyncRecordingID.isValid(uid), let rev = entry["rev"] as? String else {
+                    firstError = firstError ?? .invalidRecord
+                    continue
+                }
+                if let local {
+                    guard local.state == .ready else { continue }
+                    // An older peer can still send a copy it already holds. Remember its
+                    // presence without claiming that this record has reconciled.
+                    if !supported, local.locallyAuthoredForSharing != false {
+                        let marker = prefix + "." + key(uid)
+                        if defaults.dictionary(forKey: marker) == nil { defaults.set([:], forKey: marker) }
+                        continue
+                    }
+                }
+                try await reconcileRecord(uid: uid, rev: rev, local: local, supported: supported)
             }
             if rows.count < 64 { break }
+            guard after > pageStart else { throw SyncError.invalidRecord }
         } while true
-        for local in locals.values where SyncRecordingID.isValid(local.directoryName) {
-            do {
-                try await reconcile(uid: local.directoryName, rev: nil, local: local, context: context, defaults: defaults,
-                                    marker: prefix + "." + key(local.directoryName), exchange: exchange)
-            } catch let error as SyncError { firstError = firstError ?? error }
+        for local in locals.values where supported && local.source != .shared && SyncRecordingID.isValid(local.directoryName) {
+            try await reconcileRecord(uid: local.directoryName, rev: nil, local: local, supported: supported)
         }
         if let firstError { throw firstError }
     }
 
+    private static func rosterID(_ row: Object) -> String {
+        (row["rosterId"] as? String ?? row["email"] as? String ?? row["name"] as? String ?? "").lowercased()
+    }
+
+    private static func rosterFingerprint(_ rows: [Object]) throws -> [String:String] {
+        try Dictionary(rows.map { row in
+            let data = try bytes(row)
+            let fingerprint = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            return (rosterID(row), fingerprint)
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private static func overlayRows(_ local: [Object], on remote: [Object], using field: String) throws -> [Object] {
+        func identity(_ row: Object) throws -> Data {
+            if field == "participants" {
+                return try bytes(rosterID(row))
+            }
+            return try bytes([row["text"], row["start"], row["end"], row["channelRaw"]].map { $0 ?? NSNull() })
+        }
+        let keys = field == "participants"
+            ? ["name", "email", "origin", "emailOrigin", "confirmed", "rosterId"]
+            : ["text", "start", "end", "channelRaw", "speakerName", "speakerKey", "isFinal"]
+        var rows: [Data: [Object]] = [:]
+        for value in remote.reversed() { rows[try identity(value), default: []].append(value) }
+        return try local.map { edited in
+            guard var original = rows[try identity(edited)]?.popLast() else { return edited }
+            for key in keys { original[key] = edited[key] }
+            return original
+        }
+    }
+
+    private static func mergeLocalChanges(_ row: Object, fingerprint: [String:String], last: [String:String]?,
+                                          rosterBase: [String:String]?, stored: inout Object) throws {
+        let localNewer = (row["updatedAt"] as? Double ?? 0) > (stored["updatedAt"] as? Double ?? 0)
+        let keys = Set(row.keys).union(last?.keys.map { $0 } ?? [])
+        for field in keys.subtracting(localOnlyKeys).subtracting(shareKeys) where field != actionKey {
+            let changed = last.map { $0[field] != fingerprint[field] } ?? localNewer
+            guard changed else { continue }
+            if (field == "participants" || field == "segments"),
+               let local = row[field] as? [Object], let remote = stored[field] as? [Object] {
+                let overlay = try overlayRows(local, on: remote, using: field)
+                if field == "participants", let rosterBase {
+                    let updated = try rosterFingerprint(local)
+                    let changes = Set(rosterBase.keys).union(updated.keys).filter { rosterBase[$0] != updated[$0] }
+                    let byID = Dictionary(overlay.map { (rosterID($0), $0) }, uniquingKeysWith: { first, _ in first })
+                    let existing = Set(remote.map(rosterID))
+                    stored[field] = remote.compactMap { changes.contains(rosterID($0)) ? byID[rosterID($0)] : $0 }
+                        + overlay.filter { changes.contains(rosterID($0)) && !existing.contains(rosterID($0)) }
+                } else {
+                    stored[field] = overlay
+                }
+            } else {
+                stored[field] = row[field]
+            }
+        }
+    }
+
     private static func reconcile(uid: String, rev: String?, local: RecordingSession?, context: ModelContext,
-                                  defaults: UserDefaults, marker: String, exchange: Exchange) async throws {
+                                  defaults: UserDefaults, marker: String, shareSupported: Bool,
+                                  exchange: Exchange) async throws {
         let checkpoint = defaults.dictionary(forKey: marker)
         let last = checkpoint?["local"] as? [String:String]
         var row = try local.flatMap(payload)
         var fingerprint = try row.map(hashes)
         var next = rev
-        if let rev, rev != checkpoint?["rev"] as? String || row == nil {
+        if let rev {
+            if rev == checkpoint?["rev"] as? String, let fingerprint, fingerprint == last { return }
             var incoming = try await pull(uid, rev: rev, exchange: exchange)
-            // Re-read after awaiting network. Edits during a transfer stay pending for the next pass.
+            let remoteFields = incoming
+            let wire = try decode(incoming, uid: uid)
+            // Adopt share claims even when ordinary edits cannot reconcile. This must
+            // not change the title, transcript, deadlines or participant edits in flight.
+            if let local, wire.adoptShare(into: local) { try context.save() }
             row = try local.flatMap(payload)
             fingerprint = try row.map(hashes)
-            let remoteFields = incoming
             if let row, let fingerprint {
-                let localNewer = (row["updatedAt"] as? Double ?? 0) > (incoming["updatedAt"] as? Double ?? 0)
-                for field in Set(row.keys).union(incoming.keys) where field != "uid" {
-                    let changed = last.map { $0[field] != fingerprint[field] } ?? localNewer
-                    if changed { incoming[field] = row[field] }
+                try mergeLocalChanges(row, fingerprint: fingerprint, last: last,
+                                      rosterBase: checkpoint?["roster"] as? [String:String], stored: &incoming)
+                if last.map({ $0[actionKey] != fingerprint[actionKey] }) ?? true {
+                    incoming[actionKey] = try actionSync {
+                        try MeetingActionSync.merge(local: row[actionKey], remote: incoming[actionKey],
+                                                    base: checkpoint?["actions"] as? Data)
+                    }
                 }
+                if shareSupported {
+                    for field in shareKeys { incoming[field] = row[field] }
+                }
+            }
+            if try bytes(incoming) != bytes(remoteFields) {
+                next = try await push(incoming, uid: uid, base: rev, exchange: exchange)
+                // Do not replace edits made after this upload started.
+                if try local.flatMap(payload).map(hashes) != fingerprint { return }
             }
             let saved = try apply(incoming, uid: uid, to: local, context: context)
             guard let normalized = try payload(saved) else { throw SyncError.invalidRecord }
             fingerprint = try hashes(normalized)
-            // Imported representation can differ (speaker labels, date precision). Only upload actual local edits.
-            if try bytes(incoming) != bytes(remoteFields) { next = try await push(incoming, uid: uid, base: rev, exchange: exchange) }
-        } else if let row, rev == nil || fingerprint != last {
-            next = try await push(row, uid: uid, base: rev, exchange: exchange)
+            row = normalized
+        } else if let local, row != nil {
+            var participants = local.participants
+            var assignedIdentity = false
+            for index in participants.indices where participants[index].rosterId == nil {
+                participants[index].rosterId = UUID()
+                assignedIdentity = true
+            }
+            if assignedIdentity {
+                local.participants = participants
+                try context.save()
+            }
+            guard var upload = try payload(local) else { throw SyncError.invalidRecord }
+            fingerprint = try hashes(upload)
+            upload[actionKey] = try actionSync { try MeetingActionSync.prepare(upload[actionKey]) }
+            next = try await push(upload, uid: uid, base: nil, exchange: exchange)
+            if try payload(local).map(hashes) != fingerprint { return }
+            let saved = try apply(upload, uid: uid, to: local, context: context)
+            row = try payload(saved)
+            fingerprint = try row.map(hashes)
         }
         if let fingerprint, let next {
-            defaults.set(["rev":next, "local":fingerprint] as Object, forKey: marker)
+            var value: Object = ["rev": next, "local": fingerprint]
+            if let roster = row?["participants"] as? [Object] { value["roster"] = try rosterFingerprint(roster) }
+            value["actions"] = try actionSync { try MeetingActionSync.checkpoint(row?[actionKey]) }
+            defaults.set(value, forKey: marker)
         }
     }
 }

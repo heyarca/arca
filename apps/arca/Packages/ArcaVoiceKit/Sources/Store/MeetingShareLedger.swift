@@ -49,7 +49,12 @@ public struct MeetingShareLedger: Codable, Sendable, Equatable {
     /// nil for empty or pre-ledger receipts ("gmail:a=…; slack:#c=…").
     public static func decode(_ raw: String?) -> MeetingShareLedger? {
         guard let data = raw?.data(using: .utf8) else { return nil }
-        return try? JSONDecoder().decode(MeetingShareLedger.self, from: data)
+        guard let ledger = try? JSONDecoder().decode(MeetingShareLedger.self, from: data),
+              !ledger.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !ledger.targets.isEmpty, ledger.targets.allSatisfy({
+                  !$0.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              }) else { return nil }
+        return ledger
     }
 
     /// Pending only means "in flight" inside the process that wrote it.
@@ -67,14 +72,18 @@ public struct MeetingShareLedger: Codable, Sendable, Equatable {
     public func merging(_ other: MeetingShareLedger) -> MeetingShareLedger {
         guard other.key == key else { return self }
         func rank(_ state: State) -> Int {
-            switch state { case .pending: 0; case .failed, .unknown: 1; case .sent: 2 }
+            switch state { case .pending: 0; case .failed: 1; case .unknown: 2; case .sent: 3 }
         }
         var merged = self
         for incoming in other.targets {
             if let index = merged.targets.firstIndex(where: {
                 $0.kind == incoming.kind && $0.address.caseInsensitiveCompare(incoming.address) == .orderedSame
             }) {
-                if rank(incoming.state) > rank(merged.targets[index].state) { merged.targets[index] = incoming }
+                if rank(incoming.state) > rank(merged.targets[index].state) {
+                    merged.targets[index] = incoming
+                } else if incoming.state == merged.targets[index].state, merged.targets[index].receipt == nil {
+                    merged.targets[index].receipt = incoming.receipt
+                }
             } else {
                 merged.targets.append(incoming)
             }
@@ -98,29 +107,42 @@ extension MeetingShareLedger {
     /// and per target the more definite state wins.
     @discardableResult
     public static func adopt(sharedAt: Date?, sharedTo: String?, sharedSlackChannel: String?,
-                             sharedReceipts: String?, into note: SessionNote) -> Bool {
+                             sharedReceipts: String?, needsReconciliation: Bool = false,
+                             into note: SessionNote) -> Bool {
         guard let sharedAt else { return false }
         let local = decode(note.sharedReceipts)
         let incoming = decode(sharedReceipts)
+        var changed = false
         if note.sharedAt == nil {
             note.sharedAt = sharedAt
-            note.sharedTo = sharedTo
-            note.sharedSlackChannel = sharedSlackChannel
-            note.sharedReceipts = sharedReceipts
-            return true
+            changed = true
         }
-        if let local, let incoming, local.key == incoming.key {
+        let previous = note.sharedAt ?? sharedAt
+        let sameClaim = (previous.timeIntervalSince1970 * 1000).rounded() == (sharedAt.timeIntervalSince1970 * 1000).rounded()
+        let matchingLedger = local != nil && local?.key == incoming?.key
+        if needsReconciliation || (!sameClaim && !matchingLedger) || (local != nil && incoming != nil && !matchingLedger) {
+            if !note.sharedNeedsReconciliation { changed = true }
+            note.sharedNeedsReconciliation = true
+        }
+        if let local, let incoming, matchingLedger {
             let merged = local.merging(incoming)
-            guard merged != local else { return false }
-            merged.record(into: note)
-            return true
+            if merged != local { merged.record(into: note); changed = true }
+        } else if local == nil, sameClaim {
+            if let incoming {
+                incoming.record(into: note)
+                changed = true
+            } else if note.sharedReceipts == nil, sharedReceipts != nil {
+                note.sharedReceipts = sharedReceipts
+                changed = true
+            }
         }
-        if local == nil, note.sharedTo == nil, sharedTo != nil || incoming != nil {
-            note.sharedTo = sharedTo
-            note.sharedSlackChannel = sharedSlackChannel
-            note.sharedReceipts = sharedReceipts
-            return true
+        if sameClaim || matchingLedger {
+            if note.sharedTo == nil, sharedTo != nil { note.sharedTo = sharedTo; changed = true }
+            if note.sharedSlackChannel == nil, sharedSlackChannel != nil {
+                note.sharedSlackChannel = sharedSlackChannel
+                changed = true
+            }
         }
-        return false
+        return changed
     }
 }

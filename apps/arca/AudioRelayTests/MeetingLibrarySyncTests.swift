@@ -14,7 +14,7 @@ import Testing
         let phone = RecordingSession(title: "Phone fixture", source: .voiceMemo)
         phone.state = .ready
         phone.participants = [MeetingParticipant(name: "Mina")]
-        phone.note = SessionNote(roughMarkdown: "Project Cedar")
+        phone.note = SessionNote(roughMarkdown: "Private phone draft fixture")
         phone.segments = [StoredSegment(text: String(repeating: "synthetic ", count: 24000), start: 1, end: 10, channel: .microphone)]
         phone.audioAssets = [AudioAsset(channel: .microphone, relativePath: "private/audio.m4a", duration: 10)]
         container.mainContext.insert(phone)
@@ -24,14 +24,22 @@ import Testing
         let phoneID = local.directoryName
         let macID = UUID().uuidString
         let scope = UUID().uuidString
+        let firstPerson = UUID().uuidString, secondPerson = UUID().uuidString
         var mac: Object = ["uid":macID,"title":"Mac fixture","createdAt":1000,"updatedAt":1000,"sourceRaw":"macMeeting",
-                           "stateRaw":"ready","duration":3,"segments":[],"participants":[],"summaryMarkdown":"Mac project notes"]
+                           "stateRaw":"ready","duration":3,"summaryMarkdown":"Mac project notes",
+                           "roughMarkdown":"Legacy explicit relay fixture", "extension":["extra":true],
+                           "topics":[["title":"Planning", "body":"Independent topic"]],
+                           "segments":[["text":"A synthetic turn", "start":0, "end":2, "channelRaw":"systemAudio",
+                                        "speakerKey":"stable-key", "speakerName":"Rae", "futureSegment":true]],
+                           "participants":[["name":"Kim", "email":"kim@first.example", "origin":"calendar",
+                                             "emailOrigin":"calendar", "confirmed":true, "rosterId":firstPerson, "futureRow":true],
+                                            ["name":"Kim", "email":"kim@second.example", "origin":"typed", "rosterId":secondPerson]]]
         var remote: [String:(String,Data)] = [macID:("1",try JSONSerialization.data(withJSONObject: mac))]
         var puts = 0, gets = 0, staging = Data()
         func exchange(_ q: Object) async throws -> Object {
             switch q["op"] as? String {
             case "list":
-                return ["rows":remote.sorted { $0.key < $1.key }.map { ["id":$0.key,"uid":$0.key,"rev":$0.value.0] }]
+                return ["shareAuthorityV1":true, "rows":remote.sorted { $0.key < $1.key }.map { ["id":$0.key,"uid":$0.key,"rev":$0.value.0] }]
             case "get":
                 gets += 1
                 let uid = try #require(q["uid"] as? String)
@@ -49,7 +57,9 @@ import Testing
                 staging.append(try #require(Data(base64Encoded: base64)))
                 if staging.count == q["size"] as? Int {
                     let rev = String(puts + 10)
-                    #expect(!String(decoding: staging, as: UTF8.self).contains("private/audio"))
+                    let text = String(decoding: staging, as: UTF8.self)
+                    #expect(!text.contains("private/audio"))
+                    #expect(!text.contains("Private phone draft fixture"))
                     remote[uid] = (rev,staging)
                     return ["rev":rev]
                 }
@@ -61,6 +71,15 @@ import Testing
         #expect(try context.fetchCount(FetchDescriptor<RecordingSession>()) == 2)
         let imported = try #require(context.fetch(FetchDescriptor<RecordingSession>()).first { $0.directoryName == macID })
         #expect(imported.note?.summaryMarkdown == "Mac project notes")
+        #expect(imported.note?.roughMarkdown == "")
+        #expect(imported.note?.relayTopics.map(\.body) == ["Independent topic"])
+        #expect(imported.source == .shared)
+        #expect(imported.segments.first?.relaySpeakerName == "Rae")
+        #expect(imported.segments.first?.speakerKey == "stable-key")
+        #expect(imported.segments.first?.speaker == nil)
+        #expect(imported.participants.map(\.name) == ["Kim", "Kim"])
+        #expect(imported.participants.first?.emailOrigin == .calendar)
+        #expect(imported.participants.first?.confirmed == true)
         let firstCount = puts
         let firstGets = gets
         try await MeetingLibrarySync.run(context: context, scope: scope, exchange: exchange)
@@ -74,9 +93,96 @@ import Testing
         try await MeetingLibrarySync.run(context: context, scope: scope, exchange: exchange)
         #expect(imported.title == "Phone edit" && imported.note?.summaryMarkdown == "Mac offline edit")
         #expect(local.audioAssets.map(\.relativePath) == ["private/audio.m4a"])
+        #expect(local.note?.roughMarkdown == "Private phone draft fixture")
+        let first = try #require(imported.participants.first)
+        imported.participants = [first.editing(name: "Kim Park", email: first.email)]
+        imported.segments.first?.relaySpeakerName = "Rae Kim"
+        imported.touch()
+        try context.save()
+        // The revision has not changed on the host. A local edit still pulls
+        // that document first so newer, unknown fields are not overwritten.
+        try await MeetingLibrarySync.run(context: context, scope: scope, exchange: exchange)
+        let remoteData = try #require(remote[macID]?.1)
+        let roundTrip = try #require(JSONSerialization.jsonObject(with: remoteData) as? Object)
+        let roster = try #require(roundTrip["participants"] as? [Object])
+        #expect(roster.count == 1)
+        #expect(roster.first?["name"] as? String == "Kim Park")
+        #expect(roster.first?["futureRow"] as? Bool == true)
+        #expect(roster.first?["emailOrigin"] as? String == "calendar")
+        #expect((roundTrip["extension"] as? Object)?["extra"] as? Bool == true)
+        #expect((roundTrip["segments"] as? [Object])?.first?["futureSegment"] as? Bool == true)
+        #expect((roundTrip["segments"] as? [Object])?.first?["speakerName"] as? String == "Rae Kim")
+        #expect(roundTrip["roughMarkdown"] as? String == "Legacy explicit relay fixture")
+        #expect(imported.note?.relayTopics.map(\.body) == ["Independent topic"])
         let after = puts
         try await MeetingLibrarySync.run(context: ModelContext(container), scope: scope, exchange: exchange)
         #expect(puts == after)
+        #expect(try context.fetchCount(FetchDescriptor<RecordingSession>()) == 2)
+    }
+
+    @Test func actionConflictKeepsLocalEditAndAdoptsShareClaimWhileLaterRowsSync() async throws {
+        typealias Object = MeetingLibrarySync.Object
+        let schema = Schema([RecordingSession.self, SessionNote.self, AudioAsset.self, StoredSegment.self, SpeakerRecord.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try ModelContainer(for: schema, configurations: config)
+        let context = container.mainContext
+        let scope = UUID().uuidString
+        let uid = UUID().uuidString, later = UUID().uuidString, actionID = UUID().uuidString
+        func actions(day: String) throws -> Data {
+            try JSONSerialization.data(withJSONObject: [["id": actionID, "text": "Send report", "dueDay": day]], options: [.sortedKeys])
+        }
+        func record(_ id: String, day: String) throws -> Object {
+            ["uid": id, "title": "Fixture", "createdAt": 1000, "updatedAt": 1000, "sourceRaw": "macMeeting",
+             "stateRaw": "ready", "duration": 3, "summaryMarkdown": "Synthetic", "segments": [],
+             "actionItemsJSON": try actions(day: day).base64EncodedString()]
+        }
+        var remote = [uid: try record(uid, day: "2026-12-03")]
+        var revision = "base", malformed = false, puts = 0
+        var conflicts = Set<String>()
+        func report(_ id: String, _ conflict: Bool) {
+            if conflict { conflicts.insert(id) } else { conflicts.remove(id) }
+        }
+        func exchange(_ q: Object) async throws -> Object {
+            switch q["op"] as? String {
+            case "list":
+                var rows: [Any] = [["id": "1", "uid": uid, "rev": revision]]
+                if malformed { rows.append(["id": "2", "uid": "not-a-uuid", "rev": "bad"]) }
+                if remote[later] != nil { rows.append(["id": "3", "uid": later, "rev": "other"]) }
+                return ["shareAuthorityV1": true, "rows": rows]
+            case "get":
+                let id = try #require(q["uid"] as? String)
+                let row = try #require(remote[id])
+                let data = try JSONSerialization.data(withJSONObject: row)
+                return ["data": data.base64EncodedString(), "size": data.count]
+            default:
+                puts += 1
+                return ["rev": "unexpected"]
+            }
+        }
+        try await MeetingLibrarySync.run(context: context, scope: scope, reportActionConflict: report, exchange: exchange)
+        let session = try #require(context.fetch(FetchDescriptor<RecordingSession>()).first)
+        session.note?.actionItemsJSON = try actions(day: "2026-12-04")
+        session.note?.roughMarkdown = "Private phone draft"
+        try context.save()
+        remote[uid]?["actionItemsJSON"] = try actions(day: "2026-12-08").base64EncodedString()
+        remote[uid]?["sharedAt"] = "2026-12-05T10:11:12Z"
+        remote[uid]?["sharedTo"] = "fixture@example.test"
+        remote[later] = try record(later, day: "2026-12-03")
+        revision = "concurrent"
+        malformed = true
+        do {
+            try await MeetingLibrarySync.run(context: context, scope: scope, reportActionConflict: report, exchange: exchange)
+            Issue.record("Expected the concurrent deadline edit to conflict")
+        } catch let error as MeetingLibrarySync.SyncError {
+            #expect(error == .actionConflict)
+        }
+        #expect(conflicts == [uid])
+        #expect(puts == 0)
+        #expect(session.note?.actionItemsJSON == (try actions(day: "2026-12-04")))
+        #expect(session.note?.roughMarkdown == "Private phone draft")
+        #expect(session.note?.sharedAt == SessionWire.parseShareTimestamp("2026-12-05T10:11:12Z"))
+        #expect(session.note?.sharedTo == "fixture@example.test")
+        #expect(session.locallyAuthoredForSharing == false)
         #expect(try context.fetchCount(FetchDescriptor<RecordingSession>()) == 2)
     }
 }

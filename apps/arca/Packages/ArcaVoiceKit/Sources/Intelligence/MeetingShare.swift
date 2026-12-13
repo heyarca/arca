@@ -4,8 +4,8 @@ import ArcaVoiceCore
 import Store
 
 /// "Approve, then send": finished notes go to other people only after one
-/// explicit tap, and each meeting goes out at most once — across retries,
-/// relaunches, and the other device approving the same meeting.
+/// explicit tap. A target recorded as sent is never retried, and uncertain
+/// deliveries require reconciliation or explicit duplicate-risk approval.
 ///
 /// This is the only path that mails or posts meeting notes. The approve card
 /// (iPhone), the recipients sheet and the Mac's "send to me" all land here.
@@ -67,12 +67,14 @@ public enum MeetingShare {
             public var sharedTo: String?
             public var sharedSlackChannel: String?
             public var sharedReceipts: String?
+            public var needsReconciliation: Bool
             public init(sharedAt: Date?, sharedTo: String? = nil, sharedSlackChannel: String? = nil,
-                        sharedReceipts: String? = nil) {
+                        sharedReceipts: String? = nil, needsReconciliation: Bool = false) {
                 self.sharedAt = sharedAt
                 self.sharedTo = sharedTo
                 self.sharedSlackChannel = sharedSlackChannel
                 self.sharedReceipts = sharedReceipts
+                self.needsReconciliation = needsReconciliation
             }
         }
 
@@ -253,14 +255,18 @@ public enum MeetingShare {
             }
         }
 
+        // Recheck after the relay lookup suspended. Another local approval may have won.
+        guard sentDate(of: note) == nil else { return Outcome(receipts: [], alreadySent: true) }
         var ledger = Ledger(key: key, targets: addresses.map { .init(kind: .gmail, address: $0, state: .pending) })
         if !channel.isEmpty { ledger.targets.append(.init(kind: .slack, address: channel, state: .pending)) }
         note.sharedAt = now
+        note.locallyClaimedForSharingAt = now
         note.sharedTo = nil
         note.sharedSlackChannel = nil
         note.sharedReceipts = ledger.encoded()
         func release() {
             note.sharedAt = nil
+            note.locallyClaimedForSharingAt = nil
             note.sharedReceipts = nil
         }
         do { try persist() } catch {
@@ -270,10 +276,12 @@ public enum MeetingShare {
         }
         if let relay {
             do { try await relay.pushClaim() } catch {
-                release()
+                // A lost acknowledgment is not proof the reservation was rejected. Neither
+                // a fresh approval nor the resend button may bypass reconciliation.
+                note.sharedNeedsReconciliation = true
                 try? persist()
-                return .blocked(L("다른 기기와 맞추지 못해서 보내지 않았어요. 잠시 후 다시 해 주세요.",
-                                  "Couldn't sync with your other devices, so nothing went out. Try again shortly."))
+                return .blocked(L("공유 요청을 확인할 수 없어요. 다른 기기에서 공유 상태를 확인해 주세요.",
+                                  "Couldn't confirm the share claim. Check the share status before trying again."))
             }
         }
 
@@ -288,12 +296,9 @@ public enum MeetingShare {
         }
 
         var outcome = Outcome(receipts: receipts, alreadySent: false)
-        if ledger.targets.allSatisfy({ $0.state == .failed }) {
-            // Every target said no: nothing reached anyone, so approving again is safe.
-            release()
-        } else {
-            record(ledger, into: note)
-        }
+        // Once a claim was published it stays visible. Known failures can be retried
+        // individually without allowing an older peer to remove or recreate the claim.
+        record(ledger, into: note)
         do { try persist() } catch {
             outcome.saveError = L("보낸 기록을 저장하지 못했어요. 다시 보내기 전에 받은편지함을 확인해 주세요. ",
                                   "Couldn't save what was sent. Check the inbox before sending again. ")
@@ -314,7 +319,8 @@ public enum MeetingShare {
         slack: ((String) async throws -> String?)?,
         persist: () throws -> Void
     ) async -> Outcome {
-        guard var ledger = Ledger.decode(note.sharedReceipts)?.settlingPending(),
+        guard !note.sharedNeedsReconciliation,
+              var ledger = Ledger.decode(note.sharedReceipts)?.settlingPending(),
               let index = ledger.targets.firstIndex(where: { $0.address.caseInsensitiveCompare(address) == .orderedSame })
         else { return .blocked(L("다시 보낼 대상을 찾지 못했어요.", "Couldn't find that recipient.")) }
         let target = ledger.targets[index]
@@ -336,7 +342,8 @@ public enum MeetingShare {
         do { try persist() } catch {
             return .blocked(L("보내기 전에 저장하지 못해서 보내지 않았어요.", "Couldn't save before sending, so nothing went out."))
         }
-        let receipt = await attempt(target, email: email, slack: slack)
+        var receipt = await attempt(target, email: email, slack: slack)
+        if target.state == .unknown, receipt.state == .failed { receipt.state = .unknown }
         ledger.targets[index].state = receipt.state
         ledger.targets[index].receipt = receipt.id
         ledger.targets[index].error = receipt.error
@@ -372,6 +379,7 @@ public enum MeetingShare {
     public static func adopt(_ remote: RelayGate.Remote, into note: SessionNote) -> Bool {
         MeetingShareLedger.adopt(sharedAt: remote.sharedAt, sharedTo: remote.sharedTo,
                                  sharedSlackChannel: remote.sharedSlackChannel,
-                                 sharedReceipts: remote.sharedReceipts, into: note)
+                                 sharedReceipts: remote.sharedReceipts,
+                                 needsReconciliation: remote.needsReconciliation, into: note)
     }
 }

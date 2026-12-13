@@ -147,7 +147,7 @@ public enum MeetingNoteMarkdown {
             lines.append("### \(name)")
             for item in byName[name] ?? [] {
                 var tail: [String] = []
-                if item.due != nil || item.dueText != nil { tail.append(L("마감 ", "due ") + item.dueDisplay) }
+                if item.hasDeadlineValue { tail.append(L("마감 ", "due ") + item.dueDisplay) }
                 if let first = item.evidence?.min() { tail.append(clock(first)) }
                 lines.append("- [ ] \(item.text)" + (tail.isEmpty ? "" : " (\(tail.joined(separator: " · ")))"))
             }

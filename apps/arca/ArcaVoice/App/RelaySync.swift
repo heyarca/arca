@@ -565,7 +565,8 @@ final class RelaySync {
                 state.remote = remote.value
                 return remote.value.map {
                     .init(sharedAt: $0.sharedAt, sharedTo: $0.sharedTo,
-                          sharedSlackChannel: $0.sharedSlackChannel, sharedReceipts: $0.sharedReceipts)
+                          sharedSlackChannel: $0.sharedSlackChannel, sharedReceipts: $0.sharedReceipts,
+                          needsReconciliation: $0.sharedNeedsReconciliation == true)
                 }
             },
             pushClaim: {
@@ -576,6 +577,7 @@ final class RelaySync {
                 let note = state.session.note
                 var wire = state.remote ?? SessionWire(state.session)
                 wire.sharedAt = note?.sharedAt
+                wire.sharedNeedsReconciliation = note?.sharedNeedsReconciliation == true ? true : nil
                 wire.sharedTo = note?.sharedTo
                 wire.sharedSlackChannel = note?.sharedSlackChannel
                 wire.sharedReceipts = note?.sharedReceipts

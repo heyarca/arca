@@ -14,10 +14,13 @@ enum SessionAudioDownloadCommit {
                 return AudioAsset(channel: channel, relativePath: path, duration: session.duration)
             }
             guard !added.isEmpty else { return }
+            let previousAuthority = session.locallyAuthoredForSharing
+            if previousAuthority == nil { session.locallyAuthoredForSharing = false }
             session.audioAssets.append(contentsOf: added)
             do {
                 try save()
             } catch {
+                session.locallyAuthoredForSharing = previousAuthority
                 session.audioAssets.removeAll { asset in added.contains { $0 === asset } }
                 for asset in added { asset.modelContext?.delete(asset) }
                 throw error

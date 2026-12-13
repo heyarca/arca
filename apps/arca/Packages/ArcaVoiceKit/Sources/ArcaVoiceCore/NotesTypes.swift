@@ -12,6 +12,10 @@ public struct MeetingNotes: Sendable, Codable {
         public var text: String
         public var assigneeName: String?
         public var due: Date?
+        /// A date-only deadline. The string names a Gregorian civil day in every time zone.
+        public var dueDay: String?
+        /// Explicit removal, distinct from an older client omitting its deadline fields.
+        public var dueCleared: Bool?
         /// The deadline exactly as it was stated when it isn't a calendar date
         /// ("다음 주 화요일", "이번 분기 안", "미정"). `due` only survives an ISO
         /// date, so without this a stated-but-unparseable deadline vanished.
@@ -29,9 +33,34 @@ public struct MeetingNotes: Sendable, Codable {
             todoTaskUID != nil || calendarEventID != nil
         }
 
+        public var hasDeadlineValue: Bool {
+            dueCleared != true && (dueDay != nil || due != nil || dueText?.isEmpty == false)
+        }
+
+        /// Use a local calendar date for the date picker and explicit calendar actions only.
+        public var resolvedDue: Date? {
+            guard dueCleared != true else { return nil }
+            if dueDay == nil, let due { return due }
+            guard let dueDay = dueDay ?? dueText else { return nil }
+            let parts = dueDay.split(separator: "-", omittingEmptySubsequences: false)
+            guard parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+                  let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]), year > 0 else { return nil }
+            let calendar = Calendar(identifier: .gregorian)
+            guard let date = calendar.date(from: DateComponents(year: year, month: month, day: day)),
+                  Self.civilDay(date, calendar: calendar) == dueDay else { return nil }
+            return date
+        }
+
+        public static func civilDay(_ date: Date, calendar: Calendar = Calendar(identifier: .gregorian)) -> String {
+            let parts = calendar.dateComponents([.year, .month, .day], from: date)
+            return String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
+        }
+
         /// What to print for the deadline — never blank, so a dropped deadline
         /// reads as "미정" instead of silently disappearing.
         public var dueDisplay: String {
+            if dueCleared == true { return "미정" }
+            if let dueDay { return dueDay }
             if let due {
                 return due.formatted(date: .numeric, time: .omitted)
             }
@@ -41,11 +70,14 @@ public struct MeetingNotes: Sendable, Codable {
 
         public init(id: UUID? = nil, text: String, assigneeName: String? = nil, due: Date? = nil,
                     dueText: String? = nil, todoTaskUID: String? = nil, calendarEventID: String? = nil,
-                    evidence: [TimeInterval]? = nil, needsOwner: Bool? = nil) {
+                    evidence: [TimeInterval]? = nil, needsOwner: Bool? = nil,
+                    dueDay: String? = nil, dueCleared: Bool? = nil) {
             self.id = id
             self.text = text
             self.assigneeName = assigneeName
             self.due = due
+            self.dueDay = dueDay
+            self.dueCleared = dueCleared
             self.dueText = dueText
             self.todoTaskUID = todoTaskUID
             self.calendarEventID = calendarEventID

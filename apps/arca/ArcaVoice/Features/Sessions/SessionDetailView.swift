@@ -116,7 +116,7 @@ struct SessionDetailView: View {
         var existingKeys = Set(output.map(\.id))
         for planned in session.participants {
             let participant = SessionParticipant(
-                name: planned.name, email: planned.email, isSegmentSpeaker: false)
+                name: planned.name, email: planned.email, isSegmentSpeaker: false, plannedParticipantID: planned.id)
             if existingKeys.insert(participant.id).inserted { output.append(participant) }
         }
         for attendee in participantOnlyAttendees {
@@ -142,15 +142,16 @@ struct SessionDetailView: View {
         try? modelContext.save()
     }
 
+    #endif
+
     private func editPlannedParticipant(id: String, name: String, email: String?) {
         var planned = session.participants
         guard let index = planned.firstIndex(where: { $0.id == id }) else { return }
-        let updated = planned.remove(at: index).editing(name: name, email: email)
-        session.participants = planned.merging([updated])
+        planned[index] = planned[index].editing(name: name, email: email)
+        session.participants = planned
         session.touch()
         try? modelContext.save()
     }
-    #endif
 
     private var meetingNotes: MeetingNotes? {
         guard let note = session.note,
@@ -506,11 +507,12 @@ struct SessionDetailView: View {
     @ViewBuilder private var macAdditionalNotes: some View {
         if let note = session.note,
            !(note.summaryMarkdown.map { Self.splitLead($0).rest.isEmpty } ?? true)
-                || !(note.enhancedMarkdown?.isEmpty ?? true) || !note.roughMarkdown.isEmpty {
+                || !note.relayTopics.isEmpty || !(note.enhancedMarkdown?.isEmpty ?? true) || !note.roughMarkdown.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 if let summary = note.summaryMarkdown, !Self.splitLead(summary).rest.isEmpty {
                     NoteCard(title: L("논의", "Discussion"), icon: "text.alignleft", markdown: Self.splitLead(summary).rest)
                 }
+                meetingTopics(note)
                 if let enhanced = note.enhancedMarkdown, !enhanced.isEmpty {
                     NoteCard(title: L("내 노트 (정리됨)", "My notes (cleaned up)"), icon: "sparkles", markdown: enhanced)
                 } else if !note.roughMarkdown.isEmpty {
@@ -690,6 +692,12 @@ struct SessionDetailView: View {
                         sessionEnd: session.createdAt.addingTimeInterval(max(session.duration, 60)),
                         onSaveSpeaker: saveSpeaker(oldName:newName:email:),
                         onAddParticipantOnly: addParticipantOnly(name:email:),
+                        onEditPlannedParticipant: editPlannedParticipant(id:name:email:),
+                        onRemovePlannedParticipant: { id in
+                            session.participants.removeAll { $0.id == id }
+                            session.touch()
+                            try? modelContext.save()
+                        },
                         isFetching: calendarIsLoading,
                         calendarError: calendarError,
                         suggestedEvent: calendarEvent,
@@ -700,6 +708,9 @@ struct SessionDetailView: View {
                     .id("preview-participants")
                     #endif
 
+                    #if os(iOS)
+                    PrivateMeetingCopiesView(session: session).analyticsPrivate()
+                    #endif
                     Color.clear.frame(height: 1).id("transcript")
                     transcriptSection(model: model).analyticsPrivate()
                     }
@@ -1028,6 +1039,12 @@ struct SessionDetailView: View {
         return (first, String(markdown.dropFirst(first.count).drop(while: { $0.isNewline })))
     }
 
+    private func meetingTopics(_ note: SessionNote) -> some View {
+        ForEach(Array(note.relayTopics.enumerated()), id: \.offset) { _, topic in
+            NoteCard(title: topic.title, icon: "text.alignleft", markdown: topic.body)
+        }
+    }
+
     #if os(iOS)
     @ViewBuilder
     private func notesSection(onReadTranscript: @escaping () -> Void) -> some View {
@@ -1045,6 +1062,7 @@ struct SessionDetailView: View {
                     NoteCard(title: L("논의", "Discussion"), icon: "text.alignleft", markdown: parts.rest)
                 }
             }
+            meetingTopics(note)
             if let data = note.actionItemsJSON,
                let items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data),
                !items.isEmpty {
@@ -1301,7 +1319,7 @@ struct SessionDetailView: View {
     }
 
     private func displayName(for segment: StoredSegment) -> String {
-        segment.speakerKey ?? (segment.channelRaw == "microphone" ? L("나", "Me") : L("상대", "Other"))
+        segment.relaySpeakerName ?? segment.speakerKey ?? (segment.channelRaw == "microphone" ? L("나", "Me") : L("상대", "Other"))
     }
 
     private var resplitButton: some View {
@@ -1365,7 +1383,11 @@ struct SessionDetailView: View {
 
     private func renameSpeaker(oldName: String, newName: String) {
         for segment in session.segments where displayName(for: segment) == oldName {
-            segment.speakerKey = newName
+            if segment.relaySpeakerName != nil {
+                segment.relaySpeakerName = newName
+            } else {
+                segment.speakerKey = newName
+            }
         }
         if let note = session.note,
            let data = note.actionItemsJSON,
@@ -1577,7 +1599,7 @@ private struct TranscriptRow: View {
     @State private var hoveringSpeaker = false
 
     private var speakerName: String {
-        segment.speakerKey ?? (segment.channelRaw == "microphone" ? L("나", "Me") : L("상대", "Other"))
+        segment.relaySpeakerName ?? segment.speakerKey ?? (segment.channelRaw == "microphone" ? L("나", "Me") : L("상대", "Other"))
     }
 
     private var transcriptSpacing: CGFloat {

@@ -239,6 +239,7 @@ final class RecordingCoordinator {
                 title: Self.defaultTitle(startedAt: startedAt ?? .now),
                 source: channels.contains(.systemAudio) ? .macMeeting : .voiceMemo,
                 directoryName: dirName)
+            record.locallyAuthoredForSharing = true
             record.state = .recording
             record.meetingApp = meetingApp
             // Provisional assets: ChannelWriter's filenames are known up front.
@@ -674,6 +675,7 @@ final class RecordingCoordinator {
                     title: Self.defaultTitle(startedAt: startedAtSnapshot),
                     source: .voiceMemo,
                     directoryName: directoryName)
+                record.locallyAuthoredForSharing = true
                 modelContext.insert(record)
                 liveRecord = record
             }
