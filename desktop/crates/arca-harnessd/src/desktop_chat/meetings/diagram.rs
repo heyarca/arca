@@ -216,7 +216,7 @@ pub(super) fn cached(s: &Meetings, id: Uuid) -> (Option<Spec>, bool) {
 /// Starts a draw for a finished meeting that has none yet. Cheap to call on every detail read:
 /// a cached spec, a recent failure or a draw in progress returns at once.
 pub(super) fn ensure(s: &MeetingsApp, m: &Meeting, redraw: bool) {
-    if m.phase != Phase::Complete || m.notes.is_none() {
+    if m.phase != Phase::Complete || m.notes.is_none() || (!redraw && m.is_swift_import()) {
         return;
     }
     let stored = read::<Stored>(&path(s, m.id)).ok();
@@ -286,7 +286,9 @@ async fn draw(s: &MeetingsApp, id: Uuid, redraw: bool, step: Duration) -> Result
                 && let Ok(guard) = s.recording_action.try_lock()
             {
                 let current = s.get(id)?;
-                if !redraw && read::<Stored>(&path(s, id)).is_ok_and(|stored| stored.manual_redraw)
+                if !redraw
+                    && (current.is_swift_import()
+                        || read::<Stored>(&path(s, id)).is_ok_and(|stored| stored.manual_redraw))
                 {
                     return Ok(());
                 }

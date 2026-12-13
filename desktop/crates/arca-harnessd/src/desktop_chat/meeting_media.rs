@@ -105,7 +105,7 @@ fn effective_uid() -> libc::uid_t {
     unsafe { libc::geteuid() }
 }
 
-fn account_dir(path: &FsPath) -> io::Result<File> {
+pub(super) fn account_dir(path: &FsPath) -> io::Result<File> {
     let mut components = path.components();
     if components.next() != Some(Component::RootDir) {
         return Err(io::ErrorKind::InvalidInput.into());
@@ -124,7 +124,7 @@ fn account_dir(path: &FsPath) -> io::Result<File> {
     Ok(directory.into())
 }
 
-fn owned_dir(parent: &File, name: &str) -> io::Result<File> {
+pub(super) fn owned_dir(parent: &File, name: &str) -> io::Result<File> {
     let directory = fs::openat(parent, name, ACCOUNT_DIR, Mode::empty())?;
     let metadata = fs::fstat(&directory)?;
     if metadata.st_uid != effective_uid() || metadata.st_mode & 0o022 != 0 {
@@ -133,7 +133,7 @@ fn owned_dir(parent: &File, name: &str) -> io::Result<File> {
     Ok(directory.into())
 }
 
-fn owned_file(parent: &File, name: &str) -> io::Result<File> {
+pub(super) fn owned_file(parent: &File, name: &str) -> io::Result<File> {
     // lstat avoids opening special files; nofollow, nonblocking and fstat
     // verify the actual held file if the entry changes between the calls.
     fn plain(stat: fs::Stat) -> bool {

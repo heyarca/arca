@@ -548,6 +548,7 @@ fn list(
         keys.extend(
             index
                 .range((bound, Unbounded))
+                .filter(|(_, entry)| !entry.local_only)
                 .take(PAGE + 1)
                 .map(|(key, _)| *key),
         );
@@ -887,6 +888,39 @@ mod tests {
             .await
             .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn swift_archive_origin_is_excluded_even_from_private_transfer_cursors() {
+        let temp = tempfile::tempdir().unwrap();
+        let s = service_with(temp.path(), share::Share::new(Arc::new(share::Offline)));
+        let pair = enroll(&s).await;
+        for kind in [Kind::AudioSync, Kind::DraftSync] {
+            auto_yes::allow_test(&s, kind.key(), &pair.to_string(), 100);
+        }
+        // Even if an imported copy had native admission and transfer-shaped files,
+        // the persisted origin is enough to refuse it. It must not occupy page slots.
+        for offset in 0..=PAGE {
+            let id = sourced(&s, 200 + offset as i64, Admission::snapshot(&s));
+            let mut m = s.get(id).unwrap();
+            m.origin = Some(Origin::SwiftArchive {
+                source_key: format!("{offset:064x}"),
+            });
+            s.save(&m).unwrap();
+            for kind in [Kind::AudioSync, Kind::DraftSync] {
+                assert!(source(&s, id, kind).is_err());
+            }
+        }
+        let native = sourced(&s, 300, Admission::snapshot(&s));
+        for kind in [Kind::AudioSync, Kind::DraftSync] {
+            let view = handle(&s, &peer("phone"), Request::List { kind, after: None })
+                .await
+                .unwrap()
+                .0;
+            assert_eq!(view["rows"].as_array().unwrap().len(), 1);
+            assert_eq!(view["rows"][0]["uid"], json!(native));
+            assert_eq!(view["next"], Value::Null);
+        }
     }
 
     #[tokio::test]

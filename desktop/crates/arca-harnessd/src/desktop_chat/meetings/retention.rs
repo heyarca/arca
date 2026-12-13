@@ -123,12 +123,13 @@ fn audio_of(
 /// finished and provably removable, and nothing about it is still live. With
 /// no period chosen (0, "keep forever") nothing is ever eligible, so Clean now
 /// and the automatic pass cannot delete under that setting. A synced replica
-/// keeps whatever audio it has: its source device owns the recording.
+/// keeps whatever audio it has: its source device owns the recording. A Swift
+/// archive copy keeps its audio until the owner deletes the local recording.
 fn eligible(m: &Meeting, days: u32, audio: &Audio, active: Option<Uuid>) -> bool {
     if !matches!(m.phase, Phase::Complete | Phase::TranscriptReady) || m.segments.is_empty() {
         return false;
     }
-    if m.relay.is_some() {
+    if m.relay.is_some() || m.is_swift_import() {
         return false;
     }
     // 0 is "keep forever": no age ever qualifies, so neither Clean now nor the
