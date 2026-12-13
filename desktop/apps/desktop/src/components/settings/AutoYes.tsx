@@ -105,7 +105,7 @@ export function AutoYes({ api, account }: { api: AutoYesApi; account: string | n
         {chosen.map(o => <div key={o.kind + o.id} className="sa-row auto-choice"><span>
           {t(`autoYes.${o.kind}`)}<small>{o.label}</small><small>{t(`autoYes.${o.kind}Hint`)}</small>
         </span></div>)}
-        {removed.map(o => <p className="sa-note" key={o.kind + o.id}>{t("autoYes.revoke")}: {t(`autoYes.${o.kind}`)} ({o.label})</p>)}
+        {removed.map(o => <p className="sa-note" key={o.kind + o.id}>{[t("autoYes.revoke"), t(`autoYes.${o.kind}`), o.label].join(t("actionsUi.separator"))}</p>)}
         <p className="sa-note">{t("autoYes.later")}</p>
         <div className="sa-actions">
           <button className="button" type="button" disabled={busy} onClick={() => setReview(false)}>{t("autoYes.back")}</button>
@@ -139,7 +139,7 @@ export function AutoYes({ api, account }: { api: AutoYesApi; account: string | n
     {!!policy?.history.length && <section className="sa-section auto-yes">
       <h3>{t("autoYes.history")}</h3>
       <ol>{policy.history.map(({ at, event, scope }, index) => <li key={index}>
-        <span>{scope && <>{t(`autoYes.${scope.kind}`)}: </>}{t(`autoYes.${event}`)}</span>
+        <span>{scope && <>{t(`autoYes.${scope.kind}`)}{t("actionsUi.separator")}</>}{t(`autoYes.${event}`)}</span>
         {scope && <small>{scope.label}</small>}
         <small>{dateAndTime(new Date(at).toISOString(), lang)}</small>
       </li>)}</ol>

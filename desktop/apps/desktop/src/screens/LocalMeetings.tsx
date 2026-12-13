@@ -1,3 +1,4 @@
+import { TransferOnce } from "../components/settings/TransferDevices";
 import { RecordingExclusion } from "../components/settings/AutoYes";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
@@ -530,6 +531,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
       ) : null}
       <RecordingAudioBar playback={playback} />
       {api.autoYes && <RecordingExclusion key={id} api={api.autoYes} id={id} />}
+      {api.deviceTransfer && <TransferOnce key={id} api={api} meetingId={id} />}
       {m.transcription && <small>{t(({ local: "meetingScribeStatusLocal", elevenLabs: "meetingScribeStatusCloud", mixed: "meetingScribeStatusMixed" } as const)[m.transcription])}</small>}
       <div className="recording-tools-tabs">
         <div className="swiftLib-tabs swiftLib-glass" role="tablist">

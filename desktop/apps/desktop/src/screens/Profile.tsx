@@ -20,6 +20,7 @@ import { GmailMemoryPanel } from "../components/GmailMemoryPanel";
 import { Select, SelectItem } from "../components/Select";
 import { SETTINGS_SECTION_EVENT, takeSettingsSection } from "../data/settingsNav";
 import type { StringKey } from "../strings/catalog";
+import { TransferDevices } from "../components/settings/TransferDevices";
 import { AutoYes } from "../components/settings/AutoYes";
 import { Account } from "./Account";
 import { MeetingPreferences } from "./LocalMeetings";
@@ -130,8 +131,10 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
           <Account signIn={signIn} relay={relay} cloudProfile={cloudProfile} saveCloudProfile={data?.saveCloudProfile} onProfileSaved={reloadCloudProfile} />
           {onOpenPeople && <SettingsRow label={t("profileUi.peopleYouMet")} action={t("profileUi.seeEveryone")} onClick={onOpenPeople} />}
         </>
-          : section === "autoYes" && data?.localMeetings?.autoYes ? <AutoYes api={data.localMeetings.autoYes}
-              account={signIn.state.status === "linked" ? signIn.state.identity.email : null} />
+          : section === "autoYes" && data?.localMeetings?.autoYes ? <>
+            <AutoYes api={data.localMeetings.autoYes} account={signIn.state.status === "linked" ? signIn.state.identity.email : null} />
+            <TransferDevices api={data.localMeetings} />
+          </>
           : section === "general" && data ? <Suspense fallback={null}><GeneralSettings data={data} /></Suspense>
           : section === "projects" && data ? <Suspense fallback={null}><ProjectSettingsPage data={data} /></Suspense>
           : section === "skills" && data ? <Suspense fallback={null}><AgentSkillsPage data={data} initialProjectId={skillProjectId} /></Suspense>
@@ -165,7 +168,7 @@ function MemorySettings({ data }: { data: DesktopData }) {
       <p className="settings-note">{t("miHint")}</p>
       <MemoryImportPanel api={data.memoryImport} openLink={url => data.openMarkdownLink(url)} />
     </section>}
-    {data.gmailMemory && <GmailMemoryPanel api={data.gmailMemory} autoYes={Boolean(data.localMeetings)} />}
+    {data.gmailMemory && <GmailMemoryPanel api={data.gmailMemory} autoYes={Boolean(data.localMeetings?.autoYes)} />}
     {folder && <MemoryFolder openFolder={folder} />}
   </>;
 }

@@ -1,3 +1,4 @@
+import { Select, SelectItem } from "../Select";
 import { useEffect, useState } from "react";
 import type { LocalMeetings, MeetingTransferDevices, PrivateTransferKind } from "../../data/localMeetings";
 import { requestSettingsSection } from "../../data/settingsNav";
@@ -87,23 +88,19 @@ export function TransferOnce({ api, meetingId }: { api: LocalMeetings; meetingId
     </button>
     {open && <>
       {available?.length ? <>
-        <label className="sa-row"><span>{t("meetingDevicesDestination")}</span>
-          <select className="sa-input" value={device} disabled={busy} onChange={event => { setDevice(event.currentTarget.value); setStatus(undefined); }}>
-            <option value="">{t("meetingDevicesChoose")}</option>
-            {available.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}
-          </select>
-        </label>
-        <label className="sa-row"><span>{t("meetingDevicesData")}</span>
-          <select className="sa-input" value={kind} disabled={busy} onChange={event => {
-            const next = event.currentTarget.value;
-            if (next === "" || next === "audioSync" || next === "draftSync") setKind(next);
-            setStatus(undefined);
-          }}>
-            <option value="">{t("meetingDevicesChoose")}</option>
-            <option value="audioSync">{t("meetingDevicesAudio")}</option>
-            <option value="draftSync">{t("meetingDevicesDraft")}</option>
-          </select>
-        </label>
+        <Select label={t("meetingDevicesDestination")} selectedKey={device} isDisabled={busy}
+          onSelectionChange={key => { setDevice(String(key)); setStatus(undefined); }}>
+          <SelectItem id="">{t("meetingDevicesChoose")}</SelectItem>
+          {available.map(row => <SelectItem key={row.id} id={row.id}>{row.label}</SelectItem>)}
+        </Select>
+        <Select label={t("meetingDevicesData")} selectedKey={kind} isDisabled={busy} onSelectionChange={key => {
+          if (key === "" || key === "audioSync" || key === "draftSync") setKind(key);
+          setStatus(undefined);
+        }}>
+          <SelectItem id="">{t("meetingDevicesChoose")}</SelectItem>
+          <SelectItem id="audioSync">{t("meetingDevicesAudio")}</SelectItem>
+          <SelectItem id="draftSync">{t("meetingDevicesDraft")}</SelectItem>
+        </Select>
         <p className="sa-note">{t("meetingDevicesOnceNote")}</p>
         <button type="button" className="button" disabled={!chosen || !kind || busy || status === "queued"}
           onClick={async () => {

@@ -1,3 +1,4 @@
+import { Select, SelectItem } from "./Select";
 import { useEffect, useRef, useState } from "react";
 import { requestSettingsSection } from "../data/settingsNav";
 import type { GmailIssue, GmailMemoryData, GmailMessage, GmailPreview, GmailStatus, GmailSummary, SavedGmailRow } from "../data/gmailMemory";
@@ -98,12 +99,12 @@ export function GmailMemoryPanel({ api, autoYes }: { api: GmailMemoryData; autoY
     {notice && <p role="status">{t(`gmailMemory.${notice}`)}</p>}
     <div className="mi-actions">
       {filter && <>
-        <label>{t("gmailMemory.filter")} <select disabled={busy || Boolean(preview)} value={filter.id} onChange={event => {
+        <Select label={t("gmailMemory.filter")} isDisabled={busy || Boolean(preview)} selectedKey={filter.id} onSelectionChange={key => {
           clearBatch();
-          setScope(event.target.value);
+          setScope(String(key));
         }}>
-          {status?.filters.map(option => <option key={option.id} value={option.id}>{t(`gmailMemory.${option.filter}`)}</option>)}
-        </select></label>
+          {status?.filters.map(option => <SelectItem key={option.id} id={option.id}>{t(`gmailMemory.${option.filter}`)}</SelectItem>)}
+        </Select>
         {!preview && <button type="button" disabled={busy} onClick={() => {
           clearBatch();
           const current = generation.current;
