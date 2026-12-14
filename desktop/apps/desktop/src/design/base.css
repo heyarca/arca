@@ -2,6 +2,7 @@
 html, body, #root { min-height: 100%; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: var(--type-body); }
 button, select, textarea { color: inherit; font: inherit; }
+:where(input[type="checkbox"], input[type="radio"]) { flex: none; width: 16px; height: 16px; accent-color: var(--agent); }
 button, select { cursor: pointer; }
 button:disabled { cursor: default; opacity: .54; }
 :root { --focus-ring: color-mix(in srgb, var(--accent) 62%, transparent); }

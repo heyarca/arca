@@ -11,7 +11,6 @@
 .chat-question legend small { margin-bottom: 3px; }
 .question-choice { display: flex; align-items: baseline; gap: 9px; padding: 9px; border-radius: 8px; cursor: pointer; }
 .question-choice:has(:checked), .question-choice:hover { background: var(--surface); }
-.question-choice input { accent-color: var(--o1); }
 .question-custom { display: grid; gap: 4px; margin: 8px 0 0; }
 .question-custom input { padding: 8px; color: var(--ink); background: var(--control); border: 1px solid var(--line2); border-radius: 7px; font: inherit; }
 .chat-question button { border: 0; border-radius: 7px; padding: 7px 14px; background: var(--primaryButton); color: var(--primaryGlyph); font: inherit; }
