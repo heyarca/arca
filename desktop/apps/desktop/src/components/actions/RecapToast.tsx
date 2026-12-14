@@ -13,7 +13,7 @@ export function RecapToast({ doc, onWatch, onDismiss }: { doc: RecapDoc; onWatch
   return <div className="recap-toast-card" role="status">
     <span className="recap-toast-pet"><ArcaPet size="nav" /></span>
     <span className="recap-toast-text">{t("recapReadyToast").replace("{kind}", kind)}</span>
-    <button type="button" className="recap-toast-watch" onClick={onWatch}>{t("recapWatch")}</button>
+    <button type="button" className="button primary" onClick={onWatch}>{t("recapWatch")}</button>
     <button type="button" className="recap-toast-x" aria-label={t("recapClose")} onClick={onDismiss}><Icon name="close" /></button>
   </div>;
 }

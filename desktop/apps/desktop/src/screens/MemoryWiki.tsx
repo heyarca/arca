@@ -443,9 +443,9 @@ function NotesBanner({ snap, brainEmpty, onConnect, onDisconnect, onNew }: {
       <p>{t("memoryObsidianHint")}</p>
     </div>
     <div className="memory-notes-actions">
-      {snap.detected.slice(0, 3).map((v, i) => <button key={v.id} type="button" className={i === 0 ? "memory-notes-primary" : "memory-notes-secondary"}
+      {snap.detected.slice(0, 3).map((v, i) => <button key={v.id} type="button" className={i === 0 ? "button primary" : "button"}
         onClick={() => onConnect(v.id)}>{fill(t("memoryObsidianConnect"), { name: v.name })}</button>)}
-      <button type="button" className={first ? "memory-inline-link" : "memory-notes-primary"} onClick={() => onConnect()}>{t("memoryObsidianPick")}</button>
+      <button type="button" className={first ? "memory-inline-link" : "button primary"} onClick={() => onConnect()}>{t("memoryObsidianPick")}</button>
     </div>
   </section></>;
 }

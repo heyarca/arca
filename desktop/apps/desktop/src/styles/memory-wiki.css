@@ -148,8 +148,7 @@
 .memory-notes-text h2 { font: 600 15px/20px var(--font); color: var(--ink); }
 .memory-notes-text p { margin: 0; font: 400 13px/18px var(--font); color: var(--mute); }
 .memory-notes-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.memory-notes-primary, .memory-notes-secondary { min-height: 32px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line2); background: transparent; color: var(--ink); font: 500 14px/20px var(--font); cursor: pointer; }
-.memory-notes-primary { border-color: transparent; background: var(--memory-accent); color: #fff; }
+.memory-notes-actions .button { max-width: 100%; overflow-wrap: anywhere; }
 .memory-notes-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 8px 24px; border-bottom: 1px solid var(--line); font: 500 13px/18px var(--font); color: var(--dim); }
 .memory-more { margin: 8px 10px 0; }
 
