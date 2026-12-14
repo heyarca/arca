@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { LegacyArchiveBackup, LegacyArchiveData, LegacyArchiveMigration, LegacyArchiveReview } from "../data/legacyArchive";
 import { SwiftArchive } from "../components/settings/SwiftArchive";
 import { catalogs } from "../strings/catalog";
+import { findSelectTrigger, pickOption, querySelectTrigger, selectValue } from "./select";
 
 const copy = catalogs.en;
 const account = "target@example.invalid";
@@ -91,7 +92,7 @@ describe("Swift Mac recording import", () => {
     expect(reopened.exportOriginal).toHaveBeenCalledExactlyOnceWith(migrated.archiveId);
     expect(reopened.inspect).not.toHaveBeenCalled();
     expect(reopened.migrate).not.toHaveBeenCalled();
-    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(querySelectTrigger(copy["archive.chooseBackup"])).toBeNull();
   });
 
   it("defaults to the latest retained backup when there is a choice and can save another", async () => {
@@ -103,15 +104,19 @@ describe("Swift Mac recording import", () => {
     api.exportOriginal.mockResolvedValueOnce("cancelled");
     open(api);
     click(copy["archive.recover"]);
-    const selector = await screen.findByRole<HTMLSelectElement>("combobox", { name: copy["archive.chooseBackup"] });
-    expect(selector.value).toBe("latest");
+    const selector = await findSelectTrigger(copy["archive.chooseBackup"]);
+    await waitFor(() => expect(document.activeElement).toBe(selector));
+    expect(selectValue(selector)).toBe("latest");
     expect(api.exportOriginal).not.toHaveBeenCalled();
     await act(async () => { click(copy["archive.export"]); });
     expect(api.exportOriginal).toHaveBeenCalledExactlyOnceWith("latest");
     expect(screen.queryByText(copy["archive.saved"])).toBeNull();
-    fireEvent.change(selector, { target: { value: "older" } });
+    pickOption(copy["archive.chooseBackup"], /^Backup 2\b/);
+    expect(selectValue(selector)).toBe("older");
     click(copy["archive.export"]);
+    expect(selector.disabled).toBe(true);
     await screen.findByText(copy["archive.saved"]);
+    expect(selector.disabled).toBe(false);
     expect(api.exportOriginal).toHaveBeenLastCalledWith("older");
   });
 

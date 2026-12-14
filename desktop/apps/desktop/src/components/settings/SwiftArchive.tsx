@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { Select, SelectItem } from "../Select";
 import type { LegacyArchiveBackup, LegacyArchiveData, LegacyArchiveMigration, LegacyArchiveReview } from "../../data/legacyArchive";
 import { formatBytes } from "../../data/admin";
 import { useLanguage } from "../../strings/language";
@@ -125,16 +126,13 @@ export function SwiftArchive({ api, account, onOpenLibrary }: {
         {result.failed > 0 && <p className="sa-note">{t("archive.retryHelp")}</p>}
         {result.skipped > 0 && <p className="sa-note">{t("archive.skippedHelp")}</p>}
       </> : <p className="sa-note">{t("archive.help")}</p>}
-      {recovery && <label className="sa-field">
-        {t("archive.chooseBackup")}
-        <select className="sa-input" value={backupId} disabled={!!operation} autoFocus
-          onChange={event => setRecovery({ ...recovery, selectedId: event.currentTarget.value })}>
-          {recovery.backups.map((backup, index) => <option key={backup.id} value={backup.id}>
-            {t("archive.backupOption").replace("{number}", formatCount(index + 1))
-              .replace("{date}", dateAndTime(new Date(backup.retainedAt).toISOString(), lang))}
-          </option>)}
-        </select>
-      </label>}
+      {recovery && <Select className="sa-field" label={t("archive.chooseBackup")} selectedKey={backupId} isDisabled={!!operation} autoFocus
+        onSelectionChange={key => setRecovery({ ...recovery, selectedId: String(key) })}>
+        {recovery.backups.map((backup, index) => <SelectItem key={backup.id} id={backup.id}>
+          {t("archive.backupOption").replace("{number}", formatCount(index + 1))
+            .replace("{date}", dateAndTime(new Date(backup.retainedAt).toISOString(), lang))}
+        </SelectItem>)}
+      </Select>}
       <div className="sa-actions">
         {result && result.added > 0 && onOpenLibrary && <button type="button" className="button primary" disabled={!!operation}
           onClick={() => onOpenLibrary()}>{t("archive.openLibrary")}</button>}
