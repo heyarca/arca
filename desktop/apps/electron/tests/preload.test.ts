@@ -71,15 +71,15 @@ describe("the window.arca preload surface", () => {
     expect([...Object.keys(exposed.api!)].sort()).toEqual([...members].sort());
   });
 
-  it("requests archive review, approval, and export without accepting a filesystem path", () => {
+  it("requests migration and recovery export without accepting a filesystem path", () => {
     const archive = exposed.api!.legacyArchive as import("../../desktop/src/data/legacyArchive").LegacyArchiveData;
+    expect(Object.keys(archive).sort()).toEqual(["discard", "exportOriginal", "inspect", "listBackups", "migrate"]);
     void archive.inspect();
-    void archive.approve("review");
-    void archive.saveAudio("archive", "item", "file");
+    void archive.listBackups();
+    void archive.migrate("review");
     void archive.exportOriginal("archive");
     expect(vi.mocked(ipcRenderer.invoke).mock.calls).toEqual([
-      ["arca:legacy-archive", "inspect"], ["arca:legacy-archive", "approve", "review"],
-      ["arca:legacy-archive", "saveAudio", "archive", "item", "file"], ["arca:legacy-archive", "exportOriginal", "archive"],
+      ["arca:legacy-archive", "inspect"], ["arca:legacy-archive", "listBackups"], ["arca:legacy-archive", "migrate", "review"], ["arca:legacy-archive", "exportOriginal", "archive"],
     ]);
   });
 

@@ -1,21 +1,21 @@
 import { randomUUID } from "node:crypto";
-import { createLegacyArchiveLibrary, type ArchiveLease, type ArchiveOwner, type InspectedArchive } from "./legacyArchive";
-import { isDigest, isUUID } from "./legacyArchiveFormat";
+import { createLegacyArchiveLibrary, type ArchiveLease, type ArchiveOwner, type InspectedArchive, type SwiftImport } from "./legacyArchive";
+import { isDigest } from "./legacyArchiveFormat";
 
 type Dependencies = {
   library: ReturnType<typeof createLegacyArchiveLibrary>;
   runtimeOwner: () => ArchiveOwner | null;
   currentOwner: () => Promise<ArchiveOwner | null>;
+  migrate?: SwiftImport;
 };
 type Pickers = {
   directory(purpose: "inspect" | "export"): Promise<string | null>;
-  audio(name: string, extension: string): Promise<string | null>;
 };
 
 const matches = (left: ArchiveOwner | null, right: ArchiveOwner) =>
   left?.userId === right.userId && left.organizationId === right.organizationId;
 
-export function createLegacyArchiveIpc({ library, runtimeOwner, currentOwner }: Dependencies) {
+export function createLegacyArchiveIpc({ library, runtimeOwner, currentOwner, migrate }: Dependencies) {
   let generation = 0;
   let ownerUpdates = 0;
   let busy = false;
@@ -50,7 +50,7 @@ export function createLegacyArchiveIpc({ library, runtimeOwner, currentOwner }: 
         },
       };
       await lease.recheck();
-      const [id, first, second] = args;
+      const [id] = args;
       async function handle() {
         switch (operation) {
           case "inspect": {
@@ -64,29 +64,22 @@ export function createLegacyArchiveIpc({ library, runtimeOwner, currentOwner }: 
             review = { id: reviewId, generation: active, owner: lease.owner, inspected };
             return { ...inspected.summary, reviewId };
           }
-          case "approve": {
+          case "migrate": {
+            if (!migrate) throw new Error("The linked desktop Library is not available");
             if (!review || id !== review.id || review.generation !== active || !matches(review.owner, lease.owner)) {
               throw new Error("Choose and review a Swift archive before importing it");
             }
             const { inspected } = review;
             review = null;
-            return library.approve(lease, inspected);
+            if (!inspected.summary.recordingCount) throw new Error("This export has no recordings to import");
+            const { archive } = await library.approve(lease, inspected);
+            return library.migrateRecordings(lease, archive.id, migrate);
           }
           case "discard":
             if (review && id === review.id) review = null;
             return undefined;
-          case "list": return library.list(lease);
-          case "search": {
-            const offset = second ?? 0;
-            if (!isDigest(id) || typeof first !== "string" || first.length > 512 || typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0 || offset > 50_000) break;
-            return library.search(lease, id, first, offset);
-          }
-          case "read":
-            if (!isDigest(id) || !isUUID(first)) break;
-            return library.read(lease, id, first);
-          case "saveAudio":
-            if (!isDigest(id) || !isUUID(first) || !isUUID(second)) break;
-            return library.saveAudio(lease, id, first, second, pickers.audio);
+          case "listBackups":
+            return library.listBackups(lease);
           case "exportOriginal":
             if (!isDigest(id)) break;
             return library.exportOriginal(lease, id, () => pickers.directory("export"));

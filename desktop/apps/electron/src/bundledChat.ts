@@ -35,7 +35,7 @@ export async function startBundledChat(resources: string, profile: string, owner
   createInterface({ input: child.stderr }).on("line", (line) => log(line));
   child.stdin.on("error", () => {});
   child.stdin.end(bearer);
-  return { target: { host: "127.0.0.1", port: await ready }, bearer };
+  return { target: { host: "127.0.0.1", port: await ready }, bearer, state };
 }
 
 export function chatOwner(record: string | null): { userId: string; organizationId: string } | null {

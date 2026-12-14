@@ -86,7 +86,7 @@ export function settingsSections(data?: DesktopData): SettingsSection[] {
 
 // The account sheet: a list of sections on the left, the chosen one on the right, scrolling on its own.
 // The account row opens Account; ⌘, opens the AI providers (or the first setting when there are none).
-export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile, initialSection = "profile", onOpenPeople, skillProjectId }: {
+export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile, initialSection = "profile", onOpenPeople, onOpenLibrary, skillProjectId }: {
   signIn: ReturnType<typeof useSignIn>;
   relay: ReturnType<typeof useRelay> | null;
   /** The linked account's saved profile card; absent while loading or offline. */
@@ -97,6 +97,7 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
   initialSection?: "profile" | "settings";
   /** Opens Memory on its People section. */
   onOpenPeople?: () => void;
+  onOpenLibrary?: () => void;
   /** The chat's project when `/agent-skills` opened Agent Skills. */
   skillProjectId?: string;
 }) {
@@ -145,7 +146,7 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
           : section === "shortcuts" && data?.admin ? <Suspense fallback={null}><ShortcutsPage admin={data.admin} /></Suspense>
           : section === "secrets" && data?.admin ? <Suspense fallback={null}><SecretsPage admin={data.admin} /></Suspense>
           : section === "import" && data ? <Suspense fallback={null}>
-            {data.legacyArchive && (signIn.state.status === "linked" ? <SwiftArchive key={signIn.ownerGeneration} api={data.legacyArchive} account={signIn.state.identity.email} />
+            {data.legacyArchive && (signIn.state.status === "linked" ? <SwiftArchive key={signIn.ownerGeneration} api={data.legacyArchive} account={signIn.state.identity.email} onOpenLibrary={onOpenLibrary} />
               : <p className="settings-note">{t("archive.signIn")}</p>)}
             {data.admin && <ImportPage admin={data.admin} onImported={() => window.dispatchEvent(new Event("arca:threads-changed"))} />}
           </Suspense>

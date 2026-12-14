@@ -11,9 +11,11 @@ The export contains the active account's eleven SwiftData collections, including
 
 ## Import into Electron
 
-In the linked Electron profile, open **Settings > Import > Swift Mac archive**. Choose the export folder. Review the source account, target profile, counts, and unavailable or excluded files before approving the read-only copy. Review does not import anything. Electron checks file integrity and archive structure. Swift validates the full record types when restoring the archive. The archive stays local to the destination organization and user. It does not populate the active Library, tasks, chats, or Brain, and cannot run an old proposal or resume an old task or sync grant.
+In the linked Electron profile, open **Settings > Import** and choose your Swift Mac export folder. Review the source account, target profile, and the count of recordings. One confirmation imports the recordings into the regular **Library**, without a separate archive to browse. Each record includes its source date, transcript, summary, decisions, notes, and supported audio. Edit rough notes in the Library’s draft editor. Imported recordings stay off meeting sync, private device transfer, and automatic AI processing. No old permission is restored and no old task or proposal runs.
 
-Open the archive to search and read its indexed entries. Use **Save audio copy** to save an individual audio asset, or **Save original archive** to write all the original records and files for recovery. Neither action replaces existing data. Attachments and project state remain in the original archive; the Electron reader does not open them. Use a local folder on a filesystem that supports hard links when saving audio or the original archive. Do not remove the original Swift profile just because the archive can be opened.
+If the export has no audio for a recording, its text still imports. Unreadable or unsupported recordings are counted separately. Fix the issue and select the same folder to retry; the import does not replace edits, duplicate recordings, or restore recordings you deleted. Swift tasks, chats, memories, action items, and other data not supported by this migration remain in the recovery archive. The migration does not add them to active views.
+
+Electron verifies the files, then keeps a private copy of the original archive for recovery in the destination organization and user. Use the recovery save action after import to write all the original records and files. Choose a local filesystem that supports hard links. Swift validates the full record types during offline restore. Keep the original Swift profile until you know all of the data and workflows you need can be recovered.
 
 ## Restore a new offline copy
 

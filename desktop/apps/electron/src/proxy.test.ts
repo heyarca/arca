@@ -86,6 +86,14 @@ describe("harness proxy CORS for the briefing settings PUT", () => {
 });
 
 
+it("does not forward the host-only Swift archive import route", async () => {
+  const up = await startUpstream();
+  const url = await startProxy(up.port);
+  const response = await fetch(url + "/v3/meetings/import-swift?via=renderer", { method: "POST", body: "{}" });
+  expect(response.status).toBe(404);
+  expect(up.seen).toHaveLength(0);
+});
+
 it("delivers buffered terminal events before EOF when the daemon disconnects", async () => {
   upstream = createServer((_request, response) => {
     response.writeHead(200, { "content-type": "text/event-stream" });

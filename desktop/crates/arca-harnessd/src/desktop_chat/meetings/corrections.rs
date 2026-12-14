@@ -9,7 +9,7 @@ use super::super::idle::FromPhone;
 use super::*;
 use actions::{
     MAX_EDITS, ModelAction, ModelEdit, TopicEdits, apply_section, clipped_transcript,
-    editable_topic, has_saved_transcript, local_only, meeting, revision, run_model, transcript,
+    editable_topic, has_saved_transcript, local_only, revision, run_model, transcript,
 };
 use axum::Extension;
 
@@ -18,7 +18,17 @@ const MAX_REQUEST_BYTES: usize = 4 * 1024;
 pub(super) fn correctable(m: &Meeting) -> bool {
     // A Swift replica can contain human-authored text this projection cannot
     // distinguish from generated notes, so its note stays untouched, like re-summarize.
-    sync::locally_authored(m) && m.notes.is_some() && has_saved_transcript(m)
+    sync::locally_authored(m)
+        && m.notes.is_some()
+        && (has_saved_transcript(m) || (m.is_swift_import() && m.phase == Phase::Complete))
+}
+
+fn editable_meeting(s: &Meetings, id: Uuid) -> Result<Meeting> {
+    let m = s.get(id)?;
+    if m.id != id || !correctable(&m) {
+        return Err(Failure("these notes cannot be corrected on this Mac"));
+    }
+    Ok(m)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -219,10 +229,7 @@ pub(super) async fn correct(
         .recording_action
         .try_lock()
         .map_err(|_| Failure("a recording action is already running"))?;
-    let m = meeting(&s, id)?;
-    if !correctable(&m) {
-        return Err(Failure("these notes cannot be corrected on this Mac"));
-    }
+    let m = editable_meeting(&s, id)?;
     let current_revision = revision(&m)?;
     if current_revision != input.expected_revision {
         return Err(Failure(
@@ -258,10 +265,7 @@ pub(super) async fn apply(
     // Read, check and save under the worker, so a save queued ahead of this
     // one is seen as a change instead of being overwritten.
     let _save = s.worker.lock().await;
-    let mut current = meeting(&s, id)?;
-    if !correctable(&current) {
-        return Err(Failure("these notes cannot be corrected on this Mac"));
-    }
+    let mut current = editable_meeting(&s, id)?;
     if revision(&current)? != input.revision {
         return Err(Failure(
             "the recording changed; try again with its latest notes",
@@ -316,10 +320,7 @@ pub(super) async fn undo(
 ) -> Result<Json<Outcome>> {
     local_only(phone)?;
     let _save = s.worker.lock().await;
-    let mut current = meeting(&s, id)?;
-    if !correctable(&current) {
-        return Err(Failure("these notes cannot be corrected on this Mac"));
-    }
+    let mut current = editable_meeting(&s, id)?;
     let stale = || Failure("a later change is newer than this correction; undo would overwrite it");
     let Some(record) = load_undo(&s, id)? else {
         return Err(Failure("there is no note correction to undo"));

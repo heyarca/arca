@@ -1,134 +1,150 @@
-import { useEffect, useRef, useState } from "react";
-import type { LegacyArchiveData, LegacyArchiveItem, LegacyArchiveReview, LegacyArchiveSummary } from "../../data/legacyArchive";
+import { useEffect, useId, useRef, useState } from "react";
+import type { LegacyArchiveBackup, LegacyArchiveData, LegacyArchiveMigration, LegacyArchiveReview } from "../../data/legacyArchive";
 import { formatBytes } from "../../data/admin";
 import { useLanguage } from "../../strings/language";
 import { dateAndTime } from "../../strings/format";
 import "../../styles/settings-admin.css";
 import "../../styles/swift-archive.css";
 
-type Page = Awaited<ReturnType<LegacyArchiveData["search"]>>;
+const failures = {
+  inspect: "archive.inspectFailed",
+  migrate: "archive.migrateFailed",
+  backup: "archive.backupFailed",
+} as const;
+type Operation = keyof typeof failures;
+const statuses = { saved: "archive.saved", noBackups: "archive.noBackups" } as const;
+const totals = ["added", "withoutAudio", "skipped", "failed", "retainedOnly"] as const;
 
-/** History is text, not executable Markdown, model context or a live work queue. */
-export function SwiftArchive({ api, account }: { api: LegacyArchiveData; account: string }) {
+export function SwiftArchive({ api, account, onOpenLibrary }: {
+  api: LegacyArchiveData;
+  account: string;
+  onOpenLibrary?: () => void;
+}) {
   const { lang, t } = useLanguage();
-  const [archives, setArchives] = useState<LegacyArchiveSummary[]>([]);
   const [review, setReview] = useState<LegacyArchiveReview>();
-  const [current, setCurrent] = useState<LegacyArchiveSummary>();
-  const [page, setPage] = useState<Page>();
-  const [item, setItem] = useState<LegacyArchiveItem>();
-  const [query, setQuery] = useState("");
-  const [searched, setSearched] = useState("");
-  const [notice, setNotice] = useState<"saved" | "imported" | "present" | "failed">();
-  const [busy, setBusy] = useState(true);
+  const [result, setResult] = useState<LegacyArchiveMigration>();
+  const [recovery, setRecovery] = useState<{ backups: LegacyArchiveBackup[]; selectedId?: string }>();
+  const [notice, setNotice] = useState<Operation | keyof typeof statuses>();
+  const [operation, setOperation] = useState<Operation>();
+  const titleId = useId();
   const generation = useRef(0);
   const pending = useRef<string | null>(null);
-  const discard = (id: string) => api.discard(id).catch(() => {});
-  useEffect(() => {
-    const epoch = ++generation.current;
-    void api.list().then(result => {
-      if (generation.current === epoch) setArchives(result);
-    }, () => {
-      if (generation.current === epoch) setNotice("failed");
-    }).finally(() => { if (generation.current === epoch) setBusy(false); });
-    return () => {
-      ++generation.current;
-      if (pending.current) void api.discard(pending.current).catch(() => {});
-      pending.current = null;
-    };
+  useEffect(() => () => {
+    ++generation.current;
+    if (pending.current) void api.discard(pending.current).catch(() => {});
+    pending.current = null;
   }, [api]);
 
-  async function run<T>(request: () => Promise<T>, apply: (value: T) => void, stale?: (value: T) => void) {
-    if (busy) return;
+  async function run<T>(kind: Operation, request: () => Promise<T>, apply: (value: T) => void, stale?: (value: T) => void) {
+    if (operation) return;
     const epoch = generation.current;
-    setBusy(true); setNotice(undefined);
+    setOperation(kind);
+    setNotice(undefined);
     try {
-      const result = await request();
-      if (generation.current === epoch) apply(result); else stale?.(result);
+      const value = await request();
+      if (generation.current === epoch) apply(value); else stale?.(value);
     } catch {
-      if (generation.current === epoch) setNotice("failed");
+      if (generation.current === epoch) setNotice(kind);
     } finally {
-      if (generation.current === epoch) setBusy(false);
+      if (generation.current === epoch) setOperation(undefined);
     }
   }
-  const pick = () => run(api.inspect, value => {
-    if (value) { pending.current = value.reviewId; setReview(value); }
+
+  const discard = (id: string) => api.discard(id).catch(() => {});
+  const pick = () => run("inspect", api.inspect, value => {
+    if (value) {
+      pending.current = value.reviewId;
+      setReview(value);
+    }
   }, value => { if (value) void discard(value.reviewId); });
   function cancel() {
     if (pending.current) void discard(pending.current);
     pending.current = null;
-    setReview(undefined); setNotice(undefined);
+    setReview(undefined);
   }
-  function approve(value: LegacyArchiveReview) {
-    const id = value.reviewId;
+  function migrate(value: LegacyArchiveReview) {
+    if (operation || value.recordingCount === 0) return;
     pending.current = null;
     setReview(undefined);
-    void run(() => api.approve(id), result => {
-      setArchives(before => [result.archive, ...before.filter(a => a.id !== result.archive.id)]);
-      setNotice(result.alreadyImported ? "present" : "imported");
+    setResult(undefined);
+    setRecovery(undefined);
+    void run("migrate", () => api.migrate(value.reviewId), setResult);
+  }
+  const backupId = result?.archiveId ?? recovery?.selectedId ?? recovery?.backups[0]?.id;
+  function saveBackup() {
+    const epoch = generation.current;
+    void run("backup", async () => {
+      if (backupId) return api.exportOriginal(backupId);
+      const backups = await api.listBackups();
+      if (generation.current !== epoch) return "cancelled";
+      const [first] = backups;
+      return first && backups.length === 1 ? api.exportOriginal(first.id) : backups;
+    }, value => {
+      if (value === "saved") setNotice("saved");
+      else if (Array.isArray(value)) {
+        if (value.length) setRecovery({ backups: value });
+        else setNotice("noBackups");
+      }
     });
   }
-  function show(archive: LegacyArchiveSummary, q: string, offset?: number) {
-    void run(() => api.search(archive.id, q, offset), result => {
-      setCurrent(archive);
-      setPage(offset && page ? { ...result, items: [...page.items, ...result.items] } : result);
-      setQuery(q); setSearched(q);
-    });
-  }
-  const saved = (result: "saved" | "cancelled") => { if (result === "saved") setNotice("saved"); };
-  const when = (ms: number) => dateAndTime(new Date(ms).toISOString(), lang);
-  const source = (value: LegacyArchiveSummary) => [value.account.name, value.account.email || value.account.id, when(value.createdAt)].join(t("actionsUi.separator"));
-  const counts = (value: LegacyArchiveSummary) => t("archive.counts").replace("{items}", String(value.entryCount))
-    .replace("{files}", String(value.fileCount)).replace("{size}", formatBytes(value.byteCount));
-  return <section className="sa-section swift-archive" aria-label={t("archive.title")} aria-busy={busy}>
-    <h3>{t("archive.title")}</h3>
-    {notice && <p role={notice === "failed" ? "alert" : "status"} className={notice === "failed" ? "sa-error" : "sa-note"}>{t(`archive.${notice}`)}</p>}
-    {review ? <>
-      <p>{source(review)}</p>
-      <p className="sa-note">{counts(review)}</p>
-      <details><summary>{t("archive.dispositions")}</summary>
+  const formatCount = (count: number) => count.toLocaleString(lang);
+  const status = notice === "saved" || notice === "noBackups";
+  return <section className="sa-section swift-archive" aria-labelledby={titleId} aria-busy={!!operation}>
+    <h3 id={titleId}>{t("archive.title")}</h3>
+    {notice && <p role={status ? "status" : "alert"} className={status ? "sa-note" : "sa-error"}>
+      {t(status ? statuses[notice] : failures[notice])}
+    </p>}
+    {review ? <div className="archive-review">
+      <dl className="archive-review-accounts">
+        <div><dt>{t("archive.source")}</dt><dd>
+          {[review.account.name, review.account.email || review.account.id].filter(Boolean).join(", ")}
+          <small>{dateAndTime(new Date(review.createdAt).toISOString(), lang)}</small>
+        </dd></div>
+        <div><dt>{t("archive.destination")}</dt><dd>{t("archive.localLibrary")}<small>{account}</small></dd></div>
+      </dl>
+      <p className="sa-note">{t("archive.counts").replace("{recordings}", formatCount(review.recordingCount))
+        .replace("{items}", formatCount(review.entryCount)).replace("{files}", formatCount(review.fileCount))
+        .replace("{size}", formatBytes(review.byteCount))}</p>
+      <p>{t("archive.confirmHelp")}</p>
+      <p className="sa-note">{t("archive.backupHelp")}</p>
+      {review.dispositions.length > 0 && <details>
+        <summary>{t("archive.dispositions")}</summary>
         <ul>{review.dispositions.map(d => <li key={d.collection}><strong>{d.collection}</strong> {t(`archive.${d.mode}`)}<small>{d.reason}</small></li>)}</ul>
-      </details>
-      <p>{t("archive.destination").replace("{account}", account)}</p>
+      </details>}
+      {review.recordingCount === 0 && <p role="status" className="sa-note">{t("archive.noRecordings")}</p>}
       <div className="sa-actions">
-        <button type="button" className="button" disabled={busy} onClick={cancel}>{t("cancel")}</button>
-        <button type="button" className="button primary" disabled={busy} onClick={() => approve(review)}>{t("archive.approve")}</button>
+        <button type="button" className="button" onClick={cancel} autoFocus>{t("cancel")}</button>
+        <button type="button" className="button primary" disabled={review.recordingCount === 0} onClick={() => migrate(review)}>{t("archive.migrate")}</button>
       </div>
-    </> : current ? <>
+    </div> : <>
+      {operation === "migrate" ? <p role="status" className="sa-note">{t("saImporting")}</p> : result ? <>
+        <p role="status" className="archive-result-title">{t(result.failed > 0 ? "archive.partial" : result.added > 0 ? "archive.complete" : "archive.noNew")}</p>
+        <dl className="archive-totals">{totals.map(key => <div key={key}>
+          <dt>{t(`archive.${key}`)}</dt><dd>{formatCount(result[key])}</dd>
+        </div>)}</dl>
+        {result.failed > 0 && <p className="sa-note">{t("archive.retryHelp")}</p>}
+        {result.skipped > 0 && <p className="sa-note">{t("archive.skippedHelp")}</p>}
+      </> : <p className="sa-note">{t("archive.help")}</p>}
+      {recovery && <label className="sa-field">
+        {t("archive.chooseBackup")}
+        <select className="sa-input" value={backupId} disabled={!!operation} autoFocus
+          onChange={event => setRecovery({ ...recovery, selectedId: event.currentTarget.value })}>
+          {recovery.backups.map((backup, index) => <option key={backup.id} value={backup.id}>
+            {t("archive.backupOption").replace("{number}", formatCount(index + 1))
+              .replace("{date}", dateAndTime(new Date(backup.retainedAt).toISOString(), lang))}
+          </option>)}
+        </select>
+      </label>}
       <div className="sa-actions">
-        <button type="button" className="button" disabled={busy} onClick={() => {
-          setNotice(undefined);
-          if (item) setItem(undefined); else { setCurrent(undefined); setPage(undefined); }
-        }}>{t("back")}</button>
-        <button type="button" className="button" disabled={busy} onClick={() => void run(() => api.exportOriginal(current.id), saved)}>{t("archive.export")}</button>
+        {result && result.added > 0 && onOpenLibrary && <button type="button" className="button primary" disabled={!!operation}
+          onClick={() => onOpenLibrary()}>{t("archive.openLibrary")}</button>}
+        <button type="button" className="button" disabled={!!operation} onClick={() => void pick()}>
+          {t(operation === "inspect" ? "archive.checking" : result ? "archive.pickAgain" : "archive.pick")}
+        </button>
+        <button type="button" className="button" disabled={!!operation} onClick={saveBackup}>
+          {t(backupId ? "archive.export" : "archive.recover")}
+        </button>
       </div>
-      <p className="sa-note">{source(current)}</p>
-      {item ? <>
-        <h3>{item.title}</h3>
-        <small>{when(item.createdAt)}</small>
-        <div className="archive-body">{item.text}</div>
-        {item.audio.map(file => <button key={file.id} type="button" className="button" disabled={busy}
-          onClick={() => void run(() => api.saveAudio(current.id, item.id, file.id), saved)}>
-          {[t("archive.audio"), file.name, formatBytes(file.size)].join(t("actionsUi.separator"))}
-        </button>)}
-      </> : <>
-        <form className="sa-actions" onSubmit={e => { e.preventDefault(); show(current, query.trim()); }}>
-          <input type="search" className="sa-input" aria-label={t("archive.search")} placeholder={t("archive.search")}
-            value={query} disabled={busy} onChange={e => setQuery(e.currentTarget.value)} />
-          <button type="submit" className="button" disabled={busy}>{t("saSearch")}</button>
-        </form>
-        {page && !page.items.length && <p role="status" className="sa-note">{t("archive.empty")}</p>}
-        {page?.items.map(row => <button type="button" className="archive-row" key={row.id} disabled={busy}
-          onClick={() => void run(() => api.read(current.id, row.id), setItem)}>
-          <span>{row.title}</span><small>{[t(`archive.${row.kind}`), when(row.createdAt)].join(t("actionsUi.separator"))}</small>
-        </button>)}
-        {page && page.nextOffset !== null && <button type="button" className="button" disabled={busy}
-          onClick={() => show(current, searched, page.nextOffset ?? undefined)}>{t("archive.more")}</button>}
-      </>}
-    </> : <>
-      <p className="sa-note">{t("archive.help")}</p>
-      <div className="sa-actions"><button type="button" className="button" disabled={busy} onClick={() => void pick()}>{t("archive.pick")}</button></div>
-      {archives.map(archive => <button type="button" className="archive-row" key={archive.id} disabled={busy}
-        onClick={() => show(archive, "")}><span>{source(archive)}</span><small>{counts(archive)}</small></button>)}
     </>}
   </section>;
 }

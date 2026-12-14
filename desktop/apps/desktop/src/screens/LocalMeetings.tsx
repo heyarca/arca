@@ -513,8 +513,8 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
   const todos = (notes?.promises ?? []).map((p, i) => ({ p, i })).filter(({ p }) => !(live && p.receipt && !live.has(p.receipt)));
   return (
     <RecordingDetailTools api={api} data={data} meeting={sent} title={title}
-      ask={<MeetingChatButton api={api} data={data} meeting={m} />}
-      summarize={readyToGenerate ? undefined : action.item} redoSpeakers={speakers.redo}>
+      ask={value.localOnly ? undefined : <MeetingChatButton api={api} data={data} meeting={m} />}
+      summarize={value.localOnly || readyToGenerate ? undefined : action.item} redoSpeakers={speakers.redo}>
       {({ transcriptAction, feedback }) => <article className="swiftLib-noteInner meeting-document">
       <header className="swiftLib-noteHeading">
         <h2 className="swiftLib-noteTitle">{title}</h2>
@@ -530,8 +530,8 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
         </section>
       ) : null}
       <RecordingAudioBar playback={playback} />
-      {api.autoYes && <RecordingExclusion key={id} api={api.autoYes} id={id} />}
-      {api.deviceTransfer && <TransferOnce key={id} api={api} meetingId={id} />}
+      {!value.localOnly && api.autoYes && <RecordingExclusion key={id} api={api.autoYes} id={id} />}
+      {!value.localOnly && api.deviceTransfer && <TransferOnce key={id} api={api} meetingId={id} />}
       {m.transcription && <small>{t(({ local: "meetingScribeStatusLocal", elevenLabs: "meetingScribeStatusCloud", mixed: "meetingScribeStatusMixed" } as const)[m.transcription])}</small>}
       <div className="recording-tools-tabs">
         <div className="swiftLib-tabs swiftLib-glass" role="tablist">
@@ -671,8 +671,8 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
               <h3>{t("summary")}</h3>
               <MeetingSummary data={data} text={notes.tldr} />
             </section>
-            {api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={sent} pdf={pdf} openLink={data.openMarkdownLink} />}
-            {(diagram || (done && value.diagramNeedsDraw && api.redrawDiagram)) && (
+            {!value.localOnly && api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={sent} pdf={pdf} openLink={data.openMarkdownLink} />}
+            {!value.localOnly && (diagram || (done && value.diagramNeedsDraw && api.redrawDiagram)) && (
               <section className="swiftLib-card meeting-diagram-card">
                 <div className="meeting-diagram-head">
                   <h3>{words.title}</h3>
@@ -705,7 +705,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
               </section>
             )}
 
-            {notes.topics.map((topic, i) => ["참석자", "프로젝트", "Participants", "Projects"].includes(topic.title.trim()) && row ? null : (
+            {notes.topics.map((topic, i) => !value.localOnly && ["참석자", "프로젝트", "Participants", "Projects"].includes(topic.title.trim()) && row ? null : (
               <section key={i} className="swiftLib-card" data-note-ref={"topic:" + i}>
                 <h3>{topic.title}</h3>
                 <MarkdownContent data={data} variant="wiki" source={topic.body} />

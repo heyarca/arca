@@ -16,6 +16,7 @@ import { profileCloudRequest, profileToken } from "./profileCloud";
 import { createScreenAsk } from "./screenAsk";
 import { createLegacyArchiveLibrary } from "./legacyArchive";
 import { createLegacyArchiveIpc } from "./legacyArchiveIpc";
+import { importSwiftRecording } from "./swiftArchiveMigrate";
 import { startBundledChat, chatOwner } from "./bundledChat";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -80,7 +81,7 @@ let notch: NotchControl | null = null;
 let notchColor: string | null = null;
 // The window's main chat, kept here so a helper that (re)starts learns it at once.
 let notchMain: string | null = null;
-let chatBackend: { target: { port: number }; bearer: string } | null = null;
+let chatBackend: Awaited<ReturnType<typeof startBundledChat>> | null = null;
 // A login item starts in the background: the daemon and the phone link run, the window waits for the Dock icon.
 const startHidden = process.argv.includes("--hidden") || (process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
 
@@ -286,6 +287,7 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     library: createLegacyArchiveLibrary(app.getPath("userData")),
     runtimeOwner: () => chatProxy && !quitting ? chatOwnerAtStart : null,
     currentOwner: async () => chatOwner(await signInStore.load()),
+    migrate: importSwiftRecording(() => chatProxy && !quitting ? chatBackend : null),
   });
   ipcMain.handle("arca:legacy-archive", (event, operation: unknown, ...args: unknown[]) => {
     trusted(event);
@@ -297,13 +299,6 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
           properties: purpose === "inspect" ? ["openDirectory"] : ["openDirectory", "createDirectory"],
         });
         return picked.canceled ? null : picked.filePaths[0] ?? null;
-      },
-      async audio(name, extension) {
-        const picked = await dialog.showSaveDialog(owner, {
-          title: "Save a Copy of the Original Audio", defaultPath: name,
-          filters: [{ name: "Original Audio", extensions: [extension] }], properties: ["createDirectory"],
-        });
-        return picked.canceled ? null : picked.filePath ?? null;
       },
     }, operation, ...args);
   });

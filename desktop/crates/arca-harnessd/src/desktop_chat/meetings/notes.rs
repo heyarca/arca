@@ -363,7 +363,7 @@ fn link(s: &MeetingsApp, id: Uuid, event: &str, entity: &str) -> Result<()> {
 }
 
 pub(super) fn link_participants(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
-    if m.participants.as_ref().is_none_or(Vec::is_empty) {
+    if m.is_swift_import() || m.participants.as_ref().is_none_or(Vec::is_empty) {
         return Ok(());
     }
     let event = recording_event(s, m)?;
@@ -398,6 +398,9 @@ fn resolve_participants(
 }
 
 pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
+    if m.is_swift_import() {
+        return Err(Failure("the imported recording is already saved"));
+    }
     let event = recording_event(s, m)?;
     let brain = s.brain();
     let id = m.id.to_string();

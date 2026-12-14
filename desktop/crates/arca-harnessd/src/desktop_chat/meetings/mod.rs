@@ -32,6 +32,7 @@ mod scribe;
 mod share;
 mod snapshots;
 mod speakers;
+mod swift_import;
 mod sync;
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -121,8 +122,19 @@ enum Phase {
     Failed,
 }
 #[derive(Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum Origin {
+    SwiftArchive { source_key: String },
+}
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Meeting {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<Origin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relay: Option<sync::Replica>,
     id: Uuid,
@@ -144,6 +156,11 @@ struct Meeting {
     notes_ms: u64,
     duration_ms: u64,
     error: Option<String>,
+}
+impl Meeting {
+    fn is_swift_import(&self) -> bool {
+        matches!(self.origin, Some(Origin::SwiftArchive { .. }))
+    }
 }
 struct Meetings {
     chat: App,
@@ -204,6 +221,7 @@ fn write(path: &FsPath, value: &impl Serialize) -> Result<()> {
     Ok(())
 }
 struct IndexedMeeting {
+    local_only: bool,
     replica: Option<sync::Index>,
     row: Value,
     text: String,
@@ -234,6 +252,7 @@ impl IndexedMeeting {
         Self {
             row,
             text: text.to_lowercase(),
+            local_only: m.is_swift_import(),
             replica: sync::index(s, m),
         }
     }
@@ -318,10 +337,12 @@ impl Meetings {
         tokio::spawn(async move {
             let _guard = app.worker.lock().await;
             let Ok(mut meeting) = app.get(id) else { return };
-            if !matches!(
-                meeting.phase,
-                Phase::Queued | Phase::Downloading | Phase::Transcribing | Phase::Saving
-            ) {
+            if meeting.is_swift_import()
+                || !matches!(
+                    meeting.phase,
+                    Phase::Queued | Phase::Downloading | Phase::Transcribing | Phase::Saving
+                )
+            {
                 return;
             }
             let approval = scribe::take(&app, id, meeting.phase, once);
@@ -348,6 +369,7 @@ impl Meetings {
         approval: scribe::Approval,
     ) -> Result<()> {
         self.save(&Meeting {
+            origin: None,
             relay: None,
             participants: None,
             id,
@@ -441,6 +463,9 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
                     .write()
                     .map_err(|_| Error::Config("could not index local meetings".into()))?
                     .insert((m.created_at, m.id), IndexedMeeting::new(&app, &m));
+                if m.is_swift_import() {
+                    continue;
+                }
                 if m.phase == Phase::Writing {
                     m.phase = Phase::Failed;
                     m.error = Some(if m.thread.is_some() {
@@ -507,6 +532,10 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .route(
             "/v3/meetings/import",
             post(import).layer(DefaultBodyLimit::max(128 * 1024 * 1024)),
+        )
+        .route(
+            "/v3/meetings/import-swift",
+            post(swift_import::import).layer(DefaultBodyLimit::max(swift_import::JSON_LIMIT)),
         )
         .route("/v3/meetings/model", get(note_model).post(set_note_model))
         .route("/v3/meetings/gateway", get(gateway::get).post(gateway::set))
@@ -780,13 +809,14 @@ async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Js
     let action_revision = actions::revision(&m)?;
     let heads = promises::heads(&s, &m)?;
     let mut meeting = json!(m);
+    meeting.as_object_mut().unwrap().remove("origin");
     if m.notes.is_some() {
         meeting["notes"]["promises"] = json!(sync::effective_actions(&m, &heads));
     }
     if let Some(view) = &speakers {
         meeting["segments"] = view.segments(&m);
     }
-    let mut detail = json!({"meeting":meeting,"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":heads});
+    let mut detail = json!({"meeting":meeting,"localOnly":m.is_swift_import(),"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":heads});
     // A malformed preference blocks model work, but must not hide the saved transcript.
     if let Ok(model) = s.note_model() {
         detail["noteModel"] = json!(model);
@@ -849,7 +879,10 @@ async fn retry(
         .try_lock_owned()
         .map_err(|_| Failure("a meeting is processing"))?;
     let mut m = s.get(id)?;
-    if m.relay.is_some() || !matches!(m.phase, Phase::Failed | Phase::TranscriptReady) {
+    if m.is_swift_import()
+        || m.relay.is_some()
+        || !matches!(m.phase, Phase::Failed | Phase::TranscriptReady)
+    {
         return Err(Failure("meeting cannot be retried"));
     }
     let confirmed = if let Some(expected) = input.expected_revision {
@@ -914,6 +947,9 @@ enum NotesRun {
 }
 
 async fn run_job(s: &MeetingsApp, m: &mut Meeting, run: NotesRun) {
+    if m.is_swift_import() {
+        return;
+    }
     if let Err(e) = process_notes(s, m, run).await {
         m.phase = Phase::Failed;
         m.error = Some(e.0.into());
@@ -1046,6 +1082,7 @@ mod tests {
         let id = Uuid::new_v4();
         fs::create_dir(s.folder(id)).unwrap();
         Meeting {
+            origin: None,
             relay: None,
             participants: None,
             id,

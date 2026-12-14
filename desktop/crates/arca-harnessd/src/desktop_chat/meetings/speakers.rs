@@ -16,6 +16,18 @@ pub(super) struct Annotations {
     names: BTreeMap<String, String>,
     voices: BTreeMap<String, Speaker>,
     turns: BTreeMap<String, String>,
+    // Archived turns can have different labels for one speaker identity.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    turn_names: BTreeMap<String, String>,
+}
+
+pub(super) const FILE_NAME: &str = "speakers.json";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ArchivedSpeaker {
+    key: String,
+    name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -124,6 +136,38 @@ fn keys(m: &Meeting) -> Vec<String> {
             format!("{key}:{ordinal}")
         })
         .collect()
+}
+
+pub(super) fn archive_annotations(
+    m: &Meeting,
+    speakers: Vec<Option<ArchivedSpeaker>>,
+) -> Option<Annotations> {
+    if speakers.iter().all(Option::is_none) {
+        return None;
+    }
+    let mut annotations = Annotations::default();
+    for ((segment, key), attribution) in m.segments.iter().zip(keys(m)).zip(speakers) {
+        let Some(attribution) = attribution else {
+            continue;
+        };
+        let id = format!("swift:{}", digest(&(m.id, attribution.key)));
+        let name = attribution.name;
+        let voice = annotations
+            .voices
+            .entry(id.clone())
+            .or_insert_with(|| Speaker {
+                id: id.clone(),
+                name: Some(name.clone()),
+                edited: false,
+                fallback: source(segment.channel.as_deref()),
+                number: None,
+            });
+        if voice.name.as_ref() != Some(&name) {
+            annotations.turn_names.insert(key.clone(), name);
+        }
+        annotations.turns.insert(key, id);
+    }
+    Some(annotations)
 }
 
 fn wire_key(turn: &Value) -> Option<String> {
@@ -264,7 +308,7 @@ pub(super) fn apply_wire_labels(
 }
 
 fn path(s: &Meetings, id: Uuid) -> PathBuf {
-    s.folder(id).join("speakers.json")
+    s.folder(id).join(FILE_NAME)
 }
 
 fn load(s: &Meetings, id: Uuid) -> Result<Annotations> {
@@ -315,6 +359,8 @@ fn resolved(m: &Meeting, keys: &[String], annotations: &Annotations) -> Vec<Spea
             if let Some(name) = annotations.names.get(&speaker.id) {
                 speaker.name = Some(name.clone());
                 speaker.edited = true;
+            } else if let Some(name) = annotations.turn_names.get(key) {
+                speaker.name = Some(name.clone());
             }
             speaker
         })
@@ -812,9 +858,11 @@ fn assign(
     }
     for (speaker, indices) in updated {
         for &index in indices {
-            annotations
-                .turns
-                .insert(keys[index].clone(), speaker.id.clone());
+            let key = &keys[index];
+            if annotations.turns.get(key) != Some(&speaker.id) {
+                annotations.turn_names.remove(key);
+            }
+            annotations.turns.insert(key.clone(), speaker.id.clone());
         }
         annotations.voices.insert(speaker.id.clone(), speaker);
     }

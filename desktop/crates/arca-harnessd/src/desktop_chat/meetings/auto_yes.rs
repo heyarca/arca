@@ -319,7 +319,9 @@ pub(super) async fn exclusion(
     Path(id): Path<Uuid>,
 ) -> Result<Json<bool>> {
     require_local(phone)?;
-    Ok(Json(Policy::load(&s)?.excluded.contains(&id)))
+    Ok(Json(
+        s.get(id).is_ok_and(|m| m.is_swift_import()) || Policy::load(&s)?.excluded.contains(&id),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -335,6 +337,13 @@ pub(super) async fn exclude(
     Json(input): Json<Exclude>,
 ) -> Result<Json<bool>> {
     require_local(phone)?;
+    if s.get(id).is_ok_and(|m| m.is_swift_import()) {
+        return if input.excluded {
+            Ok(Json(true))
+        } else {
+            Err(Failure("Swift archive copies stay on this Mac"))
+        };
+    }
     if !draft::owned(&s, id)? {
         return Err(Failure("Recording unavailable"));
     }
