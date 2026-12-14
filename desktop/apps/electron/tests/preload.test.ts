@@ -73,12 +73,13 @@ describe("the window.arca preload surface", () => {
 
   it("requests migration and recovery export without accepting a filesystem path", () => {
     const archive = exposed.api!.legacyArchive as import("../../desktop/src/data/legacyArchive").LegacyArchiveData;
-    expect(Object.keys(archive).sort()).toEqual(["discard", "exportOriginal", "inspect", "migrate"]);
+    expect(Object.keys(archive).sort()).toEqual(["discard", "exportOriginal", "inspect", "listBackups", "migrate"]);
     void archive.inspect();
+    void archive.listBackups();
     void archive.migrate("review");
     void archive.exportOriginal("archive");
     expect(vi.mocked(ipcRenderer.invoke).mock.calls).toEqual([
-      ["arca:legacy-archive", "inspect"], ["arca:legacy-archive", "migrate", "review"], ["arca:legacy-archive", "exportOriginal", "archive"],
+      ["arca:legacy-archive", "inspect"], ["arca:legacy-archive", "listBackups"], ["arca:legacy-archive", "migrate", "review"], ["arca:legacy-archive", "exportOriginal", "archive"],
     ]);
   });
 
