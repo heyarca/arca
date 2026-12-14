@@ -20,6 +20,41 @@ function apiWith(list: LocalMeetings["list"]): LocalMeetings {
   };
 }
 
+it("keeps one Auto Yes exclusion and one transfer control across idle refreshes and recording changes", async () => {
+  vi.useFakeTimers();
+  const rows = ["First recording", "Second recording"].map((title, i) => ({
+    id: String(i), title, tldr: null, phase: "complete" as const, createdAt: 2 - i, provider: null, model: null,
+  }));
+  const api = apiWith(async () => ({ meetings: rows, promises: [] }));
+  const exclude = vi.fn(async (_id: string, value: boolean) => value);
+  api.autoYes = { read: vi.fn(), update: vi.fn(), choices: vi.fn(), excluded: async () => false, exclude };
+  api.deviceTransfer = { list: vi.fn(), start: vi.fn(), revoke: vi.fn(), allowOnce: vi.fn() };
+  api.detail = vi.fn(async (id: string) => ({
+    downloaded: 0, total: 0,
+    meeting: { ...rows[Number(id)]!, durationMs: 1000, transcriptionMs: 0, notesMs: 0, error: null, notes: null, segments: [] },
+  }));
+  const view = render(<LocalLibrary data={wikiData} api={api} chrome={null} query="" />);
+  try {
+    await act(async () => {});
+    const checkbox = () => screen.getByRole<HTMLInputElement>("checkbox", { name: new RegExp(labels["autoYes.exclude"]) });
+    const original = checkbox();
+    await act(async () => { fireEvent.click(original); });
+    for (let tick = 0; tick < 6; tick++) await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(vi.mocked(api.detail).mock.calls.length).toBeGreaterThan(5);
+    expect(screen.getAllByText(labels["autoYes.exclude"])).toHaveLength(1);
+    expect(checkbox()).toBe(original);
+    expect(checkbox().checked).toBe(true);
+    expect(screen.getAllByRole("button", { name: labels.meetingDevicesOnceTitle })).toHaveLength(1);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Second recording/ })); });
+    expect(checkbox().checked).toBe(false);
+    await act(async () => { fireEvent.click(checkbox()); });
+    expect(exclude.mock.calls).toEqual([["0", true], ["1", true]]);
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+  }
+});
+
 it("does not claim the library is empty until the initial list completes", async () => {
   let complete!: (value: LocalIndex) => void;
   const api = apiWith(() => new Promise((resolve) => { complete = resolve; }));
