@@ -86,7 +86,7 @@ export function settingsSections(data?: DesktopData): SettingsSection[] {
 
 // The account sheet: a list of sections on the left, the chosen one on the right, scrolling on its own.
 // The account row opens Account; ⌘, opens the AI providers (or the first setting when there are none).
-export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile, initialSection = "profile", onOpenPeople, onOpenLibrary, skillProjectId }: {
+export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile, initialSection = "profile", onOpenPeople, onOpenLibrary, transcriptionOptions, skillProjectId }: {
   signIn: ReturnType<typeof useSignIn>;
   relay: ReturnType<typeof useRelay> | null;
   /** The linked account's saved profile card; absent while loading or offline. */
@@ -98,6 +98,7 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
   /** Opens Memory on its People section. */
   onOpenPeople?: () => void;
   onOpenLibrary?: () => void;
+  transcriptionOptions?: React.ReactNode;
   /** The chat's project when `/agent-skills` opened Agent Skills. */
   skillProjectId?: string;
 }) {
@@ -153,7 +154,10 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
           : section === "providers" && data ? <ProviderSetup data={data} />
             : section === "notifications" && data?.chatAlerts ? <ChatNotificationSetting api={data.chatAlerts} />
               : section === "briefings" && data?.briefings ? <BriefingSettings api={data.briefings} />
-                : section === "recording" && data?.localMeetings ? <section className="swift-profile-section"><MeetingPreferences api={data.localMeetings} providers={data.listChatProviders} /></section>
+                : section === "recording" && data?.localMeetings ? <>
+                  {transcriptionOptions}
+                  <section className="swift-profile-section"><MeetingPreferences api={data.localMeetings} providers={data.listChatProviders} /></section>
+                </>
                 : section === "memory" && data && (data.notes?.openFolder || data.memoryImport || data.gmailMemory) ? <MemorySettings key={signIn.ownerGeneration} data={data} />
 
                 : section === "snapshots" && data?.snapshots ? <ScreenSnapshotSettings api={data.snapshots} />

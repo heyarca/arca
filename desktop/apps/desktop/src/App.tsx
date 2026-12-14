@@ -364,9 +364,6 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
           <ThreadList chat={chat} active={place === "chat"} onOpen={openChat} />
           <div className="sidebar-bottom">
             <RecordControl controller={capture} variant="sidebar" onRecord={() => void startRecording()} canManage={Boolean(identity || data.localMeetings) && capture.isCurrent} showIssue={recordRequested || capture.state.phase !== "idle"} />
-            {data.localMeetings?.scribe && ["idle", "finished", "failed"].includes(capture.state.phase) &&
-              <ScribeOptions key={signIn.ownerGeneration} disabled={capture.busy || !capture.isCurrent}
-                read={data.localMeetings.scribe} choose={choice => void startRecording(choice)} />}
             <button type="button" className="account-chip" onClick={openProfile} aria-label={t("account")} aria-haspopup="dialog"
               aria-expanded={sheet !== null} title={identity?.email || t("account")}>
               <span className="initial-avatar" aria-hidden="true">{(accountName ?? identity?.email ?? t("me")).slice(0, 1).toUpperCase()}</span>
@@ -381,14 +378,14 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
         {sidebarLayout.separator}
         <main className="workspace">
           {identity ? <LinkedWorkspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} identity={identity}
-            harness={harness} chat={chat} onRecord={() => void startRecording()} recordingState={capture.state} recordingControl={capture}
+            harness={harness} chat={chat} onRecord={() => void startRecording()} startWithOptions={startRecording} recordingState={capture.state} recordingControl={capture}
             localViews={views} cloudProfile={cloudProfile} reloadCloudProfile={reloadCloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
             memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} memoryNoteId={memoryNoteId} onOpenNote={openNote} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
             onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)}
             newNote={newNote} onNewNoteTaken={takeNewNote}
             onAgentSkills={openAgentSkills} />
             : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} relay={null}
-              harness={harness} chat={chat} onRecord={() => void startRecording()} recordingState={capture.state} recordingControl={capture}
+              harness={harness} chat={chat} onRecord={() => void startRecording()} startWithOptions={startRecording} recordingState={capture.state} recordingControl={capture}
               localViews={views} cloudProfile={cloudProfile} reloadCloudProfile={reloadCloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
               memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} memoryNoteId={memoryNoteId} onOpenNote={openNote} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
               onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)}
@@ -416,6 +413,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
 
 type WorkspaceProps = {
   data: DesktopData; signIn: ReturnType<typeof useSignIn>; place: Place; harness?: HarnessData; chat: ReturnType<typeof useChat>;
+  startWithOptions: (choice: RecordingTranscription) => void;
   onRecord: () => void; recordingState: RecordingStatus; recordingControl?: RecordingController; localViews?: LocalViewData;
   cloudProfile?: CloudProfile | null; reloadCloudProfile?: () => void;
   openProfile: () => void; onNavigate: (place: Place) => void; onOpenChat: (id: string | null) => void;
@@ -481,6 +479,10 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
     </Suspense>
     {sheet && <AccountSheet data={data} key={sheet.entry} section={sheet.section} signIn={signIn} relay={relay} cloudProfile={props.cloudProfile}
       reloadCloudProfile={props.reloadCloudProfile} onClose={props.closeSheet} onOpenPeople={props.openPeople}
+      transcriptionOptions={data.localMeetings?.scribe && <ScribeOptions read={data.localMeetings.scribe}
+        importWav={data.localMeetings.import} onImported={props.onOpenLibrary}
+        start={props.recordingControl?.isCurrent && !props.recordingControl.busy && ["idle", "finished", "failed"].includes(props.recordingState.phase)
+          ? props.startWithOptions : undefined} />}
       onOpenLibrary={() => props.onOpenLibrary(null)} skillProjectId={sheet.skillProjectId} />}
     {calendarRequest && data.calendarEvents && <CalendarEventDraft api={data.calendarEvents} initial={calendarRequest.draft} receiptKey={calendarRequest.receiptKey}
       onWritten={() => window.dispatchEvent(new Event(CALENDAR_RECEIPT_EVENT))} onClose={() => setCalendarRequest(null)} />}

@@ -11,7 +11,6 @@ import {
 } from "../data/localMeetings";
 import { MarkdownContent } from "../components/MarkdownContent";
 import { MeetingSummary } from "../components/MeetingSummary";
-import { ScribeOptions } from "../components/ScribeOptions";
 import { requestSettingsSection } from "../data/settingsNav";
 import { ProviderLogo } from "../components/ModelPicker";
 import { agentMark, modelDisplay } from "../data/worldAgents";
@@ -27,7 +26,7 @@ import { meetingPdfHtml } from "../data/meetingPdf";
 import "../styles/meeting-diagram.css";
 
 import type { DesktopData } from "../data/contract";
-import type { MeetingGateway, MeetingGatewayUpdate, MeetingModel, RecordingTranscription } from "../data/localMeetings";
+import type { MeetingGateway, MeetingGatewayUpdate, MeetingModel } from "../data/localMeetings";
 import { billingOf, BILLING_KEYS } from "../components/ModelPicker";
 import { baseName } from "../data/modelFilter";
 import type { RecordingController, RecordingStatus } from "../data/recording";
@@ -366,15 +365,13 @@ export function LocalLibrary({
   const id = page?.kind === "recording" ? page.id : undefined;
   const open = (next: RecordingPage) => navigate((previous) => [...(previous.length || !page ? previous : [page]), next]);
   const select = (id: string) => navigate([{ kind: "recording", id }]);
-  const chosenImport = useRef<HTMLInputElement>(null);
-  const pendingTranscription = useRef<RecordingTranscription | undefined>(undefined);
-  const importFile = async (input: HTMLInputElement, transcription?: RecordingTranscription) => {
+  const importFile = async (input: HTMLInputElement) => {
     const file = input.files?.[0];
     input.value = "";
     if (!file) return;
     setFailed(false);
     try {
-      select(await (transcription ? api.import(file, transcription) : api.import(file)));
+      select(await api.import(file));
     } catch {
       setFailed(true);
     }
@@ -392,17 +389,6 @@ export function LocalLibrary({
             onChange={event => void importFile(event.currentTarget)}
           />
         </label>
-        {api.scribe && <>
-          <input type="file" accept=".wav,audio/wav" ref={chosenImport} hidden onChange={event => {
-            const choice = pendingTranscription.current;
-            pendingTranscription.current = undefined;
-            if (choice) void importFile(event.currentTarget, choice);
-          }} />
-          <ScribeOptions read={api.scribe} choose={choice => {
-            pendingTranscription.current = choice;
-            chosenImport.current?.click();
-          }} />
-        </>}
         {failed && <p role="alert">{t("meetingImportError")}</p>}
         {rowTools.overlay}
         {(error || (needle && searchError === needle)) && <p role="alert">{t("meetingLoadError")}</p>}
