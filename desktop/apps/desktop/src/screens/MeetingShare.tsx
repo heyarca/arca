@@ -436,7 +436,7 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
           <span id="meeting-share-to">{t("meetingShareTo")}</span>
           <ul className="meeting-share-chips" aria-labelledby="meeting-share-to">
             {recipients.map((r) => (
-              <li key={r}>{r}
+              <li className="meeting-share-chip" key={r}>{r}
                 <button type="button" aria-label={t("meetingShareRemove").replace("{email}", r)}
                   onClick={() => setRecipients((list) => list.filter((x) => x !== r))}><Icon name="close" /></button>
               </li>
@@ -451,7 +451,8 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
               <ul className="meeting-share-chips" aria-labelledby="meeting-share-suggested">
                 {suggested.map((e) => (
                   <li key={e}>
-                    <button type="button" aria-label={words.addSuggested.replace("{email}", e)} onClick={() => setRecipients((list) => [...list, e])}><Icon name="plus" />{e}</button>
+                    <button type="button" className="meeting-share-chip" aria-label={words.addSuggested.replace("{email}", e)}
+                      onClick={() => setRecipients((list) => [...list, e])}><Icon name="plus" />{e}</button>
                   </li>
                 ))}
               </ul>
