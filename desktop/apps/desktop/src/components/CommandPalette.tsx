@@ -4,6 +4,7 @@ import { filterPalette, imeActive } from "../data/commandPalette";
 import type { PaletteCommand, PaletteThread } from "../data/commandPalette";
 import type { ThreadSearchHit } from "../data/contract";
 import { useLanguage } from "../strings/language";
+import { SearchField } from "./SearchField";
 import "../styles/swift-chat.css";
 import "../styles/command-palette.css";
 
@@ -78,7 +79,7 @@ export function CommandPalette({ commands, threads, search, onRun, onClose }: {
   const id = "command-palette";
   return <div className="cp-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="cp" role="dialog" aria-modal="true" aria-label={t("cpTitle")} data-testid="command-palette">
-      <input ref={field} className="cp-input" type="text" role="combobox" aria-expanded="true" aria-controls={`${id}-list`} aria-autocomplete="list"
+      <SearchField ref={field} wrapperClassName="cp-search" type="text" role="combobox" aria-expanded="true" aria-controls={`${id}-list`} aria-autocomplete="list"
         aria-activedescendant={rows.length ? `${id}-${current}` : undefined} aria-label={t("cpTitle")} placeholder={t("cpPlaceholder")}
         autoComplete="off" autoCorrect="off" spellCheck={false} value={query}
         onChange={(event) => { setQuery(event.target.value); setActive(0); }}

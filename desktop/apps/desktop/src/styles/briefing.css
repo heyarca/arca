@@ -77,6 +77,8 @@
   font: 400 14px/18px var(--font);
 }
 .briefing-field input.briefing-zone { width: 210px; font-family: ui-monospace, monospace; }
+.briefing-weather-search { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; font: 400 15px/20px var(--font); }
+.briefing-weather-search .search-field { --search-field-bg: var(--control); flex: 0 1 210px; }
 .briefing-save-row {
   display: flex;
   flex-wrap: wrap;

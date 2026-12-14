@@ -22,8 +22,6 @@
 .model-star .icon { width: 16px; height: 16px; }
 .model-star[data-on] { color: var(--ember); }
 .model-list-column { min-width: 0; display: flex; flex-direction: column; min-height: 0; padding: 10px; gap: 6px; }
-.model-search { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px; background: var(--surface); color: var(--mute); }
-.model-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ink); font: 400 14px/18px var(--font); outline: none; }
 .model-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; display: grid; gap: 1px; }
 .model-row { display: flex; align-items: center; border-radius: 12px; }
 .model-row:hover, .model-row[aria-selected="true"] { background: var(--surface); }

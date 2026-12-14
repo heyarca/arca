@@ -351,19 +351,7 @@
 .local-ui-memory-header .local-ui-title-pill { grid-column: 2; }
 .local-ui-memory-actions { display: flex; align-items: start; gap: 8px; grid-column: 3; justify-self: end; }
 .local-ui-memory-body { align-items: center; }
-.local-ui-search-field {
-  width: min(394px, 100%);
-  height: 43px;
-  padding: 0 16px;
-  border: 0;
-  border-radius: 100px;
-  background: var(--surface);
-  color: var(--ink);
-  font-size: 15px;
-  line-height: 20px;
-  letter-spacing: -0.15px;
-}
-.local-ui-search-field::placeholder { color: var(--mute); }
+.local-ui-search-field { width: min(394px, 100%); }
 .local-ui-filters {
   display: flex;
   gap: 8px;

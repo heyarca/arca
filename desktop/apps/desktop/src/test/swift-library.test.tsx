@@ -85,7 +85,8 @@ it("groups recordings by day and searches titles, sources, and apps", async () =
   expect(screen.getByRole("heading", { name: new RegExp(`^${labels.today}`) })).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: labels.libraryUiSearch }));
-  const field = screen.getByRole("searchbox");
+  const field = screen.getByRole("searchbox", { name: labels.libraryUiSearchLibrary });
+  expect(document.activeElement).toBe(field);
   fireEvent.change(field, { target: { value: "design" } });
   expect(screen.queryByRole("button", { name: /Weekly standup/ })).toBeNull();
   expect(screen.getByRole("button", { name: /Design review/ })).toBeTruthy();

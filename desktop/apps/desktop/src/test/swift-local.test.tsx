@@ -113,6 +113,7 @@ describe("Memory (Swift Mac memory graph page)", () => {
     renderWithCatalog(<Memory data={{ nodes: [], edges: [] }} />);
     fireEvent.click(screen.getByRole("button", { name: ui("memorySearch") }));
     const field = screen.getByRole("textbox", { name: ui("memorySearch") });
+    expect(document.activeElement).toBe(field);
     fireEvent.change(field, { target: { value: "Mina" } });
     expect((field as HTMLInputElement).value).toBe("Mina");
     fireEvent.keyDown(field, { key: "Escape" });

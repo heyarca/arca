@@ -16,6 +16,7 @@ import { ArcaPet } from "./ArcaPet";
 import { Icon } from "./Icon";
 import { markFor, ProviderLogo } from "./ModelPicker";
 import { IconPicker, ProjectBadge, useProjectLogo } from "./ProjectIcon";
+import { SearchField } from "./SearchField";
 import { ProjectMenu, ThreadMenu } from "./ThreadMenus";
 import type { Menu, RowState, UndoLabel } from "./ThreadMenus";
 import "../styles/thread-list.css";
@@ -281,6 +282,7 @@ export function ThreadList({ chat, active, onOpen }: {
   const removedProjects = Array.isArray(chat.archivedProjects) ? chat.archivedProjects : [];
   const empty = shown.length === 0;
   const toggleSearch = () => { setSearching(true); searchInput.current?.focus(); };
+  const closeSearch = () => { setSearching(false); setQuery(""); };
   const projectAdd = useProjectAdd(chat, onOpen);
   const hasMain = groups.system.some(isMainThread);
   const historyOpen = prefs.historyOpen || Boolean(needle);
@@ -308,11 +310,10 @@ export function ThreadList({ chat, active, onOpen }: {
             onClick={() => { setQuery(""); if (only) chat.newChatIn(only); onOpen(null); }}><Icon name="plus" /></button>
         </span>
       </header>
-      {searching && <div className="thread-search-field"><input ref={searchInput} type="search" className="thread-search" aria-label={t("searchChatsPlaceholder")}
+      {searching && <SearchField compact ref={searchInput} wrapperClassName="thread-search-field" aria-label={t("searchChatsPlaceholder")}
         placeholder={t("searchChatsPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)}
-        onKeyDown={(event) => { if (event.key === "Escape") { setSearching(false); setQuery(""); } }} />
-        <button type="button" className="thread-search-clear" aria-label={t("closeSearch")} onClick={() => { setSearching(false); setQuery(""); }}><Icon name="close" /></button>
-      </div>}
+        onKeyDown={(event) => { if (event.key === "Escape") closeSearch(); }}
+        trailing={<button type="button" className="icon-button subtle" aria-label={t("closeSearch")} onClick={closeSearch}><Icon name="close" /></button>} />}
       {chips.length > 0 && <ProjectChips chat={chat} chips={chips} only={only} setOnly={setOnly} runningIn={runningIn} />}
       {filtered && <ProjectHead chat={chat} project={filtered} onOpen={onOpen} clear={() => setOnly(null)} setOnly={setOnly} />}
       {projectAdd.form}

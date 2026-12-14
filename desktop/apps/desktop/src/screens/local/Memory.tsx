@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import sidebarMemoryGlyph from "../../assets/swift/MacSidebarMemory.svg?no-inline";
+import { SearchField } from "../../components/SearchField";
 import { useLanguage } from "../../strings/language";
 import type { Translate } from "../../strings/catalog";
 import type { Language } from "../../strings/catalog";
@@ -47,7 +48,6 @@ export function Memory({ data }: { data?: MemoryViewData | null }) {
   const [hiddenKinds, setHiddenKinds] = useState<Set<MemoryNodeKind>>(new Set());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
   const unavailable = !data;
 
   const nodes = useMemo(() => data?.nodes ?? [], [data]);
@@ -89,7 +89,6 @@ export function Memory({ data }: { data?: MemoryViewData | null }) {
   function closeSearch() {
     setSearch("");
     setSearchExpanded(false);
-    searchRef.current?.blur();
   }
 
   function toggleKind(kind: MemoryNodeKind) {
@@ -117,10 +116,7 @@ export function Memory({ data }: { data?: MemoryViewData | null }) {
             disabledReason={unavailableReason}
             onClick={() => {
               if (searchExpanded) closeSearch();
-              else {
-                setSearchExpanded(true);
-                searchRef.current?.focus();
-              }
+              else setSearchExpanded(true);
             }} />
           <GlassPillButton label={t("localUi.memoryConnectDots")} disabled
             disabledReason={t("localUi.gapConnectDots")} />
@@ -128,7 +124,7 @@ export function Memory({ data }: { data?: MemoryViewData | null }) {
       </header>
       <div className="local-ui-scroll local-ui-memory-body">
         {searchExpanded && (
-          <input ref={searchRef} type="text" className="local-ui-search-field"
+          <SearchField autoFocus type="text" wrapperClassName="local-ui-search-field"
             placeholder={t("localUi.memorySearch")} aria-label={t("localUi.memorySearch")} value={search}
             onChange={(event) => setSearch(event.currentTarget.value)}
             onKeyDown={(event) => { if (event.key === "Escape") closeSearch(); }} />

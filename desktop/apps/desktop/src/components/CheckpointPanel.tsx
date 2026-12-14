@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { BranchCommit, ChatDiff, ChatThread, DesktopData, ReviewDiff, ReviewSource } from "../data/contract";
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
+import { SearchField } from "./SearchField";
 import { parsePatch } from "./checkpointPatch";
 import { Select, SelectItem } from "./Select";
 import type { FilePatch, PatchLine } from "./checkpointPatch";
@@ -258,7 +259,7 @@ export function CheckpointPanel({ data, thread, initialRun, onClose, onOpenFile,
         }}>{t(l === "unified" ? "diffUnified" : "diffSplit")}</button>)}
       </span>
       <label className="checkpoint-ws"><input type="checkbox" checked={whitespace} onChange={e => setWhitespace(e.target.checked)} />{t("diffHideWhitespace")}</label>
-      <input type="search" className="checkpoint-find" aria-label={t("diffFind")} placeholder={t("diffFind")} value={find}
+      <SearchField compact wrapperClassName="checkpoint-find" aria-label={t("diffFind")} placeholder={t("diffFind")} value={find}
         onChange={e => { setFind(e.target.value); setHit(0); }}
         onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); step(e.shiftKey ? -1 : 1); } if (e.key === "Escape" && find) { e.stopPropagation(); setFind(""); } }} />
       {find.trim() && <small role="status" className="checkpoint-find-count">{hits ? `${(hit % hits) + 1}/${hits}` : t("fileNoMatches")}</small>}

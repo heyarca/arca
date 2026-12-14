@@ -4,6 +4,7 @@ import { ArcaPet } from "../components/ArcaPet";
 import { AttachMenu } from "../components/AttachMenu";
 import { AskChecklist } from "../components/AskChecklist";
 import { ScheduleIndicator } from "../components/ScheduleIndicator";
+import { SearchField } from "../components/SearchField";
 import { MessageAttachments } from "../components/Attachments";
 import { admit, MAX_IMAGE_BYTES, release, type ComposerAttachment } from "../data/attachments";
 import { DROP_FILES_EVENT, NEW_CHAT_FILES_EVENT, noteDraft, takeNewChatFiles } from "../data/sidebarDrafts";
@@ -924,7 +925,7 @@ function BaseBranch({ data, chat, projectId }: { data: DesktopData; chat: ChatSt
       <button type="button" className="git-branch" aria-label={t("baseBranchPick")} aria-expanded={open} disabled={found.branches.length < 2 && !free.length}
         onClick={() => { setOpen(!open); setFilter(""); }}>{reused ? t("worktreeReuseShown").replace("{branch}", reused.branch) : shown ?? t("gitDetached")}</button></div>
     {open && <>
-      {found.branches.length > 8 && <input type="search" className="thread-search" aria-label={t("baseBranchFilter")} placeholder={t("baseBranchFilter")}
+      {found.branches.length > 8 && <SearchField compact aria-label={t("baseBranchFilter")} placeholder={t("baseBranchFilter")}
         value={filter} onChange={(event) => setFilter(event.target.value)} />}
       <ul className="git-branches" aria-label={t("gitBranchList")}>{names.length === 0 ? <li className="runs-in">{t("baseBranchNone")}</li> : names.map((name) =>
         <li key={name}><button type="button" className="changed-action" aria-current={(!reused && name === shown) || undefined}

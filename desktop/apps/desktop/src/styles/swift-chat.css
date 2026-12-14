@@ -2,7 +2,6 @@
 .chat-history { display: flex; flex-direction: column; border-inline-end: 1px solid var(--line); overflow: auto; padding-top: 6px; }
 .chat-list-header { display: flex; align-items: center; gap: 10px; padding: 14px 14px 14px 20px; }
 .chat-list-header h1 { flex: 1; font: 700 22px/28px var(--font); letter-spacing: -.35px; }
-.chat-search { margin: 0 16px 10px; padding: 9px 12px; border: 0; border-radius: 999px; background: var(--surface); color: var(--ink); font: 400 15px/20px var(--font); min-width: 0; width: calc(100% - 32px); }
 .new-chat-row { display: flex; align-items: center; gap: 12px; min-height: 40px; margin: 0 12px 8px; padding: 8px 14px; background: var(--surface); border: 0; border-radius: 14px; font: 500 15px/22px var(--font); text-align: left; }
 .new-chat-row .swift-glyph { width: 22px; height: 22px; }
 .chat-history-section { display: flex; align-items: center; gap: 8px; padding: 0 12px 0 20px; min-height: 28px; margin-top: 18px; margin-bottom: 4px; }

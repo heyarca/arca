@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { ReactNode } from "react";
 import { pollWhileVisible } from "../data/visiblePolling";
+import { SearchField } from "./SearchField";
 import { Select, SelectItem } from "./Select";
 import type { ApprovedSource, BriefingRun, WeatherLocation } from "../data/contract";
 import { briefingKindKeys, briefingReasonText, briefingStatusKey, isHhMm, isValidTimezone, thisMacTimezone, useBriefings } from "../data/briefings";
@@ -139,6 +140,7 @@ function PersonalSection({ b }: Section) {
 function WeatherSection({ b }: Section) {
   const { t } = useLanguage();
   const { draft, setDraft, locations } = b;
+  const locationId = useId();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<WeatherLocation[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -164,12 +166,12 @@ function WeatherSection({ b }: Section) {
           onClick={() => { setDraft({ ...draft, weather: null }); setResults(null); }}>{t("briefingWeatherRemove")}</button>
       </div>
       : <>
-        <label className="settings-toggle briefing-field">
-          <span>{t("briefingWeatherSearch")}</span>
-          <input type="text" aria-label={t("briefingWeatherSearch")} value={query} disabled={b.saving}
+        <div className="briefing-weather-search">
+          <label htmlFor={locationId}>{t("briefingWeatherSearch")}</label>
+          <SearchField id={locationId} value={query} disabled={b.saving}
             onChange={(event) => setQuery(event.currentTarget.value)}
             onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void search(); } }} />
-        </label>
+        </div>
         <div><button type="button" className="button" disabled={busy || !query.trim()}
           onClick={() => void search()}>{t("briefingWeatherLookup")}</button></div>
         {results !== null && <ul className="briefing-results" aria-label={t("briefingWeatherResults")}>

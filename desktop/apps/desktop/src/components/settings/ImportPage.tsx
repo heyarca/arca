@@ -3,6 +3,7 @@ import type { AcpAgent, AdminData, SessionCandidate } from "../../data/admin";
 import { reasonOf } from "../../data/useLoad";
 import { dateAndTime } from "../../strings/format";
 import { useLanguage } from "../../strings/language";
+import { SearchField } from "../SearchField";
 import "../../styles/settings-admin.css";
 
 const DOT = " · ";
@@ -49,7 +50,7 @@ export function ImportPage({ admin, onImported }: { admin: AdminData; onImported
         event.preventDefault(); setError(undefined);
         try { setAgents(await admin.searchAcp(query.trim())); } catch { setError(t("saAcpFailed")); }
       }}>
-        <input className="sa-input" aria-label={t("saAcpSearch")} placeholder={t("saAcpSearch")} value={query} maxLength={64} onChange={event => setQuery(event.currentTarget.value)} />
+        <SearchField wrapperClassName="sa-agent-search" aria-label={t("saAcpSearch")} placeholder={t("saAcpSearch")} value={query} maxLength={64} onChange={event => setQuery(event.currentTarget.value)} />
         <button type="submit" className="button">{t("saSearch")}</button>
       </form>
       {agents && agents.length === 0 && <p className="sa-note" role="status">{t("saAcpNone")}</p>}

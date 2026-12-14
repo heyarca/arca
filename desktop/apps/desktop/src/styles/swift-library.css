@@ -65,17 +65,7 @@
   text-overflow: ellipsis;
 }
 
-.swiftLib-searchField {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  padding: 0 4px;
-  background: transparent;
-  color: var(--ink);
-  font: 400 .9375rem/1.3333 var(--font);
-}
-
-.swiftLib-searchField::placeholder { color: var(--placeholder); }
+.swiftLib-searchField { flex: 1; }
 
 /* ArcaGlass desktop: control at 90% over blurred material, 1 pt vertical
    stroke gradient, small + ambient shadows. */

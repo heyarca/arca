@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ChatThread, DesktopData, GitAction, GitIssue, GitStatus } from "../data/contract";
 import type { StringKey } from "../strings/catalog";
 import { useLanguage } from "../strings/language";
+import { SearchField } from "./SearchField";
 
 const issues = {
   busy: "gitBusy",
@@ -223,8 +224,8 @@ export function GitCard({
               if (newBranch && !picker.names?.includes(newBranch)) void run({ kind: "createBranch", branch, name: newBranch });
             }}
           >
-            <input
-              type="search"
+            <SearchField
+              compact
               autoFocus
               aria-label={t("gitBranchSearch")}
               placeholder={t("gitBranchSearch")}

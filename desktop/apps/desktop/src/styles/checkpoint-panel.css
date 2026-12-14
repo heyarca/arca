@@ -38,7 +38,7 @@
 .checkpoint-file-actions { display: inline-flex; gap: 6px; flex-shrink: 0; }
 .checkpoint-view { padding-block: 8px; }
 .checkpoint-ws { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--dim); white-space: nowrap; }
-.checkpoint-find { flex: 1; min-width: 100px; font: 12px/16px var(--font); padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: var(--surface); }
+.checkpoint-find { flex: 1 1 140px; }
 .checkpoint-find-count { color: var(--dim); font-size: 12px; white-space: nowrap; }
 .checkpoint-all { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; color: var(--dim); font: 12px/16px var(--font); }
 .checkpoint-line[data-match] { box-shadow: inset 3px 0 color-mix(in srgb, #e8572a 55%, transparent); }

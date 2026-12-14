@@ -6,6 +6,7 @@
 .sa-row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .sa-row small { display: block; color: var(--dim); font: 400 13px/18px var(--font); }
 .sa-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.sa-agent-search { --search-field-bg: var(--control); flex: 1 1 180px; }
 .sa-section .button, .sa-actions .button { min-height: 36px; padding: 0 14px; border-radius: 18px; font: 500 14px/18px var(--font); }
 .sa-section .button.danger { color: var(--rec); }
 .sa-field { display: grid; gap: 4px; font: 500 13px/18px var(--font); color: var(--dim); }

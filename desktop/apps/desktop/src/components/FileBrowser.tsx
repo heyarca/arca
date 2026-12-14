@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ContentMatch, DesktopData, FileEntry } from "../data/contract";
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
+import { SearchField } from "./SearchField";
 import "../styles/markdown-panel.css";
 
 export type FileMode = "tree" | "find" | "grep";
@@ -28,7 +29,7 @@ export function FileBrowser({ data, scope, mode, onMode, onOpen, onClose }: {
       </span>
     </header>
     <div className="file-browser-search">
-      <input ref={input} type="search" spellCheck={false} value={query} maxLength={256}
+      <SearchField compact ref={input} spellCheck={false} value={query} maxLength={256}
         aria-label={t(mode === "grep" ? "fileGrepPlaceholder" : "fileFindPlaceholder")}
         placeholder={t(mode === "grep" ? "fileGrepPlaceholder" : "fileFindPlaceholder")}
         onChange={e => { setQuery(e.target.value); if (mode === "tree" && e.target.value) onMode("find"); }}

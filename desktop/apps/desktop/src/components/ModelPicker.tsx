@@ -8,6 +8,7 @@ import type { ChatProvider, ChatSelection, ChatThread, DesktopData } from "../da
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import { Icon } from "./Icon";
+import { SearchField } from "./SearchField";
 import "../styles/model-picker.css";
 import "../styles/chat-runs.css";
 
@@ -312,9 +313,8 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
                 aria-label={t("modelOtherAis")} title={t("modelOtherAis")} onClick={openProviderSettings}><Icon name="plus" /></button>}
             </nav>
             <div className="model-list-column">
-              <label className="model-search"><Icon name="search" />
-                <input ref={search} type="search" value={query} onChange={(event) => setQuery(event.target.value)}
-                  placeholder={t("modelSearch")} aria-label={t("modelSearch")} /></label>
+              <SearchField compact ref={search} value={query} onChange={(event) => setQuery(event.target.value)}
+                placeholder={t("modelSearch")} aria-label={t("modelSearch")} />
               {rows.length === 0 ? <p className="model-note">{t(activeRail === "favourites" && !needle ? "modelNoFavourites" : "modelNoMatches")}</p>
                 : <ul className="model-list" role="listbox" aria-label={t("modelPicker")}>{rows.map(({ provider, model }, index) => {
                   const key = `${provider.id}/${model.id}`;

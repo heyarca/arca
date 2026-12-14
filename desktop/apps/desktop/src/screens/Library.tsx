@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import { LibrarySplit } from "../components/LibrarySplit";
 import { Icon } from "../components/Icon";
+import { SearchField } from "../components/SearchField";
 import { StatusPanel } from "../components/StatusPanel";
 import type { DesktopData, MeetingList, MeetingRead, MeetingSummary } from "../data/contract";
 import type { RecordingController, RecordingPhase, RecordingStatus } from "../data/recording";
@@ -44,12 +45,6 @@ function DayGlyph() {
 }
 function DocGlyph() {
   return glyph(<path d="M5 3h10l4 4v14H5zm3 7h8m-8 4h8m-8 4h5" />);
-}
-function SearchGlyph() {
-  return glyph(<><circle cx="11" cy="11" r="6.5" /><path d="m20.2 20.2-4.6-4.6" /></>);
-}
-function CloseGlyph() {
-  return glyph(<path d="m6 6 12 12m0-12L6 18" />);
 }
 
 function SourceGlyph({ source, seconds }: { source: string; seconds: number | null }) {
@@ -96,17 +91,17 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
   const chrome = (
     <>
       <header className="swiftLib-listHeader">
-        {searching ? (
-          <input className="swiftLib-searchField" type="search" autoFocus value={query}
-            placeholder={t("libraryUiSearchLibrary")}
+        {searching && !wiki ? (
+          <SearchField wrapperClassName="swiftLib-searchField" autoFocus value={query}
+            aria-label={t("libraryUiSearchLibrary")} placeholder={t("libraryUiSearchLibrary")}
             onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => { if (event.key === "Escape") closeSearch(); }} />
-        ) : <h1 className="swiftLib-listTitle">{t("library")}</h1>}
-        {!wiki && <button type="button" className="swiftLib-glass swiftLib-round"
-          aria-label={t(searching ? "libraryUiCloseSearch" : "libraryUiSearch")}
-          onClick={searching ? closeSearch : () => setSearching(true)}>
-          {searching ? <CloseGlyph /> : <SearchGlyph />}
-        </button>}
+            onKeyDown={(event) => { if (event.key === "Escape") closeSearch(); }}
+            trailing={<button type="button" className="icon-button subtle" aria-label={t("libraryUiCloseSearch")} onClick={closeSearch}><Icon name="close" /></button>} />
+        ) : <>
+          <h1 className="swiftLib-listTitle">{t("library")}</h1>
+          {!wiki && <button type="button" className="swiftLib-glass swiftLib-round" aria-label={t("libraryUiSearch")}
+            onClick={() => setSearching(true)}><Icon name="search" /></button>}
+        </>}
       </header>
       <div className="swiftLib-segments swiftLib-glass">
         <button type="button" className="swiftLib-segment" aria-current={!wiki || undefined} onClick={() => setWiki(false)}>{t("recordings")}</button>
