@@ -2,9 +2,7 @@
    One accent, Arca orange, only on the "Needs you" count and overdue. */
 .memory { --memory-accent: var(--o1); display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .memory-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 18px 24px 14px; border-bottom: 1px solid var(--line); }
-.memory-search { display: flex; align-items: center; gap: 8px; max-width: 560px; padding: 9px 14px; border-radius: 12px; background: var(--surface); color: var(--mute); }
-.memory-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ink); font: 400 15px/20px var(--font); outline: none; }
-.memory-search input::-webkit-search-cancel-button { cursor: pointer; }
+.memory-top .memory-search { max-width: 560px; }
 .memory-segments { display: inline-flex; justify-self: start; max-width: 100%; overflow-x: auto; scrollbar-width: none; padding: 3px; gap: 2px; border-radius: 10px; background: var(--surface); }
 .memory-segments[data-hidden] { opacity: .45; }
 .memory-segments button { min-height: 30px; padding: 5px 16px; border: 0; border-radius: 8px; background: transparent; font: 500 14px/20px var(--font); color: var(--dim); }
@@ -154,7 +152,6 @@
 
 /* The wiki inside Library's two columns (Memory → Recordings | Wiki): same list column, same detail pane. */
 .memory-lib { --memory-accent: var(--o1); }
-.memory-lib .memory-search { max-width: none; }
 /* Balance whole tabs across rows only when the labels cannot fit on one line. */
 .memory-lib .memory-segments { display: flex; flex: none; flex-wrap: wrap balance; overflow: visible; }
 .memory-lib .memory-segments button { flex: 1 0 0; padding-inline: 6px; white-space: nowrap; }

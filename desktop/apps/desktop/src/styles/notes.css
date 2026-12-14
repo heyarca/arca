@@ -120,8 +120,6 @@
 .note-capture-page { max-width: 760px; }
 .note-capture { display: grid; gap: 14px; }
 .note-capture-title { font: 700 30px/1.25 var(--font); letter-spacing: -.6px; color: var(--ink); }
-.note-capture-input { width: 100%; padding: 6px 0; border: 0; border-bottom: 1px solid var(--line2); background: transparent; color: var(--ink); font: 400 18px/28px var(--font); outline: none; }
-.note-capture-input:focus, .note-capture-input:focus-visible { outline: none; border-bottom-color: var(--accent); }
 .note-captured-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .note-captured { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 6px 10px; border-radius: 10px; color: var(--mute); font: 400 15px/22px var(--font); }
 .note-captured[draggable="true"] { cursor: grab; }

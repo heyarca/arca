@@ -13,10 +13,7 @@
 
 .dossier-people-header { display: flex; align-items: center; gap: 10px; padding: 14px 14px 14px 20px; }
 .dossier-people-header h1 { flex: 1; font: 700 22px/28px var(--font); letter-spacing: -.35px; }
-.dossier-people-search {
-  margin: 0 16px 10px; padding: 9px 12px; border: 0; border-radius: 999px;
-  background: var(--surface); color: var(--ink); font: 400 15px/20px var(--font); min-width: 0;
-}
+.dossier-people-search { margin: 0 16px 10px; }
 .dossier-people-note { padding: 12px 20px; color: var(--mute); font: 400 14px/20px var(--font); display: grid; gap: 12px; }
 .dossier-people-list { display: grid; gap: 2px; padding: 0 12px 24px; overflow: auto; }
 

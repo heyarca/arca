@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { ArcaPet } from "../components/ArcaPet";
 import { Icon } from "../components/Icon";
 import { Sample } from "../components/Sample";
+import { SearchField } from "../components/SearchField";
 import { PREDICATE_LABELS } from "../data/brain";
 import type { DesktopData } from "../data/contract";
 import type { MeetingRow } from "../data/localMeetings";
@@ -255,9 +256,8 @@ function MemoryControls({ query, setQuery, segment, searching, onSegment, mine }
 }) {
   const { t } = useLanguage();
   return <>
-    <label className="memory-search"><Icon name="search" />
-      <input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
-        placeholder={t("memorySearch")} aria-label={t("memorySearch")} /></label>
+    <SearchField wrapperClassName="memory-search" value={query} onChange={(event) => setQuery(event.target.value)}
+      placeholder={t("memorySearch")} aria-label={t("memorySearch")} />
     <div className="memory-segments" role="tablist" aria-label={t("memorySegments")} data-hidden={searching || undefined}>
       {SEGMENTS.filter((s) => mine || s.id !== "notes").map(({ id, label }) => <button key={id} type="button" role="tab" aria-selected={!searching && segment === id}
         onClick={() => onSegment(id)}>{t(label)}</button>)}

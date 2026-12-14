@@ -273,7 +273,12 @@ describe("quick capture", () => {
     render(<MemoryWiki data={fixtureData({ myNotes: api })} initialSegment="notes" />);
     const field = await screen.findByRole("textbox", { name: en.noteCapture });
     await waitFor(() => expect(screen.getByRole("button", { name: /To do/ })).toBeTruthy());
+    expect(document.activeElement).toBe(field);
     fireEvent.change(field, { target: { value: "call the bank tomorrow" } });
+    fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(field, { key: "Enter", keyCode: 229 });
+    expect(api.save).not.toHaveBeenCalled();
+    expect((field as HTMLInputElement).value).toBe("call the bank tomorrow");
     fireEvent.keyDown(field, { key: "Enter" });
     expect(await screen.findByText(en.noteCapturedInto.replace("{title}", "To do"))).toBeTruthy();
     expect(notes.get("todo")!.markdown).toBe("# To do\n\n- [ ] one\n- [ ] call the bank tomorrow");

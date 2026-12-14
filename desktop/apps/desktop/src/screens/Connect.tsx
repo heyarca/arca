@@ -7,6 +7,7 @@ import { FaceAvatar, TrainerCard } from "../components/connect/TrainerCard";
 import { WardrobePane } from "../components/connect/WardrobePane";
 import { Icon } from "../components/Icon";
 import { Sample } from "../components/Sample";
+import { SearchField } from "../components/SearchField";
 import { askArca } from "../data/arcaAssist";
 import { assistPrompt, filterConversations, inviteText, messageText, peopleWithoutArca, sortConversations, totalUnread } from "../data/connect";
 import type { CardPayload } from "../data/connect";
@@ -163,7 +164,8 @@ export function Connect({ data, chat, harness, now: nowProp }: { data: DesktopDa
             <Icon name="brush" />
           </button>
           <h2>{copy("messages")}{unread > 0 && <span className="cm-badge" role="img" aria-label={copy("unread", { count: unread })}>{unread}</span>}</h2>
-          <input className="cm-search" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={copy("searchPeople")} aria-label={copy("searchPeople")} />
+          <SearchField value={query} onChange={(event) => setQuery(event.target.value)}
+            placeholder={copy("searchPeople")} aria-label={copy("searchPeople")} />
         </header>
         <div className="cm-list-body">
           {readOnly ? <Sample open hint={copy("sampleHint")} label={copy("messages")}>{list}</Sample> : list}

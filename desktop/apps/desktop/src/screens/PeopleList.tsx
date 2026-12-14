@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SearchField } from "../components/SearchField";
 import { brainLabel, formatDay, openPromisesLabel } from "../data/brain";
 import type { BrainData, PersonSummary } from "../data/brain";
 import { useLanguage } from "../strings/language";
@@ -30,9 +31,8 @@ export function PeopleList({ brain, selectedId, onSelect }: {
       <header className="dossier-people-header">
         <h1>{brainLabel("peopleTitle", lang)}</h1>
       </header>
-      <input
-        type="search"
-        className="dossier-people-search"
+      <SearchField
+        wrapperClassName="dossier-people-search"
         aria-label={brainLabel("searchPeople", lang)}
         placeholder={brainLabel("searchPeople", lang)}
         value={query}

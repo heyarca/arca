@@ -13,8 +13,6 @@
 .cm-me-text { display: grid; min-width: 0; }
 .cm-me-name { font: 600 15px/20px var(--font); }
 .cm-me-sub { color: var(--mute); font: 400 13px/18px var(--font); }
-.cm-search { width: 100%; padding: 9px 14px; border: 0; border-radius: 999px; background: var(--surface); color: var(--ink); font: 400 15px/20px var(--font); }
-.cm-search::placeholder { color: var(--placeholder); }
 .cm-list-body { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 24px; display: grid; align-content: start; gap: 14px; }
 .cm-list-body .sample { padding: 0; }
 .cm-list-body .sample .sample-head { padding: 0 8px; }

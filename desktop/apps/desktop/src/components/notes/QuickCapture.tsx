@@ -7,6 +7,8 @@ import { appendItem, fileLine, itemOf, newNoteFor } from "../../data/capture";
 import type { MyNoteRow, MyNotesData } from "../../data/myNotes";
 import { newNoteId } from "../../data/myNotes";
 import { useLanguage } from "../../strings/language";
+import { Icon } from "../Icon";
+import { SearchField } from "../SearchField";
 
 export const CAPTURE_TYPE = "application/x-arca-capture";
 
@@ -90,7 +92,8 @@ export function QuickCapture({ api, rows, onFiled, onDeleted, captureRef }: {
 
   return <section className="note-capture" aria-label={t("noteCapture")}>
     <h2 className="note-capture-title">{t("memoryMine")}</h2>
-    <input ref={input} className="note-capture-input" value={text} autoFocus placeholder={t("noteCapture")} aria-label={t("noteCapture")}
+    <SearchField ref={input} type="text" leading={<Icon name="edit" />} value={text} autoFocus
+      placeholder={t("noteCapture")} aria-label={t("noteCapture")}
       onChange={(event) => setText(event.target.value)}
       onKeyDown={(event) => {
         if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void submit(); }
