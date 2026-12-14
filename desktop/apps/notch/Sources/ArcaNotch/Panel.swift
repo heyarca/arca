@@ -76,17 +76,18 @@ final class NotchPanel {
         panel.close()
     }
 
+    private var centerX: CGFloat { screen.frame.midX + model.geometry.centerOffset }
+    private var top: CGFloat { screen.frame.maxY - model.geometry.topInset }
+
     private func place() {
-        let frame = screen.frame
-        panel.setFrame(NSRect(x: frame.midX - Self.size.width / 2, y: frame.maxY - Self.size.height,
+        panel.setFrame(NSRect(x: centerX - Self.size.width / 2, y: top - Self.size.height,
                               width: Self.size.width, height: Self.size.height), display: true)
     }
 
     /// The visible shape in screen coordinates, with a small margin for the hover.
     private func shapeRect(margin: CGFloat) -> NSRect {
         let size = model.shapeSize
-        let top = screen.frame.maxY
-        return NSRect(x: screen.frame.midX - size.width / 2 - margin, y: top - size.height - margin,
+        return NSRect(x: centerX - size.width / 2 - margin, y: top - size.height - margin,
                       width: size.width + margin * 2, height: size.height + margin)
     }
 
@@ -160,12 +161,13 @@ final class NotchPanel {
         image.lockFocus()
         NSColor(white: view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0.16 : 0.9, alpha: 1).setFill()
         NSRect(origin: .zero, size: rect.size).fill()
+        // Hardware occludes the panel, never the reverse. Match what the person sees.
+        rep.draw(in: NSRect(origin: .zero, size: rect.size))
         if model.geometry.hasNotch {
             NSColor.black.setFill()
             NSRect(x: (width - model.geometry.notchWidth) / 2, y: height - model.geometry.notchHeight,
                    width: model.geometry.notchWidth, height: model.geometry.notchHeight).fill()
         }
-        rep.draw(in: NSRect(origin: .zero, size: rect.size))
         image.unlockFocus()
         guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
               let png = bitmap.representation(using: .png, properties: [:]) else { return false }

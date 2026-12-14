@@ -139,6 +139,17 @@ public struct NotchGeometry: Equatable, Sendable {
     public var notchWidth: Double
     public var notchHeight: Double
     public var hasNotch: Bool
+    /// Offset of the physical cutout from the display midpoint, in points.
+    public let centerOffset: Double
+    /// When macOS reports the top inset but not the cutout edges, place the pill below it.
+    public let topInset: Double
+
+    /// A centered band needs the same reserved width on either side of the camera,
+    /// including when the badge is empty or expands into a recording timer.
+    public func flanks(recording: Bool, snapshotting: Bool) -> (left: Double, right: Double) {
+        let badge: Double = recording ? (snapshotting ? 104 : 86) : 38
+        return (hasNotch ? badge : 38, badge)
+    }
 
     /// `safeTop` is `NSScreen.safeAreaInsets.top`; the auxiliary widths are the menu-bar areas left and
     /// right of the notch (`auxiliaryTopLeftArea` / `auxiliaryTopRightArea`).
@@ -147,7 +158,11 @@ public struct NotchGeometry: Equatable, Sendable {
             notchWidth = screenWidth - leftWidth - rightWidth
             notchHeight = safeTop
             hasNotch = true
+            centerOffset = (leftWidth - rightWidth) / 2
+            topInset = 0
         } else {
+            centerOffset = 0
+            topInset = max(0, safeTop)
             notchWidth = 0
             notchHeight = 0
             hasNotch = false

@@ -103,8 +103,11 @@ final class NotchModel: ObservableObject {
 
     // MARK: Layout (points). The band hugs the notch; the open panel hangs below it.
 
-    var leftFlank: CGFloat { 38 }
-    var rightFlank: CGFloat { snap.capture != nil ? (snapshotting ? 104 : 86) : 38 }
+    private var flanks: (left: Double, right: Double) {
+        geometry.flanks(recording: snap.capture != nil, snapshotting: snapshotting)
+    }
+    var leftFlank: CGFloat { flanks.left }
+    var rightFlank: CGFloat { flanks.right }
     var bandHeight: CGFloat { geometry.hasNotch ? geometry.notchHeight : 26 }
     var bandWidth: CGFloat { geometry.notchWidth + leftFlank + rightFlank }
     var openWidth: CGFloat { max(bandWidth, 400) }

@@ -169,6 +169,22 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(flat.notchWidth, 0)
     }
 
+    func testBandKeepsCameraClearWhenTheBadgeChanges() {
+        let geometry = NotchGeometry(screenWidth: 1728, safeTop: 32, leftWidth: 771, rightWidth: 772)
+        for (recording, snapshotting) in [(false, false), (true, false), (true, true)] {
+            let (left, right) = geometry.flanks(recording: recording, snapshotting: snapshotting)
+            let origin = 864 + geometry.centerOffset - (left + geometry.notchWidth + right) / 2
+            XCTAssertEqual(origin + left, 771)
+            XCTAssertEqual(origin + left + geometry.notchWidth, 956)
+        }
+        XCTAssertEqual(geometry.topInset, 0)
+        let unavailable = NotchGeometry(screenWidth: 1728, safeTop: 32, leftWidth: nil, rightWidth: nil)
+        XCTAssertEqual(unavailable.topInset, 32)
+        let external = NotchGeometry(screenWidth: 2048, safeTop: 0, leftWidth: nil, rightWidth: nil)
+        XCTAssertEqual(external.topInset, 0)
+        XCTAssertEqual(external.flanks(recording: true, snapshotting: false).left, 38)
+    }
+
     func testCopyIsShortAndBilingual() {
         XCTAssertEqual(Copy(korean: true).status(.working), "작업 중")
         XCTAssertEqual(Copy(korean: false).status(.approval), "Needs approval")

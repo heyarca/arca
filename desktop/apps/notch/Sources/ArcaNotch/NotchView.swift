@@ -81,10 +81,11 @@ struct NotchView: View {
             }
             .buttonStyle(PressStyle())
             .accessibilityLabel(model.copy.toggleWindow)
+            .padding(.trailing, model.geometry.hasNotch ? 6 : 0)
             .frame(width: model.leftFlank, alignment: model.geometry.hasNotch ? .trailing : .center)
             Color.clear.frame(width: model.geometry.notchWidth)
-            badge
-                .frame(width: model.rightFlank, alignment: model.geometry.hasNotch ? .leading : .center)
+            Color.clear.frame(width: model.rightFlank)
+                .overlay(alignment: model.geometry.hasNotch ? .leading : .center) { badge }
         }
         .frame(width: model.bandWidth, height: model.bandHeight)
     }
