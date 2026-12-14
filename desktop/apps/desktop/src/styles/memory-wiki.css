@@ -155,8 +155,10 @@
 /* The wiki inside Library's two columns (Memory → Recordings | Wiki): same list column, same detail pane. */
 .memory-lib { --memory-accent: var(--o1); }
 .memory-lib .memory-search { max-width: none; }
-.memory-lib .memory-segments { justify-self: stretch; display: flex; }
-.memory-lib .memory-segments button { flex: 1 1 auto; padding-inline: 6px; }
+/* Balance whole tabs across rows only when the labels cannot fit on one line. */
+.memory-lib .memory-segments { display: flex; flex: none; flex-wrap: wrap balance; overflow: visible; }
+.memory-lib .memory-segments button { flex: 1 0 0; padding-inline: 6px; white-space: nowrap; }
+.memory-lib .memory-segments button:focus-visible { outline-offset: 0; }
 .memory-lib .memory-list { flex: 1; min-height: 0; padding: 0 0 24px; border: 0; }
 .memory-lib .memory-detail { overflow-y: auto; }
 @media (max-width: 760px) {

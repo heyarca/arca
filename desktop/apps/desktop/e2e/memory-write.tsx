@@ -1,8 +1,9 @@
 // Visual proof for Memory → Notes: the editor with a table, toggle and to-dos, the slash menu,
 // the ✦ sort chips, the note chat, and quick capture. Synthetic notes only, in-memory daemon.
-// Params: scene=editor|slash|chips|chat|capture, theme=light|dark, lang=en|ko.
+// Params: scene=editor|slash|chips|chat|capture|wiki, theme=light|dark, lang=en|ko, withoutNotes.
 import { createRoot } from "react-dom/client";
 import type { Editor } from "@tiptap/core";
+import { Library } from "../src/screens/Library";
 import { MemoryWiki } from "../src/screens/MemoryWiki";
 import type { MemorySegment } from "../src/screens/MemoryWiki";
 import { AppearanceProvider } from "../src/design/appearance";
@@ -114,7 +115,9 @@ const data = fixtureData({
 
 const segment: MemorySegment = "notes";
 createRoot(document.getElementById("root")!).render(<LanguageProvider><AppearanceProvider>
-  <div className="fixture-frame"><MemoryWiki data={data} initialSegment={segment} /></div>
+  <div className="fixture-frame">{scene === "wiki"
+    ? <Library data={params.has("withoutNotes") ? { ...data, myNotes: undefined } : data} relay={null} openProfile={() => {}} startWiki />
+    : <MemoryWiki data={data} initialSegment={segment} />}</div>
 </AppearanceProvider></LanguageProvider>);
 
 const until = (find: () => Element | null | undefined) => new Promise<Element>((resolve) => {
@@ -125,7 +128,9 @@ const editorOf = async () => ((await until(() => document.querySelector(".note-p
 const click = (el: Element) => (el as HTMLElement).click();
 
 (async () => {
-  if (scene === "capture") {
+  if (scene === "wiki") {
+    await until(() => document.querySelector(".memory-segments"));
+  } else if (scene === "capture") {
     const field = await until(() => document.querySelector<HTMLInputElement>(".note-capture-input")) as HTMLInputElement;
     await until(() => document.querySelector('[data-note-row="n-todo"]'));
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
