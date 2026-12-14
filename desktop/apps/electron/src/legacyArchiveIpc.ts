@@ -78,6 +78,8 @@ export function createLegacyArchiveIpc({ library, runtimeOwner, currentOwner, mi
           case "discard":
             if (review && id === review.id) review = null;
             return undefined;
+          case "listBackups":
+            return library.listBackups(lease);
           case "exportOriginal":
             if (!isDigest(id)) break;
             return library.exportOriginal(lease, id, () => pickers.directory("export"));

@@ -152,6 +152,7 @@ contextBridge.exposeInMainWorld(
       inspect: () => ipcRenderer.invoke("arca:legacy-archive", "inspect"),
       discard: (reviewId) => ipcRenderer.invoke("arca:legacy-archive", "discard", reviewId),
       migrate: (reviewId) => ipcRenderer.invoke("arca:legacy-archive", "migrate", reviewId),
+      listBackups: () => ipcRenderer.invoke("arca:legacy-archive", "listBackups"),
       exportOriginal: (id) => ipcRenderer.invoke("arca:legacy-archive", "exportOriginal", id),
     },
     profileCloud: (operation, origin, profile) => ipcRenderer.invoke("arca:profile-cloud", operation, origin, profile),

@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { linkSync } from "node:fs";
-import { mkdir, open, opendir, realpath, rm, rmdir, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, opendir, realpath, rm, rmdir, unlink } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { assertFolder, digest, folder, isDigest, MANIFEST, readArchive, readReference, readSwiftCollections, streamAsset, type Archive, type Asset, type Folder } from "./legacyArchiveFormat";
 import { swiftRecordingProjector, type SwiftRecording } from "./swiftArchiveRecording";
-import type { LegacyArchiveMigration, LegacyArchiveSummary } from "../../desktop/src/data/legacyArchive";
+import type { LegacyArchiveBackup, LegacyArchiveMigration, LegacyArchiveSummary } from "../../desktop/src/data/legacyArchive";
 
 const LIBRARY = "legacy-archives-v1";
 const MAX_ARCHIVES = 128;
@@ -213,6 +213,24 @@ export function createLegacyArchiveLibrary(userData: string) {
         }
       }
       return result;
+    },
+
+    async listBackups(lease: ArchiveLease): Promise<LegacyArchiveBackup[]> {
+      const target = await scope(lease, false);
+      if (!target) return [];
+      const backups: LegacyArchiveBackup[] = [];
+      for (const id of await ids(target)) {
+        lease.assertCurrent();
+        const stats = await lstat(join(target.path, `${id}.ref`)).catch(error => {
+          if (missing(error)) return null;
+          throw error;
+        });
+        // The reference is published only after the bytes are retained. Saving
+        // still validates the reference, manifest and files separately.
+        if (stats?.isFile()) backups.push({ id, retainedAt: stats.mtimeMs });
+      }
+      await assertFolder(target);
+      return backups.sort((a, b) => b.retainedAt - a.retainedAt || a.id.localeCompare(b.id));
     },
 
     async exportOriginal(lease: ArchiveLease, id: string, choose: () => Promise<string | null>) {

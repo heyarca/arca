@@ -1,4 +1,4 @@
-import { link, mkdir, mkdtemp, readFile, readdir, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, readdir, rm, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -168,24 +168,63 @@ describe("Swift recording migration", () => {
     await expect(run("exportOriginal", id)).rejects.toThrow("already exists");
   });
 
+  it("finds published backups after restart and saves exact bytes without the source folder", async () => {
+    const before = controller();
+    const first = await before.inspect();
+    await expect(before.run("listBackups")).resolves.toEqual([]);
+    await before.run("migrate", first.reviewId);
+    await manifest({ ...fixture(), createdAt: 12 });
+    const latest = await before.inspect();
+    await before.run("migrate", latest.reviewId);
+    const originals = await Promise.all((await readdir(source)).map(async name => ({ name, bytes: await readFile(join(source, name)) })));
+
+    const library = join(profile, "legacy-archives-v1");
+    const [scope] = await readdir(library);
+    const firstRetained = new Date("2026-01-01T00:00:00Z");
+    const latestRetained = new Date("2026-01-02T00:00:00Z");
+    await Promise.all([
+      utimes(join(library, scope!, `${first.id}.ref`), firstRetained, firstRetained),
+      utimes(join(library, scope!, `${latest.id}.ref`), latestRetained, latestRetained),
+      rm(source, { recursive: true }),
+    ]);
+
+    const reopened = controller();
+    // The renderer gets only a selection ID and retention time, not account
+    // fields, paths, file metadata or contents.
+    await expect(reopened.run("listBackups")).resolves.toEqual([
+      { id: latest.id, retainedAt: latestRetained.getTime() },
+      { id: first.id, retainedAt: firstRetained.getTime() },
+    ]);
+    expect(reopened.pickers.directory).not.toHaveBeenCalled();
+    await expect(reopened.run("exportOriginal", latest.id)).resolves.toBe("saved");
+    expect(reopened.pickers.directory).toHaveBeenCalledExactlyOnceWith("export");
+    const destination = join(downloads, `Arca-Swift-${latest.id}`);
+    expect((await readdir(destination)).sort()).toEqual(originals.map(({ name }) => name).sort());
+    for (const { name, bytes } of originals) expect((await readFile(join(destination, name))).equals(bytes)).toBe(true);
+  });
+
   it("binds review, migration and recovery to the linked user and organization", async () => {
     const { inspect, run, config, ipc, pickers } = controller();
     config.trusted = false;
     await expect(inspect()).rejects.toThrow("unknown caller");
+    await expect(run("listBackups")).rejects.toThrow("unknown caller");
     expect(pickers.directory).not.toHaveBeenCalled();
     config.trusted = true;
     const old = config.active;
     const review = await inspect();
     const finish = ipc.beginOwnerUpdate();
     await expect(run("migrate", review.reviewId)).rejects.toThrow("profile changed");
+    await expect(run("listBackups")).rejects.toThrow("profile changed");
     finish();
     await expect(run("migrate", review.reviewId)).rejects.toThrow("Choose and review");
     await run("migrate", (await inspect()).reviewId);
     for (const next of [{ ...old, userId: "user-b" }, { ...old, organizationId: "org-b" }]) {
       config.active = next;
       await expect(run("exportOriginal", review.id)).rejects.toThrow("profile changed");
+      await expect(run("listBackups")).rejects.toThrow("profile changed");
       config.runtime = next;
       await expect(run("exportOriginal", review.id)).rejects.toThrow("not found in this profile");
+      await expect(run("listBackups", old)).resolves.toEqual([]);
       config.runtime = old;
     }
     config.active = old;

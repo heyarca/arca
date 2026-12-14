@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { LegacyArchiveData, LegacyArchiveMigration, LegacyArchiveReview } from "../data/legacyArchive";
+import type { LegacyArchiveBackup, LegacyArchiveData, LegacyArchiveMigration, LegacyArchiveReview } from "../data/legacyArchive";
 import { SwiftArchive } from "../components/settings/SwiftArchive";
 import { catalogs } from "../strings/catalog";
 
@@ -17,6 +17,7 @@ function fixture() {
     inspect: vi.fn<LegacyArchiveData["inspect"]>(async () => review),
     discard: vi.fn(async () => {}),
     migrate: vi.fn<LegacyArchiveData["migrate"]>(async () => migrated),
+    listBackups: vi.fn<LegacyArchiveData["listBackups"]>(async () => []),
     exportOriginal: vi.fn<LegacyArchiveData["exportOriginal"]>(async () => "saved"),
   } satisfies LegacyArchiveData;
 }
@@ -71,6 +72,58 @@ describe("Swift Mac recording import", () => {
     click(copy["archive.export"]);
     await screen.findByText(copy["archive.saved"]);
     expect(api.exportOriginal).toHaveBeenCalledExactlyOnceWith(migrated.archiveId);
+    expect(api.listBackups).not.toHaveBeenCalled();
+  });
+
+  it("saves a retained backup after reopening Import without choosing the source again", async () => {
+    const opened = open();
+    await pick();
+    click(copy["archive.migrate"]);
+    await screen.findByText(copy["archive.complete"]);
+    opened.unmount();
+
+    const reopened = fixture();
+    reopened.listBackups.mockResolvedValue([{ id: migrated.archiveId, retainedAt: review.createdAt }]);
+    open(reopened);
+    expect(reopened.listBackups).not.toHaveBeenCalled();
+    click(copy["archive.recover"]);
+    await screen.findByText(copy["archive.saved"]);
+    expect(reopened.exportOriginal).toHaveBeenCalledExactlyOnceWith(migrated.archiveId);
+    expect(reopened.inspect).not.toHaveBeenCalled();
+    expect(reopened.migrate).not.toHaveBeenCalled();
+    expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("defaults to the latest retained backup when there is a choice and can save another", async () => {
+    const api = fixture();
+    api.listBackups.mockResolvedValue([
+      { id: "latest", retainedAt: review.createdAt },
+      { id: "older", retainedAt: review.createdAt - 1000 },
+    ]);
+    api.exportOriginal.mockResolvedValueOnce("cancelled");
+    open(api);
+    click(copy["archive.recover"]);
+    const selector = await screen.findByRole<HTMLSelectElement>("combobox", { name: copy["archive.chooseBackup"] });
+    expect(selector.value).toBe("latest");
+    expect(api.exportOriginal).not.toHaveBeenCalled();
+    await act(async () => { click(copy["archive.export"]); });
+    expect(api.exportOriginal).toHaveBeenCalledExactlyOnceWith("latest");
+    expect(screen.queryByText(copy["archive.saved"])).toBeNull();
+    fireEvent.change(selector, { target: { value: "older" } });
+    click(copy["archive.export"]);
+    await screen.findByText(copy["archive.saved"]);
+    expect(api.exportOriginal).toHaveBeenLastCalledWith("older");
+  });
+
+  it("does not open a save dialog when lookup finishes after Import closes", async () => {
+    const api = fixture();
+    let resolve!: (backups: LegacyArchiveBackup[]) => void;
+    api.listBackups.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    const view = open(api);
+    click(copy["archive.recover"]);
+    view.unmount();
+    await act(async () => resolve([{ id: migrated.archiveId, retainedAt: review.createdAt }]));
+    expect(api.exportOriginal).not.toHaveBeenCalled();
   });
 
   it("reports a partial result and allows the same export to be reviewed again", async () => {
@@ -141,11 +194,12 @@ describe("Swift Mac recording import", () => {
     expect(api.migrate).not.toHaveBeenCalled();
   });
 
-  it("reports verification and migration failures without exposing internal paths", async () => {
+  it("reports import and recovery failures without exposing internal paths", async () => {
     const api = fixture();
     const error = new Error("/private/artifact");
     api.inspect.mockRejectedValueOnce(error);
     api.migrate.mockRejectedValueOnce(error);
+    api.listBackups.mockRejectedValueOnce(error);
     open(api);
     click(copy["archive.pick"]);
     expect((await screen.findByRole("alert")).textContent).toBe(copy["archive.inspectFailed"]);
@@ -153,8 +207,12 @@ describe("Swift Mac recording import", () => {
     await pick();
     click(copy["archive.migrate"]);
     expect((await screen.findByRole("alert")).textContent).toBe(copy["archive.migrateFailed"]);
-    expect(screen.queryByText(/private\/artifact/)).toBeNull();
     expect(button(copy["archive.pick"]).disabled).toBe(false);
-    expect(screen.queryByRole("button", { name: copy["archive.export"] })).toBeNull();
+    click(copy["archive.recover"]);
+    await screen.findByText(copy["archive.backupFailed"]);
+    expect(screen.queryByText(/private\/artifact/)).toBeNull();
+    click(copy["archive.recover"]);
+    await screen.findByText(copy["archive.noBackups"]);
+    expect(api.exportOriginal).not.toHaveBeenCalled();
   });
 });
