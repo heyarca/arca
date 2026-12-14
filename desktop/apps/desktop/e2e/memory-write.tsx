@@ -131,7 +131,7 @@ const click = (el: Element) => (el as HTMLElement).click();
   if (scene === "wiki") {
     await until(() => document.querySelector(".memory-segments"));
   } else if (scene === "capture") {
-    const field = await until(() => document.querySelector<HTMLInputElement>(".note-capture-input")) as HTMLInputElement;
+    const field = await until(() => document.querySelector<HTMLInputElement>(".note-capture input")) as HTMLInputElement;
     await until(() => document.querySelector('[data-note-row="n-todo"]'));
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
     setter.call(field, ko ? "내일까지 은행에 전화하기" : "call the bank by tomorrow");
