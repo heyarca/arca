@@ -23,10 +23,17 @@ pub(super) struct Import {
     summary: String,
     topics: Vec<Topic>,
     decisions: Vec<String>,
-    segments: Vec<Segment>,
+    segments: Vec<ImportSegment>,
     #[serde(default)]
     rough_draft: String,
     audio_stage: Option<Uuid>,
+}
+
+#[derive(Deserialize)]
+struct ImportSegment {
+    #[serde(flatten)]
+    segment: Segment,
+    speaker: Option<speakers::ArchivedSpeaker>,
 }
 
 #[derive(Serialize)]
@@ -109,6 +116,11 @@ fn save(s: &Meetings, input: Import) -> Result<Imported> {
             },
         )?;
     }
+    let (segments, attributions) = input
+        .segments
+        .into_iter()
+        .map(|turn| (turn.segment, turn.speaker))
+        .unzip();
     let meeting = Meeting {
         origin: Some(Origin::SwiftArchive {
             source_key: input.source_key,
@@ -119,7 +131,7 @@ fn save(s: &Meetings, input: Import) -> Result<Imported> {
         recording_window: None,
         phase: Phase::Complete,
         choice: Choice::default(),
-        segments: input.segments,
+        segments,
         participants: None,
         provider: None,
         model: None,
@@ -137,6 +149,9 @@ fn save(s: &Meetings, input: Import) -> Result<Imported> {
         duration_ms: input.duration_ms,
         error: None,
     };
+    if let Some(annotations) = speakers::archive_annotations(&meeting, attributions) {
+        write_record(&scratch.path().join(speakers::FILE_NAME), &annotations)?;
+    }
     write_record(&scratch.path().join("meeting.json"), &meeting)?;
     fs::File::open(scratch.path())?.sync_all()?;
     let entry = IndexedMeeting::new(s, &meeting);

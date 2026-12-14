@@ -257,6 +257,67 @@ async fn swift_copy_plays_edits_searches_and_stays_local_after_restart_and_delet
 }
 
 #[tokio::test]
+async fn swift_speaker_groups_and_turn_labels_survive_reopen_and_can_be_renamed() {
+    let profile = TestProfile::new();
+    let server = profile.serve(false).await;
+    let mut input = payload();
+    let turn = |start, text, key, name| {
+        json!({"startMs":start,"endMs":start+200,"channel":"mixed","text":text,
+               "speaker":{"key":key,"name":name}})
+    };
+    input["segments"] = json!([
+        turn(100, "Same words", "key:voice-1", "Rae"),
+        turn(100, "Same words", "key:voice-2", "Rae"),
+        turn(400, "Same voice again", "key:voice-1", "Earlier label"),
+        json!({"startMs":800,"endMs":1000,"channel":"mixed","text":"Unattributed"}),
+    ]);
+    let result = server.post("/import-swift", input.clone()).await;
+    let id = Uuid::parse_str(result["id"].as_str().unwrap()).unwrap();
+    let path = format!("/{id}");
+    let first = server.get(&path).await;
+    let view = &first["speakers"];
+    let turns = &view["turns"];
+    assert_eq!(turns[0]["name"], "Rae");
+    assert_eq!(turns[1]["name"], "Rae");
+    assert_eq!(turns[2]["name"], "Earlier label");
+    assert_eq!(turns[3]["id"], "source:mixed");
+    assert_eq!(turns[0]["id"], turns[2]["id"]);
+    assert_ne!(turns[0]["id"], turns[1]["id"]);
+    assert_eq!(first["localOnly"], true);
+    assert!(profile.app.folder(id).join(speakers::FILE_NAME).is_file());
+    assert_eq!(
+        first["meeting"]["segments"],
+        server.get(&format!("{path}/recording-text")).await["segments"]
+    );
+    assert_eq!(first["meeting"]["segments"][2]["speaker"], "Earlier label");
+    assert!(first["meeting"]["segments"][3].get("speaker").is_none());
+
+    drop(server);
+    let server = profile.serve(false).await;
+    assert_eq!(server.get(&path).await["speakers"], *view);
+    let renamed = server
+        .post(
+            &format!("{path}/speakers/rename"),
+            json!({"revision":view["revision"],"speakerId":turns[0]["id"],"name":"Renamed"}),
+        )
+        .await;
+    assert_eq!(renamed["turns"][0]["name"], "Renamed");
+    assert_eq!(renamed["turns"][1], turns[1]);
+    assert_eq!(renamed["turns"][2]["name"], "Renamed");
+    assert_eq!(
+        server.post("/import-swift", input).await,
+        json!({"id":id,"alreadyImported":true})
+    );
+    assert_eq!(server.get(&path).await["speakers"], renamed);
+    assert_eq!(
+        server
+            .post("/sync", json!({"op":"list","shareAuthorityV1":true}))
+            .await["rows"],
+        json!([])
+    );
+}
+
+#[tokio::test]
 async fn swift_import_requires_local_authentication_and_bounded_typed_input() {
     let profile = TestProfile::new();
     let server = profile.serve(false).await;
@@ -280,6 +341,9 @@ async fn swift_import_requires_local_authentication_and_bounded_typed_input() {
     bad_key["sourceKey"] = json!(KEY.to_uppercase());
     let mut path = payload();
     path["audioPath"] = json!("/not/part/of/the/contract");
+    let mut speaker_with_email = payload();
+    speaker_with_email["segments"][0]["speaker"] =
+        json!({"key":"key:voice-1","name":"Rae","email":"rae@example.test"});
     let mut large_draft = payload();
     large_draft["roughDraft"] = json!("x".repeat(draft::MAX_BYTES + 1));
     let mut large_json = payload();
@@ -287,6 +351,7 @@ async fn swift_import_requires_local_authentication_and_bounded_typed_input() {
     for (data, code) in [
         (bad_key, 503),
         (path, 422),
+        (speaker_with_email, 422),
         (large_draft, 503),
         (large_json, 413),
     ] {

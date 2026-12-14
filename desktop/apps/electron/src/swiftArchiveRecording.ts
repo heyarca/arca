@@ -1,5 +1,7 @@
 import { digest, isUUID, type Archive, type Asset } from "./legacyArchiveFormat";
 
+type SwiftSpeaker = { key: string; name: string };
+
 export type SwiftRecording = {
   sourceKey: string;
   title: string;
@@ -9,7 +11,7 @@ export type SwiftRecording = {
   roughDraft: string;
   topics: { title: string; body: string }[];
   decisions: string[];
-  segments: { startMs: number; endMs: number; channel: string | null; text: string }[];
+  segments: { startMs: number; endMs: number; channel: string | null; text: string; speaker?: SwiftSpeaker }[];
 };
 
 const invalid = (): never => { throw new Error("The Swift recording is incomplete or has unsupported data"); };
@@ -18,6 +20,10 @@ const row = (value: unknown): Record<string, unknown> => value !== null && typeo
 const list = (value: unknown): unknown[] => Array.isArray(value) ? value : invalid();
 const text = (value: unknown): string => typeof value === "string" ? value : invalid();
 const optionalText = (value: unknown) => value == null ? "" : text(value);
+const nonblank = (value: unknown) => {
+  const label = optionalText(value);
+  return label.trim() ? label : undefined;
+};
 const milliseconds = (value: unknown, multiplier = 1) => {
   if (typeof value !== "number" || !Number.isSafeInteger(Math.round(value * multiplier))) invalid();
   return Math.round((value as number) * multiplier);
@@ -40,6 +46,7 @@ export function swiftRecordingProjector(collections: Record<string, unknown>, ar
   const recordings = index(collections.RecordingSession);
   const notes = index(collections.SessionNote);
   const sourceSegments = index(collections.StoredSegment);
+  const speakers = index(collections.SpeakerRecord);
   const sourceAudio = index(collections.AudioAsset);
   return (itemId: string) => {
     const source = findRow(recordings, itemId);
@@ -56,7 +63,17 @@ export function swiftRecordingProjector(collections: Record<string, unknown>, ar
       const segment = findRow(sourceSegments, id);
       const startMs = milliseconds(segment.start, 1000), endMs = milliseconds(segment.end, 1000);
       if (startMs < 0 || endMs < startMs) invalid();
-      return { startMs, endMs, channel: optionalText(segment.channelRaw) || null, text: text(segment.text) };
+      const speakerID = segment.speakerID;
+      const speakerRecord = speakerID == null ? undefined : findRow(speakers, speakerID);
+      const speakerKey = nonblank(segment.speakerKey);
+      const name = nonblank(speakerRecord?.name) ?? nonblank(segment.relaySpeakerName) ?? speakerKey;
+      // A display name can be shared by different speakers. Keep the archived identity when available.
+      const speaker = name === undefined ? undefined : {
+        key: speakerRecord ? `record:${text(speakerRecord.id).toLowerCase()}` : speakerKey ? `key:${speakerKey}` : `name:${name}`,
+        name,
+      };
+      return { startMs, endMs, channel: optionalText(segment.channelRaw) || null, text: text(segment.text),
+        ...(speaker && { speaker }) };
     }).sort((a, b) => a.startMs - b.startMs);
     const tracks = new Map<string, { channel: string; asset: Asset }>();
     for (const id of list(source.audioAssetIDs)) {
