@@ -267,7 +267,7 @@ function ForwardSheet({ data, thread, onClose }: { data: DesktopData; thread: Ch
       </header>
       <div className="forward-preview" aria-live="polite">
         <span className="insights-row-name">{thread.title || t("newChat")}</span>
-        {readFailed ? <><p>{t("loadError")}</p><button type="button" onClick={() => setAttempt(n => n + 1)}>{t("tryAgain")}</button></>
+        {readFailed ? <><p>{t("loadError")}</p><div><button type="button" className="cm-pill" onClick={() => setAttempt(n => n + 1)}>{t("tryAgain")}</button></div></>
           : <p>{text === null ? t("loading") : text.split("\n").filter(Boolean).slice(1, 4).join(" ")}</p>}
       </div>
       <div className="forward-actions">

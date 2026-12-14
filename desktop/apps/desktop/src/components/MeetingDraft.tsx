@@ -104,7 +104,7 @@ export function MeetingDraftEditor({ draft, meetingId, flushRef }: {
       {loadFailed && (
         <small className="meeting-draft-issue" role="alert">
           {t("meetingDraftLoadError")}{" "}
-          <button type="button" onClick={() => setAttempt((n) => n + 1)}>{t("meetingRetry")}</button>
+          <button type="button" className="text-button" onClick={() => setAttempt((n) => n + 1)}>{t("meetingRetry")}</button>
         </small>
       )}
       {failed && <small className="meeting-draft-issue" role="alert">{t("meetingDraftError")}</small>}
