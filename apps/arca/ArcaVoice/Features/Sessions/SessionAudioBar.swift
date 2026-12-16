@@ -46,11 +46,6 @@ struct SessionAudioBar: View {
     private var files: [SessionAudioFile]? { playback.files(for: source) }
 
     private var previewWaveform: (peaks: [Float], currentTime: Double)? {
-        #if DEBUG && os(macOS)
-        if let preview = SessionAudioPreview.waveforms[session.directoryName] {
-            return (preview.peaks, preview.currentTime)
-        }
-        #endif
         return nil
     }
 
@@ -76,11 +71,7 @@ struct SessionAudioBar: View {
     }
 
     private var playerSpacing: CGFloat {
-        #if os(macOS)
-        14
-        #else
         12
-        #endif
     }
 
     private var playerRow: some View {
@@ -123,35 +114,14 @@ struct SessionAudioBar: View {
                 .accessibilityIdentifier("session-playback-time")
         }
         .padding(.leading, 8)
-        #if os(macOS)
-        .padding(.trailing, 18)
-        #else
         .padding(.trailing, 16)
-        #endif
         .frame(height: 52)
-        #if os(macOS)
-        .arcaGlass(radius: 26, desktop: true)
-        #else
         .arcaGlass(radius: 26)
-        #endif
         .disabled(preview == nil && files?.isEmpty != false)
     }
 
 }
 
-#if DEBUG && os(macOS)
-/// Screenshot-only waveform state keyed by session directory; no audio is read or played.
-@MainActor
-enum SessionAudioPreview {
-    struct Waveform {
-        var peaks: [Float]
-        var currentTime: Double
-    }
-
-    static var waveforms: [String: Waveform] = [:]
-}
-
-#endif
 private struct SessionWaveformSeekBar: View {
     let peaks: [Float]
     let progress: Double
@@ -164,15 +134,9 @@ private struct SessionWaveformSeekBar: View {
         GeometryReader { geometry in
             Canvas { context, size in
                 let barWidth: CGFloat = 3
-                #if os(macOS)
-                let gap: CGFloat = 3.4
-                let radius: CGFloat = 1.5
-                let unplayed = Color.adaptive(light: 0xC3C6CE, dark: 0x4A4D55)
-                #else
                 let gap: CGFloat = 2.5
                 let radius: CGFloat = 1
                 let unplayed = ArcaTheme.mute.opacity(0.4)
-                #endif
                 let count = min(peaks.count, max(1, Int((size.width + gap) / (barWidth + gap))))
                 let totalWidth = CGFloat(count) * barWidth + CGFloat(count - 1) * gap
                 let leading = (size.width - totalWidth) / 2

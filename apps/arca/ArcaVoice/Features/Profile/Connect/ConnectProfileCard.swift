@@ -103,9 +103,6 @@ struct ConnectPill: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        #if os(macOS)
-        .arcaInteractiveCursor()
-        #endif
     }
 }
 
@@ -116,9 +113,6 @@ struct ConnectSharePill: View {
             ArcaInsetPill { Text(L("링크 공유", "Share link")) }.contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        #if os(macOS)
-        .arcaInteractiveCursor()
-        #endif
     }
 }
 
@@ -128,25 +122,10 @@ struct ConnectHandleLink: View {
     var card: ConnectOwnerCard
     var body: some View {
         let address = ConnectCopy.ringLink(card.handle)
-        #if os(macOS)
-        if let url = card.ringURL {
-            Link(destination: url) {
-                Text(address)
-                    .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
-                    .foregroundStyle(ArcaTheme.dim).lineLimit(1).truncationMode(.middle)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(address)
-            .accessibilityHint(L("공개 명함 열기", "Opens your public card"))
-            .arcaInteractiveCursor()
-        }
-        #else
         Text(address)
             .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
             .foregroundStyle(ArcaTheme.dim).lineLimit(1).truncationMode(.middle)
             .textSelection(.enabled)
-        #endif
     }
 }
 
@@ -154,12 +133,9 @@ struct ConnectHandleLink: View {
 /// iPhone link text with "Share link" + "Copy link", Mac "Open ARCA Connect" + "Share link".
 struct ConnectPairingLink: View {
     let handle: ConnectHandle
-    #if os(iOS)
     @State private var copied = false
-    #endif
 
     var body: some View {
-        #if os(iOS)
         VStack(alignment: .leading, spacing: 12) {
             if let ringURL = handle.ringURL {
                 Text(ringURL.absoluteString.replacingOccurrences(of: "https://", with: ""))
@@ -178,24 +154,8 @@ struct ConnectPairingLink: View {
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
             copied = false
         }
-        #else
-        VStack(alignment: .leading, spacing: 8) {
-            if let ringURL = handle.ringURL {
-                Text(ringURL.absoluteString.replacingOccurrences(of: "https://", with: ""))
-                    .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
-                    .foregroundStyle(ArcaTheme.dim).lineLimit(1).textSelection(.enabled)
-            }
-            HStack(spacing: 8) {
-                Link(destination: handle.ringURL ?? ConnectCopy.website) {
-                    ArcaInsetPill { Text(L("Arca Connect 열기", "Open Arca Connect")) }.contentShape(Capsule())
-                }.arcaInteractiveCursor()
-                if let url = handle.shareURL { ConnectSharePill(url: url) }
-            }.buttonStyle(.plain)
-        }
-        #endif
     }
 
-    #if os(iOS)
     @ViewBuilder private func actions(_ url: URL) -> some View {
         ConnectSharePill(url: url)
         Button {
@@ -205,7 +165,6 @@ struct ConnectPairingLink: View {
         } label: { ArcaInsetPill { Text(copied ? L("복사했어요", "Copied") : L("링크 복사", "Copy link")) }.contentShape(Capsule()) }
             .buttonStyle(.plain)
     }
-    #endif
 }
 
 /// The ARCA Connect website, where main had "Open website".
@@ -215,9 +174,6 @@ struct ConnectWebsiteLink: View {
             ArcaInsetPill { Label(L("웹사이트 열기", "Open website"), systemImage: "arrow.up.right") }.contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        #if os(macOS)
-        .arcaInteractiveCursor()
-        #endif
     }
 }
 
@@ -226,9 +182,7 @@ struct ConnectOwnedCard: View {
     let card: ConnectOwnerCard
     var photo: Data?
     var onEdit: (ConnectEditorRequest) -> Void
-    #if os(iOS)
     @State private var copied = false
-    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -244,7 +198,6 @@ struct ConnectOwnedCard: View {
         ConnectPill(title: L("명함 편집", "Edit card")) { onEdit(ConnectEditorRequest(ownerId: card.ownerId)) }
         if let url = card.shareURL {
             ConnectSharePill(url: url)
-            #if os(iOS)
             ConnectPill(title: copied ? L("복사했어요", "Copied") : L("링크 복사", "Copy link")) {
                 UIPasteboard.general.url = url
                 copied = true
@@ -255,7 +208,6 @@ struct ConnectOwnedCard: View {
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 copied = false
             }
-            #endif
         }
     }
 }
@@ -347,21 +299,16 @@ struct ConnectCardStateContent<AccountPage: View>: View {
             }
         }
         .disabled(signingIn)
-        #if os(iOS)
         AppleSignInButton { email in
             guard email != nil else { return }
             Task { @MainActor in await model.load() }
         }
         .frame(height: 44)
         .disabled(signingIn)
-        #endif
         NavigationLink { accountPage() } label: {
             ArcaInsetPill { Text(L("기기 연결 코드", "Device link code")) }.contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        #if os(macOS)
-        .arcaInteractiveCursor()
-        #endif
     }
 
     private func note(_ text: String) -> some View {
@@ -399,17 +346,11 @@ struct ConnectAccountPage: View {
     var body: some View {
         Form {
             ArcaCloudSection()
-                #if os(iOS)
                 .listRowBackground(ArcaTheme.surface)
-                #endif
         }.formStyle(.grouped)
-            #if os(iOS)
             .scrollContentBackground(.hidden)
             .background(ArcaTheme.bg)
-            #endif
             .navigationTitle(L("Arca 계정", "Arca account"))
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
     }
 }

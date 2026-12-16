@@ -3,15 +3,6 @@ import CoreText
 
 /// iOS loads UIAppFonts; macOS also registers fonts for standalone image rendering.
 enum ArcaFont {
-    #if os(macOS)
-    private static let registration: Void = {
-        for weight in ["Regular", "Medium", "SemiBold", "Bold"] {
-            if let url = Bundle.main.url(forResource: "PlusJakartaSans-\(weight)", withExtension: "ttf") {
-                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-            }
-        }
-    }()
-    #endif
 
     private static func name(for weight: Font.Weight) -> String {
         let suffix = weight == .bold ? "Bold" : weight == .semibold ? "SemiBold" : weight == .medium ? "Medium" : "Regular"
@@ -19,16 +10,10 @@ enum ArcaFont {
     }
 
     static func font(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        #if os(macOS)
-        _ = registration
-        #endif
         return .custom(name(for: weight), size: size)
     }
 
     static func lineHeight(_ size: CGFloat, weight: Font.Weight = .regular) -> CGFloat {
-        #if os(macOS)
-        _ = registration
-        #endif
         let font = CTFontCreateWithName(name(for: weight) as CFString, size, nil)
         return ceil(CTFontGetAscent(font)) + ceil(CTFontGetDescent(font)) + ceil(CTFontGetLeading(font))
     }

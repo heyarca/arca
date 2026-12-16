@@ -1,17 +1,11 @@
 import SwiftUI
 import ArcaVoiceKit
-#if os(macOS)
-import AppKit
-#endif
 
 enum SettingsStatusColor {
     static let success = Color.adaptive(light: 0x237A3B, dark: 0x52DB73)
 }
 
 struct SettingsView: View {
-    #if os(macOS)
-    @AppStorage(MacAppearance.defaultsKey) private var appearance: MacAppearance = .system
-    #endif
     @State private var language = ArcaLanguage.shared
     @AppStorage("ownerName") private var ownerName = "Me"
     @AppStorage("transcribeLocale") private var localeID = "auto"
@@ -33,9 +27,6 @@ struct SettingsView: View {
     @AppStorage("nightlyObsidianDigest") private var nightlyDigest = true
     @AppStorage("nightlyDigestHour") private var nightlyDigestHour = 21
     @State private var connectorHub = ConnectorHub()
-    #if os(macOS)
-    @State private var permissionCoach = MacPermissionCoach.shared
-    #endif
     @State private var connectingSlug: String?
     @State private var composioKey = ""
     @State private var composioUserId = ""
@@ -61,33 +52,15 @@ struct SettingsView: View {
 
     var body: some View {
         Group {
-        #if os(macOS)
-        MacSettingsPage { fullSections }
-        #else
         Form {
-            #if os(iOS)
             simpleSections.listRowBackground(ArcaTheme.surface)
-            #else
-            fullSections
-            #endif
         }
         .formStyle(.grouped)
-        #if os(iOS)
         .scrollContentBackground(.hidden)
         .background(ArcaTheme.bg)
-        #elseif os(macOS)
-        .scrollContentBackground(.hidden)
-        .background(ArcaTheme.bg)
-        #endif
-        #endif
         }
         .navigationTitle(L("설정", "Settings"))
-        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        #endif
-        #if os(macOS)
-        .frame(minWidth: 440, minHeight: 400)
-        #endif
         .onAppear {
             reloadAccounts()
             loadScopedSettings()
@@ -108,88 +81,6 @@ struct SettingsView: View {
         }
     }
 
-    #if os(macOS)
-    private var permissionsSection: some View {
-        Section {
-            ForEach(MacPermission.allCases) { permission in
-                let granted = permission.isGranted
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 10) {
-                        Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.circle")
-                            .foregroundStyle(granted ? SettingsStatusColor.success : ArcaTheme.o1)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(permission.title)
-                            Text(granted ? L("허용됨", "Allowed") : L("허용이 필요해요", "Needs access"))
-                                #if os(macOS)
-                                .arcaTypography(size: 13, lineHeight: 18)
-                                #else
-                                .font(.caption)
-                                #endif
-                                .foregroundStyle(granted ? SettingsStatusColor.success : ArcaTheme.o1)
-                        }
-                        Spacer()
-                        if !granted {
-                            Button(permission.acceptsAppDrop
-                                   ? L("끌어서 허용하기", "Allow by dragging")
-                                   : L("설정 열기", "Open Settings")) {
-                                permissionCoach.begin(permission)
-                            }
-                            #if os(macOS)
-                            .buttonStyle(MacSettingsButtonStyle())
-                            #else
-                            .buttonStyle(.borderedProminent)
-                            #endif
-                            #if os(macOS)
-                            .controlSize(.regular)
-                            #else
-                            .controlSize(.small)
-                            #endif
-                        }
-                    }
-                    Text(permission.why)
-                        #if os(macOS)
-                        .arcaTypography(size: 13, lineHeight: 18)
-                        #else
-                        .font(.caption)
-                        #endif
-                        #if os(macOS)
-                        .foregroundStyle(ArcaTheme.dim)
-                        #else
-                        .foregroundStyle(.secondary)
-                        #endif
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    if permissionCoach.grantedJustNow == permission,
-                       permission.needsRelaunchAfterGrant {
-                        HStack(spacing: 8) {
-                            Text(L("허용했어요. 다시 시작하면 적용돼요.",
-                                   "Allowed. Restart Arca to apply it."))
-                                #if os(macOS)
-                                .arcaTypography(size: 13, lineHeight: 18)
-                                #else
-                                .font(.caption)
-                                #endif
-                                .foregroundStyle(SettingsStatusColor.success)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Button(L("다시 시작하기", "Restart")) { permissionCoach.relaunch() }
-                                #if os(macOS)
-                                .controlSize(.regular)
-                                #else
-                                .controlSize(.small)
-                                #endif
-                        }
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-        } header: {
-            Text(L("권한", "Permissions"))
-        } footer: {
-            Text(L("Arca가 설정 창을 열고 아이콘을 띄워요. 아이콘을 목록으로 끌어다 놓으면 끝이에요.",
-                   "Arca opens the right Settings pane and shows its icon. Drag the icon into the list and you're done."))
-        }
-    }
-    #endif
     /// macOS permissions, with a way to actually grant them.
     ///
     /// The failure this fixes: the Screen Recording and Accessibility panes make
@@ -209,9 +100,6 @@ struct SettingsView: View {
                     Text(engine.title).tag(engine)
                 }
             }
-            #if os(macOS)
-            .macSettingsPicker(L("받아쓰기 엔진", "Transcription engine"), value: transcriptionEngine.title)
-            #endif
             .pickerStyle(.inline)
             .labelsHidden()
             .onChange(of: transcriptionEngine) { _, engine in
@@ -219,27 +107,15 @@ struct SettingsView: View {
             }
 
             Text(transcriptionEngine.detail)
-                #if os(macOS)
-                .arcaTypography(size: 13, lineHeight: 18)
-                #else
                 .font(.caption)
-                #endif
-                #if os(macOS)
-                .foregroundStyle(ArcaTheme.dim)
-                #else
                 .foregroundStyle(.secondary)
-                #endif
                 .fixedSize(horizontal: false, vertical: true)
 
             if transcriptionEngine == .cloudDiarized, !EngineFactory.hasFinalPassKey {
                 Label(L("인터넷에 연결되면 이 엔진이 자동으로 켜져요.",
                         "This engine turns on by itself once you're online."),
                       systemImage: "exclamationmark.triangle.fill")
-                    #if os(macOS)
-                    .arcaTypography(size: 13, lineHeight: 18)
-                    #else
                     .font(.caption)
-                    #endif
                     .foregroundStyle(ArcaTheme.o1)
             }
         } header: {
@@ -265,34 +141,16 @@ struct SettingsView: View {
                     Label(L("Composio 키를 넣으면 커넥터를 연결할 수 있어요",
                             "Add a Composio key to link connectors"),
                           systemImage: "exclamationmark.triangle.fill")
-                        #if os(macOS)
-                        .arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
-                        #else
                         .font(.callout.weight(.semibold))
-                        #endif
                         .foregroundStyle(ArcaTheme.o1)
                     Text(L("아래에 키와 사용자 ID를 넣어주세요. 맥에서는 ~/.arca/connections.json 파일이 있으면 자동으로 읽어요.",
                            "Enter a key and user ID below. On the Mac, Arca reads ~/.arca/connections.json automatically."))
-                        #if os(macOS)
-                        .arcaTypography(size: 13, lineHeight: 18)
-                        #else
                         .font(.caption)
-                        #endif
-                        #if os(macOS)
-                        .foregroundStyle(ArcaTheme.dim)
-                        #else
                         .foregroundStyle(.secondary)
-                        #endif
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 SecureField(L("Composio API 키", "Composio API key"), text: $composioKey)
-                #if os(macOS)
-                .macSettingsField(L("Composio API 키", "Composio API key"))
-                #endif
                 TextField(L("Composio 사용자 ID", "Composio user ID"), text: $composioUserId)
-                #if os(macOS)
-                .macSettingsField(L("Composio 사용자 ID", "Composio user ID"))
-                #endif
                 Button(L("키 저장하기", "Save key")) {
                     saveComposioCredentials()
                 }
@@ -304,73 +162,38 @@ struct SettingsView: View {
                 HStack(spacing: 10) {
                     Image(systemName: connector.symbol)
                         .frame(width: 20)
-                        #if os(macOS)
-                        .foregroundStyle(connectorHub.accounts[connector.slug] != nil
-                                         ? SettingsStatusColor.success : ArcaTheme.dim)
-                        #else
                         .foregroundStyle(connectorHub.accounts[connector.slug] != nil
                                          ? SettingsStatusColor.success : .secondary)
-                        #endif
                     VStack(alignment: .leading, spacing: 1) {
                         Text(connector.displayName)
                         Text(connectorHub.accounts[connector.slug] != nil
                              ? L("연결됨", "Connected")
                              : L("미연결", "Not connected"))
-                            #if os(macOS)
-                            .arcaTypography(size: 13, lineHeight: 18)
-                            #else
                             .font(.caption)
-                            #endif
-                            #if os(macOS)
-                            .foregroundStyle(connectorHub.accounts[connector.slug] != nil
-                                             ? SettingsStatusColor.success : ArcaTheme.dim)
-                            #else
                             .foregroundStyle(connectorHub.accounts[connector.slug] != nil
                                              ? SettingsStatusColor.success : .secondary)
-                            #endif
                     }
                     Spacer()
                     if connectorHub.accounts[connector.slug] == nil {
                         Button(L("연결하기", "Connect")) {
                             connectFromSettings(connector)
                         }
-                        #if os(macOS)
-                        .buttonStyle(MacSettingsButtonStyle())
-                        #else
                         .buttonStyle(.bordered)
-                        #endif
-                        #if os(macOS)
-                        .controlSize(.regular)
-                        #else
                         .controlSize(.small)
-                        #endif
                         .disabled(!connectorHub.isConfigured || connectingSlug == connector.slug)
                     } else {
                         Image(systemName: "checkmark.circle.fill")
-                            #if os(macOS)
                             .foregroundStyle(SettingsStatusColor.success)
-                            #else
-                            .foregroundStyle(SettingsStatusColor.success)
-                            #endif
                     }
                 }
             }
 
             NavigationLink {
-                #if os(macOS)
-                ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).macProfileDestination()
-                #else
                 ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
-                #endif
             } label: {
-                #if os(macOS)
-                MacSettingsNavigationLabel(title: L("커넥터 모두 보기 (가져오기·Obsidian·membase)",
-                    "See all connectors (import, Obsidian, membase)"), symbol: "app.connected.to.app.below.fill")
-                #else
                 Label(L("커넥터 모두 보기 (가져오기·Obsidian·membase)",
                         "See all connectors (import, Obsidian, membase)"),
                       systemImage: "app.connected.to.app.below.fill")
-                #endif
             }
         } header: {
             Text(L("커넥터", "Connectors"))
@@ -406,11 +229,7 @@ struct SettingsView: View {
             defer { connectingSlug = nil }
             do {
                 let url = try await connectorHub.connectURL(for: connector.slug)
-                #if os(macOS)
-                NSWorkspace.shared.open(url)
-                #else
                 await UIApplication.shared.open(url)
-                #endif
                 // OAuth completes in a browser, so poll until the account appears.
                 for _ in 0..<40 {
                     try? await Task.sleep(for: .seconds(3))
@@ -423,51 +242,6 @@ struct SettingsView: View {
         }
     }
 
-    #if os(macOS)
-    /// The evening pass. On by default — the whole point is that context keeps
-    /// accumulating without the user remembering to ask for it.
-    private var nightlyDigestSection: some View {
-        Section {
-            Toggle(L("매일 저녁 옵시디언에 하루 정리", "Nightly Obsidian digest"),
-                   isOn: $nightlyDigest)
-            Picker(L("정리 시각", "Digest time"), selection: $nightlyDigestHour) {
-                ForEach(18...23, id: \.self) { hour in
-                    Text(L("\(hour)시", "\(hour):00")).tag(hour)
-                }
-            }
-            #if os(macOS)
-            .macSettingsPicker(L("정리 시각", "Digest time"), value: L("\(nightlyDigestHour)시", "\(nightlyDigestHour):00"))
-            #endif
-            .disabled(!nightlyDigest)
-            Button(L("지금 정리하기", "Run now")) {
-                guard let context = AppServices.shared.container?.mainContext else { return }
-                Task { await NightlyDigest.shared.runNow(context: context) }
-            }
-            .disabled(NightlyDigest.shared.isRunning)
-            if let result = NightlyDigest.shared.lastResult {
-                Text(result)
-                    #if os(macOS)
-                    .arcaTypography(size: 13, lineHeight: 18)
-                    #else
-                    .font(.caption)
-                    #endif
-                    #if os(macOS)
-                    .foregroundStyle(ArcaTheme.dim)
-                    #else
-                    .foregroundStyle(.secondary)
-                    #endif
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        } header: {
-            Text(L("하루 정리", "Daily digest"))
-        } footer: {
-            Text(L("워치, 아이폰, 맥에서 녹음한 회의록을 모두 옵시디언에 모아요. 하루가 끝나면 여러 회의에서 찾은 인사이트도 함께 정리해요. 회의록 하나하나는 녹음이 끝나면 바로 보내요.",
-                   "Collects every note from your Watch, iPhone and Mac in Obsidian. At the end of the day, it adds insights across your meetings. Each note goes out as soon as its recording ends."))
-        }
-        .onChange(of: nightlyDigest) { _, value in NightlyDigest.shared.setEnabled(value) }
-        .onChange(of: nightlyDigestHour) { _, _ in NightlyDigest.shared.refreshSettings() }
-    }
-    #endif
 
     /// Body + focus tracking. The footer states plainly where the data goes,
     /// because "health app that quietly uploads your heart data" is the thing a
@@ -482,11 +256,7 @@ struct SettingsView: View {
                 Text(L("10분", "10 min")).tag(10)
                 Text(L("30분", "30 min")).tag(30)
             }
-            #if os(macOS)
-            .macSettingsPicker(L("측정 간격", "Reading interval"), value: L("\(vitalsPollMinutes)분", "\(vitalsPollMinutes) min"))
-            #endif
             .disabled(!vitalsEnabled)
-            #if os(iOS)
             Toggle(L("말로 기록한 식사를 애플 건강에 쓰기", "Write meals I log by voice to Apple Health"),
                    isOn: $vitalsWriteToHealth)
                 .disabled(!vitalsEnabled)
@@ -494,7 +264,6 @@ struct SettingsView: View {
                 Task { await VitalsEngine.shared.requestPermission() }
             }
             .disabled(!vitalsEnabled)
-            #endif
             if let destination = VitalsEngine.configuredRelayScope {
                 Toggle(L("GitHub로 기기 간 바이탈 동기화", "Sync vitals across devices through GitHub"),
                        isOn: Binding(get: { vitalsRelayDestination == destination }, set: { enabled in
@@ -510,9 +279,6 @@ struct SettingsView: View {
                     Text(L("\(hour)시", "\(hour):00")).tag(hour)
                 }
             }
-            #if os(macOS)
-            .macSettingsPicker(L("알림 시각", "Brief time"), value: L("\(morningBriefHour)시", "\(morningBriefHour):00"))
-            #endif
             .disabled(!morningBriefEnabled)
         } header: {
             Text(L("바이탈", "Vitals"))
@@ -560,9 +326,6 @@ struct SettingsView: View {
             Section {
                 NavigationLink {
                     SyncSettingsView()
-                        #if os(macOS)
-                        .macProfileDestination()
-                        #endif
                 } label: {
                     SyncSettingsRowLabel()
                 }
@@ -571,92 +334,29 @@ struct SettingsView: View {
                 Text(L("동기화", "Sync"))
             }
             chatProjectSyncSection
-            #if os(macOS)
-            Section {
-                NavigationLink { AIAccountView().macProfileDestination() } label: {
-                    MacSettingsNavigationLabel(title: L("AI 계정", "AI account"), symbol: "sparkles")
-                }
-            }
-
-            Section(L("외관", "Appearance")) {
-                Picker(L("외관", "Appearance"), selection: $appearance) {
-                    ForEach(MacAppearance.allCases) { choice in
-                        Text(choice.title).tag(choice)
-                    }
-                }
-                #if os(macOS)
-                .macSettingsPicker(L("외관", "Appearance"), value: appearance.title)
-                #endif
-                .onChange(of: appearance) { _, value in value.apply() }
-            }
-            #endif
 
             Section {
                 NavigationLink {
-                    #if os(macOS)
-                    ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).macProfileDestination()
-                    #else
                     ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
-                    #endif
                 } label: {
-                    #if os(macOS)
-                    MacSettingsNavigationLabel(title: L("커넥터", "Connectors"), symbol: "app.connected.to.app.below.fill")
-                    #else
                     Label(L("커넥터", "Connectors"), systemImage: "app.connected.to.app.below.fill")
-                    #endif
                 }
                 NavigationLink {
-                    #if os(macOS)
-                    SkinsView().background(ArcaTheme.bg.ignoresSafeArea()).macProfileDestination()
-                    #else
                     SkinsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
-                    #endif
                 } label: {
-                    #if os(macOS)
-                    MacSettingsNavigationLabel(title: L("스킨", "Skins"), symbol: "paintpalette.fill")
-                    #else
                     Label(L("스킨", "Skins"), systemImage: "paintpalette.fill")
-                    #endif
                 }
                 NavigationLink {
                     BrainView().analyticsScreen("메모리").analyticsPrivate().background(ArcaTheme.bg.ignoresSafeArea())
-                        #if os(iOS)
                         .arcaLegacyDark()
-                        #endif
-                    #if os(macOS)
-                    .macProfileDestination(placement: .leadingOverlay)
-                    #endif
                 } label: {
-                    #if os(macOS)
-                    MacSettingsNavigationLabel(title: L("메모리 브레인", "Memory Brain"), symbol: "brain.head.profile")
-                    #else
                     Label(L("메모리 브레인", "Memory Brain"), systemImage: "brain.head.profile")
-                    #endif
                 }
                 NavigationLink {
                     StorageSettingsView()
-                    #if os(macOS)
-                    .macProfileDestination()
-                    #endif
                 } label: {
-                    #if os(macOS)
-                    MacSettingsNavigationLabel(title: L("저장 공간", "Storage"), symbol: "internaldrive")
-                    #else
                     Label(L("저장 공간", "Storage"), systemImage: "internaldrive")
-                    #endif
                 }
-                #if os(macOS)
-                Toggle(isOn: Binding(
-                    get: { UserDefaults.standard.object(forKey: FloatingCompanionController.enabledKey) as? Bool ?? true },
-                    set: { AppServices.shared.setFloatingCompanion(enabled: $0) })) {
-                    Label(L("화면에 Arca 띄우기 (어디든 옮길 수 있어요)", "Floating Arca (drag anywhere)"), systemImage: "circle.dotted.and.circle")
-                }
-                Button {
-                    NotificationCenter.default.post(name: .arcaOpenChatWindow, object: nil)
-                } label: {
-                    Label(L("채팅을 새 창으로 열기 (⇧⌘J)", "Open chat in its own window (⇧⌘J)"), systemImage: "macwindow.on.rectangle")
-                }
-                #endif
             } footer: {
                 Text(L("Gmail, 캘린더, 드라이브, Slack을 연결하면 Arca가 맥락을 미리 알고 있어요.",
                        "Link Gmail, Calendar, Drive and Slack so Arca knows the context ahead of time."))
@@ -673,9 +373,6 @@ struct SettingsView: View {
                         Text(choice.label).tag(choice)
                     }
                 }
-                #if os(macOS)
-                .macSettingsPicker(L("언어", "Language"), value: language.choice.label)
-                #endif
             } header: {
                 Text(L("언어", "Language"))
             } footer: {
@@ -686,50 +383,25 @@ struct SettingsView: View {
             Section(L("내 정보", "My Info")) {
                 NavigationLink {
                     ProfileView()
-                    #if os(macOS)
-                    .macProfileDestination()
-                    #endif
                 } label: {
-                    #if os(macOS)
-                    MacSettingsNavigationLabel(title: L("프로필", "Profile"), symbol: "person.crop.circle")
-                    #else
                     Label(L("프로필", "Profile"), systemImage: "person.crop.circle")
-                    #endif
                 }
                 TextField(L("이름 (받아쓰기에서 내 말에 붙어요)",
                             "Your name (shown on what you say in transcripts)"),
                           text: $ownerName)
-                #if os(macOS)
-                .macSettingsField(L("이름 (받아쓰기에서 내 말에 붙어요)",
-                            "Your name (shown on what you say in transcripts)"))
-                #endif
                 Picker(L("받아쓰기 언어", "Transcription language"), selection: $localeID) {
                     Text(L("자동 (말하는 언어를 알아봐요)", "Automatic (detects your language)")).tag("auto")
                     Text(L("한국어", "Korean")).tag("ko-KR")
                     Text(L("영어", "English")).tag("en-US")
                 }
-                #if os(macOS)
-                .macSettingsPicker(L("받아쓰기 언어", "Transcription language"), value: localeID == "ko-KR" ? L("한국어", "Korean") : localeID == "en-US" ? L("영어", "English") : L("자동 (말하는 언어를 알아봐요)", "Automatic (detects your language)"))
-                #endif
             }
 
             Section {
                 SecureField(L("OpenAI API 키 (sk-로 시작)", "OpenAI API key (starts with sk-)"), text: $openAIKey)
-                #if os(macOS)
-                .macSettingsField(L("OpenAI API 키 (sk-로 시작)", "OpenAI API key (starts with sk-)"))
-                #endif
                 SecureField(L("ElevenLabs API 키", "ElevenLabs API key"), text: $elevenLabsKey)
-                #if os(macOS)
-                .macSettingsField(L("ElevenLabs API 키", "ElevenLabs API key"))
-                #endif
                 SecureField(L("Anthropic API 키 (sk-ant-로 시작)", "Anthropic API key (starts with sk-ant-)"), text: $anthropicKey)
-                #if os(macOS)
-                .macSettingsField(L("Anthropic API 키 (sk-ant-로 시작)", "Anthropic API key (starts with sk-ant-)"))
-                #endif
                 Button(saved ? L("저장했어요", "Saved") : L("키 저장하기", "Save keys")) {
-                    #if os(iOS)
                     UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    #endif
                     saveKeys()
                 }
             } header: {
@@ -743,15 +415,9 @@ struct SettingsView: View {
 
             VoiceEnrollmentSection()
 
-            #if os(macOS)
-            permissionsSection
-            #endif
 
             connectorsSection
 
-            #if os(macOS)
-            nightlyDigestSection
-            #endif
 
             vitalsSection
 
@@ -761,169 +427,16 @@ struct SettingsView: View {
                        isOn: $ambientHarvest)
                 TextField(L("나를 부르는 Slack 핸들", "Slack handles that ping me"),
                           text: $slackMentionHandles)
-                #if os(macOS)
-                .macSettingsField(L("나를 부르는 Slack 핸들", "Slack handles that ping me"))
-                #endif
                 TextField(L("무시할 내 Slack 이름", "My Slack names to ignore"),
                           text: $slackSelfNames)
-                #if os(macOS)
-                .macSettingsField(L("무시할 내 Slack 이름", "My Slack names to ignore"))
-                #endif
             } footer: {
                 Text(L("Slack 핸들과 이름은 쉼표로 구분해 적어주세요. Arca는 나를 부르거나 내가 처리할 일만 찾아요. 여기 적은 내 이름으로 온 메시지는 건너뛰어요. 답장은 내가 확인해야 보내요.",
                        "Separate Slack handles and names with commas. Arca only looks for pings and real asks. Messages from your own names here are skipped. Replies go out only after you approve them."))
             }
 
-            #if os(macOS)
-            Section {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("문서함", "Document vault"))
-                        Text(documentVaultDisplayPath)
-                            #if os(macOS)
-                            .arcaTypography(size: 13, lineHeight: 18)
-                            #else
-                            .font(.caption)
-                            #endif
-                            #if os(macOS)
-                            .foregroundStyle(ArcaTheme.dim)
-                            #else
-                            .foregroundStyle(.secondary)
-                            #endif
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    Spacer()
-                    Button(L("폴더 고르기", "Choose folder")) { pickDocumentVault() }
-                }
-            } footer: {
-                Text(L("사업자등록증, 통장사본 같은 공식 서류를 넣어두는 폴더예요. 메일로 서류를 요청받으면 Arca가 파일을 첨부한 답장을 준비해요. 내가 승인해야 보내요.",
-                       "A folder for official documents like a business registration or bank copy. When an email asks for one, Arca drafts a reply with the file attached. It sends only after you approve."))
-            }
-            #endif
 
-            #if os(macOS)
-            Section {
-                Picker(L("노치 존재감", "Notch presence"), selection: $notchStyle) {
-                    Text(L("코지 (눈이 살짝 보여요)", "Cozy (eyes peek out)")).tag("cozy")
-                    Text(L("클린 (노치만 보여요)", "Clean (just the notch)")).tag("clean")
-                }
-                #if os(macOS)
-                .macSettingsPicker(L("노치 존재감", "Notch presence"), value: notchStyle == "clean" ? L("클린 (노치만 보여요)", "Clean (just the notch)") : L("코지 (눈이 살짝 보여요)", "Cozy (eyes peek out)"))
-                #endif
-            } footer: {
-                Text(L("코지는 Arca의 눈이 노치 아래에서 커서를 천천히 따라가요. 클린은 일이 생길 때만 Arca가 나타나요. 어느 쪽이든 마우스를 올리면 대시보드가 열려요.",
-                       "Cozy keeps Arca's eyes under the notch, slowly following your cursor. Clean shows Arca only when something happens. Either way, hover to open the dashboard."))
-            }
-
-            Section {
-                Picker(L("자율성 단계", "Autonomy level"), selection: $autonomyRaw) {
-                    ForEach(AutonomyLevel.allCases, id: \.rawValue) { level in
-                        Text(level.label).tag(level.rawValue)
-                    }
-                }
-                #if os(macOS)
-                .macSettingsPicker(L("자율성 단계", "Autonomy level"), value: (AutonomyLevel(rawValue: autonomyRaw) ?? .readOnly).label)
-                #endif
-                Text((AutonomyLevel(rawValue: autonomyRaw) ?? .readOnly).detail)
-                    #if os(macOS)
-                    .arcaTypography(size: 13, lineHeight: 18)
-                    #else
-                    .font(.caption)
-                    #endif
-                    #if os(macOS)
-                    .foregroundStyle(ArcaTheme.dim)
-                    #else
-                    .foregroundStyle(.secondary)
-                    #endif
-            } header: {
-                Text(L("Arca 자율성", "Arca Autonomy"))
-            } footer: {
-                Text(L("ZONE 중에 들어온 할 일을 Arca가 어디까지 혼자 처리할지 정해요. 이 단계를 넘는 일은 직접 처리하도록 남겨둬요.",
-                       "Choose how much Arca handles on its own during ZONE. Anything beyond this level is left for you."))
-            }
-
-            Section {
-                Picker(L("화면 캡처 핫키", "Screen capture hotkey"), selection: $chatHotkey) {
-                    ForEach(ChatHotkey.allCases) { key in
-                        Text(key.label).tag(key.rawValue)
-                    }
-                }
-                #if os(macOS)
-                .macSettingsPicker(L("화면 캡처 핫키", "Screen capture hotkey"), value: ChatHotkey(rawValue: chatHotkey)?.label ?? chatHotkey)
-                #endif
-                Picker(L("Arca 채팅 모델", "Arca chat model"), selection: $chatModel) {
-                    Text("Claude Sonnet 5").tag("claude-sonnet-5")
-                    Text("Claude Opus 4.8").tag("claude-opus-4-8")
-                    Text("Claude Fable 5").tag("claude-fable-5")
-                }
-                #if os(macOS)
-                .macSettingsPicker(L("Arca 채팅 모델", "Arca chat model"), value: ["claude-sonnet-5": "Claude Sonnet 5", "claude-opus-4-8": "Claude Opus 4.8", "claude-fable-5": "Claude Fable 5"][chatModel] ?? chatModel)
-                #endif
-            } header: {
-                Text(L("Arca 라이브 채팅", "Arca live chat"))
-            } footer: {
-                Text(L("핫키를 두 번 누르면 화면을 캡처하고 바로 대화를 시작해요. 스크린샷을 노치로 끌어다 놓아도 돼요. 브라우저를 써야 하면 Codex로 실행할지 먼저 물어봐요. 손쉬운 사용 권한을 켜면 어디서든 핫키를 쓸 수 있어요.",
-                       "Press the hotkey twice to capture the screen and start chatting. You can also drag a screenshot onto the notch. If a task needs the browser, Arca asks before running it with Codex. Turn on Accessibility access to use the hotkey anywhere."))
-            }
-
-            Section {
-                TextField(L("내 메일 주소", "My email"), text: $emailRecipient)
-                #if os(macOS)
-                .macSettingsField(L("내 메일 주소", "My email"))
-                #endif
-                    .onChange(of: emailRecipient) { _, value in
-                        AccountDefaults.set(value, for: "summaryEmailRecipient")
-                    }
-                Toggle(L("회의록을 Obsidian에 자동 저장", "Save meeting notes to Obsidian automatically"),
-                       isOn: $autoObsidianExport)
-                #if os(macOS)
-                Toggle(L("회의 참가자 자동 인식 (통화 화면에서 이름을 읽어요)",
-                         "Recognize attendees (reads names from the call window)"),
-                       isOn: $autoRosterCapture)
-                #endif
-            } header: {
-                Text(L("요약 메일", "Summary email"))
-            } footer: {
-                Text(summaryFooterText)
-            }
-
-            Section {
-                Toggle(L("데이 트래커 켜기", "Turn on the Day Tracker"), isOn: $dayTrackerEnabled)
-                Toggle(L("스냅샷 포함", "Include snapshots"), isOn: $dayTrackerSnapshots)
-                    .disabled(!dayTrackerEnabled)
-                Picker(L("간격", "Interval"), selection: $dayTrackerIntervalMin) {
-                    Text(L("3분", "3 min")).tag(3)
-                    Text(L("5분", "5 min")).tag(5)
-                    Text(L("10분", "10 min")).tag(10)
-                }
-                #if os(macOS)
-                .macSettingsPicker(L("간격", "Interval"), value: L("\(dayTrackerIntervalMin)분", "\(dayTrackerIntervalMin) min"))
-                #endif
-                .disabled(!dayTrackerEnabled || !dayTrackerSnapshots)
-                Picker(L("자동 정리 시각", "Digest time"), selection: $dayTrackerDigestHour) {
-                    ForEach(18...23, id: \.self) { hour in
-                        Text(L("\(hour)시", "\(hour):00")).tag(hour)
-                    }
-                }
-                #if os(macOS)
-                .macSettingsPicker(L("자동 정리 시각", "Digest time"), value: L("\(dayTrackerDigestHour)시", "\(dayTrackerDigestHour):00"))
-                #endif
-                .disabled(!dayTrackerEnabled)
-            } header: {
-                Text(L("데이 트래커", "Day tracker"))
-            } footer: {
-                Text(L("모든 기록은 이 Mac에만 저장해요. 정리를 만들 때만 스냅샷 일부를 AI 모델로 보내요.",
-                       "Everything stays on this Mac. A few snapshots go to the AI model only when you make a digest."))
-            }
-            .onChange(of: dayTrackerEnabled) { _, _ in AppServices.shared.dayLog.applySettings() }
-            .onChange(of: dayTrackerSnapshots) { _, _ in AppServices.shared.dayLog.applySettings() }
-            .onChange(of: dayTrackerIntervalMin) { _, _ in AppServices.shared.dayLog.applySettings() }
-            .onChange(of: dayTrackerDigestHour) { _, _ in AppServices.shared.dayLog.applySettings() }
-            #endif
     }
 
-    #if os(iOS)
     @State private var signingIn = false
 
     /// The phone's settings: one thing per row, no keys or engines on show.
@@ -953,12 +466,10 @@ struct SettingsView: View {
                     }
                 }
                 .disabled(signingIn)
-                #if os(iOS)
                 // Re-render like the Google path: the row reads AccountDefaults.
                 AppleSignInButton { _ in signingIn = true; signingIn = false }
                     .frame(height: 44)
                     .disabled(signingIn)
-                #endif
             }
         }
         Section {
@@ -983,48 +494,32 @@ struct SettingsView: View {
                 SyncSettingsRowLabel()
             }
             .accessibilityIdentifier("settings.sync")
-            #if os(iOS)
             NavigationLink {
                 PrivateMeetingPairingView()
             } label: {
                 Label(L("비공개 회의 사본", "Private meeting copies"), systemImage: "iphone.and.arrow.forward")
             }
-            #endif
         }
         Section {
             NavigationLink(L("고급 설정", "Advanced")) {
                 Form { fullSections.listRowBackground(ArcaTheme.surface) }
-                    #if os(iOS)
                     .scrollContentBackground(.hidden)
                     .background(ArcaTheme.bg)
-                    #endif
                     .navigationTitle(L("고급 설정", "Advanced"))
-                    #if os(iOS)
                     .navigationBarTitleDisplayMode(.inline)
-                    #endif
             }
         }
     }
-    #endif
 
     private var accountSection: some View {
         Section {
-            #if os(macOS)
-            MacSettingsAccountSummary(name: currentAccount.displayName,
-                isDefault: AccountStore.isDefault(currentAccount.id),
-                email: currentAccount.email, notice: accountNotice)
-            #else
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Text(currentAccount.displayName)
                         .font(.headline)
                     if AccountStore.isDefault(currentAccount.id) {
                         Text(L("기본 계정", "Default account"))
-                            #if os(macOS)
-                            .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
-                            #else
                             .font(.caption.weight(.semibold))
-                            #endif
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
                             .background(.secondary.opacity(0.14), in: Capsule())
@@ -1032,28 +527,15 @@ struct SettingsView: View {
                 }
                 if let email = currentAccount.email, !email.isEmpty {
                     Text(email)
-                        #if os(macOS)
-                        .arcaTypography(size: 13, lineHeight: 18)
-                        #else
                         .font(.caption)
-                        #endif
-                        #if os(macOS)
-                        .foregroundStyle(ArcaTheme.dim)
-                        #else
                         .foregroundStyle(.secondary)
-                        #endif
                 }
                 if let accountNotice {
                     Text(accountNotice)
-                        #if os(macOS)
-                        .arcaTypography(size: 13, lineHeight: 18)
-                        #else
                         .font(.caption)
-                        #endif
                         .foregroundStyle(ArcaTheme.o1)
                 }
             }
-            #endif
 
             Menu {
                 ForEach(accounts) { account in
@@ -1071,58 +553,14 @@ struct SettingsView: View {
                 } label: {
                     Label(L("계정 추가하기", "Add account"), systemImage: "plus")
                 }
-                #if os(macOS)
-                Button {
-                    startAsNewUser()
-                } label: {
-                    Label(L("새 사용자로 시작하기 (온보딩 다시 보기)", "Start as a new user (see onboarding)"), systemImage: "sparkles")
-                }
-                #endif
             } label: {
-                #if os(macOS)
-                HStack(spacing: 8) {
-                    Label(L("계정 바꾸기", "Switch account"), systemImage: "person.crop.circle")
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 12, weight: .semibold))
-                        .accessibilityHidden(true)
-                }
-                #else
                 Label(L("계정 바꾸기", "Switch account"), systemImage: "person.crop.circle")
-                #endif
             }
-            #if os(macOS)
-            if accountNotice != nil {
-                Button {
-                    MacPermissionCoach.shared.relaunch()
-                } label: {
-                    Label(L("지금 다시 시작하기", "Restart now"), systemImage: "arrow.clockwise")
-                }
-            }
-            #endif
         } header: {
             Text(L("계정", "Account"))
         }
     }
 
-    #if os(macOS)
-    private var documentVaultDisplayPath: String {
-        if let folder = DocumentVault.folderURL {
-            return folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
-        }
-        return L("No folder yet. Choose one.", ko: "아직 폴더가 없어요. 폴더를 골라주세요.")
-    }
-
-    private func pickDocumentVault() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = L("Use this folder", ko: "이 폴더 쓰기")
-        if panel.runModal() == .OK, let url = panel.url {
-            documentVaultPath = url.path
-        }
-    }
-    #endif
 
     private func saveKeys() {
         if openAIKey.isEmpty {
@@ -1167,9 +605,7 @@ struct SettingsView: View {
     }
 
     private func switchAccount(_ account: ArcaAccount) {
-        #if os(iOS)
         if AccountStore.currentAccountId() != account.id { NowCardSync.invalidate() }
-        #endif
         AccountStore.switchTo(id: account.id)
         reloadAccounts()
         loadScopedSettings()
@@ -1182,9 +618,7 @@ struct SettingsView: View {
 
     private func addAccount() {
         let account = AccountStore.add(displayName: newAccountName, email: newAccountEmail)
-        #if os(iOS)
         NowCardSync.invalidate()
-        #endif
         AccountStore.switchTo(id: account.id)
         reloadAccounts()
         loadScopedSettings()
@@ -1195,15 +629,6 @@ struct SettingsView: View {
                           "Restart Arca to switch accounts.")
     }
 
-    #if os(macOS)
-    /// A brand-new account with nothing in it, switched to and relaunched —
-    /// the owner's account (and everything in it) stays exactly where it is,
-    /// one menu pick away. This is how "log out and see the first run" works
-    /// in an app that has no server-side login.
-    private func startAsNewUser() {
-        AccountSwitcher.logOutToFreshAccount()
-    }
-    #endif
 
     private func loadScopedSettings() {
         emailRecipient = AccountDefaults.string("summaryEmailRecipient") ?? ""

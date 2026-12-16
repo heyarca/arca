@@ -2,9 +2,7 @@ import Foundation
 import SwiftData
 import SwiftUI
 import ArcaVoiceKit
-#if os(iOS)
 import UIKit
-#endif
 
 /// Displays status for existing Mac mini tasks. Completing or retrying a
 /// remote action requires a trusted executor contract, not a new relay task.
@@ -29,11 +27,9 @@ enum MacMiniHandoff {
         }
         guard let line else { return }
         context.insert(TaskStep(taskUID: task.uid, text: line.0, kind: line.1))
-        #if os(iOS)
         if task.state == .done || task.state == .needsUser {
             SummaryNotifier.taskHandled(title: task.title, needsReview: task.state == .needsUser)
         }
-        #endif
     }
 
     // MARK: - Live progress
@@ -108,9 +104,6 @@ struct HandoffStatusLine: View {
                 .buttonStyle(.arcaPress)
                 .sheet(isPresented: $showDetail) {
                     TaskDetailView(taskID: taskID)
-                    #if os(macOS)
-                        .frame(minWidth: 460, minHeight: 560)
-                    #endif
                 }
         }
     }

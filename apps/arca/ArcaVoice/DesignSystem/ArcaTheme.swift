@@ -1,10 +1,6 @@
 import SwiftUI
 import ArcaVoiceKit
-#if os(iOS)
 import UIKit
-#elseif os(macOS)
-import AppKit
-#endif
 
 extension Color {
     static var petOrnamentInk: Color { ArcaTheme.ink }
@@ -16,11 +12,7 @@ enum ArcaTheme {
     static let surface = Color.adaptive(light: 0xF1F2F5, dark: 0x25272D)
     static let surface2 = Color.adaptive(light: 0xFFFFFF, dark: 0x1B1D21)
     static let surface3 = Color.adaptive(light: 0xE8E9ED, dark: 0x353536)
-    #if os(macOS)
-    static let line = Color.adaptive(light: 0x101113, dark: 0xF4F5F7).opacity(0.07)
-    #else
     static let line = Color.adaptive(light: 0x101113, dark: 0x5E5E60, lightOpacity: 0.07)
-    #endif
     static let line2 = Color.adaptive(light: 0x101113, dark: 0x656668).opacity(0.18)
     static let ink = Color.adaptive(light: 0x101113, dark: 0xF4F5F7)
     static let dim = Color.adaptive(light: 0x4A4E57, dark: 0xB7BAC3)
@@ -41,9 +33,6 @@ enum ArcaTheme {
     static let emberDeep = Color.adaptive(light: 0xE8590C, dark: 0xFF6000)
     static let rec = Color(hex: 0xFF4A1C)
     static let live = Color.adaptive(light: 0x23A55A, dark: 0x4CD98A)
-    #if os(macOS)
-    static let progressTrack = Color.adaptive(light: 0xDADCE2, dark: 0x3C3E45)
-    #endif
 
     // Paper — the clean reading surface
     static let paper     = Color(hex: 0xFDFAF6)
@@ -70,7 +59,6 @@ enum ArcaTheme {
 
 extension Color {
     static func adaptive(light: UInt32, dark: UInt32, lightOpacity: Double = 1) -> Color {
-        #if os(iOS)
         Color(uiColor: UIColor { traits in
             let value = traits.userInterfaceStyle == .dark ? dark : light
             return UIColor(red: Double((value >> 16) & 255) / 255,
@@ -78,15 +66,6 @@ extension Color {
                            blue: Double(value & 255) / 255,
                            alpha: traits.userInterfaceStyle == .dark ? 1 : lightOpacity)
         })
-        #else
-        Color(nsColor: NSColor(name: nil) { appearance in
-            let value = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
-            return NSColor(srgbRed: Double((value >> 16) & 255) / 255,
-                           green: Double((value >> 8) & 255) / 255,
-                           blue: Double(value & 255) / 255,
-                           alpha: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 1 : lightOpacity)
-        })
-        #endif
     }
 
     init(hex: UInt32, opacity: Double = 1) {
@@ -242,9 +221,6 @@ struct ArcaPrimaryButtonStyle: ButtonStyle {
                         in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-            #if os(macOS)
-            .arcaInteractiveCursor()
-            #endif
     }
 }
 
@@ -258,9 +234,6 @@ struct ArcaSecondaryButtonStyle: ButtonStyle {
             .overlay(RoundedRectangle(cornerRadius: ArcaRadius.md, style: .continuous).strokeBorder(ArcaTheme.line2))
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-            #if os(macOS)
-            .arcaInteractiveCursor()
-            #endif
     }
 }
 
@@ -509,12 +482,8 @@ enum ArcaMascot {
     /// iPhone: the Mac app's character art, so both screens show one Arca.
     @ViewBuilder
     func image(width: CGFloat, mood: PetMood = .idle) -> some View {
-        #if os(iOS)
         Image("ArcaCurrentCharacter").resizable().scaledToFit()
             .frame(width: width, height: width).accessibilityHidden(true)
-        #else
-        ArcaPet(size: width, mood: mood)
-        #endif
     }
 }
 
@@ -522,14 +491,10 @@ enum ArcaMascot {
 struct ArcaAvatarView: View {
     var size: CGFloat = 30
     var body: some View {
-        #if os(iOS)
         Image("ArcaCurrentCharacter").resizable().scaledToFit()
             .frame(width: size * 0.86, height: size * 0.86)
             .frame(width: size, height: size)
             .accessibilityHidden(true)
-        #else
-        ArcaPetAvatar(size: size)
-        #endif
     }
 }
 
@@ -626,9 +591,6 @@ struct ArcaPressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-            #if os(macOS)
-            .arcaInteractiveCursor()
-            #endif
     }
 }
 

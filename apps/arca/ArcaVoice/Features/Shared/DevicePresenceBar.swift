@@ -122,13 +122,8 @@ struct DevicePresenceBar: View {
     }
 
     private static var soloHint: String {
-        #if os(macOS)
-        return L("아이폰에서 Arca를 열면 여기에 함께 보여요",
-                 "Open Arca on your iPhone and it shows up here")
-        #else
         return L("맥에서 Arca를 열면 여기에 함께 보여요",
                  "Open Arca on your Mac and it shows up here")
-        #endif
     }
 }
 

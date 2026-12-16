@@ -5,11 +5,7 @@ import ArcaVoiceKit
 /// and the merge rules use.
 enum VitalsDevice {
     static var current: String {
-        #if os(macOS)
-        return "mac"
-        #else
         return "iphone"
-        #endif
     }
 }
 

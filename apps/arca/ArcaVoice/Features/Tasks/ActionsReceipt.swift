@@ -25,9 +25,7 @@ struct ActionsReceiptScreen: View {
                 .background(ArcaTheme.bg.ignoresSafeArea(edges: .top))
         }
         .background(ArcaBackground())
-        #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
-        #endif
         .analyticsPrivate()
     }
 
@@ -181,9 +179,6 @@ struct ActionsReceiptBody: View {
                         .foregroundStyle(ArcaTheme.link)
                 }
                 .buttonStyle(.plain)
-                #if os(macOS)
-                .arcaInteractiveCursor()
-                #endif
             }
             if case .task(let t) = subject, let result = t.resultMarkdown, !result.isEmpty {
                 Button { onEvent(.result(t)) } label: {
@@ -192,9 +187,6 @@ struct ActionsReceiptBody: View {
                         .foregroundStyle(ArcaTheme.link)
                 }
                 .buttonStyle(.plain)
-                #if os(macOS)
-                .arcaInteractiveCursor()
-                #endif
             }
         }
         .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)

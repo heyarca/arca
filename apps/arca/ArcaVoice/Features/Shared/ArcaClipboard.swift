@@ -1,10 +1,6 @@
 import SwiftUI
 import ArcaVoiceKit
-#if os(macOS)
-import AppKit
-#else
 import UIKit
-#endif
 
 /// Copy to the clipboard, on either platform.
 ///
@@ -17,12 +13,7 @@ enum ArcaClipboard {
     @discardableResult
     static func copy(_ text: String) -> Bool {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        #if os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #else
         UIPasteboard.general.string = text
-        #endif
         return true
     }
 }
@@ -50,9 +41,7 @@ struct CopyButton: View {
     var body: some View {
         Button {
             let copied = ArcaClipboard.copy(text())
-            #if os(iOS)
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            #endif
             withAnimation(.spring(duration: 0.25)) { justCopied = copied; wasEmpty = !copied }
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(1.6))
@@ -78,41 +67,6 @@ struct CopyButton: View {
     }
 }
 
-#if os(macOS)
-/// A small "Copy" control for a card header on the Mac. It copies the Markdown
-/// source as written and confirms itself like `CopyButton`.
-struct MacMarkdownCopyButton: View {
-    let markdown: String
-    /// What is copied, for VoiceOver: a page can show several of these.
-    let subject: String
-    @State private var copied = false
-
-    var body: some View {
-        Button {
-            guard ArcaClipboard.copy(markdown) else { return }
-            withAnimation { copied = true }
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(1.4))
-                withAnimation { copied = false }
-            }
-        } label: {
-            Label(copied ? L("복사했어요", "Copied") : L("복사", "Copy"),
-                  systemImage: copied ? "checkmark" : "doc.on.doc")
-                .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
-                .labelStyle(.titleAndIcon)
-                .padding(.horizontal, 6).padding(.vertical, 4)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(copied ? SettingsStatusColor.success : ArcaTheme.dim)
-        // The hand cursor covers the whole clickable area, then the label is pulled back to the card's edge.
-        .arcaInteractiveCursor()
-        .padding(.horizontal, -6).padding(.vertical, -4)
-        .help(L("마크다운 그대로 복사해요", "Copy as Markdown"))
-        .accessibilityLabel(copied ? L("복사했어요", "Copied") : L("\(subject) 복사", "Copy \(subject)"))
-    }
-}
-#endif
 
 /// Builds the copyable markdown for a session. Shared by every copy affordance so
 /// the clipboard, the vault and the daily digest can't drift apart.

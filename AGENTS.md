@@ -17,8 +17,8 @@ Apple apps, a Next.js web dashboard, and an Electron desktop app. A root
 
 ## Native Apple apps: `apps/arca/`
 
-- Swift 6 and SwiftUI. Targets include `ARCA` for iOS and macOS,
-  `ArcaVoiceWatch`, `ArcaVoiceShare`, `ArcaVoiceWidgets`, and `ARCA-Test`.
+- Swift 6 and SwiftUI. Targets include `ARCA` for iOS,
+  `ArcaVoiceWatch`, `ArcaVoiceShare`, `ArcaVoiceWidgets`, and `ArcaClip`.
 - Edit `apps/arca/project.yml`, then run `xcodegen generate` from
   `apps/arca/`. The committed `ARCA.xcodeproj` and Info.plist files are
   generated outputs. Put plist properties in `project.yml`.
@@ -39,7 +39,7 @@ Apple apps, a Next.js web dashboard, and an Electron desktop app. A root
   `Packages/ArcaVoiceKit/Sources/Intelligence/Hashline.swift`. It accepts tagged
   `N#ID|text` lines and `N#ID`-anchored edits. A stale tag rejects the entire
   edit. Do not substitute find/replace or whole-text rewriting for that path.
-- The native iPhone and Mac apps use `RelaySync.swift` for GitHub-repository
+- The iPhone app uses `RelaySync.swift` for GitHub-repository
   sync of tasks and session transcripts. Audio stays local per device.
 
 ## Web dashboard: repository root

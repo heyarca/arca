@@ -2,9 +2,7 @@ import Foundation
 import SwiftData
 import SwiftUI
 import ArcaVoiceKit
-#if os(iOS)
 import UIKit
-#endif
 
 /// Sets up GitHub sync for one Arca account. Meeting notes and transcripts
 /// sync after repository confirmation; audio transfers are per recording.
@@ -103,11 +101,7 @@ final class SyncCenter {
     }
 
     static var deviceName: String {
-        #if os(macOS)
-        Host.current().localizedName ?? "Mac"
-        #else
         UIDevice.current.name
-        #endif
     }
 
     // MARK: Status
@@ -143,15 +137,9 @@ final class SyncCenter {
 
     /// The same stored account, repository and credential must authorize both
     /// the start and later commits of an async operation.
-    #if os(macOS)
-    func invalidateHandoffAccess() { connectionRevision += 1 }
-    #endif
 
     func relayAccess(allowOffline: Bool = false) -> RelayAccess? {
         let account = accountId
-        #if os(macOS)
-        guard !MacHandoffRelayPause.shared.isPaused(account: account) else { return nil }
-        #endif
         guard isLaunchAccount,
               let connection = store.connection(accountId: account),
               SyncPairing.isRepositoryName(connection.repo),
@@ -348,9 +336,6 @@ final class SyncCenter {
 
     func createRepository() async {
         let account = accountId
-        #if os(macOS)
-        guard !MacHandoffRelayPause.shared.isPaused(account: account) else { return }
-        #endif
         let flow = flowRevision
         guard busy == .none, login != nil, isCurrentFlow(flow, account: account),
               let token = store.token(accountId: account) else { return }
@@ -376,9 +361,6 @@ final class SyncCenter {
     private func verify(repo: String, configuring: Bool) async -> Bool {
         let target = repo.trimmingCharacters(in: .whitespacesAndNewlines)
         let account = accountId
-        #if os(macOS)
-        guard !MacHandoffRelayPause.shared.isPaused(account: account) else { return false }
-        #endif
         let flow = flowRevision
         guard busy == .none, isCurrentFlow(flow, account: account) else { return false }
         guard let token = store.token(accountId: account) else {

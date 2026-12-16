@@ -511,13 +511,3 @@ private struct LinkResponse: Decodable {
     let redirectUrl: String
     let connectedAccountId: String?
 }
-
-#if DEBUG && os(macOS)
-extension ConnectorHub {
-    static func profileFixture() -> ConnectorHub {
-        let hub = ConnectorHub()
-        hub.accounts = ["GMAIL": "fictional-gmail-account", "GOOGLECALENDAR": "fictional-calendar-account"]
-        return hub
-    }
-}
-#endif

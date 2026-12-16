@@ -6,9 +6,9 @@ Last reviewed: 2026-11-30 against Swift HEAD `6f9717f7` (the `ArcaVoice` sources
 
 ## Source of truth
 
-- The Swift Mac app: `apps/arca/ArcaVoice/`. The Mac shell is `Features/Home/CompanionHomeView.swift` (sidebar, welcome, routing), `App/ArcaSection.swift` (destinations), `App/ArcaVoiceApp.swift` (windows). Design primitives live in `DesignSystem/`: `ArcaTheme.swift` (color, spacing, radius), `ArcaFont.swift` (type), `ArcaCraftComponents.swift` (glass, header controls, cards, bubbles, composer shell), `ArcaPet.swift` and `SpiritFace.swift` (the mascot), `MacSettingsComponents.swift` (settings rows and fields).
+- The historical Swift Mac app at `6f9717f7`: `apps/arca/ArcaVoice/`. The Mac shell is `Features/Home/CompanionHomeView.swift` (sidebar, welcome, routing), `App/ArcaSection.swift` (destinations), `App/ArcaVoiceApp.swift` (windows). Design primitives live in `DesignSystem/`: `ArcaTheme.swift` (color, spacing, radius), `ArcaFont.swift` (type), `ArcaCraftComponents.swift` (glass, header controls, cards, bubbles, composer shell), `ArcaPet.swift` and `SpiritFace.swift` (the mascot), `MacSettingsComponents.swift` (settings rows and fields).
 - Screen references: Chat `Features/Chat/` (`MacChatPane.swift`, `MacChatList.swift`, `ChatSidebarView.swift`), Library `Features/Sessions/` (`CompanionLibraryView.swift`, `SessionListView.swift`, `SessionDetailView.swift`), Actions `Features/Tasks/MacActionsPane.swift`, Profile `Features/Profile/MacProfileView.swift` and `Features/Settings/`, Memory `Features/Brain/MacMemoryPane.swift`, Day `Features/DayLog/MacDayLogView.swift`, Condition `Features/Vitals/VitalsView.swift`.
-- When Swift and desktop disagree, Swift wins on visual values. Where the desktop cannot back a Swift control with real data, it renders the Swift anatomy with an honest unknown (a dash, a disabled control with a tooltip) instead of inventing state.
+- Use the desktop design tokens for current visual values. Where the desktop cannot back a Swift control with real data, it renders the Swift anatomy with an honest unknown (a dash, a disabled control with a tooltip) instead of inventing state.
 
 ## Product surfaces
 

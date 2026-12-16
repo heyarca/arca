@@ -615,21 +615,6 @@ struct ArcaPet: View {
         .modifier(PetGestures(enabled: interactive, size: size,
                               onTap: poke, onLongPress: hold, finger: $finger,
                               onStroke: { x in if stroke.feed(x: x, at: .now, minTravel: size * 0.1) { pettedAt = .now } }))
-        #if os(macOS)
-        .onContinuousHover { phase in
-            switch phase {
-            case .active(let location):
-                // Stroking side to side over any pet makes it giggle.
-                if stroke.feed(x: location.x, at: .now, minTravel: size * 0.1) { pettedAt = .now }
-                guard desktopCompanion else { return }
-                finger = CGPoint(x: max(-1, min(1, (location.x - size / 2) / (size / 2))),
-                                 y: max(-1, min(1, (location.y - size / 2) / (size / 2))))
-            case .ended:
-                stroke = PetStroke()
-                finger = nil
-            }
-        }
-        #endif
         .onChange(of: mood) { _, _ in moodAt = .now }
         #if os(iOS)
         .onAppear { if animated && interactive && !reduceMotion { tilt.start() } }
@@ -733,9 +718,6 @@ private struct PetGestures: ViewModifier {
                                          y: max(-1, min(1, (v.location.y - size / 2) / (size / 2))))
                     }
                     .onEnded { _ in finger = nil })
-                #if os(macOS)
-                .arcaInteractiveCursor()
-                #endif
         } else {
             content
         }

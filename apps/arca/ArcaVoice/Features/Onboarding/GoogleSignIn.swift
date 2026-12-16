@@ -1,11 +1,7 @@
 import AuthenticationServices
 import Foundation
 import ArcaVoiceKit
-#if os(macOS)
-import AppKit
-#else
 import UIKit
-#endif
 
 /// "Google로 계속하기": the in-app sheet for ARCA Cloud's Google sign-in.
 ///
@@ -57,12 +53,8 @@ final class GoogleSignIn: NSObject, ASWebAuthenticationPresentationContextProvid
 
     nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         MainActor.assumeIsolated {
-            #if os(macOS)
-            return NSApp.keyWindow ?? NSApp.windows.first ?? ASPresentationAnchor()
-            #else
             let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             return scenes.flatMap(\.windows).first(where: \.isKeyWindow) ?? ASPresentationAnchor()
-            #endif
         }
     }
 }

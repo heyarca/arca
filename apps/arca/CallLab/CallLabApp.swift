@@ -13,9 +13,6 @@ struct CallLabApp: App {
     var body: some Scene {
         WindowGroup {
             CallLabView()
-                #if os(macOS)
-                .frame(minWidth: 420, minHeight: 620)
-                #endif
         }
     }
 }

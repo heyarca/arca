@@ -1,9 +1,7 @@
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
-#if os(iOS)
 import UIKit
-#endif
 
 /// The one way meeting notes leave the app, on iPhone and Mac: the approve
 /// card, the recipients sheet and the Mac's "send to me" all call this, so
@@ -12,9 +10,6 @@ import UIKit
 enum MeetingShareSend {
     private static var activeShares: Set<String> = []
 
-    #if os(macOS)
-    static var handoffShareInProgress: Bool { !activeShares.isEmpty }
-    #endif
 
     static func canShareHere(_ session: RecordingSession) -> Bool {
         MeetingLibrarySync.canShareHere(session, audioExists: localAudioExists)
@@ -43,9 +38,6 @@ enum MeetingShareSend {
 
     static func approve(session: RecordingSession, notes: MeetingNotes, recipients: [String],
                         slackChannel: String?, context: ModelContext) async -> MeetingShare.Outcome {
-        #if os(macOS)
-        guard !RelaySync.shared.handoffPaused else { return .blocked(L("GitHub 동기화를 다시 시작한 후 공유해 주세요.", "Resume GitHub Relay before sharing.")) }
-        #endif
         guard canShareHere(session) else { return .blocked(useRecordingDevice) }
         let shareID = AccountDefaults.key("meetingShare." + session.directoryName)
         guard activeShares.insert(shareID).inserted else { return .blocked(L("공유 중이에요.", "Sharing is already in progress.")) }
@@ -87,9 +79,6 @@ enum MeetingShareSend {
     /// duplicate warning acknowledged first.
     static func resend(session: RecordingSession, notes: MeetingNotes, target: String,
                        acceptDuplicateRisk: Bool, context: ModelContext) async -> MeetingShare.Outcome {
-        #if os(macOS)
-        guard !RelaySync.shared.handoffPaused else { return .blocked(L("GitHub 동기화를 다시 시작한 후 공유해 주세요.", "Resume GitHub Relay before sharing.")) }
-        #endif
         guard canResendHere(session), let note = session.note else { return .blocked(useRecordingDevice) }
         let shareID = AccountDefaults.key("meetingShare." + session.directoryName)
         guard activeShares.insert(shareID).inserted else { return .blocked(L("공유 중이에요.", "Sharing is already in progress.")) }
@@ -135,7 +124,6 @@ enum MeetingShareSend {
     }
 }
 
-#if os(iOS)
 /// "승인하고 보내기": the summary that will go out (editable), who gets it,
 /// optionally a Slack channel, and one button. Nothing leaves before the tap;
 /// once sent the card shows what went where, on every device.
@@ -458,4 +446,3 @@ private struct FlowLayout: Layout {
         }
     }
 }
-#endif

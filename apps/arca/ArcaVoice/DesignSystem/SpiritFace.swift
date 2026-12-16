@@ -24,21 +24,8 @@ struct ArcaPetAvatar: View {
     var pose = PetPose()
 
     var body: some View {
-        #if os(iOS)
         Image("ArcaCurrentCharacter").resizable().scaledToFit()
             .frame(width: size, height: size).accessibilityHidden(true)
-        #else
-        ArcaPetFrame(size: size * 0.8, t: t, mood: mood, pose: pose, showsShadow: false,
-                     ornamentInk: Color(hex: 0x101113))
-            .offset(y: size * 0.03)
-            .frame(width: size, height: size)
-            .background(LinearGradient(colors: [Color(red: 1, green: 246.0 / 255, blue: 238.0 / 255),
-                                                        Color(red: 1, green: 221.0 / 255, blue: 194.0 / 255)],
-                                       startPoint: .top, endPoint: .bottom), in: Circle())
-            .overlay(Circle().strokeBorder(Color(red: 16.0 / 255, green: 17.0 / 255, blue: 19.0 / 255).opacity(0.07), lineWidth: 1))
-            .shadow(color: Color(red: 16.0 / 255, green: 17.0 / 255, blue: 19.0 / 255).opacity(0.1), radius: 10, y: 3)
-            .accessibilityHidden(true)
-        #endif
     }
 }
 
@@ -751,11 +738,7 @@ private struct TapIfInteractive: ViewModifier {
     let enabled: Bool
     let action: () -> Void
     func body(content: Content) -> some View {
-        #if os(macOS)
-        if enabled { content.onTapGesture(perform: action).arcaInteractiveCursor() } else { content }
-        #else
         if enabled { content.onTapGesture(perform: action) } else { content }
-        #endif
     }
 }
 

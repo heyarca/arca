@@ -333,17 +333,6 @@ final class AmbientOps {
                 }
                 await approve(proposal, context: context, auto: true)
             }
-            #if os(macOS)
-            if let first = pendingQuestions.first {
-                let question = first.question
-                    ?? L("Reply to \(first.author)?", ko: "\(first.author)님에게 답장할까요?")
-                let suffix = pendingQuestions.count > 1
-                    ? L(" (+\(pendingQuestions.count - 1) more)",
-                        ko: " 외 \(pendingQuestions.count - 1)건")
-                    : ""
-                AppServices.shared.notch.showNotice("\(question)\(suffix)", seconds: 8)
-            }
-            #endif
         } catch {
             lastError = UserFacingError.message(for: error)
         }
@@ -562,15 +551,6 @@ final class AmbientOps {
             // Traction: a delegated reply actually left the building.
             BrainClient.track(auto ? "auto_executed" : "proposal_approved")
             BrainClient.track("loop_closed")
-            #if os(macOS)
-            let target = proposal.author.isEmpty ? proposal.channel : proposal.author
-            let what = proposal.attachmentName.map {
-                L(" with \($0)", ko: " (\($0) 첨부)")
-            } ?? ""
-            AppServices.shared.notch.celebrate(auto
-                ? L("Replied to \(target)\(what) for you", ko: "\(target)에 대신 답장했어요\(what)")
-                : L("Replied to \(target)\(what)", ko: "\(target)에 답장했어요\(what)"))
-            #endif
         } catch {
             proposal.stateRaw = "failed"
             lastError = UserFacingError.message(for: error)
@@ -717,11 +697,6 @@ final class AmbientOps {
         defaults.set(today, forKey: "lastAutoBriefDay")
 
         await generateBriefing(context: context)
-        #if os(macOS)
-        if briefing != nil {
-            AppServices.shared.notch.showNotice("아침 브리핑이 준비됐어요. 대시보드에서 볼 수 있어요.", seconds: 8)
-        }
-        #endif
     }
 
     /// What to do today, what to ask of people, what already got done.

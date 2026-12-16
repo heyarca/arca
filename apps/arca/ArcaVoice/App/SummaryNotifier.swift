@@ -30,27 +30,17 @@ enum SummaryNotifier {
         let awaitingApproval = record.note.map { MeetingShare.sentDate(of: $0) == nil } ?? true
 
         Task { @MainActor in
-            #if os(macOS)
-            AppServices.shared.notch.celebrate(L("회의록이 준비됐어요: \(title)", "Notes are ready: \(title)"))
-            #endif
             guard await ensurePermission() else { return }
             let content = UNMutableNotificationContent()
             // First line is the gist — a notification is read once, at a glance.
             let gist = notes.summaryMarkdown
                 .split(whereSeparator: \.isNewline).first
                 .map { String($0.prefix(90)) } ?? title
-            #if os(iOS)
             // The tap opens the meeting at its "승인하고 보내기" card.
             content.title = awaitingApproval
                 ? L("회의록이 준비됐어요. 승인하면 보내요", "Notes ready. Approve to send")
                 : title
             content.body = awaitingApproval ? "\(title)\n\(gist)" : gist
-            #else
-            content.title = title
-            content.body = actionCount > 0
-                ? gist + L("\n할 일이 \(actionCount)개 있어요. 대신 할 수 있는 일은 물어볼게요.", "\n\(actionCount) to-dos. I'll ask about the ones I can do for you.")
-                : gist
-            #endif
             content.sound = .default
             content.userInfo = ["sessionUID": uid]
             let request = UNNotificationRequest(

@@ -15,20 +15,6 @@ final class RelaySync {
     private(set) var lastSyncAt: Date?
     private(set) var lastError: String?
 
-    #if os(macOS)
-    private(set) var handoffPaused = false
-
-    func setHandoffPaused(_ paused: Bool) {
-        let account = ArcaVoiceApp.activeAccountId
-        guard account == AccountStore.currentAccountId(), SyncCenter.shared.busy == .none else { return }
-        MacHandoffRelayPause.shared.setPaused(paused, account: account)
-        handoffPaused = paused
-        SyncCenter.shared.invalidateHandoffAccess()
-        debounceTask?.cancel()
-        syncRequestedWhileBusy = false
-        if !paused { scheduleSync(after: 0) }
-    }
-    #endif
 
     @ObservationIgnored private var container: ModelContainer?
     @ObservationIgnored private var loopTask: Task<Void, Never>?
@@ -45,45 +31,11 @@ final class RelaySync {
 
     func configure(container: ModelContainer) {
         self.container = container
-        #if os(macOS)
-        handoffPaused = MacHandoffRelayPause.shared.isPaused(account: ArcaVoiceApp.activeAccountId)
-        if !handoffPaused { dedupeUIDs() }
-        #else
         dedupeUIDs()
-        #endif
-        #if os(macOS)
-        // The Mac is the always-on side: poll so phone-created tasks get
-        // picked up and run without the app being touched.
-        loopTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                await self?.syncNow()
-                // Ambient ops, todo triage, and the Obsidian pull/push all ride
-                // the same heartbeat (each throttles itself internally).
-                if self?.handoffPaused == false, let context = self?.container?.mainContext {
-                    await AmbientOps.shared.harvest(context: context)
-                    await AmbientOps.shared.autoBriefIfDue(context: context)
-                    TodoTriage.sweepIfDue(context: context)
-                    await ObsidianAutoImport.runIfDue(context: context)
-                    // Exports anything the phone or watch recorded (their own
-                    // export path is macOS-only, so it never ran for them), then
-                    // writes the evening day note once past the digest hour.
-                    await NightlyDigest.shared.runIfDue(context: context)
-                    await FinalPassRunner.backfillMemoriesIfNeeded(context: context)
-                    FinalPassRunner.markSilentRecordings(context: context)
-                }
-                // Crashes from the phone can only reach the vault via the Mac.
-                if self?.handoffPaused == false { await CrashNoteSync.runIfDue() }
-                try? await Task.sleep(for: .seconds(60))
-            }
-        }
-        #endif
     }
 
     /// Push soon (debounced) — call after local mutations.
     func scheduleSync(after seconds: Double = 3) {
-        #if os(macOS)
-        guard !handoffPaused else { return }
-        #endif
         debounceTask?.cancel()
         debounceTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
@@ -156,11 +108,7 @@ final class RelaySync {
         lastSyncAt = .now
         lastError = (taskError ?? meetingError).map { UserFacingError.message(for: $0) }
         guard taskError == nil else { return }
-        #if os(macOS)
-        runRelayedTasks(context: context)
-        #else
         MacMiniHandoff.watch()
-        #endif
     }
 
     /// Tasks only: pull → merge → push when something changed. Cheap enough to
@@ -512,38 +460,6 @@ final class RelaySync {
         return byUID.values.sorted { $0.uid.uuidString < $1.uid.uuidString }.map(TaskWire.init)
     }
 
-    #if os(macOS)
-    /// The Mac agent: classify unjudged relay arrivals, then run anything the
-    /// user tossed on another device (state == .tossed) or that the autonomy
-    /// level lets ARCA take end-to-end without being asked.
-    private func runRelayedTasks(context: ModelContext) {
-        let tasks = (try? context.fetch(FetchDescriptor<TodoTask>())) ?? []
-        // `arca:*` hand-offs belong to the Mac mini's Hermes ARCA — never run them here too.
-        for task in tasks where !task.isMacMiniHandoff {
-            switch task.state {
-            case .open where task.autonomyRationale.isEmpty && task.sourceRaw != "mac":
-                Task { @MainActor in
-                    await TaskEngine.shared.classify(task)
-                    task.touch()
-                    try? context.save()
-                    // Full delegation: if the trust level covers it, the Mac
-                    // just does it — that's what "arca it" means.
-                    if task.isTossable() {
-                        BrainClient.track("auto_executed")
-                        TaskEngine.shared.toss(task)
-                    }
-                    self.scheduleSync()
-                }
-            case .tossed:
-                // Tossed elsewhere (e.g. iPhone) — the Mac actually runs it.
-                TaskEngine.shared.toss(task)
-                scheduleSync(after: 10)
-            default:
-                break
-            }
-        }
-    }
-    #endif
 
     /// A one-time safety net: rows migrated before `uid` existed can share a
     /// generated value — regenerate duplicates so relay identity is unique.
@@ -559,11 +475,7 @@ final class RelaySync {
     }
 
     private static var deviceName: String {
-        #if os(macOS)
-        return "mac"
-        #else
         return "iphone"
-        #endif
     }
 
     // MARK: - Meeting share claim

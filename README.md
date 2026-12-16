@@ -8,14 +8,14 @@ They share product concepts, but their runtimes and verification steps differ.
 
 | Path | Product | Implementation |
 | --- | --- | --- |
-| [apps/arca/](apps/arca/) | Native Apple companion apps | Swift 6 and SwiftUI for iOS, macOS, watchOS, extensions, and widgets |
+| [apps/arca/](apps/arca/) | Native Apple companion apps | Swift 6 and SwiftUI for iOS, watchOS, extensions, and widgets |
 | Repository root | Web dashboard, site, and server API routes | Next.js and TypeScript |
 | [desktop/](desktop/) | Arca desktop | Electron shell, shared React UI, and Rust services |
 
 Electron is the only desktop target for new features and release packaging.
 The retained Tauri host in `desktop/apps/desktop/src-tauri/` is frozen. The React
 source in `desktop/apps/desktop/src/` remains active and is shared by Electron.
-The Swift macOS app is a separate native product.
+The former Swift Mac app is available in Git history at `0f1edbbb`.
 
 ## Current desktop behavior
 

@@ -50,9 +50,7 @@ struct ChatSidebarView: View {
             if searching { searchField.padding(.horizontal, 16).padding(.bottom, 10) }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    #if os(iOS)
                     if appliedQuery.isEmpty { mainChatRow }
-                    #endif
                     newChatRow
                     let index = visible
                     if index.isEmpty && !appliedQuery.isEmpty {
@@ -131,9 +129,7 @@ struct ChatSidebarView: View {
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
                 .arcaTypography(size: 15, lineHeight: 20)
-                #if os(iOS)
                 .submitLabel(.search)
-                #endif
         }
         .padding(.horizontal, 12).frame(height: 38)
         .background(ArcaTheme.surface, in: Capsule())
@@ -148,21 +144,12 @@ struct ChatSidebarView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
-        #if os(macOS)
-        .help(label)
-        .arcaInteractiveCursor()
-        #endif
     }
 
     private static func isMain(_ id: String) -> Bool {
-        #if os(iOS)
         id == PhoneChatStorage.mainID
-        #else
-        false
-        #endif
     }
 
-    #if os(iOS)
     /// Pinned at the top: the one ongoing chat with Arca, apart from the per-project threads.
     private var mainChatRow: some View {
         let id = PhoneChatStorage.mainID
@@ -193,7 +180,6 @@ struct ChatSidebarView: View {
         .accessibilityLabel(L("메인 채팅", "Main chat"))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
-    #endif
 
     private var newChatRow: some View {
         Button(action: onNew) {
@@ -416,9 +402,7 @@ struct ChatSidebarView: View {
     }
 
     private func haptic() {
-        #if os(iOS)
         UISelectionFeedbackGenerator().selectionChanged()
-        #endif
     }
 
     /// The kind of chat, by where it started.
@@ -520,9 +504,7 @@ struct ChatProjectSuggestionBar: View {
     /// offer never comes back. 44 pt target around a small glyph.
     private var dismissButton: some View {
         Button {
-            #if os(iOS)
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            #endif
             store.ignore(conversationId)
         } label: {
             Image(systemName: "xmark").font(.system(size: 12, weight: .semibold))
@@ -533,17 +515,11 @@ struct ChatProjectSuggestionBar: View {
         .buttonStyle(.plain)
         .padding(.top, 2).padding(.trailing, 2)
         .accessibilityLabel(L("그냥 두기", "Leave it"))
-        #if os(macOS)
-        .help(L("그냥 두기", "Leave it"))
-        .arcaInteractiveCursor()
-        #endif
     }
 
     private func chip(_ title: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
         Button {
-            #if os(iOS)
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            #endif
             action()
         } label: {
             Text(title).arcaTypography(size: 14, lineHeight: 18, weight: .medium)
@@ -554,8 +530,5 @@ struct ChatProjectSuggestionBar: View {
                 .overlay { if !primary { Capsule().strokeBorder(ArcaTheme.line, lineWidth: 1) } }
         }
         .buttonStyle(.arcaPress)
-        #if os(macOS)
-        .arcaInteractiveCursor()
-        #endif
     }
 }

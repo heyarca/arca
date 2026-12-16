@@ -1,9 +1,6 @@
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
-#if os(macOS)
-import AppKit
-#endif
 
 /// One message in any ARCA chat surface, drawn with the shared Crafted
 /// components: user and assistant Markdown text as 22 pt bubbles,
@@ -33,13 +30,8 @@ struct ChatBubbleView: View {
                 switch destination {
                 case .task(let id, let route):
                     ChatTaskDestinationView(taskID: id, route: route)
-                        #if os(macOS)
-                        .frame(minWidth: 460, minHeight: 560)
-                        #endif
-                #if os(iOS)
                 case .recording(let directory):
                     NavigationStack { ChatRecordingDestination(directoryName: directory) }
-                #endif
                 }
             }
     }
@@ -114,14 +106,8 @@ struct ChatBubbleView: View {
                     Label(L("노트로 저장", "Save as note"), systemImage: "doc.badge.plus")
                         .arcaTypography(size: 13, lineHeight: 16, weight: .medium)
                         .foregroundStyle(ArcaTheme.o1)
-                        #if os(macOS)
-                        .contentShape(Rectangle())
-                        #endif
                 }
                 .buttonStyle(.plain)
-                #if os(macOS)
-                .arcaInteractiveCursor()
-                #endif
                 .padding(.leading, 2)
             }
         }
@@ -143,19 +129,11 @@ struct ChatBubbleView: View {
 
     @ViewBuilder
     private func imageView(_ data: Data) -> some View {
-        #if os(macOS)
-        if let image = NSImage(data: data) {
-            Image(nsImage: image).resizable().scaledToFit()
-                .frame(maxWidth: 260, maxHeight: 180)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
-        #else
         if let image = UIImage(data: data) {
             Image(uiImage: image).resizable().scaledToFit()
                 .frame(maxWidth: 260, maxHeight: 180)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        #endif
     }
 }
 
@@ -187,14 +165,8 @@ struct ThoughtCloud: View {
                             .font(.system(size: 10, weight: .bold)).foregroundStyle(ArcaTheme.mute)
                     }
                 }
-                #if os(macOS)
-                .contentShape(Rectangle())
-                #endif
             }
             .buttonStyle(.plain)
-            #if os(macOS)
-            .arcaInteractiveCursor()
-            #endif
 
             if expanded && !live {
                 MarkdownText(trimmed, font: ArcaFont.font(13), tint: ArcaTheme.link, secondaryColor: ArcaTheme.mute)
@@ -303,7 +275,6 @@ private struct ChatLinkedCards: View {
     @ViewBuilder var body: some View {
         if !tasks.isEmpty {
             VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
-                #if os(iOS)
                 if !isUser {
                     ForEach(links) { link in
                         ChatRecordingCard(directoryName: link.id, nextStep: link.nextStep) {
@@ -311,18 +282,8 @@ private struct ChatLinkedCards: View {
                         }
                     }
                 }
-                #endif
                 ForEach(taskIDs.filter { id in tasks.contains { $0.uid == id } }, id: \.self) { id in
-                    #if os(macOS)
-                    if showsMacPlan, let task = tasks.first(where: { $0.uid == id }), task.state == .running,
-                       !ActionPlan.decode(task.planJSON).isEmpty {
-                        MacChatPlanCard(task: task, steps: ActionPlan.ordered(ActionPlan.decode(task.planJSON))) { onOpen(.task(id, .detail)) }
-                    } else {
-                        ChatTaskCard(taskID: id) { onOpen(.task(id, $0)) }
-                    }
-                    #else
                     ChatTaskCard(taskID: id) { onOpen(.task(id, $0)) }
-                    #endif
                 }
             }
             .padding(.top, topPadding)
@@ -330,7 +291,6 @@ private struct ChatLinkedCards: View {
     }
 }
 
-#if os(iOS)
 private struct ChatRecordingCard: View {
     @Query private var recordings: [RecordingSession]
     let nextStep: String?
@@ -419,4 +379,3 @@ private struct ChatRecordingDestination: View {
         #endif
     }
 }
-#endif

@@ -1,11 +1,7 @@
 import SwiftUI
 import ArcaVoiceKit
 
-#if os(macOS)
-import AppKit
-#elseif os(iOS)
 import UIKit
-#endif
 
 extension Notification.Name {
     /// Web onboarding deep-linked back in (`arca://linked`). The ARCA Cloud
@@ -34,13 +30,6 @@ struct ArcaCloudSection: View {
 
     var body: some View {
         Group {
-        #if os(macOS)
-        MacSettingsCloudSection(isFreeTier: ArcaCloud.isFreeTier, code: code,
-            status: status, loading: loading, copied: copied,
-            plan: status?.plan.map(planLabel), footer: footer,
-            onCopy: copy, onOpen: { openExternal(ArcaCloudAccount.onboardingURL) },
-            onGenerateCode: generateCode)
-        #else
         Section {
             if ArcaCloud.isFreeTier {
                 Label(L("무료 크레딧으로 쓰고 있어요 (THE ZONE 제공, Claude Sonnet)", "Using free credits (from THE ZONE, Claude Sonnet)"),
@@ -73,7 +62,6 @@ struct ArcaCloudSection: View {
         } footer: {
             Text(footer)
         }
-        #endif
         }
         .task { await load() }
         .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in
@@ -81,7 +69,6 @@ struct ArcaCloudSection: View {
         }
     }
 
-    #if !os(macOS)
     @ViewBuilder
     private var statusRow: some View {
         if loading {
@@ -141,7 +128,6 @@ struct ArcaCloudSection: View {
         }
     }
 
-    #endif
     private var footer: String {
         if let status, status.linked {
             return "이 기기는 Arca Cloud 계정에 연결돼 있어요. 사용량은 계정 기준으로 모아요."
@@ -182,13 +168,8 @@ struct ArcaCloudSection: View {
     }
 
     private func copy(_ text: String) {
-        #if os(macOS)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #elseif os(iOS)
         UIPasteboard.general.string = text
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        #endif
         copied = true
         Task {
             try? await Task.sleep(for: .seconds(1.5))
@@ -197,93 +178,6 @@ struct ArcaCloudSection: View {
     }
 
     private func openExternal(_ url: URL) {
-        #if os(macOS)
-        NSWorkspace.shared.open(url)
-        #elseif os(iOS)
         UIApplication.shared.open(url)
-        #else
-        _ = url
-        #endif
     }
 }
-#if os(macOS)
-/// Service-free presentation; account loading and copy/open actions stay with the caller.
-struct MacSettingsCloudSection: View {
-    let isFreeTier: Bool
-    let code: String?
-    let status: ArcaCloudAccount.LinkStatus?
-    let loading: Bool
-    let copied: Bool
-    let plan: String?
-    let footer: String
-    let onCopy: (String) -> Void
-    let onOpen: () -> Void
-    var onGenerateCode: (() -> Void)? = nil
-
-    var body: some View {
-        Section {
-            if isFreeTier {
-                Label(L("무료 크레딧으로 쓰고 있어요 (THE ZONE 제공, Claude Sonnet)", "Using free credits (from THE ZONE, Claude Sonnet)"),
-                      systemImage: "gift.fill")
-                    .foregroundStyle(ArcaTheme.o1)
-            }
-            statusRow
-            if let code {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("기기 연결 코드")
-                        .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
-                    Text(code)
-                        .font(.system(size: 13, design: .monospaced))
-                        .textSelection(.enabled)
-                        .lineLimit(2).truncationMode(.middle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Button { onCopy(code) } label: {
-                        Label(copied ? "복사했어요" : "복사하기", systemImage: copied ? "checkmark" : "doc.on.doc")
-                            .labelStyle(.titleAndIcon)
-                    }
-                }
-                Button(action: onOpen) { Label(L("계정 연결 페이지 열기", "Open account linking"), systemImage: "safari") }
-            } else if !loading, let onGenerateCode {
-                Button(L("기기 연결 코드 만들기", "Generate device link code"), action: onGenerateCode)
-            }
-            if let status, status.linked {
-                if let sessions = status.sessionCount {
-                    LabeledContent("기록한 회의", value: "\(sessions)회")
-                }
-                if let hours = status.audioHours {
-                    LabeledContent("전사한 시간", value: String(format: "%.1f시간", hours))
-                }
-            }
-        } header: {
-            Text("Arca Cloud")
-        } footer: {
-            Text(footer)
-        }
-    }
-
-    @ViewBuilder private var statusRow: some View {
-        if loading {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("확인하는 중이에요").foregroundStyle(ArcaTheme.dim)
-            }
-        } else if let status, status.linked {
-            VStack(alignment: .leading, spacing: 6) {
-                Label("연결됨", systemImage: "checkmark.seal.fill").foregroundStyle(SettingsStatusColor.success)
-                if let email = status.email {
-                    Text(email).arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
-                }
-                if let plan {
-                    Text(plan).arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(ArcaTheme.surface2, in: Capsule())
-                }
-            }
-        } else if status != nil || code == nil {
-            Label(L("연결 안 됨", "Not linked"), systemImage: "circle.dashed").foregroundStyle(ArcaTheme.dim)
-        } else {
-            Label("연결할 수 없어요", systemImage: "wifi.slash").foregroundStyle(ArcaTheme.dim)
-        }
-    }
-}
-#endif

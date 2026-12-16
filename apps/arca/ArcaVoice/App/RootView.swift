@@ -1,18 +1,12 @@
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
-#if os(iOS)
 import Photos
 import UIKit
 import os
-#endif
 
 struct RootView: View {
-    #if os(macOS)
-    @Environment(\.openWindow) private var openWindow
-    #endif
     @State private var services = AppServices.shared
-    #if os(iOS)
     @AppStorage("onboarded") private var onboarded = false
     @State private var phoneRelay = PhoneRelay.shared
     @State private var iPhoneChatDraft: String?
@@ -25,14 +19,12 @@ struct RootView: View {
     @State private var contextItem: SharedInbox.Item?
     @State private var readingShot = false
     @State private var toasts: [ArcaToast] = []
-    #endif
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
 
     private var coordinator: RecordingCoordinator { services.coordinator }
 
     var body: some View {
-        #if os(iOS)
         GeometryReader { geometry in
             TabView(selection: $selectedTab) {
                 Tab(value: ArcaPhoneTab.chat) {
@@ -177,12 +169,10 @@ struct RootView: View {
                     await AmbientOps.shared.harvest(context: modelContext)
                 }
             }
-            #if os(iOS)
             if phase == .background {
                 BackgroundRefresh.flushOnBackground()
                 BackgroundRefresh.schedule()
             }
-            #endif
         }
         // Shared capture → straight into the context flow, kip!-style.
         .sheet(item: $contextItem) { item in
@@ -250,52 +240,8 @@ struct RootView: View {
                 break
             }
         }
-        #else
-        Group {
-            if SidebarFixtureMode.isActive { CompanionHomeView() }
-            else { MacOnboardingGate { CompanionHomeView() } }
-        }
-            .onReceive(NotificationCenter.default.publisher(for: .arcaOpenChatWindow)) { _ in
-                openWindow(id: "arca-chat")
-                NSApp.activate(ignoringOtherApps: true)
-            }
-            // arca://record|stop (arca-test:// on the test app) — lets
-            // Shortcuts/Raycast and the ARCA Test verification harness drive
-            // the core loop without touching the UI.
-            .syncSetupPresenter()
-            .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
-                if let url = activity.webpageURL { _ = ItemLinkRouter.shared.open(url) }
-            }
-            .itemLinkHost()
-            .onOpenURL { url in
-                if SyncCenter.shared.handlePairing(url) { return }
-                if ItemLinkRouter.shared.open(url) { return }
-                switch url.host ?? url.lastPathComponent {
-                case "record":
-                    if coordinator.phase == .idle { services.startRecording() }
-                case "stop":
-                    services.stopRecording()
-                case "linked":
-                    // Web onboarding finished and sent us back — see the iOS
-                    // branch above.
-                    NotificationCenter.default.post(name: .arcaCloudLinked, object: nil)
-                case "browse":
-                    // arca://browse?task=... — open ARCA's browser and, with a
-                    // task, hand it to the browser agent (Shortcuts/Raycast/harness).
-                    BrowserAgentWindow.present()
-                    let task = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                        .queryItems?.first { $0.name == "task" }?.value ?? ""
-                    if !task.isEmpty {
-                        Task { for await _ in BrowserAgent.shared.run(task: task) {} }
-                    }
-                default:
-                    break
-                }
-            }
-        #endif
     }
 
-    #if os(iOS)
     // MARK: - Screenshot flow
 
     /// The four tabs, World (from the drawer) and Settings (from the profile row).
@@ -440,11 +386,9 @@ struct RootView: View {
         group?.set(false, forKey: "pendingContext")
         contextItem = latest
     }
-    #endif
 
 }
 
-#if os(iOS)
 struct ChatComposerBoundsKey: PreferenceKey {
     static var defaultValue: Anchor<CGRect>? { nil }
 
@@ -463,7 +407,6 @@ extension EnvironmentValues {
         set { self[ReadingScreenshotKey.self] = newValue }
     }
 }
-#endif
 
 #Preview {
     RootView()

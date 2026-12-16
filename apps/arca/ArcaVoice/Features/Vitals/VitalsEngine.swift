@@ -2,9 +2,7 @@ import Foundation
 import Observation
 import SwiftData
 import ArcaVoiceKit
-#if os(iOS)
 import WidgetKit
-#endif
 
 /// The one place the app asks "how is the user's body, and when do they focus?"
 ///
@@ -140,12 +138,7 @@ final class VitalsEngine {
         isRefreshing = true
         defer { isRefreshing = false }
 
-        #if os(iOS)
         await refreshFromHealth(now: now)
-        #endif
-        #if os(macOS)
-        await refreshFocusProfile(now: now)
-        #endif
 
         guard Self.accountAccess.isCurrentAccount, !Task.isCancelled else { return }
         reloadFromDisk(now: now)
@@ -198,7 +191,6 @@ final class VitalsEngine {
         guard snapshot != lastPublishedSnapshot else { return }
         lastPublishedSnapshot = snapshot
         VitalsSnapshotStore.write(snapshot)
-        #if os(iOS)
         WidgetCenter.shared.reloadTimelines(ofKind: "ArcaVitalsWidget")
         PhoneWatchSync.shared.sendVitalsSummary(
             ringScore: snapshot.ringScore,
@@ -206,14 +198,12 @@ final class VitalsEngine {
             label: snapshot.label,
             nextWindowLabel: snapshot.nextWindowLabel,
             sleepMinutes: snapshot.sleepMinutes)
-        #endif
     }
 
     @ObservationIgnored private var lastPublishedSnapshot: VitalsSnapshot?
 
     // MARK: - iPhone: Apple Health
 
-    #if os(iOS)
     func requestPermission() async {
         guard Self.accountAccess.isCurrentAccount else { return }
         do {
@@ -309,36 +299,9 @@ final class VitalsEngine {
             }
         }
     }
-    #endif
 
     // MARK: - Mac: focus profile
 
-    #if os(macOS)
-    /// Rebuilds the chronotype profile from the Mac's own evidence — the
-    /// app-switch timeline plus finished ZONE sessions. File reads and bucketing
-    /// happen off the main actor; only the result comes back.
-    func refreshFocusProfile(now: Date = .now, calendar: Calendar = .current) async {
-        guard Self.accountAccess.isCurrentAccount else { return }
-        let days = Self.historyDays
-        let windows = await Task.detached { () -> [FocusWindow] in
-            let sessions = VitalsStore.recent(days: days, now: now, calendar: calendar)
-                .flatMap(\.focusSessions)
-            let timeline = DayLogEngine.timelineEntries(daysBack: days, now: now, calendar: calendar)
-            let evidence = ChronotypeProfile.evidence(fromTimeline: timeline, until: now)
-                + ChronotypeProfile.evidence(fromSessions: sessions)
-            return ChronotypeProfile.windows(from: evidence, calendar: calendar)
-        }.value
-
-        guard Self.accountAccess.isCurrentAccount, !Task.isCancelled, !windows.isEmpty else { return }
-        let todayKey = VitalsFormat.dayKey(for: now, calendar: calendar)
-        guard VitalsStore.load(day: todayKey)?.focusWindows != windows else { return }
-        VitalsStore.upsert(day: todayKey) { day in
-            day.focusWindows = windows
-            day.device = VitalsDevice.current
-            day.updatedAt = now
-        }
-    }
-    #endif
 
     // MARK: - Focus sessions
 
@@ -356,9 +319,6 @@ final class VitalsEngine {
             day.updatedAt = now
         }
         reloadFromDisk(now: now, calendar: calendar)
-        #if os(macOS)
-        Task { await self.refreshFocusProfile(now: now, calendar: calendar) }
-        #endif
         if shareToRelay { RelaySync.shared.scheduleSync() }
     }
 
@@ -422,7 +382,6 @@ final class VitalsEngine {
                               fatGrams: draft.fatGrams, note: draft.note,
                               writtenToHealth: false, loggedBy: VitalsDevice.current)
 
-        #if os(iOS)
         if writeToHealth {
             do {
                 try await HealthVitals.shared.write(meal: entry)
@@ -433,7 +392,6 @@ final class VitalsEngine {
                 NSLog("[ARCA vitals] health meal write failed: %@", "\(error)")
             }
         }
-        #endif
 
         // Persist an already-completed HealthKit write in the launch account
         // so it cannot be retried. Otherwise do not log after a pending switch.
@@ -505,11 +463,7 @@ final class VitalsEngine {
     /// Only the iPhone can ask for Health access, so the Mac never offers it —
     /// a permission button that cannot work is worse than none.
     var needsPermissionPrompt: Bool {
-        #if os(iOS)
         return needsPermission
-        #else
-        return false
-        #endif
     }
 
     /// The next hour the user reliably focuses in, if the profile knows one.
@@ -551,15 +505,10 @@ final class VitalsEngine {
     }
 
     var healthLink: HealthLink {
-        #if os(iOS)
         guard HealthVitals.isAvailable else { return .unavailableHere }
         guard !needsPermission else { return .notAsked }
         guard let day = latestMeasuredDay else { return .askedNoData }
         return .measuring(latestAt: day.updatedAt)
-        #else
-        guard let day = latestMeasuredDay else { return .awaitingPhone }
-        return .relayed(from: day.device, latestAt: day.updatedAt)
-        #endif
     }
 
     /// Short summary of what Apple Health is actually supplying, or nil when
@@ -577,20 +526,3 @@ final class VitalsEngine {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
-
-#if os(macOS) && DEBUG
-extension VitalsEngine {
-    static func withPreviewLedger(_ ledger: FocusLedgerTrend, render: () -> Void) {
-        let engine = shared
-        let previousLedger = engine.ledger
-        let previousRefresh = engine.lastRefreshAt
-        engine.ledger = ledger
-        engine.lastRefreshAt = .now
-        defer {
-            engine.ledger = previousLedger
-            engine.lastRefreshAt = previousRefresh
-        }
-        render()
-    }
-}
-#endif

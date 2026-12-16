@@ -51,89 +51,6 @@ struct WikiChapter: Identifiable, Hashable {
     }
 }
 
-#if os(macOS)
-struct MacWikiChapterList: View {
-    @Binding var selection: Int?
-    var searchText: String
-    @State private var markdown = ""
-
-    private var chapters: [WikiChapter] { WikiChapter.split(markdown) }
-    private var filteredChapters: [WikiChapter] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return chapters.filter {
-            query.isEmpty || $0.title.localizedStandardContains(query) || $0.body.localizedStandardContains(query)
-        }
-    }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(spacing: 2) {
-                    Button { selection = nil } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L("전체 위키", "All wiki"))
-                                .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
-                                .foregroundStyle(ArcaTheme.ink)
-                            Text(WikiTitle.display(AppServices.shared.ownerDisplayName))
-                                .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
-                                .lineLimit(1)
-                        }
-                        .modifier(MacLibraryRowSurface(selected: selection == nil))
-                    }
-                    .buttonStyle(.plain)
-                    .arcaInteractiveCursor()
-                }
-                .padding(6)
-                .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                if !filteredChapters.isEmpty {
-                    VStack(spacing: 8) {
-                        HStack {
-                            Text(L("목차", "Chapters"))
-                            Spacer()
-                            Text("\(filteredChapters.count)")
-                        }
-                        .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
-                        .foregroundStyle(ArcaTheme.mute).padding(.horizontal, 8)
-                        .accessibilityAddTraits(.isHeader)
-                        VStack(spacing: 2) {
-                            ForEach(filteredChapters) { chapter in
-                                Button { selection = chapter.number } label: {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        MarkdownInlineText(chapter.title, allowsLinks: false)
-                                            .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
-                                            .foregroundStyle(ArcaTheme.ink).lineLimit(1)
-                                        MarkdownInlineText(chapter.excerpt, allowsLinks: false)
-                                            .arcaTypography(size: 13, lineHeight: 18)
-                                            .foregroundStyle(ArcaTheme.dim).lineLimit(1)
-                                    }
-                                    .modifier(MacLibraryRowSurface(selected: selection == chapter.number))
-                                }
-                                .buttonStyle(.plain)
-                                .arcaInteractiveCursor()
-                            }
-                        }
-                        .padding(6)
-                        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    }
-                } else if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text(L("검색 결과가 없어요", "No matching chapters"))
-                        .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.mute).padding(12)
-                }
-            }
-        }
-        .scrollIndicators(.hidden)
-        .onAppear(perform: load)
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in load() }
-    }
-
-    private func load() {
-        markdown = AccountDefaults.string("userWikiMarkdown") ?? ""
-        if let selection, !chapters.contains(where: { $0.number == selection }) {
-            self.selection = nil
-        }
-    }
-}
-#endif
 
 struct WikiIndexView: View {
     @Query private var facts: [MemoryFact]
@@ -250,7 +167,6 @@ struct WikiIndexView: View {
     }
 }
 
-#if os(iOS)
 /// Memory › Wiki: the book about me, the people I've met, and my projects.
 struct MemoryWikiPane: View {
     enum Kind: Hashable { case me, people, projects }
@@ -381,7 +297,6 @@ struct BrainPageView: View {
         }
     }
 }
-#endif
 
 /// One chapter as a paper page.
 struct WikiChapterPage: View {
@@ -408,9 +323,7 @@ struct WikiChapterPage: View {
         }
         .scrollContentBackground(.hidden)
         .background { ArcaBackground() }
-        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        #endif
     }
 }
 

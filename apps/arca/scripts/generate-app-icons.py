@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Render platform icons from the same jelly body and eye geometry as ArcaPet.
 
-Requires Pillow. iOS/watch artwork stays opaque and unmasked; macOS gets its
-own transparent, inset rounded tile rather than reusing the iOS master.
+Requires Pillow. iOS and watchOS use opaque, unmasked artwork.
 """
 from pathlib import Path
-import json
 import math
 import re
 from PIL import Image, ImageDraw, ImageFilter
@@ -43,7 +41,7 @@ def character(glyph_width=0.46):
     return pet.crop(pet.getbbox())
 
 
-def master(mac=False):
+def master():
     # Quiet warm-black tile; the orange animal is the recognizable silhouette.
     bg = Image.new('RGBA', (N, N))
     pixels = []
@@ -54,7 +52,7 @@ def master(mac=False):
     small = Image.new('RGBA', (1024, 1024)); small.putdata(pixels)
     bg = small.resize((N, N), Image.Resampling.BICUBIC)
     pet = character()
-    maxsize = (740 if mac else 820) * SCALE
+    maxsize = 820 * SCALE
     ratio = maxsize / max(pet.size)
     pet = pet.resize(tuple(round(v * ratio) for v in pet.size), Image.Resampling.LANCZOS)
     x, y = (N-pet.width)//2, (N-pet.height)//2 - 12*SCALE
@@ -63,10 +61,6 @@ def master(mac=False):
                                    x+pet.width-40*SCALE, y+pet.height+22*SCALE), fill=(0,0,0,185))
     bg = Image.alpha_composite(bg, shadow.filter(ImageFilter.GaussianBlur(22*SCALE)))
     bg.alpha_composite(pet, (x, y))
-    if mac:
-        mask = Image.new('L', (N,N))
-        ImageDraw.Draw(mask).rounded_rectangle((88*SCALE,88*SCALE,936*SCALE,936*SCALE), radius=188*SCALE, fill=255)
-        bg.putalpha(mask)
     return bg.resize((1024,1024), Image.Resampling.LANCZOS)
 
 
@@ -75,29 +69,18 @@ def main():
     watch = (ROOT / 'ArcaVoiceWatch/FaceRecordView.swift').read_text()
     assert float(re.search(r'let eyeSpread: CGFloat = ([-\d.]+)', watch)[1]) == EYE_SPREAD
     assert float(re.search(r'let eyeScale: CGFloat = ([\d.]+)', watch)[1]) == EYE_SCALE
-    ios, mac = master(), master(mac=True)
+    ios = master()
     character(glyph_width=0.58).save(ROOT / 'docs/icon-fix/WidgetPet-source.png')
     # Live Activity art must stay small (48pt @1-3x) or ActivityKit draws a gray box.
     __import__('subprocess').run([str(ROOT / 'scripts/make-widget-pet.sh')], check=True)
     ios.convert('RGB').save(OUTPUT / 'icon-1024.png')
-    for size in (16,32,64,128,256,512,1024):
-        mac.resize((size,size), Image.Resampling.LANCZOS).save(OUTPUT/f'icon-mac-{size}.png')
     ios.convert('RGB').save(ROOT/'ArcaVoiceWatch/Assets.xcassets/AppIcon.appiconset/icon-1024.png')
-    contents = json.loads((OUTPUT/'Contents.json').read_text())
-    for entry in contents['images']:
-        if entry.get('idiom')=='mac' and entry['size']=='512x512' and entry['scale']=='2x':
-            entry['filename']='icon-mac-1024.png'
-    (OUTPUT/'Contents.json').write_text(json.dumps(contents,indent=2)+'\n')
-    # Contact sheet for checking the actual small rasters, never enlarged artwork alone.
-    sheet=Image.new('RGB',(1440,900),(232,229,225))
-    for i,(name,im) in enumerate([('iPhone / TestFlight',ios),('Mac',mac)]):
-        image=im.resize((600,600),Image.Resampling.LANCZOS)
-        sheet.paste(image,(60+i*720,70),image)
-        ImageDraw.Draw(sheet).text((60+i*720,30),name,fill=(30,25,20),font_size=26)
-    for i,size in enumerate((16,32,64,128)):
-        im=mac.resize((size,size),Image.Resampling.LANCZOS)
-        sheet.paste(im,(80+i*150,740),im)
-        ImageDraw.Draw(sheet).text((80+i*150,700),str(size),fill=(30,25,20),font_size=20)
+    # Preserve the mobile contact sheet for visual checks.
+    sheet = Image.new('RGB', (800, 900), (232, 229, 225))
+    sheet.paste(ios.resize((600, 600), Image.Resampling.LANCZOS), (100, 70))
+    for i, size in enumerate((16, 32, 64, 128)):
+        sheet.paste(ios.resize((size, size), Image.Resampling.LANCZOS), (50 + i * 150, 740))
+        ImageDraw.Draw(sheet).text((50 + i * 150, 700), str(size), fill=(30, 25, 20), font_size=20)
     sheet.save('/tmp/arca-character-icons.png')
 
 

@@ -11,49 +11,11 @@ options:
 packages:
   ArcaVoiceKit:
     path: Packages/ArcaVoiceKit
-  ArcaMaxKit:
-    path: Packages/ArcaMaxKit
   PostHog:
     url: https://github.com/PostHog/posthog-ios.git
     from: 3.0.0
 
 targets:
-  # Arca Max (작업명) — 대화 하나로 모든 작업. 화면만, 판단·실행은 러너(services/arca-runner).
-  ARCA-Max:
-    type: application
-    supportedDestinations: [macOS]
-    sources:
-      - path: ArcaMax
-      # The live pet, shared with ARCA (plain SwiftUI, no ArcaTheme). Sprites are copied into ArcaMax/Assets.xcassets.
-      - path: ArcaVoice/DesignSystem/ArcaPet.swift
-      - path: ArcaVoice/DesignSystem/ArcaInteractiveCursor.swift
-    dependencies:
-      - package: ArcaMaxKit
-        product: ArcaMaxKit
-      - package: ArcaVoiceKit
-        product: ArcaVoiceKit
-    info:
-      path: ArcaMax/Support/Info.plist
-      properties:
-        CFBundleDisplayName: Arca Max
-        NSMicrophoneUsageDescription: "Arca Max uses the microphone when you speak a request. Audio is transcribed on this Mac; Arca Max sends the request as text."
-        NSSpeechRecognitionUsageDescription: "Arca Max turns speech into text on this Mac before sending the text to the Arca service."
-        CFBundleShortVersionString: "0.1.0"
-        CFBundleVersion: "1"
-        LSMinimumSystemVersion: "15.0"
-    settings:
-      base:
-        SWIFT_VERSION: "6.0"
-        PRODUCT_NAME: Arca Max
-        PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.max
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        DEVELOPMENT_TEAM: Q85V836Q45
-        CODE_SIGN_STYLE: Automatic
-        ENABLE_HARDENED_RUNTIME: true
-        SWIFT_STRICT_CONCURRENCY: complete
-        GENERATE_INFOPLIST_FILE: false
-        CODE_SIGN_ENTITLEMENTS: ArcaVoice/Support/ArcaVoice-macOS.entitlements
-
   MarkdownTests:
     type: bundle.unit-test
     platform: macOS
@@ -302,13 +264,12 @@ targets:
 
   ARCA:
     type: application
-    supportedDestinations: [iOS, macOS]
+    platform: iOS
     sources:
       - path: ArcaVoice
         excludes:
           - Resources/Fonts/SOURCE.md
       - path: RingCard
-        destinationFilters: [iOS]
       - path: ArcaVoiceWidgets/RecordingIntents.swift
     dependencies:
       - package: ArcaVoiceKit
@@ -316,17 +277,12 @@ targets:
       - package: PostHog
       - target: ArcaClip
         embed: true
-        destinationFilters: [iOS]
-      # iOS-only companions ride inside the app bundle; macOS gets none of them.
       - target: ArcaVoiceWidgets
         embed: true
-        destinationFilters: [iOS]
       - target: ArcaVoiceShare
         embed: true
-        destinationFilters: [iOS]
       - target: ArcaVoiceWatch
         embed: true
-        destinationFilters: [iOS]
     entitlements:
       path: ArcaVoice/Support/ArcaVoice-iOS.entitlements
       properties:
@@ -389,7 +345,6 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        LSMinimumSystemVersion: "15.0"
     settings:
       configs:
         Debug:
@@ -408,110 +363,8 @@ targets:
         GENERATE_INFOPLIST_FILE: false
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        # The shared plist is also used on iPhone, which never reads Zoom files.
-        GENERATE_INFOPLIST_FILE[sdk=macosx*]: true
-        INFOPLIST_KEY_NSDocumentsFolderUsageDescription[sdk=macosx*]: 문서 폴더에 저장된 Zoom 대본을 읽어 회의 기록의 화자 이름을 확인해요. ARCA reads Zoom transcripts in Documents to identify speakers in your meeting notes.
-        # Own file so the Max/Beta/Test Mac apps (shared file) don't need the
-        # associated-domains capability on their App IDs.
-        CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: ArcaVoice/Support/ArcaVoice-macOS-Links.entitlements
         CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]: ArcaVoice/Support/ArcaVoice-iOS.entitlements
         CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]: ArcaVoice/Support/ArcaVoice-iOS.entitlements
-
-  # 베타 배포용 — 같은 코드, 무거운 표면(컨디션·스킬/상점·Slack 수집·바이탈)을 끈 판.
-  # 번들ID/키체인/데이터가 본편과 분리되어 있어 한 맥에 나란히 설치할 수 있다.
-  ARCA-Beta:
-    type: application
-    supportedDestinations: [macOS]
-    sources:
-      - path: ArcaVoice
-        excludes:
-          - Resources/Fonts/SOURCE.md
-      - path: ArcaVoiceWidgets/RecordingIntents.swift
-    dependencies:
-      - package: ArcaVoiceKit
-        product: ArcaVoiceKit
-      - package: PostHog
-    info:
-      path: ArcaVoice/Support/Info-Beta.plist
-      properties:
-        CFBundleDisplayName: Arca Beta
-        NSDocumentsFolderUsageDescription: 문서 폴더에 저장된 Zoom 대본을 읽어 회의 기록의 화자 이름을 확인해요. ARCA reads Zoom transcripts in Documents to identify speakers in your meeting notes.
-        NSMicrophoneUsageDescription: "Arca uses the microphone to record meetings and voice notes and to listen in voice chat. Cloud transcription can send recording audio to Arca and its speech providers."
-        NSSpeechRecognitionUsageDescription: "Arca uses Apple Speech to transcribe recordings and voice chat. On iPhone, voice chat audio may be sent to Apple for recognition when on-device recognition is unavailable."
-        NSAudioCaptureUsageDescription: "Arca records the meeting audio from other apps too, so it can transcribe the other side without a bot."
-        NSCalendarsWriteOnlyAccessUsageDescription: "Arca adds events from your email to your calendar."
-        NSCalendarsFullAccessUsageDescription: "Arca adds events from your email to your calendar and checks they don't clash with what's already there."
-        # Public client ID of the Arca GitHub App (device flow). Empty = this
-        # build cannot authorize sync and says so. Never a secret.
-        ArcaGitHubAppClientID: $(ARCA_GITHUB_APP_CLIENT_ID)
-        CFBundleURLTypes:
-          - CFBundleURLName: com.thezone.arca.beta
-            CFBundleURLSchemes: [arca-beta]
-        LSMinimumSystemVersion: "15.0"
-        LSApplicationCategoryType: public.app-category.productivity
-    settings:
-      base:
-        SWIFT_VERSION: "6.0"
-        PRODUCT_NAME: ARCA Beta
-        PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.beta
-        CODE_SIGN_STYLE: Automatic
-        DEVELOPMENT_TEAM: Q85V836Q45
-        ENABLE_HARDENED_RUNTIME: true
-        SWIFT_STRICT_CONCURRENCY: complete
-        GENERATE_INFOPLIST_FILE: false
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: ArcaVoice/Support/ArcaVoice-macOS.entitlements
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) ARCA_BETA"
-
-  # 신기능 검증용 테스트 앱 — 본편과 번들ID/키체인/데이터 완전 분리.
-  # 여기서 OK 받은 커밋만 본편(ARCA)으로 올린다.
-  ARCA-Test:
-    type: application
-    supportedDestinations: [macOS]
-    sources:
-      - path: ArcaVoice
-        excludes:
-          - Resources/Fonts/SOURCE.md
-      - path: ArcaVoiceWidgets/RecordingIntents.swift
-    dependencies:
-      - package: ArcaVoiceKit
-        product: ArcaVoiceKit
-      - package: PostHog
-    info:
-      path: ArcaVoice/Support/Info-Test.plist
-      properties:
-        CFBundleDisplayName: Arca Test
-        NSDocumentsFolderUsageDescription: 문서 폴더에 저장된 Zoom 대본을 읽어 회의 기록의 화자 이름을 확인해요. ARCA reads Zoom transcripts in Documents to identify speakers in your meeting notes.
-        NSMicrophoneUsageDescription: "Arca uses the microphone to record meetings and voice notes and to listen in voice chat. Cloud transcription can send recording audio to Arca and its speech providers."
-        NSSpeechRecognitionUsageDescription: "Arca uses Apple Speech to transcribe recordings and voice chat. On iPhone, voice chat audio may be sent to Apple for recognition when on-device recognition is unavailable."
-        NSAudioCaptureUsageDescription: "Arca records the meeting audio from other apps too, so it can transcribe the other side without a bot."
-        NSPhotoLibraryUsageDescription: "Arca reads the screenshot you just took and turns it into to-dos."
-        NSCalendarsWriteOnlyAccessUsageDescription: "Arca adds events from your email to your calendar."
-        NSCalendarsFullAccessUsageDescription: "Arca adds events from your email to your calendar and checks they don't clash with what's already there."
-        NSHealthShareUsageDescription: "Arca reads sleep, heart rate, HRV, activity and nutrition to show your condition. Arca syncs health summaries through GitHub only if you separately turn on vitals sync."
-        NSHealthUpdateUsageDescription: "Arca saves the meals you mention and your focus measurements to Apple Health."
-        # Public client ID of the Arca GitHub App (device flow). Empty = this
-        # build cannot authorize sync and says so. Never a secret.
-        ArcaGitHubAppClientID: $(ARCA_GITHUB_APP_CLIENT_ID)
-        CFBundleURLTypes:
-          - CFBundleURLName: com.thezone.arca.voice.test
-            CFBundleURLSchemes: [arca-test]
-        LSMinimumSystemVersion: "15.0"
-    settings:
-      base:
-        SWIFT_VERSION: "6.0"
-        PRODUCT_NAME: ARCA Test
-        PRODUCT_BUNDLE_IDENTIFIER: com.thezone.arca.voice.test
-        CODE_SIGN_STYLE: Automatic
-        DEVELOPMENT_TEAM: Q85V836Q45
-        ENABLE_HARDENED_RUNTIME: true
-        SWIFT_STRICT_CONCURRENCY: complete
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) ARCA_TEST_BUILD"
-        GENERATE_INFOPLIST_FILE: false
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: ArcaVoice/Support/ArcaVoice-macOS.entitlements
 
   # ARCA↔ARCA 통화 품질 측정용 독립 앱. 본편과 완전 분리 — 통화 품질은 실제
   # 전파 위에서 두 대로 며칠 재봐야 알 수 있고, 그게 본편 릴리스 상태에 묶여선
@@ -519,7 +372,7 @@ targets:
   # 납득되면 화면만 본편으로 옮기면 된다. docs/calling.md 참고.
   ARCA-CallLab:
     type: application
-    supportedDestinations: [iOS, macOS]
+    platform: iOS
     sources:
       - path: CallLab
     dependencies:
@@ -534,7 +387,6 @@ targets:
         UIBackgroundModes: [audio]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        LSMinimumSystemVersion: "15.0"
     settings:
       base:
         SWIFT_VERSION: "6.0"
@@ -546,7 +398,6 @@ targets:
         ENABLE_HARDENED_RUNTIME: true
         SWIFT_STRICT_CONCURRENCY: complete
         GENERATE_INFOPLIST_FILE: false
-        CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: CallLab/Support/CallLab-macOS.entitlements
 
   ArcaVoiceWidgets:
     type: app-extension
@@ -616,10 +467,8 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: ArcaVoiceWatch
-        excludes: [Fonts/Satoshi-ITF-FFL.txt]
+        excludes: [Fonts/Satoshi-ITF-FFL.txt, Fonts/Pretendard-OFL.txt]
       - path: ArcaVoice/DesignSystem/ArcaPet.swift
-      - path: ArcaMax/Resources/Fonts/Pretendard-SemiBold.otf
-        buildPhase: resources
       - path: ArcaWatchWidgets/WatchRecordingControl.swift
     dependencies:
       - target: ArcaWatchWidgets

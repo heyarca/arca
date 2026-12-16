@@ -8,11 +8,7 @@ import ArcaVoiceKit
 enum SyncCopy {
     /// The other device's glyph: a laptop on iPhone/iPad, a phone on the Mac.
     static var otherDeviceSymbol: String {
-        #if os(macOS)
-        "iphone"
-        #else
         "laptopcomputer"
-        #endif
     }
 
     static func headline(_ status: SyncStatus) -> String {
@@ -260,9 +256,6 @@ struct SyncTextLink: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(id)
-        #if os(macOS)
-        .arcaInteractiveCursor()
-        #endif
     }
 }
 
@@ -289,9 +282,6 @@ struct SyncPrimaryButton: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled || busy)
-        #if os(macOS)
-        .arcaInteractiveCursor()
-        #endif
     }
 }
 
@@ -327,20 +317,14 @@ struct SyncSettingsView: View {
                                                      motif: center.status.canTransfer ? .badge("checkmark", .good) : .none))
             }
             .padding(.horizontal, 22)
-            #if os(iOS)
             .padding(.bottom, 92) // clear of the floating tab bar
-            #else
-            .padding(.bottom, 20)
-            #endif
             .frame(maxWidth: 520)
             .frame(maxWidth: .infinity)
         }
         .background(ArcaTheme.bg.ignoresSafeArea())
         .foregroundStyle(ArcaTheme.ink)
         .navigationTitle(L("동기화", "Sync"))
-        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        #endif
         .onAppear { center.refresh() }
         .sheet(isPresented: $showingDetails) { SyncDetailsSheet(center: center) }
         .sheet(isPresented: $showingPair) { SyncPairSheet(center: center) }
@@ -412,9 +396,7 @@ struct SyncDetailsSheet: View {
             .background(ArcaTheme.bg.ignoresSafeArea())
             .foregroundStyle(ArcaTheme.ink)
             .navigationTitle(L("동작 방식", "How it works"))
-            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L("닫기", "Close")) { dismiss() }.accessibilityIdentifier("sync.details.close")
@@ -430,9 +412,6 @@ struct SyncDetailsSheet: View {
             }
         }
         .presentationDetents([.large])
-        #if os(macOS)
-        .frame(width: 460, height: 360)
-        #endif
     }
 
     private func line(_ text: String) -> some View {
@@ -452,28 +431,9 @@ struct SyncPairSheet: View {
             .frame(maxWidth: .infinity)
             .background(ArcaTheme.bg.ignoresSafeArea())
             .foregroundStyle(ArcaTheme.ink)
-            #if os(macOS)
-            .frame(width: 420, height: 520)
-            #endif
     }
 
     private var content: some View {
-        #if os(macOS)
-        VStack(spacing: 16) {
-            title
-            ScrollView {
-                VStack(spacing: 16) {
-                    code
-                    instructions
-                }
-                .frame(maxWidth: .infinity)
-            }
-            VStack(spacing: 4) {
-                done
-                share
-            }
-        }
-        #else
         VStack(spacing: 24) {
             Spacer(minLength: 0)
             title
@@ -483,7 +443,6 @@ struct SyncPairSheet: View {
             done
             share
         }
-        #endif
     }
 
     private var title: some View {
@@ -577,9 +536,6 @@ struct SyncSetupFlow: View {
             try? await Task.sleep(for: .seconds(1.6))
             if center.step == .done { dismiss() }
         }
-        #if os(macOS)
-        .frame(width: 520, height: 680)
-        #endif
     }
 
     private var showsList: Bool { center.step == .repository }
@@ -790,10 +746,8 @@ private struct SyncCreateRepoSheet: View {
                 Text((center.login ?? L("내 계정", "you")) + " /").foregroundStyle(ArcaTheme.dim).fixedSize()
                 TextField("arca-sync", text: Binding(get: { center.newRepoName }, set: { center.newRepoName = $0 }))
                     .textFieldStyle(.plain)
-                    #if os(iOS)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    #endif
                     .accessibilityIdentifier("sync.repo.name")
             }
             .font(ArcaFont.font(16))
@@ -824,9 +778,6 @@ private struct SyncCreateRepoSheet: View {
         .background(ArcaTheme.bg.ignoresSafeArea())
         .foregroundStyle(ArcaTheme.ink)
         .presentationDetents([.height(380)])
-        #if os(macOS)
-        .frame(width: 420, height: 380)
-        #endif
     }
 }
 
@@ -862,9 +813,6 @@ private struct SyncRepoRow: View {
         .buttonStyle(.plain)
         .foregroundStyle(ArcaTheme.ink)
         .accessibilityIdentifier("sync.repo.\(repo.fullName)")
-        #if os(macOS)
-        .arcaInteractiveCursor()
-        #endif
     }
 }
 
@@ -1047,9 +995,6 @@ struct RecordingSendButton: View {
             Text(L("이 녹음 파일을 GitHub 비공개 저장소 \(destination.repo)에 올려요. 이미 올린 파일은 GitHub 기록에 남을 수 있어요.",
                    "Upload this recording to the private GitHub repository \(destination.repo). It may remain in GitHub history."))
         }
-        #if os(macOS)
-        .arcaInteractiveCursor()
-        #endif
     }
 }
 
@@ -1084,12 +1029,6 @@ struct SyncSettingsRowLabel: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             SyncChip(text: chip.0, tone: chip.1)
-            #if os(macOS)
-            Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(ArcaTheme.dim)
-                .accessibilityHidden(true)
-            #endif
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())

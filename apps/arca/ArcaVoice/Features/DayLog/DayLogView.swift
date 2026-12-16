@@ -1,4 +1,3 @@
-#if !os(macOS)
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
@@ -128,4 +127,3 @@ struct DayLogView: View {
     }
 
 }
-#endif

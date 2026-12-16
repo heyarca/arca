@@ -1,9 +1,6 @@
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
-#if os(macOS)
-import AppKit
-#endif
 
 /// Opens `https://link.heyarca.app/t/<kind>/<id>` and `arca://t/<kind>/<id>`.
 ///
@@ -31,11 +28,7 @@ final class ItemLinkRouter {
     /// The app's own sign-in gate: the iPhone onboarding (Google/Apple sign-in)
     /// or the Mac hatch onboarding. Data is per signed-in account store.
     static var isReady: Bool {
-        #if os(iOS)
         UserDefaults.standard.bool(forKey: "onboarded")
-        #else
-        AccountDefaults.bool(MacOnboarding.onboardedKey) == true
-        #endif
     }
 
     static func link(_ kind: ItemLink.Kind, _ id: String) -> URL? {
@@ -105,11 +98,6 @@ struct ItemLinkHost: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            #if os(macOS)
-            // Route URL events to the window that's already open instead of
-            // letting WindowGroup spawn a second one.
-            .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
-            #endif
             .onChange(of: router.queue.pending, initial: true) { drain() }
             .onChange(of: scenePhase) { drain() }
             // Onboarding/sign-in finishing flips a defaults flag; a queued link opens then.
@@ -121,16 +109,10 @@ struct ItemLinkHost: ViewModifier {
 
     private func drain() {
         guard scenePhase != .background, let link = router.take() else { return }
-        #if os(macOS)
-        focusMainWindow()
-        #endif
         let resolved = ItemLinkTarget.resolve(link, in: context)
         DebugTrace.log("itemlink: open \(link.kind.rawValue) -> \(resolved?.id ?? "thread")")
         target = nil
         guard let resolved else { openThread(link.id); return }
-        #if os(macOS)
-        if case .note = resolved { postToHome(kind: "note", id: link.id); return }
-        #endif
         Task { @MainActor in
             // Let a just-dismissed sheet finish before presenting the next.
             try? await Task.sleep(for: .milliseconds(150))
@@ -139,7 +121,6 @@ struct ItemLinkHost: ViewModifier {
     }
 
     private func openThread(_ id: String) {
-        #if os(iOS)
         AppServices.shared.pendingRoute = "chat"
         Task { @MainActor in
             // Same hand-off the share flow uses; ChatTabView restores the thread.
@@ -147,33 +128,9 @@ struct ItemLinkHost: ViewModifier {
             NotificationCenter.default.post(name: .arcaChatWithShare, object: nil,
                                             userInfo: ["conversationId": id])
         }
-        #else
-        postToHome(kind: "thread", id: id)
-        #endif
     }
 
-    #if os(macOS)
-    /// On a cold launch the home view mounts after the onboarding gate decides;
-    /// give it a beat to subscribe, as the iPhone share hand-off does.
-    private func postToHome(kind: String, id: String) {
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(400))
-            NotificationCenter.default.post(name: .arcaOpenItemLink, object: nil,
-                                            userInfo: ["kind": kind, "id": id])
-        }
-    }
-    #endif
 
-    #if os(macOS)
-    private func focusMainWindow() {
-        NSApp.activate(ignoringOtherApps: true)
-        let main = NSApp.windows.first {
-            $0.canBecomeMain && $0.identifier?.rawValue.contains("arca-chat") != true
-        }
-        main?.deminiaturize(nil)
-        main?.makeKeyAndOrderFront(nil)
-    }
-    #endif
 }
 
 extension View {
@@ -186,9 +143,6 @@ private struct ItemLinkSheet: View {
 
     var body: some View {
         content
-            #if os(macOS)
-            .frame(minWidth: 460, idealWidth: 520, minHeight: 420, idealHeight: 640)
-            #endif
     }
 
     @ViewBuilder private var content: some View {
@@ -198,11 +152,7 @@ private struct ItemLinkSheet: View {
         case .reply(let proposal):
             NavigationStack { ActionsReviewScreen(subject: .proposal(proposal), onSent: { _ in dismiss() }) }
         case .action(let proposal):
-            #if os(macOS)
-            ScrollView { ProposalCard(proposal: proposal).padding(20) }.background(ArcaTheme.bg)
-            #else
             ItemLinkActionSummary(proposal: proposal)
-            #endif
         case .note(let session):
             NavigationStack { SessionDetailView(session: session, onClose: { dismiss() }) }
         case .missing:
@@ -211,7 +161,6 @@ private struct ItemLinkSheet: View {
     }
 }
 
-#if os(iOS)
 /// Action proposals have no iPhone screen of their own yet; show what it asks.
 private struct ItemLinkActionSummary: View {
     let proposal: ActionProposal
@@ -226,7 +175,6 @@ private struct ItemLinkActionSummary: View {
         .background(ArcaBackground())
     }
 }
-#endif
 
 struct ItemLinkMissingView: View {
     @Environment(\.dismiss) private var dismiss

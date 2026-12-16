@@ -82,11 +82,6 @@ final class ProposalEngine {
             for proposal in planned { await ActionPlanRunner.run(proposal, context: context) }
             if created > 0 {
                 try? context.save()
-                #if os(macOS)
-                AppServices.shared.notch.showNotice(
-                    L("확인할 제안이 \(created)개 있어요. 액션이나 '확인이 필요해요'에서 검토해주세요.", "\(created) proposals to review. Open Actions or Needs you to review them."),
-                    seconds: 8)
-                #endif
             }
             lastError = nil
             return created
@@ -247,9 +242,6 @@ final class ProposalEngine {
             proposal.resolvedAt = .now
             try? context.save()
             CompanionProgress.shared.award(.todoDone)
-            #if os(macOS)
-            AppServices.shared.notch.celebrate(proposal.note ?? L("처리했어요", "Done"))
-            #endif
         } catch {
             proposal.stateRaw = "failed"
             proposal.note = UserFacingError.message(for: error)

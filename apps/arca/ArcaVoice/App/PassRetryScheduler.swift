@@ -2,9 +2,7 @@ import Foundation
 import Network
 import SwiftData
 import ArcaVoiceKit
-#if os(iOS)
 import UIKit
-#endif
 
 /// Keeps re-offering un-transcribed recordings to the cloud pass until it lands.
 ///
@@ -32,9 +30,7 @@ final class PassRetryScheduler {
     /// sweeps whatever the last offline stretch left behind.
     private var isOnline = false
     private var lastRetrySweep: Date = .distantPast
-    #if os(iOS)
     private var lastRecoverySweep: Date = .distantPast
-    #endif
 
     /// Throttle repeated work when Wi-Fi flaps, except for forced sweeps.
     private let minimumInterval: TimeInterval = 30
@@ -74,12 +70,10 @@ final class PassRetryScheduler {
         sweep(trigger: .recoveryEvent, force: true)
     }
 
-    #if os(iOS)
     func appBecameActive() {
         guard let context = container?.mainContext else { return }
         discoverLeftoverRecordingsIfDue(context: context, now: .now)
     }
-    #endif
 
     /// While the app is open, a recording that's still owed a transcript gets
     /// re-offered every minute (subject to each session's own backoff), and a
@@ -94,9 +88,7 @@ final class PassRetryScheduler {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
                 guard let self else { return }
-                #if os(iOS)
                 guard UIApplication.shared.applicationState == .active else { continue }
-                #endif
                 self.sweep(trigger: .heartbeat)
             }
         }
@@ -114,18 +106,11 @@ final class PassRetryScheduler {
                 languageHints: languageHints(),
                 resetStuckPasses: resetStuckPasses)
         }
-        #if os(iOS)
         if trigger == .recoveryEvent {
             discoverLeftoverRecordingsIfDue(context: context, now: now, force: force)
         }
-        #else
-        if retryDue {
-            FinalPassRunner.compactLeftoverRecordings(context: context)
-        }
-        #endif
     }
 
-    #if os(iOS)
     private func discoverLeftoverRecordingsIfDue(context: ModelContext, now: Date, force: Bool = false) {
         // Retry-only work must not delay recovery on the next activation or network change.
         guard AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId,
@@ -133,5 +118,4 @@ final class PassRetryScheduler {
         lastRecoverySweep = now
         FinalPassRunner.compactLeftoverRecordings(context: context)
     }
-    #endif
 }

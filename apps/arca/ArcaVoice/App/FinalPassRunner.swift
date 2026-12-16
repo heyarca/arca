@@ -3,9 +3,7 @@ import Foundation
 import Observation
 import SwiftData
 import ArcaVoiceKit
-#if os(iOS)
 import UIKit
-#endif
 
 /// Runs the background quality pass for a stored session (used by both live
 /// recordings and Watch transfers), then optionally auto-sends the summary email.
@@ -148,7 +146,6 @@ enum FinalPassRunner {
                   AccountStore.currentAccountId() == accountId else { return }
             lastProgress[dir] = .now
             FinalPassStatus.shared.set(dir, .preparing)
-            #if os(iOS)
             // The uploads themselves run on a background URLSession, which
             // `nsurlsessiond` finishes out of process — that is what actually
             // survives suspension. This assertion covers the in-process work
@@ -156,7 +153,6 @@ enum FinalPassRunner {
             // seconds iOS still grants after the app leaves the foreground.
             let grace = BackgroundGrace()
             defer { grace.end() }
-            #endif
             if engine == nil, hasSummaryCheckpoint(record) {
                 FinalPassStatus.shared.set(dir, .summarizing)
                 await summarizeStoredTranscript(record: record, ownerName: ownerName)
@@ -324,15 +320,8 @@ enum FinalPassRunner {
 
         do {
             let rosterNames = RosterNameMapper.participantNames(in: rosterSnapshots, ownerName: ownerName)
-            #if os(macOS)
-            let assertedNames = record.participants.speakerCandidates(excluding: ownerName)
-            let inviteVocabulary = record.participants.vocabulary(excluding: ownerName)
-            let spellingNames = rosterNames + inviteVocabulary.filter { !rosterNames.contains($0) }
-            let speakerParticipants: [String]? = rosterNames + assertedNames.filter { !rosterNames.contains($0) }
-            #else
             let spellingNames = rosterNames
             let speakerParticipants: [String]? = nil
-            #endif
             nonisolated(unsafe) let pending = record
             let output = try await pipeline.process(
                 files: files,
@@ -418,36 +407,6 @@ enum FinalPassRunner {
                     DebugTrace.log("roster renames applied: \(renames)")
                 }
             }
-            #if os(macOS)
-            if output.transcriptSource == .finalPass, record.meetingApp == "Zoom" {
-                // Send value snapshots, never SwiftData models, off the main actor.
-                // Stored time/duration are also available when this is a retry.
-                let segments = record.segments.filter {
-                    $0.channelRaw == CaptureChannel.systemAudio.rawValue
-                        || $0.channelRaw == CaptureChannel.microphone.rawValue
-                }
-                let turns = segments.map { segment in
-                    SpeakerTurn(speakerKey: segment.speakerKey ?? "", text: segment.text,
-                                start: segment.start, end: segment.end,
-                                channel: segment.channelRaw == CaptureChannel.microphone.rawValue ? .microphone : .systemAudio)
-                }
-                let startedAt = record.createdAt
-                let duration = record.duration
-                let zoomRoot = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Zoom")
-                let match = await Task.detached(priority: .utility) {
-                    ZoomTranscript.localNames(for: turns, recordingStart: startedAt, duration: duration,
-                                              root: zoomRoot, ownerName: ownerName)
-                }.value
-                var renamed = 0
-                for (segment, name) in zip(segments, match.names) {
-                    guard segment.channelRaw == CaptureChannel.systemAudio.rawValue,
-                          let name, name != segment.speakerKey else { continue }
-                    segment.speakerKey = name
-                    renamed += 1
-                }
-                DebugTrace.log("zoom transcript: \(match.reason); renamed \(renamed) turns")
-            }
-            #endif
             if let notes = output.notes {
                 let note = record.note ?? SessionNote(roughMarkdown: userNotes ?? "")
                 note.summaryMarkdown = notes.summaryMarkdown
@@ -506,10 +465,6 @@ enum FinalPassRunner {
                 // No automatic mail: notes leave only through the approve card
                 // (MeetingShare), on whichever device the user taps it.
                 autoExportToObsidianIfEnabled(record: record)
-                #if os(macOS)
-                await NotionDBAutoSync.runIfEnabled(
-                    record: record, transcript: output.transcript, notes: notes)
-                #endif
                 // Last: one more model call, and nothing the user is waiting on.
                 await rememberFromMeeting(record: record, notes: notes)
             }
@@ -827,11 +782,7 @@ enum FinalPassRunner {
         guard segments.count >= 2, segments.allSatisfy({ $0.speakerKey == nil }),
               let attributor = EngineFactory.speakerAttributor() else { return }
         let transcript = SessionResummarizer.transcript(from: record)
-        #if os(macOS)
-        let participants = record.participants.speakerCandidates(excluding: ownerName)
-        #else
         let participants = record.participants.map(\.name)
-        #endif
         do {
             let names = try await attributor.speakers(
                 for: transcript,
@@ -1083,12 +1034,8 @@ enum FinalPassRunner {
         "No sound reached this recording, and it can't be recovered. In System Settings › Sound › Input, check whether a virtual device like BlackHole or Zoom/Teams audio is selected.")
 
     static var silentRecordingMessage: String {
-        #if os(iOS)
         L("녹음에 소리가 들어오지 않았어요. 이 녹음은 복구할 수 없어요. 이어폰이나 블루투스 기기가 연결되어 있으면 연결을 끊고, 내장 마이크로 짧게 시험 녹음을 해 보세요.",
           "No sound reached this recording, and it can't be recovered. If earphones or a Bluetooth device is connected, disconnect it and make a short test recording with the built-in microphone.")
-        #else
-        storedSilentRecordingMessage
-        #endif
     }
 
     /// Recordings that are exact digital zeros on every channel.
@@ -1108,7 +1055,6 @@ enum FinalPassRunner {
         return !nonempty.isEmpty && nonempty.allSatisfy { Double($0) * 8 / duration < 8_000 }
     }
 
-    #if os(iOS)
     struct LibraryWarnings: Sendable {
         var recoverableCount = 0
         var silentCount = 0
@@ -1140,7 +1086,6 @@ enum FinalPassRunner {
         }
         return warnings
     }
-    #endif
 
     /// A finished session whose audio is digital silence (and whose live pass,
     /// at most, hallucinated a few captions over it).
@@ -1225,7 +1170,6 @@ enum FinalPassRunner {
         return started
     }
 
-    #if os(iOS)
     /// Holds an iOS background-task assertion for as long as one final pass is
     /// running. One instance per pass, so concurrent retries don't cancel each
     /// other's assertion. Roughly 30 seconds of runtime — enough for the local
@@ -1252,12 +1196,10 @@ enum FinalPassRunner {
             id = .invalid
         }
     }
-    #endif
 
     /// iOS only — a recording that came from the Watch reports its summary
     /// back to the Watch, closing the wrist loop.
     private static func sendToWatchIfWatchMemo(record: RecordingSession, notes: MeetingNotes) {
-        #if os(iOS)
         guard record.source == .watchMemo else { return }
         let actions = notes.actionItems.prefix(5).map { item in
             item.assigneeName.map { "\(item.text) — \($0)" } ?? item.text
@@ -1267,7 +1209,6 @@ enum FinalPassRunner {
             title: record.title,
             summaryMarkdown: notes.summaryMarkdown,
             actionItems: Array(actions))
-        #endif
     }
 
     /// macOS only — writes the completed meeting note to the ARCA vault.
@@ -1276,17 +1217,6 @@ enum FinalPassRunner {
     /// separate ARCA-only file, so the two records of one meeting end up in
     /// one place.
     private static func autoExportToObsidianIfEnabled(record: RecordingSession) {
-        #if os(macOS)
-        let defaults = UserDefaults.standard
-        let enabled = defaults.object(forKey: "autoObsidianExport") as? Bool ?? true
-        guard enabled else { return }
-
-        do {
-            _ = try ObsidianExporter.exportSessionMatchingNote(record, to: ArcaVault.resolvedRoot())
-        } catch {
-            DebugTrace.log("obsidian auto-export failed: \(error.localizedDescription)")
-        }
-        #endif
     }
 
     /// Meetings are where most of what ARCA should remember is said, yet until

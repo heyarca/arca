@@ -1,14 +1,12 @@
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
-#if os(iOS)
 import UIKit
 
 @MainActor
 private func arcaImpact(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
     UIImpactFeedbackGenerator(style: style).impactOccurred()
 }
-#endif
 
 /// Everything the Actions tab can ask its host to do. The tab owns
 /// navigation and sheets; the cards stay stateless.
@@ -157,12 +155,8 @@ struct ActionsNeedsYouCard: View {
     }
 
     private func complete(_ task: TodoTask) {
-        #if os(iOS)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        #endif
-        #if os(iOS)
         ActionsTaskInfo.cancelLocalWork(task)
-        #endif
         task.state = .done
         task.touch()
         try? task.modelContext?.save()
@@ -198,11 +192,9 @@ struct ActionsTaskMenu: View {
 
     private func finish(as state: TaskState) {
         guard task.state != state else { return }
-        #if os(iOS)
         if state == .done { UINotificationFeedbackGenerator().notificationOccurred(.success) }
         else { UIImpactFeedbackGenerator(style: .rigid).impactOccurred() }
         ActionsTaskInfo.cancelLocalWork(task)
-        #endif
         task.state = state
         task.touch()
         try? task.modelContext?.save()
@@ -379,9 +371,7 @@ struct ActionsAskRow: View {
                 .foregroundStyle(ArcaTheme.ink)
             Spacer(minLength: 4)
             Button {
-                #if os(iOS)
                 arcaImpact(.rigid)
-                #endif
                 BrainClient.track("proposal_rejected")
                 task.actionKind = .manual
                 task.autonomyRationale = L("직접 하기로 했어요.", "You're handling this one.")
@@ -396,13 +386,8 @@ struct ActionsAskRow: View {
                     .background(ArcaTheme.surface2, in: Capsule())
             }
             .buttonStyle(.plain)
-            #if os(macOS)
-            .arcaInteractiveCursor()
-            #endif
             Button {
-                #if os(iOS)
                 arcaImpact(.medium)
-                #endif
                 BrainClient.track("proposal_approved")
                 TaskEngine.shared.toss(task, approved: true)
             } label: {
@@ -413,9 +398,6 @@ struct ActionsAskRow: View {
                     .background(ArcaTheme.primaryButton, in: Capsule())
             }
             .buttonStyle(.plain)
-            #if os(macOS)
-            .arcaInteractiveCursor()
-            #endif
         }
         .padding(.top, 2)
     }
@@ -441,7 +423,6 @@ enum ActionsTaskInfo {
         return urgency == due ? deadline : "\(urgency) · \(deadline)"
     }
 
-    #if os(iOS)
     @MainActor
     static func cancelLocalWork(_ task: TodoTask) {
         if let desk = TaskEngine.shared.desk,
@@ -449,7 +430,6 @@ enum ActionsTaskInfo {
             TaskEngine.shared.cancel(task)
         }
     }
-    #endif
 
     @MainActor
     static func loggedSteps(_ task: TodoTask) -> [TaskStep] {

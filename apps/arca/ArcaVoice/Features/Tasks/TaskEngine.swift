@@ -1,9 +1,7 @@
 import Foundation
 import SwiftData
 import ArcaVoiceKit
-#if os(iOS)
 import UIKit
-#endif
 
 /// Classifies tasks (autonomy judgment) and runs the ones ARCA is allowed to
 /// "toss" — research/draft via Claude anywhere; send/broad via Codex on the
@@ -31,12 +29,10 @@ final class TaskEngine {
         guard desk == nil else { return }
         let desk = TaskDesk(context: context, work: { [weak self] task, draftOnly, log in
             guard let self else { throw TaskError.noKey }
-            #if os(iOS)
             let grace = FinalPassRunner.BackgroundGrace(name: "arca-task") { [weak self] in
                 self?.desk?.interruptWork(task)
             }
             defer { grace.end() }
-            #endif
             return try await self.work(task, draftOnly: draftOnly, log: log)
         }, send: { [weak self] task in
             guard let self else { throw TaskError.noKey }
@@ -46,13 +42,11 @@ final class TaskEngine {
             guard let self else { return }
             if self.deskRunning > desk.runningCount, task.state == .done || task.state == .needsUser {
                 self.lastFinishedAt = .now
-                #if os(iOS)
                 // A task asked for by voice: the shortcut already said "맡겼어요",
                 // so the finish (or the draft waiting for 승인) is a notification.
                 if task.sourceRaw == ChatSession.voiceTaskSource {
                     SummaryNotifier.taskHandled(title: task.title, needsReview: task.state == .needsUser)
                 }
-                #endif
             }
             self.deskRunning = desk.runningCount
             RelaySync.shared.scheduleSync()
@@ -156,25 +150,13 @@ final class TaskEngine {
                 case .research, .draft:
                     let result = try await runWithClaude(task)
                     // iOS only. The Mac keeps its behaviour; the same guard would be valid there.
-                    #if os(iOS)
                     guard task.state != .done && task.state != .trashed else { return }
-                    #endif
                     task.resultMarkdown = result
                     task.state = .done
                     BrainClient.track("task_tossed")
                     BrainClient.track("loop_closed")
                     CompanionProgress.shared.award(.todoDone)
                 case .send, .broad:
-                    #if os(macOS)
-                    var log = ""
-                    for await line in CodexBridge.run(task: task.detail.isEmpty ? task.title : task.detail) {
-                        log += (log.isEmpty ? "" : "\n") + line
-                        task.resultMarkdown = String(log.suffix(1500))
-                    }
-                    task.state = .done
-                    BrainClient.track("task_tossed")
-                    BrainClient.track("loop_closed")
-                    #else
                     if GitHubRelay() != nil {
                         // The phone can't drive Codex — relay it to the Mac agent.
                         task.state = .tossed
@@ -190,15 +172,12 @@ final class TaskEngine {
                         task.state = .needsUser
                         BrainClient.track("task_tossed")
                     }
-                    #endif
                 case .manual:
                     task.state = .needsUser
                 }
             } catch {
                 // iOS only. The Mac keeps its behaviour; the same guard would be valid there.
-                #if os(iOS)
                 guard task.state != .done && task.state != .trashed else { return }
-                #endif
                 task.resultMarkdown = L("처리하지 못했어요. \(Self.friendlyMessage(for: error))",
                                         "Couldn't finish this. \(Self.friendlyMessage(for: error))")
                 task.state = .failed
@@ -207,15 +186,9 @@ final class TaskEngine {
             task.touch()
             try? task.modelContext?.save()
             RelaySync.shared.scheduleSync()
-            #if os(macOS)
-            if task.state == .done {
-                AppServices.shared.notch.celebrate(task.title)
-            }
-            #else
             if task.state == .done || task.state == .needsUser {
                 SummaryNotifier.taskHandled(title: task.title, needsReview: task.state == .needsUser)
             }
-            #endif
         }
     }
 
@@ -244,18 +217,10 @@ final class TaskEngine {
             BrainClient.track("task_tossed")
             return L("보냈어요 — \(to)", "Sent — \(to)")
         }
-        #if os(macOS)
-        var log = ""
-        for await line in CodexBridge.run(task: task.title + "\n\n" + draft) {
-            log += (log.isEmpty ? "" : "\n") + line
-        }
-        return String(log.suffix(400))
-        #else
         if GitHubRelay() != nil {
             return L("Mac으로 보냈어요. Arca가 거기서 보낼 거예요.", "Sent to your Mac — Arca will send it there.")
         }
         throw SendError.noChannel
-        #endif
     }
 
     static func firstEmail(in text: String) -> String? {

@@ -121,7 +121,6 @@ enum ChatTaskPreviews {
         }
     }
 
-    #if os(iOS)
     static func attachmentFixture() -> Data {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -136,7 +135,6 @@ enum ChatTaskPreviews {
         assert(decoded.width == 1600 && decoded.height == 1200)
         return data
     }
-    #endif
 
     private static let markdownFixture = """
     ### Summary
@@ -335,69 +333,6 @@ enum ChatTaskPreviews {
         (.idle, "tap · 꾹", 0.05, 0.03, .infinity),
     ]
 
-    #if os(macOS)
-    private static let renderFixture = seeded()
-
-    /// Writes one PNG per scene into `dir`.
-    static func render(to dir: URL) {
-        // `-arcaTodayOnly`: just the Today directions (Features/Today/TodayPreviews.swift).
-        if TodayPreviews.isRequested { TodayPreviews.render(to: dir); return }
-        LibraryPeopleDirectory.shared.setPreviewPeople([], photos: [:])
-        NotchCraftPreviews.assertDashboardPresentationLifetime()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        ArcaCraftPreviews.render(to: dir)
-        LibraryCraftPreviews.renderAll(into: dir)
-        ProfileCraftPreviews.renderAll(into: dir)
-        MacProfilePreviews.render(to: dir)
-        ActionsCraftPreviews.renderAll(into: dir)
-        MacRegressionPreviews.render(to: dir)
-        MacChatPreviews.render(to: dir)
-        MacThisMacPreviews.render(to: dir)
-        MacLibraryPreviews.render(to: dir)
-        MacLibraryCardPreviews.render(to: dir)
-        MacMeetingNamesPreviews.render(to: dir)
-        NotchCraftPreviews.render(to: dir)
-        MacActionsPreviews.render(to: dir)
-        let (container, ids) = renderFixture
-        let chatScenes: [(String, AnyView)] = [
-            ("craft-chat", AnyView(craftChat(ids))),
-            ("craft-chat-empty", AnyView(craftChatEmpty)),
-            ("craft-markdown", AnyView(VStack {
-                ChatBubbleView(message: arca(markdownFixture), compact: true, showFace: false)
-                Spacer(minLength: 0)
-            }.padding(16).frame(width: 440, height: 700).background(ArcaTheme.bg))),
-        ]
-        for (name, view) in chatScenes {
-            for scheme in [ColorScheme.light, .dark] {
-                let renderer = ImageRenderer(content: view
-                    .modelContainer(container)
-                    .environment(\.colorScheme, scheme))
-                renderer.scale = 2
-                guard let image = renderer.cgImage else { continue }
-                let rep = NSBitmapImageRep(cgImage: image)
-                try? rep.representation(using: .png, properties: [:])?
-                    .write(to: dir.appendingPathComponent("\(name)-\(scheme == .light ? "light" : "dark").png"))
-            }
-        }
-        let taskScenes: [(String, AnyView, CGFloat, CGFloat)] = [
-            ("chat-running", AnyView(chat(ids)), 440, 956),
-            ("task-detail", AnyView(TaskDetailView(taskID: ids.approval, scrolls: false)), 393, 760),
-            ("meeting-proposals", AnyView(meeting(ids)), 440, 956),
-            ("pet-states", AnyView(pets), 393, 860),
-        ]
-        for (name, view, width, height) in taskScenes {
-            let renderer = ImageRenderer(content: view
-                .modelContainer(container)
-                .environment(\.colorScheme, .dark)
-                .frame(width: width, height: height))
-            renderer.scale = 2
-            guard let image = renderer.cgImage else { continue }
-            let rep = NSBitmapImageRep(cgImage: image)
-            try? rep.representation(using: .png, properties: [:])?
-                .write(to: dir.appendingPathComponent("\(name).png"))
-        }
-    }
-    #endif
 }
 
 #Preview("craft chat · light") {

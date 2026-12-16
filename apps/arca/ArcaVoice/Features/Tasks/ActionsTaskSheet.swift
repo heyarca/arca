@@ -1,11 +1,7 @@
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
-#if os(iOS)
 import UIKit
-#elseif os(macOS)
-import AppKit
-#endif
 
 /// Every action a to-do supports, on one sheet: complete, delete, reopen,
 /// toss (with the ask), the plan's steps, and the result ARCA produced.
@@ -25,17 +21,10 @@ struct ActionsTaskSheet: View {
             VStack(spacing: 12) {
                 infoCard
                 if task.planJSON != nil {
-                    #if os(macOS)
-                    PlanStepList(steps: ActionPlan.decode(task.planJSON), adaptiveStyle: true) {
-                        await ActionPlanRunner.run(task, context: context)
-                    }
-                    .padding(.horizontal, 8)
-                    #else
                     PlanStepList(steps: ActionPlan.decode(task.planJSON)) {
                         await ActionPlanRunner.run(task, context: context)
                     }
                     .padding(.horizontal, 8)
-                    #endif
                 }
                 buttons
             }
@@ -46,28 +35,15 @@ struct ActionsTaskSheet: View {
         .background(ArcaBackground())
         .analyticsPrivate()
         .sheet(isPresented: $resultSheet) {
-            #if os(macOS)
-            TaskResultSheet(task: task).frame(width: 540, height: 640)
-            #else
             TaskResultSheet(task: task)
-            #endif
         }
     }
 
     private var header: some View {
         ArcaFloatingHeader {
-            #if os(macOS)
-            ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close"), desktop: true) { dismiss() }
-                .keyboardShortcut(.cancelAction)
-            #else
             ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close")) { dismiss() }
-            #endif
         } center: {
-            #if os(macOS)
-            ArcaHeaderTitlePill(title: L("할 일", "Task"), desktop: true)
-            #else
             ArcaHeaderTitlePill(title: L("할 일", "Task"))
-            #endif
         } trailing: {
             EmptyView()
         }
@@ -171,20 +147,11 @@ struct ActionsTaskSheet: View {
             Button {
                 withAnimation(.spring(duration: 0.22)) { showingResult.toggle() }
             } label: {
-                #if os(macOS)
-                Text(showingResult ? L("결과 접기", "Hide result")
-                                    : L("클릭해서 전체 보기", "Click to read it all"))
-                    .foregroundStyle(ArcaTheme.link)
-                #else
                 Text(showingResult ? L("결과 접기", "Hide result")
                                     : L("눌러서 전체 보기", "Tap to read it all"))
                     .foregroundStyle(ArcaTheme.link)
-                #endif
             }
             .buttonStyle(.plain)
-            #if os(macOS)
-            .arcaInteractiveCursor()
-            #endif
         }
     }
 
@@ -234,18 +201,11 @@ struct ActionsTaskSheet: View {
                                       : AnyShapeStyle(ArcaTheme.surface), in: Capsule())
         }
         .buttonStyle(.plain)
-        #if os(macOS)
-        .arcaInteractiveCursor()
-        #endif
     }
 
     private func complete() {
-        #if os(iOS)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        #endif
-        #if os(iOS)
         ActionsTaskInfo.cancelLocalWork(task)
-        #endif
         task.state = .done
         task.touch()
         try? context.save()
@@ -256,12 +216,8 @@ struct ActionsTaskSheet: View {
     /// Tombstone, not a hard delete — a hard delete resurrects on the next
     /// relay pull because the other side still has the task.
     private func delete() {
-        #if os(iOS)
         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-        #endif
-        #if os(iOS)
         ActionsTaskInfo.cancelLocalWork(task)
-        #endif
         task.state = .trashed
         task.touch()
         try? context.save()
@@ -269,15 +225,6 @@ struct ActionsTaskSheet: View {
     }
 }
 
-#if DEBUG && os(macOS)
-extension ActionsTaskSheet {
-    static func preview(task: TodoTask, expanded: Bool) -> some View {
-        var view = ActionsTaskSheet(task: task, onReview: { _ in })
-        view._showingResult = State(initialValue: expanded)
-        return view.infoCard
-    }
-}
-#endif
 
 /// The full result of something ARCA did — read it, copy it, send it on.
 struct TaskResultSheet: View {
@@ -289,20 +236,6 @@ struct TaskResultSheet: View {
 
     var body: some View {
         ScrollView {
-            #if os(macOS)
-            Group {
-                if ActionsTaskInfo.resultIsMarkdown(task) {
-                    MarkdownText(result, font: ArcaFont.font(15), tint: ArcaTheme.link)
-                } else {
-                    Text(result).font(ArcaFont.font(15))
-                }
-            }
-                .foregroundStyle(ArcaTheme.ink)
-                .analyticsPrivate()
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(20)
-            #else
             Group {
                 if ActionsTaskInfo.resultIsMarkdown(task) {
                     MarkdownText(result)
@@ -314,11 +247,9 @@ struct TaskResultSheet: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
-            #endif
         }
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .background(ArcaBackground())
-        #if os(iOS)
         .safeAreaInset(edge: .bottom) {
             HStack {
                 Button {
@@ -338,23 +269,13 @@ struct TaskResultSheet: View {
         }
         .presentationDetents([.medium, .large])
         .arcaLegacyDark()
-        #endif
     }
 
     private var header: some View {
         ArcaFloatingHeader {
-            #if os(macOS)
-            ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close"), desktop: true) { dismiss() }
-                .keyboardShortcut(.cancelAction)
-            #else
             ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close")) { dismiss() }
-            #endif
         } center: {
-            #if os(macOS)
-            ArcaHeaderTitlePill(title: task.title, desktop: true)
-            #else
             ArcaHeaderTitlePill(title: task.title)
-            #endif
         } trailing: {
             EmptyView()
         }
@@ -363,12 +284,7 @@ struct TaskResultSheet: View {
     }
 
     private func copy() {
-        #if os(iOS)
         UIPasteboard.general.string = result
-        #else
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(result, forType: .string)
-        #endif
     }
 }
 
@@ -380,50 +296,27 @@ struct ActionsQuickAddSheet: View {
     @State private var draftTitle = ""
 
     private var desktopGlass: Bool {
-        #if os(macOS)
-        true
-        #else
         false
-        #endif
     }
 
     var body: some View {
         VStack(spacing: 14) {
             ArcaFloatingHeader {
-                #if os(macOS)
-                ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close"), desktop: true) { dismiss() }
-                .keyboardShortcut(.cancelAction)
-                #else
                 ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close")) { dismiss() }
-                #endif
             } center: {
-                #if os(macOS)
-                ArcaHeaderTitlePill(title: L("할 일 추가", "Add a task"), desktop: true)
-                #else
                 ArcaHeaderTitlePill(title: L("할 일 추가", "Add a task"))
-                #endif
             } trailing: {
                 EmptyView()
             }
             .padding(.horizontal, 16)
             .padding(.top, 6)
             ArcaComposerShell(desktop: desktopGlass) {
-                #if os(macOS)
-                TextField("", text: $draftTitle)
-                    .focused($focused)
-                    .textFieldStyle(.plain)
-                    .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
-                    .foregroundStyle(ArcaTheme.ink)
-                    .arcaPlaceholder(L("할 일 적기", "Add a to-do"), isEmpty: draftTitle.isEmpty)
-                    .onSubmit(add)
-                #else
                 TextField(L("할 일 적기", "Add a to-do"), text: $draftTitle)
                     .focused($focused)
                     .textFieldStyle(.plain)
                     .arcaTypography(size: 16, lineHeight: 20, tracking: -0.16)
                     .foregroundStyle(ArcaTheme.ink)
                     .onSubmit(add)
-                #endif
                 ArcaPrimaryRoundButton(symbol: "plus", label: L("추가", "Add"), action: add)
                     .opacity(draftTitleIsEmpty ? 0.4 : 1)
                     .disabled(draftTitleIsEmpty)
@@ -436,9 +329,7 @@ struct ActionsQuickAddSheet: View {
             Spacer()
         }
         .background(ArcaBackground())
-        #if os(iOS)
         .presentationDetents([.height(220)])
-        #endif
         .onAppear { focused = true }
     }
 
@@ -449,9 +340,7 @@ struct ActionsQuickAddSheet: View {
     private func add() {
         let title = draftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return }
-        #if os(iOS)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        #endif
         let task = TodoTask(title: title)
         context.insert(task)
         try? context.save()

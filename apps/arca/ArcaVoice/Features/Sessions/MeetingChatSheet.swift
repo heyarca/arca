@@ -21,24 +21,11 @@ struct MeetingChatSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            #if os(macOS)
-            ArcaTheme.line.frame(height: 1)
-            #else
             Divider()
-            #endif
             messages
-            #if os(macOS)
-            ArcaTheme.line.frame(height: 1)
-            #else
             Divider()
-            #endif
             inputBar
         }
-        #if os(macOS)
-        .frame(minWidth: 480, idealWidth: 560, minHeight: 480, idealHeight: 600)
-        .foregroundStyle(ArcaTheme.ink)
-        .background(ArcaTheme.bg)
-        #endif
         .onAppear {
             #if DEBUG && targetEnvironment(simulator)
             if UserDefaults.standard.bool(forKey: "arcaMeetingChatPreview") {
@@ -65,29 +52,6 @@ struct MeetingChatSheet: View {
         }
     }
 
-    #if os(macOS)
-    private var header: some View {
-        HStack(spacing: 10) {
-            ArcaAvatarView(size: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L("이 회의에 대해 묻기", "Ask about this meeting"))
-                    .arcaTypography(size: 17, lineHeight: 22, weight: .medium, tracking: -0.17)
-                    .accessibilityAddTraits(.isHeader)
-                Text(session.title)
-                    .arcaTypography(size: 13, lineHeight: 18)
-                    .foregroundStyle(ArcaTheme.dim)
-                    .lineLimit(1)
-            }
-            Spacer()
-            ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close"), desktop: true) {
-                dismiss()
-            }
-            .keyboardShortcut(.cancelAction)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-    }
-    #else
     private var header: some View {
         HStack(spacing: 10) {
             ArcaAvatarView(size: 28)
@@ -113,7 +77,6 @@ struct MeetingChatSheet: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
     }
-    #endif
 
     private var messages: some View {
         ScrollViewReader { proxy in
@@ -143,19 +106,12 @@ struct MeetingChatSheet: View {
             .onChange(of: bottomID) { scrollToBottom(proxy) }
             .overlay {
                 if chat.messages.isEmpty {
-                    #if os(macOS)
-                    ArcaEmptyState(
-                        title: L("이 회의에 대해 물어볼 수 있어요", "Ask anything about this meeting"),
-                        message: L("요약, 결정, 할 일, 받아쓰기를 모두 알고 있어요.\n\"홍혜수님이 뭐라고 했지?\", \"후속 메일 초안 써줘\"처럼 물어보면 돼요.",
-                                   "I know the summary, decisions, to-dos and full transcript.\nTry \"What did Hyesoo say?\" or \"Draft the follow-up email.\""))
-                    #else
                     ContentUnavailableView(
                         L("이 회의에 대해 물어볼 수 있어요", "Ask anything about this meeting"),
                         systemImage: "bubble.left.and.text.bubble.right",
                         description: Text(L("요약, 결정, 할 일, 받아쓰기를 모두 알고 있어요.\n\"홍혜수님이 뭐라고 했지?\", \"후속 메일 초안 써줘\"처럼 물어보면 돼요.",
                                             "I know the summary, decisions, to-dos and full transcript.\nTry \"What did Hyesoo say?\" or \"Draft the follow-up email.\""))
                     )
-                    #endif
                 }
             }
         }
@@ -173,29 +129,6 @@ struct MeetingChatSheet: View {
         withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .bottom) }
     }
 
-    #if os(macOS)
-    private var inputBar: some View {
-        ArcaComposerShell(desktop: true) {
-            TextField("", text: $chat.draftText, axis: .vertical)
-                .textFieldStyle(.plain)
-                .arcaTypography(size: 15, lineHeight: 20, tracking: -0.15)
-                .lineLimit(1...4)
-                .arcaPlaceholder(L("이 회의에 대해 묻기", "Ask about this meeting"),
-                                 isEmpty: chat.draftText.isEmpty, size: 15, lineHeight: 20, tracking: -0.15)
-                .accessibilityLabel(L("이 회의에 대해 묻기", "Ask about this meeting"))
-                .focused($inputFocused)
-                .onSubmit { chat.send() }
-            ArcaPrimaryRoundButton(symbol: "arrow.up", label: L("보내기", "Send")) {
-                chat.send()
-            }
-            .opacity(chat.draftText.isEmpty || chat.isThinking ? 0.4 : 1)
-            .disabled(chat.draftText.isEmpty || chat.isThinking)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-    }
-    #else
     private var inputBar: some View {
         HStack(spacing: 8) {
             TextField(L("이 회의에 대해 묻기", "Ask about this meeting"),
@@ -220,7 +153,6 @@ struct MeetingChatSheet: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
     }
-    #endif
 }
 
 private struct MeetingChatBubble: View {
@@ -280,15 +212,9 @@ struct MeetingNoteEditRow: View {
                     Text(L("되돌리기", "Undo"))
                         .arcaTypography(size: 13, lineHeight: 18, weight: .medium)
                         .foregroundStyle(ArcaTheme.link)
-                        #if os(macOS)
-                        .contentShape(Rectangle())
-                        #endif
                 }
                 .accessibilityLabel(L("되돌리기", "Undo"))
                 .buttonStyle(.plain)
-                #if os(macOS)
-                .arcaInteractiveCursor()
-                #endif
             }
         }
         .padding(.horizontal, 12)

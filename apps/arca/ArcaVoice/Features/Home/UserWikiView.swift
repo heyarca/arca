@@ -10,9 +10,6 @@ struct UserWikiView: View {
     let ownerName: String
     let facts: [MemoryFact]
     let sessions: [RecordingSession]
-    #if os(macOS)
-    var chapterNumber: Int? = nil
-    #endif
 
     @State private var markdown = ""
     @State private var generatedAt: Double = 0
@@ -24,10 +21,6 @@ struct UserWikiView: View {
     }
 
     var body: some View {
-        #if os(macOS)
-        macBody
-            .onAppear(perform: loadScopedWiki)
-        #else
         VStack(alignment: .leading, spacing: 16) {
             header
             if markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -55,10 +48,8 @@ struct UserWikiView: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear(perform: loadScopedWiki)
-        #endif
     }
 
-    #if !os(macOS)
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 5) {
@@ -118,97 +109,7 @@ struct UserWikiView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    #endif
 
-    #if os(macOS)
-    private var selectedChapter: WikiChapter? {
-        WikiChapter.split(markdown).first { $0.number == chapterNumber }
-    }
-
-    private var macBody: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .top) {
-                Color.clear.frame(width: 43, height: 43)
-                Spacer(minLength: 8)
-                ArcaHeaderTitlePill(title: L("위키", "Wiki"), desktop: true)
-                Spacer(minLength: 8)
-                ArcaHeaderRoundMenu(label: L("위키 메뉴", "Wiki options")) {
-                    Button(action: generate) {
-                        Label(markdown.isEmpty ? L("위키 만들기", "Create wiki") : L("다시 만들기", "Rebuild"),
-                              systemImage: "sparkles")
-                    }
-                    .disabled(isGenerating)
-                }
-            }
-            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Group {
-                            if let selectedChapter {
-                                MarkdownInlineText(selectedChapter.title)
-                            } else {
-                                Text(WikiTitle.display(ownerName))
-                            }
-                        }
-                            .arcaTypography(size: 26, lineHeight: 32, weight: .bold, tracking: -0.624)
-                        Text(L("Arca가 기록한 내 이야기", "Your story, as Arca recorded it"))
-                            .arcaTypography(size: 15, lineHeight: 20).foregroundStyle(ArcaTheme.dim)
-                        if let generatedDate {
-                            Text(L("\(generatedDate.formatted(date: .abbreviated, time: .shortened))에 만들었어요",
-                                   "Last generated \(generatedDate.formatted(date: .abbreviated, time: .shortened))"))
-                                .arcaTypography(size: 13, lineHeight: 16).foregroundStyle(ArcaTheme.mute)
-                        }
-                    }
-                    if isGenerating {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text(L("위키를 만드는 중이에요", "Writing your wiki"))
-                                .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.dim)
-                        }
-                    }
-                    if markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        VStack(spacing: 16) {
-                            ArcaMascot.full.image(width: 118)
-                            Text(L("Arca가 알게 된 내용으로 여기에 위키를 만들어요.",
-                                   "Your wiki appears here, built from what Arca knows about you."))
-                                .arcaTypography(size: 16, lineHeight: 22).multilineTextAlignment(.center)
-                            Button(action: generate) {
-                                Label(L("위키 만들기", "Create wiki"), systemImage: "sparkles")
-                                    .arcaTypography(size: 15, lineHeight: 20, weight: .semibold)
-                                    .foregroundStyle(ArcaTheme.primaryGlyph)
-                                    .padding(.horizontal, 20).padding(.vertical, 12)
-                                    .background(ArcaTheme.primaryButton, in: Capsule())
-                            }
-                            .buttonStyle(.plain).arcaInteractiveCursor().disabled(isGenerating)
-                        }
-                        .padding(24).frame(maxWidth: .infinity)
-                        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
-                    } else {
-                        MarkdownText(selectedChapter?.body ?? markdown, font: ArcaFont.font(15), tint: ArcaTheme.link)
-                            .arcaTypography(size: 15, lineHeight: 22, tracking: -0.15)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(24)
-                            .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 26))
-                    }
-                    if let errorText {
-                        Text(errorText).arcaTypography(size: 13, lineHeight: 18)
-                            .foregroundStyle(ArcaTheme.o1).padding(16)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 20))
-                    }
-                }
-                .foregroundStyle(ArcaTheme.ink)
-                .frame(maxWidth: 680, alignment: .leading)
-                .padding(.horizontal, 24).padding(.top, 4).padding(.bottom, 24)
-                .frame(maxWidth: .infinity)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(ArcaTheme.bg)
-    }
-    #endif
 
     private func generate() {
         guard !isGenerating else { return }
@@ -252,22 +153,13 @@ struct UserWikiView: View {
 
 /// Loads the account-scoped inputs for the Wiki on either platform.
 struct UserWikiScreen: View {
-    #if os(macOS)
-    var chapterNumber: Int? = nil
-    #endif
     @Query(sort: \MemoryFact.createdAt, order: .reverse) private var facts: [MemoryFact]
     @Query(sort: \RecordingSession.createdAt, order: .reverse) private var sessions: [RecordingSession]
 
     var body: some View {
-        #if os(macOS)
-        UserWikiView(ownerName: AppServices.shared.ownerDisplayName,
-                     facts: facts, sessions: sessions, chapterNumber: chapterNumber)
-            .background(ArcaTheme.bg)
-        #else
         UserWikiView(ownerName: AppServices.shared.ownerDisplayName,
                      facts: facts,
                      sessions: sessions)
             .background(ArcaTheme.bg)
-        #endif
     }
 }

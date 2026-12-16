@@ -1,9 +1,7 @@
 import Foundation
 import SwiftData
 import ArcaVoiceKit
-#if os(iOS)
 import FoundationModels
-#endif
 
 /// A live conversation with ARCA — anchored in the Mac's notch or the iPhone
 /// chat tab. Holds the message history, drives Claude turns with long-term
@@ -43,10 +41,8 @@ final class ChatSession {
     private(set) var noteEdits: [UUID: [MeetingNoteEditReceipt]] = [:]
 
     @ObservationIgnored private let isFixture: Bool
-    #if os(iOS)
     @ObservationIgnored private lazy var onDeviceChat = OnDeviceChat()
     var isOnDeviceConversation: Bool { PhoneChatStorage.isLocal(conversationId) }
-    #endif
 
     private var canSend: Bool {
         !isFixture && ArcaVoiceApp.activeAccountId == AccountStore.currentAccountId()
@@ -269,7 +265,6 @@ final class ChatSession {
         }
     }
 
-    #if os(iOS)
     func sendOnPhone(_ text: String, image: Data?, allowsCloud: Bool) -> Bool {
         guard canSend, isOnDeviceConversation, !isThinking,
               let context = AppServices.shared.container?.mainContext else { return false }
@@ -391,7 +386,6 @@ final class ChatSession {
             messages[index].isPending = false
         }
     }
-    #endif
 
     // MARK: - Voice ("Arca에게 말하기")
 
@@ -579,11 +573,9 @@ final class ChatSession {
                             // The user asked Claude; when the fallback also dies,
                             // the Claude failure is the one worth reading.
                             DebugTrace.log("chat: openai fallback failed — \(fallbackError)")
-                            #if os(iOS)
                             if onPhoneFallback != nil, PhoneChatRoute.canFallBack(after: fallbackError) {
                                 throw fallbackError
                             }
-                            #endif
                             throw error
                         }
                     }
@@ -596,9 +588,6 @@ final class ChatSession {
                 }
                 let visible = ClaudeChat.stripActionTags(raw)
                 finalizeLive(id: liveID, text: visible.isEmpty ? L("답을 받지 못했어요. 다시 보내 주세요.", "No reply came back. Send it again.") : visible)
-                #if os(macOS)
-                proposedBrowserTask = ClaudeChat.browserTask(in: raw)
-                #endif
                 // Calendar actions run immediately — the user already asked;
                 // asking again ("shall I add it?") is the failure mode.
                 if let draft = ClaudeChat.calendarDraft(in: raw) {
@@ -615,13 +604,11 @@ final class ChatSession {
                     await logMeal(meal)
                 }
             } catch {
-                #if os(iOS)
                 if let onPhoneFallback, PhoneChatRoute.canFallBack(after: error) {
                     onPhoneFallback(liveID)
                     inFlight -= 1
                     return
                 }
-                #endif
                 finalizeLive(id: liveID, text: UserFacingError.message(for: error))
             }
             inFlight -= 1
@@ -756,13 +743,9 @@ final class ChatSession {
     /// to be admitted rather than silently retried.
     private func logMeal(_ draft: MealActionDraft) async {
         guard let entry = await VitalsEngine.shared.logMeal(draft) else { return }
-        #if os(macOS)
-        appendAssistant("식사를 기록했어요. 애플 건강에는 아이폰이 다음 동기화 때 넣어요.")
-        #else
         if !entry.writtenToHealth {
             appendAssistant("식사는 Arca에 저장했어요. 애플 건강에는 다음 동기화 때 다시 넣어 볼게요.")
         }
-        #endif
     }
 
     /// Executes a `[CALENDAR: …]` action the model emitted and reports the
@@ -788,33 +771,6 @@ final class ChatSession {
 
     // MARK: - Codex browser delegation (Mac only)
 
-    #if os(macOS)
-    func runProposedBrowserTask() {
-        guard let task = proposedBrowserTask, !codexRunning else { return }
-        proposedBrowserTask = nil
-        codexRunning = true
-        messages.append(ChatMessage(role: .assistant, parts: [.text("🌐 I'll run this in the browser: \(task)")]))
-        let progressID = UUID()
-        messages.append(ChatMessage(id: progressID, role: .assistant, parts: [.text("…")], isPending: true))
-
-        Task { @MainActor in
-            var log = ""
-            for await line in CodexBridge.run(task: task) {
-                log += (log.isEmpty ? "" : "\n") + line
-                if let index = messages.firstIndex(where: { $0.id == progressID }) {
-                    messages[index].parts = [.text(String(log.suffix(1200)))]
-                }
-            }
-            if let index = messages.firstIndex(where: { $0.id == progressID }) {
-                messages[index].isPending = false
-                if messages[index].displayText.trimmingCharacters(in: .whitespaces) == "…" {
-                    messages[index].parts = [.text("Done.")]
-                }
-            }
-            codexRunning = false
-        }
-    }
-    #endif
 }
 
 /// The explicit setup choice is account-scoped. An existing, valid legacy

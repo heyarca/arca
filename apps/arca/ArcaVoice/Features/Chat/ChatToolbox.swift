@@ -1,11 +1,7 @@
 import Foundation
 import SwiftData
 import ArcaVoiceKit
-#if os(macOS)
-import AppKit
-#elseif os(iOS)
 import UIKit
-#endif
 
 /// The things ARCA can actually do from a chat turn, and how each is described
 /// to the model. Runs on the main actor because most of them touch SwiftData.
@@ -139,36 +135,14 @@ enum ChatToolbox {
             guard let raw = input["url"] as? String, let url = URL(string: raw) else {
                 return (L("링크 주소가 올바르지 않아요", "That link doesn't look right"), "invalid url", false)
             }
-            #if os(macOS)
-            NSWorkspace.shared.open(url)
-            #elseif os(iOS)
             guard await UIApplication.shared.open(url) else {
                 return (L("링크를 열지 못했어요", "Couldn't open the link"), "failed to open \(raw)", false)
             }
-            #endif
             return (L("열었어요: \(url.host ?? raw)", "Opened \(url.host ?? raw)"), "Opened \(raw)", true)
 
         case "run_browser_task":
             let task = input["task"] as? String ?? ""
-            #if os(macOS)
-            var log: [String] = []
-            if BrowserAgent.shared.isAvailable {
-                for await line in BrowserAgent.shared.run(task: task) { log.append(line); if log.count > 400 { log.removeFirst() } }
-                let result = BrowserAgent.shared.lastResult
-                return (L("브라우저 작업을 마쳤어요", "Browser task done"),
-                        result.isEmpty ? log.suffix(20).joined(separator: "\n") : result, true)
-            } else if AsideBridge.isAvailable {
-                for await line in AsideBridge.run(task: task) { log.append(line); if log.count > 400 { log.removeFirst() } }
-            } else if CodexBridge.codexPath() != nil {
-                for await line in CodexBridge.run(task: task) { log.append(line); if log.count > 400 { log.removeFirst() } }
-            } else {
-                return (L("모델 키를 넣으면 브라우저 작업을 할 수 있어요", "Add a model key to run browser tasks"), "Add an Anthropic key or invite code; aside/codex are not installed either.", false)
-            }
-            let tail = log.suffix(60).joined(separator: "\n")
-            return (L("브라우저 작업을 마쳤어요", "Browser task done"), tail.isEmpty ? "Finished with no output." : tail, true)
-            #else
             return (L("맥에서 할 수 있어요", "Available on the Mac"), "Browser tasks run on the Mac.", false)
-            #endif
 
         default:
             return (name, "Unknown tool \(name)", false)

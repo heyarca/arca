@@ -1,8 +1,6 @@
 import SwiftUI
-#if os(iOS)
 import PhotosUI
 import ImageIO
-#endif
 import SwiftData
 import ArcaVoiceKit
 
@@ -26,7 +24,6 @@ struct ChatTaskCard: View {
         Group {
             if let task = tasks.first {
                 let chip = TaskChip(task: task, steps: steps)
-                #if os(iOS)
                 if task.state == .needsUser {
                     card(task, chip)
                         .contentShape(RoundedRectangle(cornerRadius: 26))
@@ -40,10 +37,6 @@ struct ChatTaskCard: View {
                         .buttonStyle(.arcaPress)
                         .accessibilityLabel(L("작업 상세 보기: \(task.title)", "View task details: \(task.title)"))
                 }
-                #else
-                Button { onOpen(.detail) } label: { card(task, chip) }
-                    .buttonStyle(.arcaPress)
-                #endif
             }
         }
         #if DEBUG && targetEnvironment(simulator)
@@ -58,16 +51,9 @@ struct ChatTaskCard: View {
     }
 
     private func card(_ task: TodoTask, _ chip: TaskChip) -> some View {
-        #if os(macOS)
-        ArcaActionCard(caption: task.title, symbol: ChatTaskCard.symbol(for: task.actionKind),
-                       symbolAsset: task.actionKind == .send ? "MacChatMail" : nil) {
-            pill(task, chip)
-        }
-        #else
         ArcaActionCard(caption: task.title, symbol: ChatTaskCard.symbol(for: task.actionKind)) {
             pill(task, chip)
         }
-        #endif
     }
 
     private static func symbol(for kind: TaskActionKind) -> String {
@@ -90,7 +76,6 @@ struct ChatTaskCard: View {
         case .failed:
             pillButton(chip.text, action: L("다시 실행", "Run again")) { TaskEngine.shared.start(task) }
         case .needsUser:
-            #if os(iOS)
             Button { onOpen(.review) } label: {
                 pillRuns(ChatDraftLabels.status, ChatDraftLabels.review)
                     .frame(maxWidth: .infinity, minHeight: 50)
@@ -98,9 +83,6 @@ struct ChatTaskCard: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(L("초안 검토: \(task.title)", "Review draft: \(task.title)"))
-            #else
-            pillRuns(ChatDraftLabels.status, ChatDraftLabels.review)
-            #endif
         case .running:
             HStack(spacing: 0) {
                 Text(chip.text).fontWeight(.regular).foregroundStyle(ArcaTheme.mute)
@@ -115,15 +97,8 @@ struct ChatTaskCard: View {
     private func pillButton(_ status: String, action: String, run: @escaping () -> Void) -> some View {
         Button(action: run) {
             pillRuns(status, action)
-                #if os(macOS)
-                .frame(maxWidth: .infinity, minHeight: 50)
-                .contentShape(Capsule())
-                #endif
         }
             .buttonStyle(.plain)
-            #if os(macOS)
-            .arcaInteractiveCursor()
-            #endif
             .accessibilityLabel("\(status) · \(action)")
     }
 
@@ -150,16 +125,12 @@ enum ChatTaskDestination: String {
 
 enum ChatCardDestination: Identifiable {
     case task(UUID, ChatTaskDestination)
-    #if os(iOS)
     case recording(String)
-    #endif
 
     var id: String {
         switch self {
         case .task(let id, let route): return "task-\(id)-\(route.rawValue)"
-        #if os(iOS)
         case .recording(let directory): return "recording-\(directory)"
-        #endif
         }
     }
 }
@@ -180,7 +151,6 @@ struct ChatTaskDestinationView: View {
     var body: some View {
         Group {
             if let task = tasks.first {
-                #if os(iOS)
                 if route == .review {
                     NavigationStack {
                         ActionsReviewScreen(subject: .task(task)) { _ in dismiss() }
@@ -188,9 +158,6 @@ struct ChatTaskDestinationView: View {
                 } else {
                     TaskDetailView(taskID: taskID)
                 }
-                #else
-                TaskDetailView(taskID: taskID)
-                #endif
             } else {
                 ChatUnavailableView()
             }
@@ -215,9 +182,6 @@ struct ChatUnavailableView: View {
                 .arcaTypography(size: 15, lineHeight: 20)
                 .foregroundStyle(ArcaTheme.mute)
             Button(L("닫기", "Close")) { dismiss() }
-                #if os(macOS)
-                .buttonStyle(MacSettingsButtonStyle())
-                #endif
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(ArcaBackground())
@@ -504,10 +468,8 @@ struct StateDot: View {
 /// the field, mic, and one 36 pt primary button. The primary button sends
 /// when there is a draft and starts a voice turn when there is not.
 struct ChatComposer: View {
-    #if os(iOS)
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var photoLoadFailed = false
-    #endif
     @Binding var text: String
     var listening = false
     var focus: FocusState<Bool>.Binding
@@ -520,7 +482,6 @@ struct ChatComposer: View {
     var onRemoveImage: () -> Void = {}
     var body: some View {
         ArcaComposerShell {
-            #if os(iOS)
             PhotosPicker(selection: $selectedPhoto, matching: .images) {
                 Image(systemName: "plus")
                     .font(.system(size: 20, weight: .regular))
@@ -532,9 +493,7 @@ struct ChatComposer: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(L("사진 첨부", "Attach photo"))
-            #endif
             VStack(alignment: .leading, spacing: 8) {
-                #if os(iOS)
                 if let attachment, let image = UIImage(data: attachment) {
                     HStack(alignment: .top, spacing: 4) {
                         Image(uiImage: image).resizable().scaledToFill()
@@ -553,7 +512,6 @@ struct ChatComposer: View {
                         Spacer(minLength: 0)
                     }
                 }
-                #endif
                 field
             }
             Button(action: onMic) {
@@ -573,7 +531,6 @@ struct ChatComposer: View {
                 label: text.isEmpty && attachment == nil && !listening ? L("아카에게 말하기", "Talk to Arca") : L("보내기", "Send"),
                 action: listening ? onMic : onSend)
         }
-        #if os(iOS)
         .task(id: selectedPhoto) {
             guard let photo = selectedPhoto else { return }
             do {
@@ -596,7 +553,6 @@ struct ChatComposer: View {
         } message: {
             Text(L("다른 사진을 선택해 주세요.", "Choose another photo."))
         }
-        #endif
     }
 
     @ViewBuilder private var field: some View {
@@ -619,7 +575,6 @@ struct ChatComposer: View {
     }
 }
 
-#if os(iOS)
 enum ChatPhotoAttachment {
     /// Decode directly to bounded pixels, independent of the device's screen scale.
     static func jpeg(from data: Data) -> Data? {
@@ -632,7 +587,6 @@ enum ChatPhotoAttachment {
         return UIImage(cgImage: image).jpegData(compressionQuality: 0.7)
     }
 }
-#endif
 
 enum ChatTimestamp {
     static func label(_ date: Date) -> String {
@@ -657,11 +611,7 @@ enum ChatStarters {
     ] }
 
     private static var recentMeetings: String {
-        #if os(iOS)
         L("최근 회의에서 결정된 것들 알려줘", "What did we decide in recent meetings?")
-        #else
-        L("최근 회의에서 결정된 것들 알려줘", "What was decided in recent meetings?")
-        #endif
     }
 }
 
@@ -730,7 +680,6 @@ private struct ScrollIf<Content: View>: View {
     }
 }
 
-#if os(iOS) || os(macOS)
 /// Owns task observation and animation so neither can invalidate the message list.
 struct ChatHeaderPetAvatar: View {
     var thinking: Bool
@@ -795,39 +744,13 @@ private struct ChatHeaderPetFrame: View {
     @State private var moodAt = Date.now
 
     var body: some View {
-        #if os(iOS)
         Image("ArcaCurrentCharacter")
             .resizable()
             .scaledToFit()
             .frame(width: 44, height: 44)
             .accessibilityHidden(true)
-        #else
-        Group {
-            if snapshot || reduceMotion {
-                frame(t: snapshot ? 0.3 : 0, moodAge: snapshot ? 0.3 : .infinity, still: reduceMotion)
-            } else {
-                TimelineView(.animation(minimumInterval: 1 / 30, paused: scenePhase != .active)) { timeline in
-                    frame(t: timeline.date.timeIntervalSinceReferenceDate,
-                          moodAge: timeline.date.timeIntervalSince(moodAt))
-                }
-            }
-        }
-        .onChange(of: mood) { _, _ in moodAt = .now }
-        #endif
     }
 
-    #if os(macOS)
-    private func frame(t: Double, moodAge: Double, still: Bool = false) -> some View {
-        var pose = PetLife.pose(t: t, mood: mood, moodAge: moodAge)
-        if still {
-            pose.lid = 0
-            pose.height = 0
-            pose.squash = 0
-            pose.breath = 0
-        }
-        return ArcaPetAvatar(size: 58, mood: mood, t: t, pose: pose)
-    }
-    #endif
 }
 
 #if DEBUG && targetEnvironment(simulator)
@@ -847,5 +770,4 @@ private enum ChatHeaderPetFixture {
         }
     }
 }
-#endif
 #endif

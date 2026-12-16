@@ -29,10 +29,7 @@ struct SyncFixture {
     }
 
     nonisolated static var scenario: String? {
-        #if os(macOS)
-        argument(after: "-arcaSyncFixture")
-            ?? (ProcessInfo.processInfo.arguments.contains("-arcaRenderSyncSetup") ? "fresh" : nil)
-        #elseif targetEnvironment(simulator)
+        #if targetEnvironment(simulator)
         argument(after: "-arcaSyncFixture")
         #else
         nil

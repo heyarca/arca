@@ -18,26 +18,14 @@ struct MarkdownText: View {
 
     /// Default body typography follows each platform's app hierarchy.
     init(_ markdown: String) {
-        #if os(macOS)
-        self.markdown = markdown
-        self.font = ArcaFont.font(15)
-        self.tint = ArcaTheme.link
-        self.secondaryColor = ArcaTheme.dim
-        self.usesDefaultMacTypography = true
-        #else
         self.init(markdown, font: ArcaFont.font(16), tint: ArcaTheme.link)
-        #endif
     }
 
     init(_ markdown: String, font: Font, tint: Color, secondaryColor: Color? = nil) {
         self.markdown = markdown
         self.font = font
         self.tint = tint
-        #if os(macOS)
-        self.secondaryColor = secondaryColor ?? ArcaTheme.dim
-        #else
         self.secondaryColor = secondaryColor ?? .secondary
-        #endif
         self.usesDefaultMacTypography = false
     }
 
@@ -66,15 +54,9 @@ struct MarkdownText: View {
         switch block {
         case .heading(let level, let text):
             inline(text)
-                #if os(macOS)
-                .arcaTypography(size: level <= 1 ? 20 : level == 2 ? 17 : 16,
-                                lineHeight: level <= 1 ? 26 : level == 2 ? 22 : 20,
-                                weight: level <= 1 ? .bold : .semibold)
-                #else
                 .arcaTypography(size: level <= 1 ? 20 : level == 2 ? 18 : 16,
                                 lineHeight: level <= 1 ? 26 : level == 2 ? 24 : 20,
                                 weight: level <= 1 ? .bold : .semibold)
-                #endif
                 .padding(.top, isFirst ? 0 : 6)
         case .paragraph(let text):
             inline(text)
@@ -306,23 +288,11 @@ private struct CodeBlock: View {
                 } label: {
                     Label(copied ? L("복사했어요", "Copied") : L("복사", "Copy"),
                           systemImage: copied ? "checkmark" : "doc.on.doc")
-                        #if os(macOS)
-                        .arcaTypography(size: 12, lineHeight: 16, weight: .semibold)
-                        #else
                         .font(.system(size: 12, weight: .semibold))
-                        #endif
                         .labelStyle(.titleAndIcon)
-                        #if os(macOS)
-                        .contentShape(Rectangle())
-                        #endif
                 }
                 .buttonStyle(.plain)
-                #if os(macOS)
-                .foregroundStyle(copied ? SettingsStatusColor.success : ArcaTheme.dim)
-                .arcaInteractiveCursor()
-                #else
                 .foregroundStyle(ArcaTheme.dim)
-                #endif
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(ArcaTheme.surface)

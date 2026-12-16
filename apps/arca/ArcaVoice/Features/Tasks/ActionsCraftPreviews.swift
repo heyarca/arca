@@ -2,9 +2,6 @@
 import SwiftUI
 import SwiftData
 import ArcaVoiceKit
-#if os(macOS)
-import AppKit
-#endif
 
 /// Seeded Actions scenes for the PNG render harness and Xcode previews.
 /// Figma people, addresses and times live ONLY here (Debug previews), never
@@ -201,38 +198,6 @@ enum ActionsCraftPreviews {
         .background(ArcaBackground())
     }
 
-    #if os(macOS)
-    private static let reviewFixture = seeded(sent: false)
-    private static let sentFixture = seeded(sent: true)
-
-    /// Writes one PNG per scene (light and dark) into `dir`.
-    static func renderAll(into dir: URL) {
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let (reviewContainer, reviewSeeds) = reviewFixture
-        let (sentContainer, sentSeeds) = sentFixture
-
-        let scenes: [(String, AnyView, ModelContainer)] = [
-            ("actions", AnyView(actionsScene(reviewSeeds)), reviewContainer),
-            ("actions-sent", AnyView(actionsSentScene(sentSeeds)), sentContainer),
-            ("review", AnyView(reviewScene(reviewSeeds)), reviewContainer),
-            ("receipt", AnyView(receiptScene(sentSeeds)), sentContainer),
-        ]
-        for scheme in [ColorScheme.light, .dark] {
-            for (name, view, container) in scenes {
-                let renderer = ImageRenderer(content: view
-                    .modelContainer(container)
-                    .environment(\.colorScheme, scheme)
-                    .frame(width: 440, height: 956))
-                renderer.proposedSize = ProposedViewSize(width: 440, height: 956)
-                renderer.scale = 2
-                guard let image = renderer.cgImage else { continue }
-                let rep = NSBitmapImageRep(cgImage: image)
-                try? rep.representation(using: .png, properties: [:])?
-                    .write(to: dir.appendingPathComponent("\(name)-\(scheme == .light ? "light" : "dark").png"))
-            }
-        }
-    }
-    #endif
 }
 
 #Preview("actions") {

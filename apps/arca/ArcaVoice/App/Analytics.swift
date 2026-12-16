@@ -25,13 +25,11 @@ enum Analytics {
         config.enableSwizzling = false
         config.preloadFeatureFlags = false
         config.errorTrackingConfig.autoCapture = false
-        #if os(iOS)
         config.capturePushNotificationSubscriptions = false
         config.capturePushNotificationOpened = false
         config.captureElementInteractions = false
         config.captureSwiftUIElementInteractions = false
         config.sessionReplay = false
-        #endif
         PostHogSDK.shared.setup(config)
         #if DEBUG
         PostHogSDK.shared.register(["build": "debug", "edition": ArcaEdition.isBeta ? "beta" : "main"])
