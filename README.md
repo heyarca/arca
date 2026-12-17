@@ -1,10 +1,17 @@
-# Arca
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/Arca-dark.svg">
+  <img src="docs/brand/Arca-light.svg" alt="Arca" width="220">
+</picture>
 
-**Pick up a conversation where another agent left off.**
+## Pick up a conversation where another agent left off
 
-You worked out a launch plan in Claude Code. Yesterday you changed the date
-in Codex. Today you want to write the announcement. In Arca, search for the
-decision, review the exact excerpt, and bring it into the next chat.
+You planned a beta in Claude Code and worked out the announcement in Codex.
+Search for `launch` in Arca, find the decision, and quote it in your next
+chat without copying the entire conversation.
+
+[Watch the demo (MP4)](docs/demo/agent-sessions.mp4) · [View the draft](docs/demo/draft.png)
+
+![Arca workspace on macOS with chat, memory, and tracked requests](docs/demo/workspace.png)
 
 Arca is a local-first Mac app for conversations, meeting notes, and delegated
 work. The desktop app uses Electron, React, Rust, and a bundled T3 engine.
@@ -17,11 +24,16 @@ the composer and select **Agent Sessions**.
 
 1. Choose where to search. All sources start off. Arca saves your choices
    for the current desktop profile on this Mac.
-2. Search for a phrase like `launch date`. Review matching messages from
+2. Search for a phrase like `launch`. Review matching messages from
    Arca, Claude Code, Codex, Prime Agent, or Pickle via OpenPickle's cached
    primary conversation.
 3. Choose **Insert excerpt**. Arca adds a quoted reference to your existing
    draft. Review it and send it to the provider you choose.
+
+![Agent Sessions showing local matches from Pickle, Prime, Codex and Claude](docs/demo/agent-sessions.png)
+
+The screenshots and recording use synthetic conversations in a local Mac build.
+No messages were sent.
 
 The reader ships with Arca. No Python environment, separate skill install,
 or provider configuration changes are needed. **Check for updates** checks

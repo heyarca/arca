@@ -44,6 +44,8 @@ import type { DayViewData } from "./screens/local/Day";
 import type { MemoryViewData } from "./screens/local/Memory";
 import type { ConditionViewData } from "./screens/local/Condition";
 import { LanguageProvider, useLanguage } from "./strings/language";
+import arcaLockupDark from "./assets/brand/Arca-dark.svg?no-inline";
+import arcaLockupLight from "./assets/brand/Arca-light.svg?no-inline";
 import "./styles/swift-shell.css";
 
 // Chat is the first view and loads with the shell; every other screen loads on first visit.
@@ -348,6 +350,10 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
         {sidebarLayout.hidden && <button type="button" className="icon-button sidebar-reveal" aria-label={t("sidebarShow")} title={`${t("sidebarShow")} ⌘B`}
           onClick={sidebarLayout.toggleHidden}><Icon name="sidebarRight" /></button>}
         <aside className="sidebar">
+          <div className="arca-brand" aria-label={t("product")}>
+            <img className="arca-brand-light" src={arcaLockupLight} alt={t("product")} draggable={false} />
+            <img className="arca-brand-dark" src={arcaLockupDark} alt="" aria-hidden="true" draggable={false} />
+          </div>
           {!sidebarLayout.collapsed && <button type="button" className="icon-button subtle sidebar-hide" aria-label={t("sidebarHide")} title={`${t("sidebarHide")} ⌘B`}
             onClick={sidebarLayout.toggleHidden}><Icon name="sidebarRight" /></button>}
           <nav className="primary-nav" aria-label={t("primaryNavigation")}>

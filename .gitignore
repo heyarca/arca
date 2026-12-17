@@ -41,3 +41,7 @@ apps/arca/build/
 
 # owner key backups must never be tracked
 apps/arca/ArcaVoice/Support/BundledKeys.plist.*
+
+# Local microphone probes and derived speaker data
+/hardware/captures/
+__pycache__/

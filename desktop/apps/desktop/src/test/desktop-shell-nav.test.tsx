@@ -24,6 +24,13 @@ const threads = [
 ];
 
 describe("desktop shell navigation", () => {
+  it("shows the Arca lockup in the sidebar without replacing the chat mascot", async () => {
+    const { container } = render(<App data={fixtureData()} />);
+    expect(screen.getByRole("img", { name: "Arca" }).getAttribute("src")).toContain("Arca-light.svg");
+    expect(container.querySelector(`.nav-button[aria-label='${labels.chat}'] img`)?.getAttribute("src")).toContain("arca-character");
+    await screen.findByText(labels.emptyChats);
+  });
+
   it("shows exactly Chat, Memory, Insights, Connect, World and no Library, Day, Condition or Profile", async () => {
     render(<App data={fixtureData()} />);
     const nav = within(screen.getByRole("navigation"));
