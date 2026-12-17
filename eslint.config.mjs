@@ -21,11 +21,9 @@ export default defineConfig([
     "node_modules/**",
     "apps/**",
     "desktop/**",
-    "deck/**",
     "examples/**",
     "external/**",
     "hardware/**",
-    "ir/**",
     "tmp/**",
   ]),
 ]);
