@@ -107,7 +107,7 @@ export default function DownloadPage() {
           Built by one person in Seoul. Questions, bugs, or you want in early:{" "}
           <a href="mailto:me@thezonebio.com">me@thezonebio.com</a> ·{" "}
           <a href="https://thezonebio.com/arca">thezonebio.com/arca</a> ·{" "}
-          <a href="https://github.com/METHEZONE/arca/releases">release notes</a>
+          <a href="https://github.com/heyarca/arca-releases/releases">release notes</a>
         </p>
       </div>
     </main>

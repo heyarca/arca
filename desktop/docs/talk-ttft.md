@@ -48,7 +48,7 @@ This initial comparison used the unmodified bundled engine. Cold was the first t
 | gpt-6-luna | low | short | cold | 3.744, 4.223, 4.460 | 4.223 | 5.183 | 5.114, 3.587, 4.559 | 4.559 | 5.519 |
 | gpt-6-luna | low | short | warm | 2.736, 2.161, 2.643 | 2.643 | 3.603 | 2.906, 1.891, 1.778 | 1.891 | 2.851 |
 
-¹ Projected audio adds 0.96 s to the median TTFT, as in the new measurements. The earlier full matrix, including explicit provider preparation, is archived in the [original run report](https://github.com/heyarca/arca-app/blob/056589d082e06fe12a916dc5f93b8e937eaf4af2/desktop/docs/talk-ttft.md).
+¹ Projected audio adds 0.96 s to the median TTFT, as in the new measurements. The earlier full matrix, including explicit provider preparation, is archived in the [original run report](https://github.com/heyarca/arca/blob/056589d082e06fe12a916dc5f93b8e937eaf4af2/desktop/docs/talk-ttft.md).
 
 ## Replication appendix
 

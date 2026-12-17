@@ -29,7 +29,7 @@ export function isDownloadTarget(value: string | null | undefined): value is Exc
 export function macDmgUrl(): string {
   return (
     process.env.ARCA_MAC_DMG_URL?.trim() ||
-    "https://github.com/METHEZONE/arca-releases/releases/latest/download/ARCA-mac.dmg"
+    "https://github.com/heyarca/arca-releases/releases/latest/download/ARCA-mac.dmg"
   );
 }
 
@@ -43,7 +43,7 @@ export function artifactUrl(target: Exclude<DownloadTarget, "beta-signed">): str
       const configured = process.env.ARCA_MAC_ZIP_URL?.trim() || "";
       return /\.zip($|\?)/i.test(configured)
         ? configured
-        : "https://github.com/METHEZONE/arca-releases/releases/latest/download/ARCA-mac-arm64.zip";
+        : "https://github.com/heyarca/arca-releases/releases/latest/download/ARCA-mac-arm64.zip";
     }
     case "ios-testflight":
       return TESTFLIGHT_URL;

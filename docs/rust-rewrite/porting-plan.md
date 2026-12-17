@@ -2,7 +2,7 @@
 
 **Status: plan only. Nothing is ported.** The plan has eight phases with exit gates, and starts with four Rust crates. Four facts shape it. The meeting library and chat history are in local SwiftData and a GitHub relay, not behind the Next.js server. `SpeechAnalyzer` is a Swift-only API. Harness v3 must keep serving iOS and Telegram when the desktop window is closed. The Swift Mac app keeps syncing on its own timer, so a data handoff needs a rule that both apps follow.
 
-Baseline: `heyarca/arca-app` main at `553394c85676abd7fabd488a95e0f331e7a8f40d`. Evidence cutoff: 2026-11-27 KST. Inputs: [current-app.md](./current-app.md), [research.md](./research.md), [reference-apps.md](./reference-apps.md), [t3.md](./t3.md) and [`docs/architecture/v3/`](../architecture/v3/README.md) from PR #82. This document links to those sections instead of repeating them. Paths without a prefix are relative to the repo root; `V/` and `F/` are the short forms used in current-app.md (`apps/arca/Packages/ArcaVoiceKit/Sources/` and `apps/arca/ArcaVoice/Features/`).
+Baseline: `heyarca/arca` main at `553394c85676abd7fabd488a95e0f331e7a8f40d`. Evidence cutoff: 2026-11-27 KST. Inputs: [current-app.md](./current-app.md), [research.md](./research.md), [reference-apps.md](./reference-apps.md), [t3.md](./t3.md) and [`docs/architecture/v3/`](../architecture/v3/README.md) from PR #82. This document links to those sections instead of repeating them. Paths without a prefix are relative to the repo root; `V/` and `F/` are the short forms used in current-app.md (`apps/arca/Packages/ArcaVoiceKit/Sources/` and `apps/arca/ArcaVoice/Features/`).
 
 ## 1. Scope and non-goals
 
@@ -464,7 +464,7 @@ Licence and trademark duties, from [t3.md](./t3.md#ui-patterns-to-port) and `doc
 
 A reader with an agent and the same access can re-derive every fact first stated in this document from this appendix. Facts taken from the four input documents are reproduced from their own appendices.
 
-**Access required:** read access to `heyarca/arca-app` at the baseline commit; `git`, `gh` (for PR titles), Python 3, `uv`, `swiftc`; public internet for crates.io, npm, Apple, Microsoft, Tauri, rustup and WebdriverIO documentation. No account, no app launch, no desktop build. **Snapshot date:** 2026-11-27 KST (fetched 2026-11-26 UTC). Registry "latest" values and documentation pages drift after this date.
+**Access required:** read access to `heyarca/arca` at the baseline commit; `git`, `gh` (for PR titles), Python 3, `uv`, `swiftc`; public internet for crates.io, npm, Apple, Microsoft, Tauri, rustup and WebdriverIO documentation. No account, no app launch, no desktop build. **Snapshot date:** 2026-11-27 KST (fetched 2026-11-26 UTC). Registry "latest" values and documentation pages drift after this date.
 
 Raw outputs and scripts: [`evidence/plan/`](./evidence/plan/README.md). The downloaded pages are not committed; `source-fetch.tsv` lists each URL with its byte length and a SHA-256 prefix, and `registry-snapshot.tsv` keeps the version, publication time and licence of every pinned package.
 
@@ -504,9 +504,9 @@ swiftc -swift-version 6 -O apps/arca/ArcaVoice/Features/Shared/MarkdownParsing.s
 
 # Local toolchain and PR titles
 rustc --version; cargo --version; cargo tauri --version; node --version; pnpm --version; xcodebuild -version; sw_vers
-gh pr view 79 --repo heyarca/arca-app --json number,title,state,mergedAt
-gh pr view 80 --repo heyarca/arca-app --json number,title,state,mergedAt
-gh pr view 82 --repo heyarca/arca-app --json number,title,state,mergedAt,mergeCommit
+gh pr view 79 --repo heyarca/arca --json number,title,state,mergedAt
+gh pr view 80 --repo heyarca/arca --json number,title,state,mergedAt
+gh pr view 82 --repo heyarca/arca --json number,title,state,mergedAt,mergeCommit
 
 # Repository facts at the baseline (run at the repo root)
 R=553394c85676abd7fabd488a95e0f331e7a8f40d

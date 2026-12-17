@@ -16,7 +16,7 @@ BASE = HOME / '.hermes/profiles/arca/autoship'
 STATE = BASE / 'state.json'
 LOG = BASE / 'autoship.log'
 MIRROR = BASE / 'arca.git'
-REPO = 'https://github.com/METHEZONE/arca.git'
+REPO = 'https://github.com/heyarca/arca.git'
 BRANCH = os.environ.get('ARCA_AUTOSHIP_BRANCH', 'METHEZONE/mac-sync')
 HOST = 'macbook'
 REMOTE = '/tmp/arca-autoship'
@@ -140,7 +140,7 @@ def main():
     sha = r.stdout.split()[0]
     if not MIRROR.exists():
         git('clone', '--bare', '--filter=blob:none', REPO, str(MIRROR), timeout=900)
-    f = git('-C', str(MIRROR), 'fetch', '-q', 'origin', f'+refs/heads/{BRANCH}:refs/heads/{BRANCH}', timeout=600)
+    f = git('-C', str(MIRROR), 'fetch', '-q', REPO, f'+refs/heads/{BRANCH}:refs/heads/{BRANCH}', timeout=600)
     if f.returncode:
         log(f'fetch failed {f.stderr.strip()[:200]}'); return
     # App content only: scripts/ and docs/ changes don't ship a new build.

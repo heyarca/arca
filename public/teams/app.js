@@ -1,6 +1,6 @@
 /* Arca for Teams — one renderer for the desktop app (Electron, window.arca holds
    the device token in the main process) and the web fallback at /teams (session
-   cookie). Copies live in METHEZONE/arca public/teams/app.js and
+   cookie). Copies live in heyarca/arca public/teams/app.js and
    arca-teams renderer/app.js; keep them identical. Plain DOM, no build step. */
 
 const DESKTOP = Boolean(window.arca);

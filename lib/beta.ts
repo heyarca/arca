@@ -10,7 +10,7 @@ export const TESTFLIGHT_URL = "https://testflight.apple.com/join/U78MNCxj";
 export function betaZipUrl(): string {
   return (
     process.env.ARCA_BETA_ZIP_URL?.trim() ||
-    "https://github.com/METHEZONE/arca/releases/latest/download/ARCA-Beta-mac-arm64.zip"
+    "https://github.com/heyarca/arca-releases/releases/latest/download/Arca-beta.dmg"
   );
 }
 

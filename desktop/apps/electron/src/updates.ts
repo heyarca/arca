@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { UpdateStatus } from "../../desktop/src/data/admin";
 
 /** Arca's own releases: the latest GitHub release carries `latest-mac.yml` and the ZIP. */
-export const DEFAULT_UPDATE_FEED = "https://github.com/heyarca/arca-app/releases/latest/download/";
+export const DEFAULT_UPDATE_FEED = "https://github.com/heyarca/arca/releases/latest/download/";
 
 /** The feed to check: ARCA_UPDATE_URL, else `updates.json`, else the releases above. A feed that is not plain HTTPS turns updates off. */
 export function updateFeed(userData: string): string | null {

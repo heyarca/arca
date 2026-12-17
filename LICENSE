@@ -1,0 +1,71 @@
+Arca Community License 1.0
+Copyright 2026 Arca Intelligence, Inc. and the respective contributors.
+
+1. Scope
+
+"Company" means Arca Intelligence, Inc. "Software" means the first-party
+Arca application source in this repository and the corresponding binaries,
+to the extent the Company has the right to license them. Separately licensed
+components keep their own terms. This license does not cover third-party
+material, hardware designs, firmware, brand assets, artwork, recordings,
+sample data or internal business documents. No trademark rights are granted.
+
+2. Noncommercial permission
+
+Subject to these terms, the Company grants you, as an individual, a worldwide,
+nonexclusive, royalty-free license to use, copy, study, modify, distribute and
+host the Software for personal, noncommercial purposes. Keep this license and
+all applicable notices with copies, identify your changes, and do not imply
+Company endorsement. Anyone receiving a copy receives the same permission
+directly from the applicable licensors. You may not impose additional
+restrictions on the rights granted here.
+
+3. Source availability for modified versions
+
+You may keep your changes private while you alone use them, including on a
+server accessible only to you. Running or sharing an unmodified version does
+not require publishing a duplicate source tree.
+
+If you distribute a modified version to any other person or let anyone else
+use it as a service, including free or invitation-only access, you must, by
+the first such distribution or access:
+
+(a) make the complete corresponding source of that version publicly available
+    without charge or login in a public repository under this license; and
+(b) provide recipients and service users a prominent link to the exact source
+    revision, including in the service interface where applicable.
+
+Include the preferred form for making changes, build and installation scripts,
+applicable notices, a summary of changes and the upstream revision. Keep that
+source available throughout distribution or service and for twelve months
+after the last distribution or service access, whichever is later. This duty
+covers the modified Software, not unrelated projects, personal data, chat
+history, recordings or credentials. Substitute examples for private settings.
+
+4. Commercial licensing
+
+Only the Company may authorize commercial use of the Software under a separate
+written agreement. Commercial use includes internal business operations, paid
+client work, resale, paid hosting, and inclusion in a commercial product or
+service, whether or not you charge separately for the Software. This applies
+to original and modified versions, even if used privately. Publishing source
+does not grant commercial rights. You may not grant commercial rights to the
+Software under this license.
+
+5. Rights and termination
+
+You retain rights in your own changes. Publication alone is not a contribution
+to the Company. All rights not expressly granted are reserved. This license
+terminates automatically if you breach it. Upon termination stop exercising
+the granted rights. Obligations concerning notices and source availability
+for versions already shared survive termination. Nothing in this license
+limits rights you have independently under applicable law.
+
+6. Warranty and liability
+
+TO THE EXTENT PERMITTED BY LAW, THE SOFTWARE IS PROVIDED AS IS, WITHOUT
+WARRANTIES OF ANY KIND, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE AND NONINFRINGEMENT. TO THE EXTENT PERMITTED BY LAW, THE COMPANY AND
+CONTRIBUTORS WILL NOT BE LIABLE FOR DAMAGES ARISING FROM THE SOFTWARE OR ITS
+USE, WHETHER IN CONTRACT, TORT OR OTHERWISE, EVEN IF ADVISED OF THE POSSIBILITY
+OF SUCH DAMAGES.
