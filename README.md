@@ -1,7 +1,13 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/Arca-dark.svg">
-  <img src="docs/brand/Arca-light.svg" alt="Arca" width="220">
-</picture>
+![Arca](.github/assets/cover.jpg)
+
+<p align="center">
+  <a href="https://github.com/heyarca/arca-releases/releases/download/mac-beta-20261206/Arca-beta.dmg"><img src=".github/assets/download-mac.png" width="181" height="36" alt="Download Arca for Mac (beta DMG)"></a>
+  <a href="https://github.com/heyarca/arca-releases/releases/tag/mac-beta-20261206"><img src=".github/assets/macos.png" width="210" height="36" alt="macOS 15 or later on Apple silicon. Release notes and checksum"></a>
+  <a href="LICENSE"><img src=".github/assets/license.png" width="168" height="36" alt="Arca Community License"></a>
+</p>
+
+The [Mac beta](https://github.com/heyarca/arca-releases/releases/tag/mac-beta-20261206) is signed and notarized.
+Agent Sessions is available in the [source build](#desktop) and is not included in this beta.
 
 ## Pick up a conversation where another agent left off
 
