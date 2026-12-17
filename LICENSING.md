@@ -1,33 +1,37 @@
 # Arca licensing proposal
 
 **Private review draft. No public license is granted by this document.**
-The exact corporate rights holder, governing law and final agreement are
-pending. Existing third-party licenses continue to apply.
+The proposed licensor is Arca Intelligence, Inc. (the “Company”). Governing
+law and final terms remain under review. Third-party licenses still apply.
 
 ## Proposed community terms
 
 The proposed grant would cover only first-party Arca application source
 that the Company has the right to license. It would permit an individual to
-read, run, copy, modify, and redistribute that source for personal,
-noncommercial purposes, subject to the following conditions.
+read, run, copy, modify, distribute and host Arca for noncommercial purposes,
+subject to the following conditions.
 
-1. An unmodified copy can be used by referring to the Company's public source
-   release. No duplicate publication is necessary.
-2. Anyone making a modified version must publish the complete corresponding
-   Arca source, including build scripts, notices, a change summary and the
-   exact upstream revision, under these same terms in a freely accessible
-   public repository, even if the modified version is used only privately.
-   Proposed deadline: before first use or distribution and no later than
-   30 days after modification. Keep it available throughout use and for
-   12 months after last use or distribution. A public fork is sufficient.
+1. **Private use.** You may modify and run Arca solely for yourself without
+   publishing your changes. This includes running a private server that only
+   you use. Using an unmodified version does not require publishing a fork.
+2. **Sharing a modified version.** You must publish the corresponding source
+   only if you distribute your modified version to someone else or let others
+   use it as a service. This applies even if access is free or by invitation.
+   By the first distribution or service access, publish the complete source
+   for that version in a freely accessible public repository under these same
+   terms. Include the build scripts, notices, change summary and upstream
+   revision. Give recipients and service users a prominent link to the exact
+   version. Keep it available while distributing or providing that version
+   and for 12 months after the last distribution or service access.
 3. This obligation concerns Arca code only. Never publish personal data,
    conversations, recordings, credentials, configuration values or unrelated
    projects. Use example configuration and synthetic data. Preserve notices
    and identify modified versions; no trademark license is included.
-4. Commercial use requires a separate written agreement from the Company,
-   including resale, paid hosting, bundling into a commercial offering,
-   use in paid client work or internal business operations. Publishing source
-   alone does not authorize these uses. No downstream party may grant commercial
+4. **Commercial rights.** Only Arca Intelligence, Inc. may authorize commercial
+   use of the covered Arca software. A separate written license from the Company
+   is required for resale, paid hosting, bundling into a commercial offering,
+   paid client work or internal business operations, even for private use.
+   Publishing source alone does not authorize these uses. No downstream party may grant commercial
    rights to Arca under the community terms.
 
 This is **source-available**, not OSI open source. A ban on business use is

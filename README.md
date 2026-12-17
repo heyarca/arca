@@ -100,6 +100,10 @@ Desktop and mobile builds do not require this hardware.
 
 ## Contributions and licensing
 
-See [development guidelines](AGENTS.md), the [licensing proposal](LICENSING.md)
-and [draft contributor agreement](CLA.md). This private preview grants no
-public license. Third-party materials retain their own terms.
+Under the [proposed community terms](LICENSING.md), you can keep personal,
+noncommercial changes private. If you distribute a modified version or offer
+it to others as a service, you must publish that version’s Arca source.
+Commercial use requires a separate written license from Arca Intelligence, Inc.
+
+See the [development guidelines](AGENTS.md) and [draft contributor agreement](CLA.md).
+This private preview grants no public license. Third-party terms still apply.

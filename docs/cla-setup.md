@@ -31,7 +31,7 @@ for that tooling before shipping. No Gaze signatures transfer. The scripts use
 GitHub account IDs for the PR author and commit authors/co-authors, including
 maintainers. GitHub bots are exempt. An unresolved author blocks the check.
 
-1. Finalize the legal entity, inbound agreement and outbound license. Obtain
+1. Finalize the CLA and community license for Arca Intelligence, Inc. Obtain
    separate grants from existing contributors and identify third-party work.
    Confirm all changes to the agreement have a fresh version and ledger.
 2. Check whether the private `cla-signatures` branch and `signatures/cla.json`

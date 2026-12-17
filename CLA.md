@@ -1,14 +1,14 @@
 # Arca Contributor License Agreement (review draft)
 
-**Not in effect. Do not sign yet.** The company name, chain of title and
-signing procedure must be confirmed before accepting contributions.
+**Not in effect. Do not sign yet.** Confirm the chain of title and signing
+procedure before accepting contributions.
 
-In this agreement, “Company” means [full legal name and jurisdiction of the
-Arca rights holder]. “You” means the person signing, or an entity for which
-the signer has written authority. “Contribution” means original code,
+In this agreement, “Company” means Arca Intelligence, Inc. “You” means
+the person signing or an entity for which the signer has written authority. “Contribution” means original code,
 documentation and other work You intentionally submit for inclusion in Arca
 under this agreement. It excludes material clearly marked as third-party or
-not for inclusion.
+not for inclusion. Publishing a fork to comply with the community terms
+does not by itself constitute a submission to the Company.
 
 ## Rights
 
