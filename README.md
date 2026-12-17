@@ -1,169 +1,105 @@
 # Arca
 
-Arca is a personal AI assistant for chat, recordings, memory, and delegated
-work. This repository contains separate native Apple, web, and desktop apps.
-They share product concepts, but their runtimes and verification steps differ.
+**Pick up a conversation where another agent left off.**
 
-## Repository layout
+You worked out a launch plan in Claude Code. Yesterday you changed the date
+in Codex. Today you want to write the announcement. In Arca, search for the
+decision, review the exact excerpt, and bring it into the next chat.
 
-| Path | Product | Implementation |
-| --- | --- | --- |
-| [apps/arca/](apps/arca/) | Native Apple companion apps | Swift 6 and SwiftUI for iOS, watchOS, extensions, and widgets |
-| Repository root | Web dashboard, site, and server API routes | Next.js and TypeScript |
-| [desktop/](desktop/) | Arca desktop | Electron shell, shared React UI, and Rust services |
+Arca is a local-first Mac app for conversations, meeting notes, and delegated
+work. The desktop app uses Electron, React, Rust, and a bundled T3 engine.
+Companion apps run on iPhone and Apple Watch.
 
-Electron is the only desktop target for new features and release packaging.
-The retained Tauri host in `desktop/apps/desktop/src-tauri/` is frozen. The React
-source in `desktop/apps/desktop/src/` remains active and is shared by Electron.
-The former Swift Mac app is available in Git history at `0f1edbbb`.
+## Try Agent Sessions
 
-## Current desktop behavior
+In a packaged Mac build with private chat, type **`/agent-sessions`** in
+the composer and select **Agent Sessions**.
 
-The primary navigation is **Chat, Memory, Insights, Connect, and World**.
-Library opens through recent recordings in Memory or the Record control.
-Profile and Settings open from the account row. The
-[shared app shell](desktop/apps/desktop/src/App.tsx) defines this navigation.
+1. Choose where to search. All sources start off. Arca saves your choices
+   for the current desktop profile on this Mac.
+2. Search for a phrase like `launch date`. Review matching messages from
+   Arca, Claude Code, Codex, Prime Agent, or Pickle via OpenPickle's cached
+   primary conversation.
+3. Choose **Insert excerpt**. Arca adds a quoted reference to your existing
+   draft. Review it and send it to the provider you choose.
 
-- **Chat** uses the bundled T3 engine in the default packaged app. Provider
-  setup and model selection use the engine catalog, including supported
-  reasoning, speed, and access controls. Available actions depend on the
-  provider installation and authentication state.
-- **Git tools** show repository status and let the user commit listed changes,
-  push a branch, and create or open a pull request. These controls depend on
-  the repository, remote, and authentication state. See
-  [GitCard](desktop/apps/desktop/src/components/GitCard.tsx) and the
-  [desktop Git backend](desktop/crates/arca-harnessd/src/desktop_chat/git.rs).
-- **Memory** reads the local Brain and presents people, projects, writings,
-  biography, promises, decisions, and source links. Its Dossier view is
-  read-only. General fact editing with Undo is not complete. See
-  [MemoryWiki](desktop/apps/desktop/src/screens/MemoryWiki.tsx).
-- **Talk** uses local speech recognition and system speech synthesis.
-  Conversational replies use a separate tool-free helper with the native Codex
-  ChatGPT subscription login. Project-work requests are dispatched through
-  ordinary project chat. Response generation remains remote, so Talk is not
-  fully offline. Local speech assets and microphone permission are required.
+The reader ships with Arca. No Python environment, separate skill install,
+or provider configuration changes are needed. **Check for updates** checks
+for an Arca app release, including reader improvements.
 
-These descriptions identify implemented code paths. They do not establish
-runtime verification, provider availability, or release readiness.
+Search runs locally. External histories come from the current Mac user's
+standard transcript folders and may span projects. The reader searches recent
+files and the end of large logs, so older messages can be missing. It reads
+user and assistant text, skipping separate tool and reasoning records. Pickle
+requires an existing OpenPickle cache. Arca searches its own private chat
+history, not the separate T3 desktop database. There is no automatic
+cross-provider sync. Sending a draft shares its contents with the selected
+provider, which may run remotely and charge for usage.
 
-### Desktop runtime
+## From conversation to follow-up
 
-The default **packaged** Electron app starts a private `arca-harnessd
---desktop-chat` process with the bundled T3 executable. Chat state is scoped to
-the signed-in owner, or a local profile when signed out. The main process
-proxies authenticated loopback requests for the renderer.
+- **Memory** connects people, decisions, projects, and promises to their sources.
+  Open the source when you need to check what someone said.
+- **Chat** tracks requests separately from the conversation. A model checks
+  the response and available work for missing steps. Review the evidence
+  before relying on an external outcome.
+- **Agent Skills** (`/agent-skills`) previews project skills in
+  `.agents/skills` and links selected ones into `.claude/skills`. Existing
+  files stay in place. This is separate from searching conversations.
+- **Recordings** live in the Library. Talk uses local speech recognition;
+  response generation can use a remote model.
 
-A configured general Harness daemon is a separate path. If the default daemon
-configuration exists, the packaged app can use it alongside private chat.
-An explicit `ARCA_HARNESSD_CONFIG` selects the configured path. Development
-startup also uses that path; it does not automatically reproduce packaged
-private-chat startup. Read [main.ts](desktop/apps/electron/src/main.ts),
-[bundledChat.ts](desktop/apps/electron/src/bundledChat.ts), and the
-[general daemon configuration](desktop/crates/arca-harnessd/README.md) before
-changing startup behavior.
+## Build and develop
 
-The engine revision and required build toolchain are defined in
-[build-engine.sh](desktop/apps/electron/scripts/build-engine.sh). Packaging
-checks the revision in [copy-engine.mjs](desktop/apps/electron/scripts/copy-engine.mjs).
-Use those files as the source of truth instead of copying a revision into setup
-instructions.
+### Desktop
 
-### Desktop development and checks
-
-From `desktop/`, use the workspace toolchain declared in
-[package.json](desktop/package.json), [.node-version](desktop/.node-version),
-and [rust-toolchain.toml](desktop/rust-toolchain.toml):
+Use the versions in [desktop/package.json](desktop/package.json),
+[.node-version](desktop/.node-version), and
+[rust-toolchain.toml](desktop/rust-toolchain.toml).
 
 ```sh
+cd desktop
 pnpm install --frozen-lockfile
-pnpm --filter @arca/electron dev
-```
-
-The development shell requires a configured test daemon for backend operations.
-Do not use personal accounts or production state as development fixtures.
-
-Build and check the shared UI and Electron shell without packaging:
-
-```sh
-pnpm --filter @arca/desktop typecheck
-pnpm --filter @arca/desktop lint
 pnpm --filter @arca/desktop test
-pnpm --filter @arca/electron typecheck
-pnpm --filter @arca/electron lint
 pnpm --filter @arca/electron test
-pnpm --filter @arca/electron build:renderer
-pnpm --filter @arca/electron build:main
 ```
 
-See [desktop/AGENTS.md](desktop/AGENTS.md) for Rust checks, ownership, and
-packaging prerequisites. `pnpm gate` still invokes retained Tauri builds and
-release checks. It is not an Electron release gate.
+For development, configure an isolated [Harness daemon](desktop/crates/arca-harnessd/README.md)
+and run `pnpm --filter @arca/electron dev`. Development uses the configured
+daemon. It does not start the packaged private chat or expose its session
+reader. For a packaged Apple Silicon build, see the
+[desktop prerequisites](desktop/AGENTS.md) and
+[release script](desktop/apps/electron/scripts/release-mac.sh).
+The retained Tauri host is frozen.
 
-## Web dashboard
+### iPhone and Apple Watch
 
-From the repository root:
-
-```sh
-npm ci
-npm run dev
-```
-
-The dashboard runs at `http://localhost:4174`. Its recording pipeline supports
-browser uploads and a hardware ingest endpoint, then stores transcripts,
-analysis, and integration status. Demo transcription and analysis are available
-without provider keys; a demo result is not a real transcription.
-
-For local configuration, copy `.env.local.example` to `.env.local` and review
-[lib/config.ts](lib/config.ts). Current recording analysis selects OpenAI when
-`OPENAI_API_KEY` is present and demo analysis otherwise. Transcription can use
-OpenAI or ElevenLabs. Obsidian, Notion, and Slack integrations require their own
-configuration and can write to external destinations. Do not use real
-integration credentials in tests.
-
-The hardware endpoint is `POST /api/hardware/ingest` with a multipart
-`recording` field. Set `ARCA_INGEST_TOKEN` before exposing it beyond a trusted
-local environment. The [route](app/api/hardware/ingest/route.ts) and
-[ESP32-S3 example](examples/esp32-s3-upload/arca_esp32_s3_upload.ino) define the
-request contract. The shared pipeline is in [lib/ingest.ts](lib/ingest.ts).
-
-Local web checks:
+With Xcode and XcodeGen installed:
 
 ```sh
-npm run typecheck
-npm run lint
-npm run build
-npm run test:brain
-npm run test:transcription
-```
-
-[package.json](package.json) lists additional focused tests. Review integration
-and smoke-test prerequisites before running them; do not assume they are
-isolated from external services.
-
-## Native Apple apps
-
-The native apps use the generated Xcode project in `apps/arca/`. Edit
-[project.yml](apps/arca/project.yml), including generated Info.plist properties,
-then regenerate the project. From `apps/arca/`:
-
-```sh
+cd apps/arca
 xcodegen generate
 xcodebuild -project ARCA.xcodeproj -scheme ARCA \
   -destination "generic/platform=iOS" build CODE_SIGNING_ALLOWED=NO
-cd Packages/ArcaVoiceKit
-swift test
 ```
 
-The shared Swift engine is in
-[ArcaVoiceKit](apps/arca/Packages/ArcaVoiceKit/). See the
-[native README](apps/arca/README.md) for distribution-specific GitHub setup.
-The TestFlight bundle identifier is `com.thezone.arca.voice`; export manages
-build numbers. Do not change them manually.
+See the [mobile guide](apps/arca/README.md) for distribution settings.
+The native app targets are iOS and watchOS. The Swift Mac app is in Git history.
 
-## Contributing and verification
+### Web and devices
 
-Read [AGENTS.md](AGENTS.md) before making changes. Keep each product change in
-its owning app, use isolated fixtures, and preserve secrets and local user data.
-A successful unit test, build, or merged pull request does not prove that a
-packaged app, sign-in flow, recording session, or external integration works.
-Report the exact checks performed and the checks still needed.
+The root Next.js app serves the dashboard and API. Run `npm ci` and
+`npm run dev` from the repository root, then visit http://localhost:4174.
+See [configuration](lib/config.ts) for provider settings. Demo transcription
+works without provider keys.
+
+The experimental [Core v1 recorder firmware](firmware/arca-core-v1/README.md)
+targets a Waveshare ESP32-S3 board. The [Core v0 enclosures](hardware/arca-core-v0/)
+and [Qbit face animations](hardware/arca-qbit-facepack/) are separate prototypes.
+Desktop and mobile builds do not require this hardware.
+
+## Contributions and licensing
+
+See [development guidelines](AGENTS.md), the [licensing proposal](LICENSING.md)
+and [draft contributor agreement](CLA.md). This private preview grants no
+public license. Third-party materials retain their own terms.
