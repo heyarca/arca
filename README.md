@@ -98,12 +98,10 @@ targets a Waveshare ESP32-S3 board. The [Core v0 enclosures](hardware/arca-core-
 and [Qbit face animations](hardware/arca-qbit-facepack/) are separate prototypes.
 Desktop and mobile builds do not require this hardware.
 
-## Contributions and licensing
+## Contributing and verification
 
-Under the [proposed community terms](LICENSING.md), you can keep personal,
-noncommercial changes private. If you distribute a modified version or offer
-it to others as a service, you must publish that version’s Arca source.
-Commercial use requires a separate written license from Arca Intelligence, Inc.
-
-See the [development guidelines](AGENTS.md) and [draft contributor agreement](CLA.md).
-This private preview grants no public license. Third-party terms still apply.
+Read [AGENTS.md](AGENTS.md) before making changes. Keep each product change in
+its owning app, use isolated fixtures, and preserve secrets and local user data.
+A successful unit test, build, or merged pull request does not prove that a
+packaged app, sign-in flow, recording session, or external integration works.
+Report the exact checks performed and the checks still needed.
