@@ -36,7 +36,7 @@ it("opts in only to HTTPS, checks at launch and six hours, and stages only with 
   vi.stubEnv("ARCA_UPDATE_URL", undefined);
   const { updateFeed, registerUpdates } = await import("../src/updates");
   // Without a choice, Arca follows its own GitHub releases.
-  expect(updateFeed(directory)).toBe("https://github.com/heyarca/arca-app/releases/latest/download/");
+  expect(updateFeed(directory)).toBe("https://github.com/heyarca/arca/releases/latest/download/");
   writeFileSync(join(directory, "updates.json"), JSON.stringify({ url: "https://example.test/beta/" }));
   expect(updateFeed(directory)).toBe("https://example.test/beta/");
   vi.stubEnv("ARCA_UPDATE_URL", "http://example.test");

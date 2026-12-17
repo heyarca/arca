@@ -105,3 +105,12 @@ its owning app, use isolated fixtures, and preserve secrets and local user data.
 A successful unit test, build, or merged pull request does not prove that a
 packaged app, sign-in flow, recording session, or external integration works.
 Report the exact checks performed and the checks still needed.
+
+## Licensing
+
+Arca Intelligence, Inc. offers the [Arca Community License](LICENSE) for
+personal, noncommercial use. Private changes may stay private. If you
+distribute a modified version or offer it to others as a service, publish
+its corresponding source. Commercial use requires a separate written license
+from Arca Intelligence, Inc. See [licensing and exclusions](LICENSING.md)
+and the [contributor agreement](CLA.md).
