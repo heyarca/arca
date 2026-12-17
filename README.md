@@ -112,6 +112,14 @@ Desktop and mobile builds do not require this hardware.
 
 ## Contributing and verification
 
+Open [issues](https://github.com/heyarca/arca/issues/new) and
+[pull requests](https://github.com/heyarca/arca/compare) in **heyarca/arca**.
+Start from a fresh clone. Earlier development history was filtered to remove
+internal material and recordings. Older commit IDs and discussions belong to
+the [read-only archive](https://github.com/heyarca/arca-archived) (access required).
+Port pending changes as reviewed patches rather than merging the old history.
+
+
 Read [AGENTS.md](AGENTS.md) before making changes. Keep each product change in
 its owning app, use isolated fixtures, and preserve secrets and local user data.
 A successful unit test, build, or merged pull request does not prove that a

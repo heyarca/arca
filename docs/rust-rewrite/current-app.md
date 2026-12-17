@@ -2,7 +2,7 @@
 
 The current Arca app runs its desktop and mobile surfaces in SwiftUI, with **SwiftData** for app records and GitHub for meeting sync. The desktop rewrite must keep those mobile contracts working while replacing the Mac client.
 
-Baseline: `heyarca/arca` main at `553394c85676abd7fabd488a95e0f331e7a8f40d`. This is an inventory and proposed migration map, not a port.
+Baseline: `heyarca/arca-archived` main at `553394c85676abd7fabd488a95e0f331e7a8f40d`. This is an inventory and proposed migration map, not a port.
 
 ## Xcode targets
 

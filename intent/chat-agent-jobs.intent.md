@@ -1,7 +1,7 @@
 # 채팅에서 만든 정기 작업·백그라운드 워커가 실제로 돈다 — intent
 
 요청: Minsung Park, 2026-11-29 ("설계 먼저" 승인, 구현은 이 문서 승인 후).
-선행: heyarca/arca PR #102 (TestFlight 빌드 54). 계획 카드의 `cron`·`worker` 단계가 지금은 백엔드가 없어 "제안"으로만 보인다.
+선행: heyarca/arca-archived PR #102 (TestFlight 빌드 54). 계획 카드의 `cron`·`worker` 단계가 지금은 백엔드가 없어 "제안"으로만 보인다.
 설계: `intent/chat-agent-jobs.spec.md`
 
 ## Min이 원하는 것

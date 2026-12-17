@@ -2,7 +2,7 @@
 
 **Status: plan only. Nothing is ported.** This folder holds the research, the evidence and the phase plan for moving the Arca desktop app to a Rust core with a Tauri v2 UI. The one finding that changes the order of work: the meeting library and chat history live in local SwiftData and a GitHub relay today, not behind the Next.js server. The first read-only desktop build therefore attaches read-only to the user's existing sync repo, and chat history arrives later through an export from the Swift app ([current-app.md](./current-app.md#local-stores-and-sync)).
 
-Baseline: `heyarca/arca` main at `553394c85676abd7fabd488a95e0f331e7a8f40d`, which includes the Arca v3 architecture from [PR #82](https://github.com/heyarca/arca/pull/82) ([`docs/architecture/v3/`](../architecture/v3/README.md)). Evidence cutoff: 2026-11-27 KST.
+Baseline: `heyarca/arca-archived` main at `553394c85676abd7fabd488a95e0f331e7a8f40d`, which includes the Arca v3 architecture from [PR #82](https://github.com/heyarca/arca-archived/pull/82) ([`docs/architecture/v3/`](../architecture/v3/README.md)). Evidence cutoff: 2026-11-27 KST.
 
 ## The decision
 

@@ -1,5 +1,11 @@
 # Agent notes for this repository
 
+The active repository is `heyarca/arca` (GitHub repository ID `1500779209`).
+Base new work on its main branch. Open issues and PRs here only.
+The private archive `heyarca/arca-archived` has different commit IDs.
+Do not merge old branches, push old refs or import the old Git history.
+Reapply reviewed changes to fresh branches if needed.
+
 Read this before classifying the project. This repository contains native
 Apple apps, a Next.js web dashboard, and an Electron desktop app. A root
 `package.json` does not describe the whole repository.
