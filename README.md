@@ -1,7 +1,4 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/Arca-dark.svg">
-  <img src="docs/brand/Arca-light.svg" alt="Arca" width="220">
-</picture>
+![Arca](.github/assets/cover.jpg)
 
 ## Pick up a conversation where another agent left off
 
