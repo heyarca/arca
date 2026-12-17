@@ -169,7 +169,7 @@ enum ConnectFixtures {
         return profileModel(scene)
     }
 
-    /// Render runs (`-arcaRenderPickleDocs`) never use the live client: a scene
+    /// Preview renders never use the live client. A scene
     /// that does not pick a state shows "create".
     @MainActor
     static var renderModel: ConnectCardModel? {

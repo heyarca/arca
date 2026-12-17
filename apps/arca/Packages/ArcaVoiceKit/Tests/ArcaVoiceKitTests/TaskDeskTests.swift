@@ -4,8 +4,8 @@ import Testing
 @testable import ArcaVoiceKit
 @testable import Intelligence
 
-/// The Nonblocking chat contract: a message never waits on a running task,
-/// tasks run side by side, and nothing external leaves without 승인.
+/// Chat stays responsive while tasks run in parallel.
+/// External actions require approval.
 @Suite @MainActor struct TaskDeskTests {
     private func makeContext() throws -> ModelContext {
         let schema = Schema([TodoTask.self, TaskStep.self])

@@ -165,7 +165,7 @@ struct NoticeBellButton: View {
     }
 }
 
-/// The 알림 sheet. Nonblocking rows on the night: kind icon, one bold line,
+/// Each notice shows a category icon, a bold title,
 /// one quiet line, time, and an ember dot while unread.
 struct NoticeSheet: View {
     let rows: [NoticeRow]

@@ -3,8 +3,7 @@ import SwiftUI
 import SwiftData
 import ArcaVoiceKit
 
-/// Seeded scenes for the chat-task previews, and the PNGs in
-/// docs/chat-tasks (`ARCA -arcaRenderPickleDocs <dir>`, Debug macOS build).
+/// Seeded chat and task scenes. Historical captures live in docs/chat-tasks.
 @MainActor
 enum ChatTaskPreviews {
     struct IDs {

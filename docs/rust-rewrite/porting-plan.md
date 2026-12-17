@@ -252,7 +252,7 @@ A phase starts when its dependencies have passed their gates. The only calendar 
 The suggested order was kept, with these changes that the evidence forced:
 
 1. **P1 cannot be a thin client of server routes.** No Next.js route returns a meeting list or a chat thread ([route table](./current-app.md#root-nextjs-route-call-sites)). Sessions sync through `sessions/` in the user's GitHub repo; chats sync only where a local connection flag permits the legacy relay (`apps/arca/ArcaVoice/App/RelaySync.swift:92–98,222,306–329`). P1 therefore attaches read-only to an existing repo and shows meetings. Real chat history arrives in P2 (new chats) and P4 (import).
-2. **P2 builds against a written contract and synthetic fixtures.** No Harness server or client code is on main, and the `prototype client branch` branch is not on origin. Live isolation and fault checks belong to the Harness host, not to the desktop.
+2. **P2 builds against a written contract and synthetic fixtures.** No Harness server or client code is on main, and the prototype client branch is not on origin. Live isolation and fault checks belong to the Harness host, not to the desktop.
 3. **P3 is split.** Local recording needs only P0 and proves that nothing leaves the device. Cloud transcription and summary need the account and grant work from P1.
 4. **Shipping Swift code changes only in P4, in one signed Swift Mac build with three additions:** the export command, an importer for the reverse export, and the writer-handoff state. Minsung must accept all three (D12). They land after the 12/2–12/15 work in PR #82, and that build is released and kept before any writer handoff.
 
