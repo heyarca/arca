@@ -34,6 +34,36 @@ describe("desktop shell navigation", () => {
     await screen.findByText(labels.emptyChats);
   });
 
+  it("uses /agent-sessions to add a previous answer to the current draft without sending", async () => {
+    HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
+    HTMLDialogElement.prototype.close ??= function () { this.open = false; };
+    const send = vi.fn();
+    const session = thread("p", "Review");
+    render(<App data={fixtureData({
+      listChatThreads: async () => [session], readChatThread: async () => session, sendChatMessage: send,
+      agentSessions: {
+        status: async () => ({ version: "1", sources: ["arca"], available: ["arca"] }),
+        configure: vi.fn(),
+        search: async () => [{ source: "arca", title: "Last week", excerpt: "Postpone the rollout", date: "" }],
+      },
+    })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+    await screen.findByRole("article");
+    const composer = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca });
+    const input = composer();
+    input.value = "Follow up /agent-sessions";
+    input.setSelectionRange(input.value.length, input.value.length);
+    fireEvent.input(input);
+    fireEvent.click(await screen.findByRole("option", { name: /\/agent-sessions/ }));
+    fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "rollout" } });
+    fireEvent.click(screen.getByRole("button", { name: labels.agentSessionsSearch }));
+    fireEvent.click(await screen.findByRole("button", { name: labels.agentSessionsInsert }));
+    await waitFor(() => expect(composer().value).toContain("Postpone the rollout"));
+    expect(composer().value).toContain("Follow up");
+    expect(composer().value).not.toContain("/agent-sessions");
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("opens project skill links from /agent-skills without sending a chat message", async () => {
     const preview = vi.fn(async () => ({ skills: [] }));
     const link = vi.fn(preview);

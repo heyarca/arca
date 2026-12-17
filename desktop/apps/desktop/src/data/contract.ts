@@ -643,6 +643,12 @@ export interface DesktopData {
     preview(projectId: string): Promise<AgentSkillLinks>;
     link(projectId: string, name: string): Promise<AgentSkillLinks>;
   };
+  /** Local transcript reader bundled with Arca. It never uploads a session. */
+  agentSessions?: {
+    status(): Promise<{ version: string; sources: string[]; available: string[] }>;
+    configure(sources: string[]): Promise<void>;
+    search(query: string): Promise<Array<{ source: string; title: string; excerpt: string; date: string }>>;
+  };
   /** The macOS share menu (Messages, Mail, AirDrop…) for a piece of text. */
   shareText?(text: string): Promise<void>;
   /** Prints a self-contained HTML document to an A4 PDF on this Mac (no network, no scripts). */

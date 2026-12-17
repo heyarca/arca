@@ -33,6 +33,7 @@ import type { ElectronSignIn } from "./electronSignIn";
 /// as an opaque string.
 export interface ArcaElectronBridge {
   appInfo?: ArcaBridge["appInfo"];
+  agentSessions?: ArcaBridge["agentSessions"];
   snapshots?: ArcaBridge["snapshots"];
   chatAlerts?: ArcaBridge["chatAlerts"];
   speak?: ArcaBridge["speak"];
@@ -178,6 +179,7 @@ export async function createElectronRuntime(
         resolved.notes!.forgetWriting!(claimId, expectedRevision) } : {}),
       ...(resolved.notes ? { notes: resolved.notes } : {}),
       ...(resolved.screenAsk ? { screenAsk: resolved.screenAsk } : {}),
+      ...(local && resolved.agentSessions ? { agentSessions: resolved.agentSessions } : {}),
       ...(local && resolved.legacyArchive ? { legacyArchive: resolved.legacyArchive } : {}),
       ...(local && resolved.chatAlerts ? { chatAlerts: resolved.chatAlerts } : {}),
       ...(local && resolved.speak && resolved.stopVoice && resolved.onSpeaking ? { talk: {

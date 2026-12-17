@@ -37,6 +37,7 @@ import { useCharacterName } from "../design/characterPrefs";
 import { useTalk } from "../components/talk/useTalk";
 import { TalkButton } from "../components/TalkButton";
 import { Composer } from "../components/Composer";
+import { AgentSessions } from "../components/AgentSessions";
 import { MemoryImportOffer } from "../components/MemoryImport";
 import { FirstRunConnect, QueuedCard, subscriptionSelection, useAiStatus, useQueuedMessage } from "../components/FirstRunConnect";
 import type { QueuedMessage } from "../components/FirstRunConnect";
@@ -120,6 +121,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const queueFailed = Boolean(queued && queued.id === failedQueueId);
   const [replacement, setReplacement] = useState<{ id: string; text: string; resolve: (accepted: boolean) => void } | null>(null);
   const [seed, setSeed] = useState<{ key: number; scope: number; text: string } | null>(null);
+  const [sessionsScope, setSessionsScope] = useState<number | null>(null);
   const [folderFailed, setFolderFailed] = useState(false);
   const [replied, setReplied] = useState(readReplied);
   // A draft handed over while the canvas is open (briefing "Ask about this") reseeds the composer.
@@ -603,6 +605,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
       commit: thread && data.runGit ? () => press("commit") : undefined,
       // The panel checks the id against the project list itself, which may still be loading here.
       "agent-skills": onAgentSkills && data.agentSkillLinks ? () => onAgentSkills(projectId ?? undefined) : undefined,
+      "agent-sessions": data.agentSessions && !briefing ? () => setSessionsScope(chat.viewGeneration) : undefined,
       calendar: onCalendarDraft,
     },
   };
@@ -758,6 +761,8 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
     {prPanel && prPanel === chat.selectedId && !mdFile && !diffPanel && !files && <Suspense fallback={null}><PullRequestPanel key={prPanel} data={data} threadId={prPanel} onClose={() => setPrPanel(null)} /></Suspense>}
     {files && fileScope && !mdFile && !diffPanel && <Suspense fallback={null}><FileBrowser key={fileScope} data={data} scope={fileScope} mode={files} onMode={setFiles} onOpen={showMarkdown} onClose={() => setFiles(null)} /></Suspense>}
     {mdFile && (fileScope ?? chat.selectedId) && <Suspense fallback={null}><FilePanel key={mdFile} data={data} path={mdFile} threadId={(fileScope ?? chat.selectedId)!} onClose={() => setMdFile(null)} onOpenFile={setMdFile} /></Suspense>}
+    {sessionsScope === chat.viewGeneration && data.agentSessions && <AgentSessions api={data.agentSessions} onClose={() => setSessionsScope(null)} onInsert={appendDraft}
+      onCheckUpdates={data.system?.updates ? () => data.system!.updates.check() : undefined} />}
   </>);
 }
 

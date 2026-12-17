@@ -24,11 +24,12 @@ const BUILTIN_TEXT: Record<BuiltinCommand, [StringKey, StringKey]> = {
   "usage-limits": ["cmdUsageLimits", "cmdUsageLimitsDetail"], "clear-queue": ["cmdClearQueue", "cmdClearQueueDetail"],
   terminal: ["cmdTerminal", "cmdTerminalDetail"], diff: ["cmdDiff", "cmdDiffDetail"], commit: ["cmdCommit", "cmdCommitDetail"],
   "agent-skills": ["cmdAgentSkills", "cmdAgentSkillsDetail"],
+  "agent-sessions": ["cmdAgentSessions", "cmdAgentSessionsDetail"],
   calendar: ["cmdCalendar", "cmdCalendarDetail"],
 };
 const BUILTIN_ICON: Record<BuiltinCommand, IconName> = {
   new: "plus", clear: "sync", model: "sparkles", "usage-limits": "insights", "clear-queue": "close", terminal: "terminal", diff: "edit", commit: "check",
-  "agent-skills": "link", calendar: "calendar",
+  "agent-skills": "link", "agent-sessions": "search", calendar: "calendar",
 };
 /** The footer's keycaps and what they do. */
 const KEYS: [StringKey, StringKey][] = [["composerMenuKeyMove", "composerMenuMove"], ["composerMenuKeySelect", "composerMenuSelect"], ["composerMenuKeyClose", "composerMenuClose"]];

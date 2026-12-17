@@ -5,6 +5,7 @@ import { chatAlertCoordinator, type ChatSignal, type MeetingOutcome } from "./ch
 import { meetingAlertCopy, meetingAlertTarget, ownerMatches, type MeetingAlertTarget } from "./meetingAlerts";
 import { app, Notification, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, nativeTheme, safeStorage, ShareMenu, screen, shell, systemPreferences } from "electron";
 import { registerScreenSnapshots } from "./screenSnapshots";
+import { createAgentSessions } from "./agentSessions";
 import { registerUpdates, type UpdateControl } from "./updates";
 import { createLogs } from "./logs";
 import { registerTalkVoice } from "./talkVoice";
@@ -283,6 +284,33 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("unknown caller");
   };
   registerScreenSnapshots(() => mainWindow, trusted);
+  let sessions: ReturnType<typeof createAgentSessions> | undefined;
+  ipcMain.handle("arca:agent-sessions", async (event, operation: unknown, value: unknown) => {
+    trusted(event);
+    const backend = chatBackend, proxy = chatProxy;
+    if (!backend || !proxy) throw new Error("Agent Sessions needs private chat");
+    const checkOwner = async () => {
+      const record = await signInStore.load();
+      trusted(event);
+      if (quitting || backend !== chatBackend || proxy !== chatProxy || !ownerMatches(record, chatOwnerAtStart)) {
+        throw new Error("The active desktop profile changed");
+      }
+    };
+    await checkOwner();
+    sessions ??= createAgentSessions(backend.state, app.getPath("home"), app.getVersion(), async query => {
+      const response = await fetch(proxy.url + "/v3/chat/search?q=" + encodeURIComponent(query), {
+        redirect: "error", signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) throw new Error("Arca chat search unavailable");
+      return response.json();
+    });
+    if (operation === "status") return sessions.status();
+    if (operation === "configure" && Array.isArray(value)) return sessions.configure(value);
+    if (operation !== "search" || typeof value !== "string") throw new Error("Invalid session request");
+    const results = await sessions.search(value);
+    await checkOwner();
+    return results;
+  });
   const legacyArchive = createLegacyArchiveIpc({
     library: createLegacyArchiveLibrary(app.getPath("userData")),
     runtimeOwner: () => chatProxy && !quitting ? chatOwnerAtStart : null,

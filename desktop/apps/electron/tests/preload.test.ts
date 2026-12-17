@@ -28,6 +28,7 @@ vi.mock("electron", () => ({
 import "../src/preload";
 
 const members = [
+  "agentSessions",
   "chatAlerts",
   "snapshots",
   "deviceRequest",
@@ -80,6 +81,18 @@ describe("the window.arca preload surface", () => {
     void archive.exportOriginal("archive");
     expect(vi.mocked(ipcRenderer.invoke).mock.calls).toEqual([
       ["arca:legacy-archive", "inspect"], ["arca:legacy-archive", "listBackups"], ["arca:legacy-archive", "migrate", "review"], ["arca:legacy-archive", "exportOriginal", "archive"],
+    ]);
+  });
+
+  it("exposes source selection and text search, without a file reader", async () => {
+    const reader = exposed.api!.agentSessions as NonNullable<import("../src/bridge").ArcaBridge["agentSessions"]>;
+    expect(Object.keys(reader).sort()).toEqual(["configure", "search", "status"]);
+    await reader.status();
+    await reader.configure(["claude"]);
+    await reader.search("design review");
+    expect(vi.mocked(ipcRenderer.invoke).mock.calls).toEqual([
+      ["arca:agent-sessions", "status"], ["arca:agent-sessions", "configure", ["claude"]],
+      ["arca:agent-sessions", "search", "design review"],
     ]);
   });
 

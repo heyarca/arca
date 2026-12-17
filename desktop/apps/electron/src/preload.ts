@@ -9,6 +9,11 @@ import type { ArcaBridge, BrowserWindowEvent } from "./bridge";
 contextBridge.exposeInMainWorld(
   "arca",
   {
+    agentSessions: {
+      status: () => ipcRenderer.invoke("arca:agent-sessions", "status"),
+      configure: sources => ipcRenderer.invoke("arca:agent-sessions", "configure", sources),
+      search: query => ipcRenderer.invoke("arca:agent-sessions", "search", query),
+    },
     snapshots: {
       status: () => ipcRenderer.invoke("arca:screen-snapshots", "status"),
       enable: () => ipcRenderer.invoke("arca:screen-snapshots", "enable"),
