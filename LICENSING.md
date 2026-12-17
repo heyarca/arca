@@ -21,7 +21,9 @@ commercial rights are granted merely by requesting a license.
 The [CLA](CLA.md) lets the Company license contributions under community
 and commercial terms. Contributors retain copyright. It does not cover
 unsubmitted forks or retroactively establish rights to earlier contributions.
-See the [signing procedure](docs/cla-setup.md).
+Before distribution, maintainers must document the Company’s rights to
+earlier contributions or exclude those portions. A commit by itself is not
+a license grant. See the [signing procedure](docs/cla-setup.md).
 
 ## Separate material
 
