@@ -1,4 +1,4 @@
-![Arca](.github/assets/cover.jpg)
+[![Arca](.github/assets/cover.jpg)](https://heyarca.app)
 
 <p align="center">
   <a href="https://github.com/heyarca/arca-releases/releases/download/mac-beta-20261206/Arca-beta.dmg"><img src=".github/assets/download-mac.png" width="181" height="36" alt="Download Arca for Mac (beta DMG)"></a>
