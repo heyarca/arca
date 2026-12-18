@@ -2,8 +2,8 @@
 
 Read [CLA 1.0](../CLA.md) before signing. Every human pull request author,
 commit author and co-author, including maintainers, signs once for this
-repository. Link your commit email to your GitHub account. GitHub bot
-accounts are exempt. Nobody can sign on another person's behalf.
+repository. Link your commit email to your GitHub account. Nobody can sign
+on another person's behalf.
 
 When the check requests your signature, post this sentence as the entire
 pull request comment from your own account:
@@ -14,21 +14,33 @@ Use a separate comment containing only `recheck` to refresh a result.
 A recheck is not a signature. An unidentified author must first associate
 their commit with a GitHub account.
 
+GitHub Actions records new signatures in [signatures/cla.json](../signatures/cla.json)
+on `main`. The bot commit names the signer and links to the pull request.
+The ledger preserves the original comment, time, account ID and repository ID.
+Changing your GitHub login does not require another signature.
+
 ## Maintainers
 
-The [workflow](../.github/workflows/cla.yml) starts on the default branch.
-It checks open, reopened, updated, edited and ready-for-review pull requests
-and relevant issue comments. It loads only trusted default-branch scripts,
-never contributor code. The initial pull request adding the workflow cannot
-check itself. After merge, trigger a recheck on existing pull requests.
+The [workflow](../.github/workflows/cla.yml) runs the same [checker](../.github/scripts/cla/check.mjs)
+for PR updates, signature comments and rechecks. Only trusted default-branch
+code runs. GitHub Actions, Dependabot and GitHub's web-flow account are
+recognized by account ID. No maintainer is exempt.
 
-The workflow posts a `CLA` commit status and records signatures in
-`signatures/cla.json` on the dedicated `cla-signatures` branch. It needs
-contents, pull request and status write access. Preserve that ledger; do not
-reinitialize it, reuse signatures from another repository or edit a person's
-consent. Protect the ledger and require the `CLA` status on main when the
-repository plan permits. Otherwise check the latest head's status manually
-before merging. Do not treat a green workflow job alone as approval.
+Require the `CLA` commit status on the latest PR head when the repository
+plan permits. Otherwise check it manually. A successful workflow job means
+the check ran, not that everyone signed. A missing signature fails the
+status. An API or storage error fails both the status and the job.
+
+To recheck an open PR, choose **Actions → CLA → Run workflow** on `main`
+and enter its number. A recheck can recover an existing signing comment.
+It does not sign for anyone or create a commit for an existing signature.
+
+The workflow uses its built-in token to update the ledger and PR comments
+and publish statuses. Branch rules must allow bot updates to the ledger.
+If a write fails, check the workflow log and branch rules before retrying.
+Do not edit the ledger in a PR, copy signatures from another repository,
+or replace a missing file with an empty ledger. Recover it from verified
+history. The old `cla-signatures` branch is no longer read or updated.
 
 Install Bun 1.4 or later for the offline suite and run `bun test ./.github/tests/cla.test.mjs`
 from the repository root. GitHub Actions runs the checker with Node.js. Validate the live
