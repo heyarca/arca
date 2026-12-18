@@ -16,7 +16,10 @@ Choose the component you want to work on. The [README](README.md#build-and-devel
 | Deep links | [Link site routes](apps/link-site/vercel.json) |
 | Standalone services | [Runner](services/arca-runner/README.md), [call relay](services/call-relay/package.json), [transcription server](services/studio-stt/README.md) |
 
-For runner changes, run `npm --prefix services/arca-runner test` from the repository root. For CLA automation, run `bun test ./.github/tests/cla.test.mjs`.
+Run the relevant check from the **repository root**:
+
+- Runner: `npm --prefix services/arca-runner test`
+- CLA automation: `bun test ./.github/tests/cla.test.mjs`
 
 Use synthetic examples when reporting bugs or adding fixtures. Remove credentials, private conversations, and personal data from logs and screenshots.
 
