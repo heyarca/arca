@@ -19,8 +19,9 @@ chat without copying the entire conversation.
 
 ![Arca workspace on macOS with chat, memory, and tracked requests](docs/demo/workspace.png)
 
-Arca is a local-first Mac app for conversations, meeting notes, and delegated
-work. The desktop app uses Electron, React, Rust, and a bundled T3 engine.
+Arca is a local-first Mac app for searching agent conversations, turning
+[meeting transcripts into action items](#turn-meeting-transcripts-into-action-items),
+and delegating work. It uses Electron, React, Rust, and a bundled T3 engine.
 Companion apps run on iPhone and Apple Watch.
 
 ## Try Agent Sessions
@@ -54,7 +55,34 @@ history, not the separate T3 desktop database. There is no automatic
 cross-provider sync. Sending a draft shares its contents with the selected
 provider, which may run remotely and charge for usage.
 
-## From conversation to follow-up
+## Turn meeting transcripts into action items
+
+Was Friday the launch date or the deadline for the draft? In this sample
+meeting, the answer is in the [transcript at 12:01](docs/demo/meeting-transcript.png):
+
+> I’ll draft the launch announcement by Friday.
+
+Arca extracts action items from the transcript. Here, **Draft the launch
+announcement** appears under **To-dos** with an owner, a due date, and a
+timestamp that links back to those words. The notes also summarize the
+discussion and list what the team agreed on.
+
+![Arca meeting notes showing two to-dos with owners, deadlines, and transcript links, followed by a summary and the team's decision](docs/demo/meeting-notes.png)
+
+In the [Mac source build](#desktop), select **Record** or go to
+**Memory → Recordings** and choose **Import WAV**. Open a recording to switch between
+**Notes** and **Transcript**. If the audio is available, select a line in
+the transcript to jump to that point in the recording.
+
+- **Add to calendar** opens an event draft for you to review before saving.
+- **Arca it** turns an eligible task into a draft request with the meeting
+  summary and deadline. Starting the task requires a connected worker.
+
+Transcription runs on your Mac by default. Generating notes sends the
+transcript to your selected AI provider. For a transcript only, turn off
+**Write notes automatically after meetings** in **Settings → Recording & notes**.
+
+## More ways to use Arca
 
 - **Memory** connects people, decisions, projects, and promises to their sources.
   Open the source when you need to check what someone said.
@@ -64,8 +92,7 @@ provider, which may run remotely and charge for usage.
 - **Agent Skills** (`/agent-skills`) previews project skills in
   `.agents/skills` and links selected ones into `.claude/skills`. Existing
   files stay in place. This is separate from searching conversations.
-- **Recordings** live in the Library. Talk uses local speech recognition;
-  response generation can use a remote model.
+- **Talk** uses local speech recognition. A remote model can generate the reply.
 
 ## Build and develop
 
