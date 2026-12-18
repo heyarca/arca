@@ -6,8 +6,12 @@ import { createGitHubClient } from "./github.mjs";
 
 export const SIGN_TEXT = "I have read the CLA Document and I hereby sign the CLA";
 export const STATUS_CONTEXT = "CLA";
-export const STORAGE_BRANCH = "cla-signatures";
+export const STORAGE_BRANCH = "main";
 export const STORAGE_PATH = "signatures/cla.json";
+const ACTIONS_BOT_ID = 41898282;
+// GitActor.user can report a GitHub App as a User. Only exempt known IDs,
+// never a display name, login pattern, maintainer, or organization member.
+const AUTOMATION_IDS = new Set([ACTIONS_BOT_ID, 49699333 /* Dependabot */, 19864447 /* web-flow */]);
 const MARKER = "<!-- heyarca-cla:v1 -->";
 const USER_FIELDS = "login databaseId __typename";
 export const COMMITS_QUERY = `query($owner:String!, $name:String!, $number:Int!, $cursor:String) {
@@ -54,6 +58,11 @@ function isSignature(body) {
   return typeof body === "string" && body.replace(/[\r\n]+$/, "") === SIGN_TEXT;
 }
 function eventPullNumber(eventName, event) {
+  if (eventName === "workflow_dispatch") {
+    const input = event.inputs?.pr_number;
+    if (typeof input !== "string" || !/^[1-9]\d*$/.test(input)) throw new Error("Invalid pull request number.");
+    return Number(input);
+  }
   if (eventName === "pull_request_target" && ["opened", "reopened", "synchronize", "ready_for_review", "edited"].includes(event.action)) {
     return event.pull_request?.number;
   }
@@ -71,10 +80,7 @@ export async function collectContributors(api, repository, number, pr) {
   function add(user, source) {
     if (!user || !validId(user.databaseId) || !validLogin(user.login)) {
       unknown.add(source);
-    } else if (user.__typename !== "Bot" && !user.login.endsWith("[bot]")) {
-      // Every human signs, including the repository owner. GitActor.user is a
-      // GraphQL User even for bots. GitHub reserves the bracketed [bot] login
-      // suffix; never infer a bot from a git author name.
+    } else if (!AUTOMATION_IDS.has(user.databaseId)) {
       users.set(user.databaseId, { id: user.databaseId, name: user.login });
     }
   }
@@ -114,7 +120,7 @@ export async function collectContributors(api, repository, number, pr) {
 
 function findPrompt(comments) {
   return comments.find((comment) => comment.user?.type === "Bot" &&
-    comment.user.login === "github-actions[bot]" && comment.body?.startsWith(MARKER));
+    comment.user.id === ACTIONS_BOT_ID && comment.body?.startsWith(MARKER));
 }
 
 export function parseStorage(file) {
@@ -129,26 +135,49 @@ export function parseStorage(file) {
   return { document, sha: file.sha };
 }
 
-export async function saveSignatures(api, storagePath, initial, newSigned, number) {
+async function readLedger(api, storagePath, repoId) {
+  try {
+    const { data } = await api.request("GET", `${storagePath}?ref=${STORAGE_BRANCH}`);
+    const storage = parseStorage(data);
+    if (storage.document.signedContributors.some(entry => entry.repoId !== undefined && entry.repoId !== repoId)) {
+      throw new Error("CLA signature belongs to a different repository.");
+    }
+    return storage;
+  } catch (error) {
+    if (error.status === 404) {
+      throw new Error(`Missing ${STORAGE_PATH} on ${STORAGE_BRANCH}; restore the ledger before rechecking.`);
+    }
+    throw error;
+  }
+}
+
+function signatureMessage(additions, repository, number) {
+  const names = new Intl.ListFormat("en").format(additions.map(({ name }) => `@${name}`));
+  return `${names} ${additions.length === 1 ? "has" : "have"} signed the CLA in ${repository}#${number}`;
+}
+
+async function saveSignatures(api, storagePath, initial, newSigned, repository, number) {
   let storage = initial;
   for (let attempt = 0; attempt < 3; attempt++) {
     const ids = new Set(storage.document.signedContributors.map((entry) => entry.id));
     const additions = newSigned.filter((entry) => !ids.has(entry.id));
-    if (!additions.length) return storage;
+    if (!additions.length) return;
     const document = { ...storage.document, signedContributors: [...storage.document.signedContributors, ...additions] };
     try {
-      await api.request("PUT", storagePath, {
+      // GitHub attributes the commit to the workflow token's bot. Never
+      // set author or committer from the PR or from a signature comment.
+      const { data } = await api.request("PUT", storagePath, {
         branch: STORAGE_BRANCH, sha: storage.sha,
-        message: `docs(cla): record signatures for #${number}`,
+        message: signatureMessage(additions, repository, number),
         content: Buffer.from(JSON.stringify(document, null, 2) + "\n").toString("base64"),
       });
-      return { ...storage, document };
+      if (!/^[a-f\d]{40}$/.test(data?.commit?.sha)) throw new Error("Missing CLA commit confirmation.");
+      return;
     } catch (error) {
       // A bounded compare-and-swap retry merges other PRs' new signatures.
       // Other API errors are not missing/empty storage and must fail closed.
       if (error.status !== 409 || attempt === 2) throw error;
-      const { data } = await api.request("GET", `${storagePath}?ref=${STORAGE_BRANCH}`);
-      storage = parseStorage(data);
+      storage = await readLedger(api, storagePath, newSigned[0].repoId);
     }
   }
 }
@@ -162,13 +191,58 @@ export async function loadPullRequest({ api, eventName, event, repository }) {
   const prefix = `/repos/${repository}`;
   const pullPath = `${prefix}/pulls/${number}`;
   const { data: pr } = await api.request("GET", pullPath);
-  if (pr.base?.repo?.full_name !== repository || pr.base.repo.id !== event.repository.id ||
-      !/^[a-f\d]{40}$/.test(pr.head?.sha)) {
+  if (pr.number !== number || pr.base?.repo?.full_name !== repository || pr.base.repo.id !== event.repository.id ||
+      !pr.base.ref || !/^[a-f\d]{40}$/.test(pr.base.sha) || !/^[a-f\d]{40}$/.test(pr.head?.sha)) {
     throw new Error("Unexpected GitHub pull request response.");
   }
   // Closed/merged PRs are never signed, commented on, or locked.
   if (pr.state !== "open") return null;
   return { pr, number, prefix, pullPath };
+}
+
+// Recording a signature advances main, even for the PR being checked.
+// A concurrent signature on another PR can advance it again. No other
+// base change may reuse an earlier decision about the PR's contributors.
+async function ledgerOnlyAdvance(api, prefix, base, current) {
+  if (base.ref !== STORAGE_BRANCH || !/^[a-f\d]{40}$/.test(current.sha)) return false;
+  const { data } = await api.request("GET", `${prefix}/compare/${base.sha}...${current.sha}`);
+  return data.status === "ahead" && data.merge_base_commit?.sha === base.sha &&
+    data.files?.length === 1 && data.files[0].filename === STORAGE_PATH && data.files[0].status === "modified";
+}
+
+async function editsLedger(api, repository, pr) {
+  const { data } = await api.request("GET", `/repos/${repository}/compare/${pr.base.sha}...${pr.head.sha}?per_page=1`);
+  if (!Array.isArray(data.files)) throw new Error("Missing PR comparison.");
+  if (data.files.some(file => file.filename === STORAGE_PATH || file.previous_filename === STORAGE_PATH)) return true;
+  // GitHub caps the comparison at 300 files. Compare the ledger directly
+  // at the merge base and head when the file list might be incomplete.
+  if (data.files.length < 300) return false;
+  const base = data.merge_base_commit?.sha;
+  if (!/^[a-f\d]{40}$/.test(base)) throw new Error("Missing PR merge base.");
+  const [owner, name] = repository.split("/");
+  const { repository: files } = await api.graphql(`query($owner:String!, $name:String!, $before:String!, $after:String!) {
+    repository(owner:$owner, name:$name) {
+      before:object(expression:$before) { oid __typename }
+      after:object(expression:$after) { oid __typename }
+    }
+  }`, { owner, name, before: `${base}:${STORAGE_PATH}`, after: `${pr.head.sha}:${STORAGE_PATH}` });
+  if (!files || files.before === undefined || files.after === undefined) throw new Error("Missing ledger comparison.");
+  return files.before?.oid !== files.after?.oid || files.before?.__typename !== files.after?.__typename;
+}
+
+function verdict(contributors, signatures, ledgerEdit) {
+  const ids = new Set(signatures.map(({ id }) => id));
+  const unsigned = contributors.users.filter(({ id }) => !ids.has(id));
+  const unknown = contributors.unknown;
+  const reasons = [];
+  if (ledgerEdit) reasons.push("Remove manual changes to the CLA ledger");
+  if (unsigned.length) reasons.push(`Awaiting CLA: ${unsigned.map(({ name }) => `@${name}`).join(", ")}`);
+  if (unknown.length) reasons.push("Link unrecognized commit authors to GitHub");
+  return {
+    unsigned, unknown,
+    state: reasons.length ? "failure" : "success",
+    description: reasons.length ? reasons.join(". ").slice(0, 140) : "All human contributors have signed the CLA.",
+  };
 }
 
 export async function runCla({ api, eventName, event, repository, dryRun = false, expectedHead }) {
@@ -186,7 +260,9 @@ export async function runCla({ api, eventName, event, repository, dryRun = false
   }
   async function assertUnchanged() {
     const { data: current } = await api.request("GET", pullPath);
-    if (current.state !== "open" || current.head?.sha !== pr.head.sha || current.base?.sha !== pr.base.sha) {
+    if (current.state !== "open" || current.head?.sha !== pr.head.sha ||
+        current.base?.repo?.id !== pr.base.repo.id || current.base?.ref !== pr.base.ref ||
+        (current.base.sha !== pr.base.sha && !(await ledgerOnlyAdvance(api, prefix, pr.base, current.base)))) {
       throw new Error("Pull request changed during the CLA check; post recheck.");
     }
     // Statuses belong to commits, not PRs. Another PR with the same head but a
@@ -204,21 +280,15 @@ export async function runCla({ api, eventName, event, repository, dryRun = false
   }
   await status("pending", "Checking contributor signatures.");
   try {
-    const contributors = await collectContributors(api, repository, number, pr);
-    let storage;
-    const comments = await api.list(`${prefix}/issues/${number}/comments`, event.repository.id);
+    const [contributors, comments, ledgerEdit] = await Promise.all([
+      collectContributors(api, repository, number, pr),
+      api.list(`${prefix}/issues/${number}/comments`, event.repository.id),
+      editsLedger(api, repository, pr),
+    ]);
     const newSigned = [];
     const storagePath = `${prefix}/contents/${STORAGE_PATH}`;
     if (contributors.users.length) {
-      try {
-        const { data: file } = await api.request("GET", `${storagePath}?ref=${STORAGE_BRANCH}`);
-        storage = parseStorage(file);
-      } catch (error) {
-        if (error.status === 404) {
-          throw new Error("CLA storage is not initialized. Create cla-signatures AND seed signatures/cla.json; see docs/cla-setup.md.");
-        }
-        throw error;
-      }
+      const storage = await readLedger(api, storagePath, event.repository.id);
       const signed = new Set(storage.document.signedContributors.map((entry) => entry.id));
       const unsigned = new Map(contributors.users.filter((user) => !signed.has(user.id)).map((user) => [user.id, user]));
       for (const comment of comments) {
@@ -233,28 +303,37 @@ export async function runCla({ api, eventName, event, repository, dryRun = false
         }
       }
       await assertUnchanged();
-      if (newSigned.length && !dryRun) {
-        storage = await saveSignatures(api, storagePath, storage, newSigned, number);
+      if (newSigned.length && !dryRun && !ledgerEdit) {
+        await saveSignatures(api, storagePath, storage, newSigned, repository, number);
       }
     }
-    const signedIds = new Set([...(storage?.document.signedContributors ?? []), ...newSigned].map((user) => user.id));
-    const unsigned = contributors.users.filter((user) => !signedIds.has(user.id));
-    const passed = !unsigned.length && !contributors.unknown.length;
+    await assertUnchanged();
+    // The compare endpoint tells us which file changed, not which signatures
+    // survived. Always decide from main, including for PRs targeting other refs.
+    const latest = contributors.users.length ? await readLedger(api, storagePath, event.repository.id) : null;
+    const recorded = latest?.document.signedContributors ?? [];
+    const result = verdict(contributors, dryRun && !ledgerEdit ? [...recorded, ...newSigned] : recorded, ledgerEdit);
+    const { unsigned } = result;
+    const passed = result.state === "success";
     const prompt = findPrompt(comments);
-    const body = passed
+    const body = ledgerEdit
+      ? `${MARKER}\nRemove changes to \`${STORAGE_PATH}\` from this pull request. GitHub Actions records signatures on main. Push the correction to recheck.`
+      : passed
       ? `${MARKER}\nAll identified human contributors have signed the CLA.`
       : `${MARKER}\nEvery human contributor to this repository signs the [CLA](https://github.com/${repository}/blob/main/CLA.md) once, including the repository owner.\n\n` +
         (unsigned.length ? `Awaiting a signature from: ${unsigned.map((user) => `@${user.name}`).join(", ")}.\n\nEach person posts this exact text from their own account as the entire comment (no quotes or extra text):\n\n${SIGN_TEXT}\n\n` : "") +
         (contributors.unknown.length ? "Some commit authors are not linked to a GitHub account. Link their commit email to the correct GitHub account, then post `recheck`. A signed committer is not a substitute for an unidentified author.\n\n" : "") +
-        "Signatures are stored in this repository, may become public and apply to later pull requests in this repository. Post `recheck` to run this check again.";
+        `GitHub Actions records [signatures](https://github.com/${repository}/blob/main/${STORAGE_PATH}) on main. They may become public and apply to later pull requests here. Post \`recheck\` to run this check again.`;
     if (!dryRun && (!passed || prompt) && prompt?.body !== body) {
       if (prompt) await api.request("PATCH", `${prefix}/issues/comments/${prompt.id}`, { body });
       else await api.request("POST", `${prefix}/issues/${number}/comments`, { body });
+      await assertUnchanged();
+      if (latest && (await readLedger(api, storagePath, event.repository.id)).sha !== latest.sha) {
+        throw new Error("CLA ledger changed while updating the PR comment; post recheck.");
+      }
     }
-    await assertUnchanged();
-    await status(passed ? "success" : "failure", passed ? "All human contributors have signed the CLA." :
-      "Contributors must sign the CLA; see the pull request comment.");
-    return { state: passed ? "success" : "failure", unsigned, unknown: contributors.unknown, newSigned };
+    await status(result.state, result.description);
+    return { ...result, newSigned: ledgerEdit ? [] : newSigned };
   } catch (error) {
     await status("error", "CLA check could not complete; see workflow logs and docs/cla-setup.md.");
     throw error;
@@ -276,8 +355,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       await appendFile(process.env.GITHUB_OUTPUT, `sha=${target?.pr.head.sha ?? ""}\n`);
     } else {
       const result = await runCla({ ...inputs, dryRun: args.includes("--dry-run"), expectedHead: process.env.CLA_EXPECTED_HEAD });
-      console.log(JSON.stringify(result, null, 2));
-      if (result.state === "failure") process.exitCode = 1;
+      const summary = result.description ?? "No open pull request to check.";
+      console.log(`CLA: ${result.state}. ${summary}`);
+      if (process.env.GITHUB_STEP_SUMMARY) {
+        await appendFile(process.env.GITHUB_STEP_SUMMARY, `### CLA: ${result.state}\n\n${summary}\n`);
+      }
+      // A signing comment updates the commit status, not the original
+      // workflow job. Only execution errors should fail the Actions job.
+      if (result.state === "failure" && (args.includes("--dry-run") || !process.env.GITHUB_ACTIONS)) process.exitCode = 1;
     }
   } catch (error) {
     console.error(error.message);

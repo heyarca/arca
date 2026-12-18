@@ -12,6 +12,9 @@ import { initializeStorage } from "../scripts/cla/initialize.mjs";
 // not exempt; no test records a signature for a real account.
 const REPO = "heyarca/arca";
 const SHA = "a".repeat(40);
+const BASE = "b".repeat(40);
+const NEXT = "d".repeat(40);
+const ledger = `/repos/${REPO}/contents/signatures/cla.json`;
 const owner = { login: "junhoyeo", databaseId: 1, __typename: "User" };
 const alice = { login: "alice", databaseId: 2, __typename: "User" };
 const bob = { login: "bob", databaseId: 3, __typename: "User" };
@@ -35,11 +38,13 @@ function fixture(options = {}) {
   const comments = options.comments ?? [];
   let doc = options.document ?? { signedContributors: [] };
   let conflicts = 0;
-  const pr = { number: 42, state: "open", head: { sha: SHA }, base: { sha: "b".repeat(40), repo: { full_name: REPO, id: 101 } },
+  const pr = { number: 42, state: "open", head: { sha: SHA }, base: { ref: "main", sha: BASE, repo: { full_name: REPO, id: 101 } },
     user: asRestUser(options.author ?? alice), commits: commits.length, ...options.pr };
   const event = { action: "opened", repository: { full_name: REPO, id: 101, default_branch: "main" }, pull_request: { number: 42 }, ...options.event };
   const calls = [];
   let prReads = 0;
+  let written = false;
+  let commentUpdated = false;
   const fetchMock = async (url, init) => {
     const path = url.pathname;
     const body = init.body ? JSON.parse(init.body) : undefined;
@@ -48,6 +53,10 @@ function fixture(options = {}) {
     expect(init.signal).toBeInstanceOf(AbortSignal);
     if (init.method === "POST" && path === "/graphql") {
       const variables = body.variables;
+      if (variables.before) {
+        const blob = { oid: "f".repeat(40), __typename: "Blob" };
+        return response({ data: { repository: { before: blob, after: blob, ...options.ledgerObjects } } });
+      }
       if (variables.id) {
         const item = commits.find((item) => item.id === variables.id);
         return response({ data: { node: { authors: connection(item.authors.map((user) => ({ user })), variables.cursor) } } });
@@ -60,11 +69,28 @@ function fixture(options = {}) {
     }
     if (init.method === "GET" && path.endsWith("/pulls/42")) {
       prReads++;
+      if (commentUpdated && options.ledgerAfterComment) {
+        doc = options.ledgerAfterComment;
+        return response({ ...pr, base: { ...pr.base, sha: NEXT } });
+      }
+      if (options.ledgerAtFinalCheck && prReads >= 3) {
+        doc = options.ledgerAtFinalCheck;
+        return response({ ...pr, base: { ...pr.base, sha: NEXT } });
+      }
+      if (written) return response({ ...pr, base: { ...pr.base, sha: NEXT }, ...options.afterWrite });
       return response(options.changedPr && prReads > 1 ? { ...pr, ...options.changedPr } : pr);
+    }
+    if (init.method === "GET" && path === `/repos/${REPO}/compare/${BASE}...${NEXT}`) {
+      return response({ status: "ahead", merge_base_commit: { sha: BASE },
+        files: [{ filename: "signatures/cla.json", status: "modified" }], ...options.comparison });
+    }
+    if (init.method === "GET" && path === `/repos/${REPO}/compare/${written ? NEXT : BASE}...${SHA}`) {
+      return response({ merge_base_commit: { sha: "9".repeat(40) }, files: options.files ?? [] });
     }
     if (init.method === "GET" && path.includes("/contents/")) {
       if (options.storageError) return response({ message: "error" }, options.storageError);
-      return response({ type: "file", encoding: "base64", sha: "c".repeat(40),
+      const version = commentUpdated && options.ledgerAfterComment ? "f" : written ? "e" : conflicts ? "d" : "c";
+      return response({ type: "file", encoding: "base64", sha: version.repeat(40),
         content: Buffer.from(JSON.stringify(doc)).toString("base64") });
     }
     if (init.method === "GET" && (path.endsWith("/comments") || path.endsWith("/pulls"))) {
@@ -80,10 +106,18 @@ function fixture(options = {}) {
       return response(items.slice((page - 1) * pageSize, page * pageSize), 200, headers);
     }
     if (["POST", "PATCH", "PUT"].includes(init.method)) {
+      if (path.includes("/comments")) commentUpdated = true;
       if (init.method === "PUT" && (options.writeConflict || (options.conflictOnce && conflicts === 0))) {
         conflicts++;
         doc = options.concurrentDocument ?? doc;
         return response({ message: "conflict" }, 409);
+      }
+      if (init.method === "PUT") {
+        if (options.writeError) return response({ message: "write denied" }, options.writeError);
+        if (options.unconfirmedWrite) return response({});
+        written = true;
+        doc = JSON.parse(Buffer.from(body.content, "base64").toString("utf8"));
+        return response({ commit: { sha: NEXT }, content: { sha: "e".repeat(40) } });
       }
       return response({ id: 1000 });
     }
@@ -113,7 +147,11 @@ test("the exact full comment signs once and preserves consent evidence", async (
   expect(saved[0]).toMatchObject({ id: alice.databaseId, name: alice.login, body: SIGN_TEXT, comment_id: 31,
     repoId: 101, pullRequestNo: 42, commentUrl: `https://github.com/${REPO}/pull/42#issuecomment-31` });
   const put = f.calls.find((call) => call.method === "PUT");
-  expect(put.body.branch).toBe("cla-signatures");
+  expect(put.path).toBe(ledger);
+  expect(put.body.branch).toBe("main");
+  expect(put.body.message).toBe("@alice has signed the CLA in heyarca/arca#42");
+  expect(put.body.author).toBeUndefined();
+  expect(put.body.committer).toBeUndefined();
   expect(put.body.sha).toBe("c".repeat(40));
 });
 
@@ -191,10 +229,20 @@ test("the pull request author must sign even when every commit author has signed
   const f = fixture({ author: bob, commits: [commit([alice])], document: aliceSigned });
   expect((await f.run()).unsigned).toEqual([{ id: 3, name: "bob" }]);
 });
-test("GitHub-reserved bot accounts are exempt without storage", async () => {
+test("GitHub Actions is exempt by numeric account ID even when GraphQL returns a User", async () => {
   const f = fixture({ author: bot, commits: [commit([bot])], storageError: 404 });
   expect((await f.run()).state).toBe("success");
   expect(f.calls.some((call) => call.path.includes("/contents/"))).toBe(false);
+});
+test("a bot-looking login cannot borrow a trusted automation account's exemption", async () => {
+  const other = { ...bot, databaseId: 4321, login: "new-app[bot]" };
+  const f = fixture({ commits: [commit([alice, other])], document: aliceSigned });
+  expect((await f.run()).state).toBe("failure");
+  expect(statusStates(f)).toEqual(["pending", "failure"]);
+});
+test("known automation is recognized across login changes", async () => {
+  const f = fixture({ commits: [commit([{ ...bot, login: "renamed-service" }])], document: aliceSigned });
+  expect((await f.run()).state).toBe("success");
 });
 test("a bot co-author does not exempt the human author", async () => {
   const f = fixture({ commits: [commit([alice, bot])] });
@@ -265,9 +313,9 @@ for (const event of [
   });
 }
 
-test("numeric 404 reports both missing branch and JSON setup without creating storage", async () => {
+test("a missing main ledger fails closed without creating storage", async () => {
   const f = fixture({ storageError: 404 });
-  expect((await failure(f.run())).message).toMatch(/Create cla-signatures AND seed signatures\/cla.json/);
+  expect((await failure(f.run())).message).toMatch(/signatures\/cla.json on main/);
   expect(signaturesWritten(f).length).toBe(0);
   expect(statusStates(f)).toEqual(["pending", "error"]);
 });
@@ -295,6 +343,22 @@ test("malformed signature storage fails closed", async () => {
 test("storage conflicts cannot turn an unrecorded signature green", async () => {
   const f = fixture({ comments: [signature()], writeConflict: true });
   expect((await failure(f.run())).status).toBe(409);
+  expect(statusStates(f)).toEqual(["pending", "error"]);
+});
+test("an unconfirmed bot write is not proof of a signature", async () => {
+  const f = fixture({ comments: [signature()], unconfirmedWrite: true });
+  expect((await failure(f.run())).message).toMatch(/commit confirmation/);
+  expect(statusStates(f)).toEqual(["pending", "error"]);
+});
+test("branch protection blocking the bot does not create a success or a fallback write", async () => {
+  const f = fixture({ comments: [signature()], writeError: 403 });
+  expect((await failure(f.run())).status).toBe(403);
+  expect(statusStates(f)).toEqual(["pending", "error"]);
+  expect(f.calls.filter(c => c.method === "PUT").map(c => c.body.branch)).toEqual(["main"]);
+});
+test("signatures for a different repository cannot approve this PR", async () => {
+  const f = fixture({ document: { signedContributors: [{ name: alice.login, id: alice.databaseId, repoId: 777 }] } });
+  expect((await failure(f.run())).message).toMatch(/repository/);
   expect(statusStates(f)).toEqual(["pending", "error"]);
 });
 test("a head change during collection fails closed", async () => {
@@ -365,7 +429,9 @@ test("transport never sends the token to another host or list path", async () =>
 test("the workflow runs only trusted default-branch code with minimal permissions", async () => {
   const text = await readFile(new URL("../workflows/cla.yml", import.meta.url), "utf8");
   const workflow = Bun.YAML.parse(text);
-  expect(Object.keys(workflow.on).sort()).toEqual(["issue_comment", "pull_request_target"]);
+  expect(Object.keys(workflow.on).sort()).toEqual(["issue_comment", "pull_request_target", "workflow_dispatch"]);
+  expect(workflow.on.workflow_dispatch.inputs.pr_number.required).toBe(true);
+  expect(workflow.on.workflow_dispatch.inputs.pr_number.type).toBe("string");
   expect(workflow.on.pull_request_target).toEqual({ types: ["opened", "reopened", "synchronize", "ready_for_review", "edited"] });
   expect(workflow.permissions).toEqual({});
   const { resolve, cla } = workflow.jobs;
@@ -373,6 +439,8 @@ test("the workflow runs only trusted default-branch code with minimal permission
   expect(resolve.permissions).toEqual({ contents: "read", "pull-requests": "read" });
   expect(cla.permissions).toEqual({ contents: "write", "pull-requests": "write", statuses: "write" });
   expect(resolve.if).toContain(`startsWith(github.event.comment.body, '${SIGN_TEXT}')`);
+  expect(resolve.if).toContain("github.event_name == 'workflow_dispatch'");
+  expect(resolve.if).toContain("github.ref == 'refs/heads/main'");
   expect(cla.concurrency.group).toBe("cla-${{ github.repository }}-${{ needs.resolve.outputs.sha }}");
   expect(cla.steps.at(-1).env.CLA_EXPECTED_HEAD).toBe("${{ needs.resolve.outputs.sha }}");
   const steps = [...resolve.steps, ...cla.steps];
@@ -398,6 +466,11 @@ test("simultaneous signatures merge after a compare-and-swap conflict", async ()
   expect((await f.run()).state).toBe("success");
   const puts = f.calls.filter((call) => call.method === "PUT");
   expect(puts.length).toBe(2);
+  expect(puts[1].body.sha).toBe(NEXT);
+  expect(puts[1].body.message).toBe("@alice has signed the CLA in heyarca/arca#42");
+  for (const call of f.calls.filter((call) => call.path === ledger && call.method === "GET")) {
+    expect(new URL(call.url).searchParams.get("ref")).toBe("main");
+  }
   const saved = JSON.parse(Buffer.from(puts[1].body.content, "base64").toString("utf8"));
   expect(saved.signedContributors.map((user) => user.id)).toEqual([bob.databaseId, alice.databaseId]);
 });
@@ -465,4 +538,122 @@ test("repository IDs are checked against current GitHub PR metadata", async () =
   const f = fixture();
   expect((await failure(f.run({ event: { ...f.event, repository: { full_name: REPO, id: 999 } } }))).message).toMatch(/Unexpected GitHub pull request/);
   expect(writes(f).length).toBe(0);
+});
+
+test("rechecks use the trusted main ledger and never write an existing signature twice", async () => {
+  const f = fixture({ comments: [signature()] });
+  const event = { ...f.event, inputs: { pr_number: "42" } };
+  expect((await f.run({ eventName: "workflow_dispatch", event })).state).toBe("success");
+  expect((await f.run({ eventName: "issue_comment", event: commentEvent(f, "recheck") })).state).toBe("success");
+  expect(f.calls.filter(c => c.method === "PUT")).toHaveLength(1);
+  const reads = f.calls.filter(c => c.path === ledger && c.method === "GET");
+  expect(reads.length).toBeGreaterThanOrEqual(2);
+  expect(reads.every(c => new URL(c.url).search === "?ref=main")).toBe(true);
+});
+test("manual input must be a positive integer and cannot supply PR metadata", async () => {
+  for (const pr_number of ["42xyz", "-42", "4.2", "1e2", "0", "9007199254740992", undefined]) {
+    const f = fixture();
+    const event = { ...f.event, inputs: { pr_number } };
+    expect((await failure(f.run({ eventName: "workflow_dispatch", event }))).message).toMatch(/Invalid pull request number/);
+    expect(f.calls).toHaveLength(0);
+  }
+});
+test("a PR targeting another branch still records only on main", async () => {
+  const f = fixture({ pr: { base: { ref: "release", sha: BASE, repo: { full_name: REPO, id: 101 } } },
+    comments: [signature()], afterWrite: { base: { ref: "release", sha: BASE, repo: { full_name: REPO, id: 101 } } } });
+  expect((await f.run()).state).toBe("success");
+  expect(f.calls.find(c => c.method === "PUT").body.branch).toBe("main");
+});
+test("a moved PR head or retargeted base is never approved after a bot write", async () => {
+  for (const afterWrite of [
+    { head: { sha: "e".repeat(40) } },
+    { base: { ref: "release", sha: BASE, repo: { full_name: REPO, id: 101 } } },
+    { state: "closed" },
+  ]) {
+    const f = fixture({ comments: [signature()], afterWrite });
+    expect((await failure(f.run())).message).toMatch(/changed during/);
+    expect(statusStates(f)).toEqual(["pending", "error"]);
+  }
+});
+test("only a ledger-only main advance is allowed during a check", async () => {
+  for (const comparison of [
+    { status: "diverged" },
+    { files: [] },
+    { files: [{ filename: "signatures/cla.json", status: "removed" }] },
+    { files: [{ filename: "signatures/cla.json", status: "modified" }, { filename: "CLA.md", status: "modified" }] },
+  ]) {
+    const f = fixture({ comments: [signature()], comparison });
+    expect((await failure(f.run())).message).toMatch(/changed during/);
+    expect(statusStates(f)).toEqual(["pending", "error"]);
+  }
+});
+test("a signature removed during the final main advance cannot leave a passing status", async () => {
+  const f = fixture({ document: aliceSigned, ledgerAtFinalCheck: { signedContributors: [] } });
+  const result = await f.run();
+  expect(result.state).toBe("failure");
+  expect(result.unsigned).toEqual([{ id: alice.databaseId, name: alice.login }]);
+  expect(statusStates(f)).toEqual(["pending", "failure"]);
+  expect(promptBodies(f)[0]).toContain("Awaiting a signature from: @alice.");
+  expect(signaturesWritten(f)).toHaveLength(0);
+});
+test("a concurrent signature on another PR counts before the final decision", async () => {
+  const f = fixture({ ledgerAtFinalCheck: aliceSigned });
+  expect((await f.run()).state).toBe("success");
+  expect(statusStates(f)).toEqual(["pending", "success"]);
+  expect(promptBodies(f)).toEqual([]);
+  expect(signaturesWritten(f)).toHaveLength(0);
+});
+test("an invalid replacement ledger fails closed after a successful signing write", async () => {
+  const f = fixture({ comments: [signature()], ledgerAtFinalCheck: { signedContributors: [{ id: "2", name: "alice" }] } });
+  expect((await failure(f.run())).message).toMatch(/Invalid CLA storage/);
+  expect(statusStates(f)).toEqual(["pending", "error"]);
+});
+test("a removal while updating the bot comment cannot publish a stale success", async () => {
+  const f = fixture({ document: aliceSigned, ledgerAfterComment: { signedContributors: [] },
+    comments: [signature(bot, "<!-- heyarca-cla:v1 -->\nAwaiting a signature from: @alice.", 77)] });
+  expect((await failure(f.run())).message).toMatch(/ledger changed/i);
+  expect(statusStates(f)).toEqual(["pending", "error"]);
+});
+test("same signer racing on two PRs produces no extra commit or duplicate", async () => {
+  const f = fixture({ comments: [signature()], conflictOnce: true, concurrentDocument: aliceSigned });
+  expect((await f.run()).state).toBe("success");
+  expect(f.calls.filter(c => c.method === "PUT")).toHaveLength(1);
+});
+test("a batch commit names only the newly signed contributors", async () => {
+  const f = fixture({ commits: [commit([alice, bob])], comments: [signature(), signature(bob, SIGN_TEXT, 32)] });
+  expect((await f.run()).state).toBe("success");
+  expect(f.calls.find(c => c.method === "PUT").body.message).toBe("@alice and @bob have signed the CLA in heyarca/arca#42");
+  expect(signaturesWritten(f).map(entry => entry.id)).toEqual([2, 3]);
+});
+test("an unlinked author is distinguished from a missing signature in the status", async () => {
+  const f = fixture({ document: aliceSigned, commits: [commit([null])] });
+  expect((await f.run()).state).toBe("failure");
+  expect(f.calls.filter(c => c.path.includes("/statuses/")).at(-1).body.description).toMatch(/link/i);
+});
+
+for (const file of [
+  { filename: "signatures/cla.json", status: "modified" },
+  { filename: "other.json", previous_filename: "signatures/cla.json", status: "renamed" },
+  { filename: "signatures/cla.json", status: "removed" },
+]) {
+  test(`a PR cannot submit a ${file.status} ledger, even when signed`, async () => {
+    const f = fixture({ files: [file], document: aliceSigned });
+    const result = await f.run();
+    expect(result.state).toBe("failure");
+    expect(statusStates(f)).toEqual(["pending", "failure"]);
+    expect(promptBodies(f)[0]).toContain("signatures/cla.json");
+    expect(writes(f).some(c => c.method === "PUT")).toBe(false);
+  });
+}
+
+test("a capped file list compares the ledger against the merge base, not today's main", async () => {
+  const files = Array.from({ length: 300 }, (_, i) => ({ filename: `docs/${i}.md` }));
+  const f = fixture({ document: aliceSigned, files });
+  expect((await f.run()).state).toBe("success");
+  const check = f.calls.find(c => c.body?.variables?.before);
+  expect(check.body.variables.before).toBe("9".repeat(40) + ":signatures/cla.json");
+  expect(check.body.variables.after).toBe(SHA + ":signatures/cla.json");
+  const modified = fixture({ files, comments: [signature()], ledgerObjects: { after: null } });
+  expect((await modified.run()).state).toBe("failure");
+  expect(signaturesWritten(modified)).toHaveLength(0);
 });

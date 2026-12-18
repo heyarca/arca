@@ -5,6 +5,12 @@ name: CLA
 # Runs from the default branch. See docs/cla-setup.md for the signature ledger.
 # Every pull request is in scope, including the repository owner's.
 on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Open pull request number to recheck
+        required: true
+        type: string
   issue_comment:
     types: [created]
   pull_request_target:
@@ -25,7 +31,8 @@ jobs:
     # The resolver verifies the complete sentence after stripping trailing line breaks.
     if: >-
       github.event_name == 'pull_request_target' ||
-      (github.event.issue.pull_request &&
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
         (github.event.comment.body == 'recheck' ||
           startsWith(github.event.comment.body, 'I have read the CLA Document and I hereby sign the CLA')))
     steps:
@@ -68,6 +75,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/scripts/cla
       - name: Check contributor signatures
+        # The CLA status on the PR head is the signing decision. The job
+        # fails only when the checker itself cannot complete.
         # No PR checkout, dependency install, imported PR module, shell expansion
         # of comments, workflow rerun, PR lock, or PAT is needed.
         run: node .github/scripts/cla/check.mjs
