@@ -1,28 +1,27 @@
-# ARCA
+# Arca for iPhone and Apple Watch
 
-THE ZONE의 메인 앱. iOS + watchOS (SwiftUI 멀티플랫폼).
-Mac 앱은 [Electron](../desktop/apps/electron/)에서 개발합니다.
-(구 ArcaVoice — 내부 타깃명/번들ID는 호환성 위해 ArcaVoice/com.thezone.arca.voice 유지)
+The SwiftUI apps share [ArcaVoiceKit](Packages/ArcaVoiceKit/). The [Mac app](../desktop/apps/electron/) uses Electron. The mobile targets retain the ArcaVoice name and existing bundle identifiers for compatibility.
 
-- **채널 분리 캡처**: 마이크(나) + 시스템 오디오(상대방) 분리 녹음 → 구조적 화자분리, 봇 없음
-- **하이브리드 전사**: 녹음 중 온디바이스 실시간 자막 → 종료 후 고품질 최종 패스(무제한 화자분리)
-- **Voice-print**: 회의를 거듭할수록 목소리로 사람을 알아봄
-- **BYOK**: 내 Anthropic/OpenAI 키, 서버 없음, 로컬+iCloud
+## Build and test
 
-## Dev
+Use Xcode 26 or later and XcodeGen on macOS 26 or later. Run these commands from `apps/mobile`:
 
 ```sh
-brew install xcodegen        # 최초 1회
-cd apps/mobile
-xcodegen generate            # ARCA.xcodeproj 생성
-open ARCA.xcodeproj          # 또는 아래 CLI 빌드
-xcodebuild -project ARCA.xcodeproj -scheme ARCA -destination 'generic/platform=iOS' build CODE_SIGNING_ALLOWED=NO
-cd Packages/ArcaVoiceKit && swift test   # 코어 패키지 테스트
+xcodegen generate
+xcodebuild -project ARCA.xcodeproj -scheme ARCA \
+  -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+swift test --package-path Packages/ArcaVoiceKit
+swift test --package-path Packages/ArcaMaxKit
 ```
 
-요구사항: Xcode 26+, macOS 26+.
+For simulator tests, run `xcrun simctl list devices available` and set `SIMULATOR_UDID` to an available iPhone simulator's ID:
 
-설계 문서: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+```sh
+xcodebuild test -project ARCA.xcodeproj -scheme ArcaSidebarUITests \
+  -destination "platform=iOS Simulator,id=$SIMULATOR_UDID"
+```
+
+See the [mobile agent guide](AGENTS.md) before changing generated project files.
 
 ## GitHub sync in distribution builds
 
