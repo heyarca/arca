@@ -16,7 +16,7 @@ There is no root install or build. Run commands in the app or service you are ch
 - Check the remote, working tree, and configured Git identity before committing. Use a separate worktree for substantial changes and preserve other work in progress.
 - Regenerate lockfiles with the owning package manager. Keep dependency updates separate from unrelated edits.
 - Keep user choices in the app's persisted settings. Use the existing configuration paths for deployment settings and credentials.
-- Use synthetic data and isolated profiles. Keep credentials, local databases, personal recordings, and private conversations out of commits, logs, and screenshots. Use test services instead of real accounts for verification.
+- Use synthetic data and isolated profiles. Keep credentials, local databases, personal recordings, and private conversations out of commits, logs, and screenshots.
 - Run the checks that exercise the behavior you changed. For shared formats, verify both the writer and the reader. Follow the [contribution guide](CONTRIBUTING.md) when opening a pull request.
 
 ## Maintaining these instructions
