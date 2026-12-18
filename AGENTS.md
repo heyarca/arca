@@ -1,8 +1,9 @@
 # Agent notes for this repository
 
-The active repository is `heyarca/arca` (GitHub repository ID `1501102961`).
+The active repository is `heyarca/arca` (GitHub repository ID `1501409302`).
 Base new work on its main branch. Open issues and PRs here only.
-The private archive `heyarca/arca-archived` has different commit IDs.
+The private repositories `heyarca/arca-internal` and `heyarca/arca-archived`
+have different commit IDs. Use a fresh clone for development.
 Do not merge old branches, push old refs or import the old Git history.
 Reapply reviewed changes to fresh branches if needed.
 

@@ -115,9 +115,9 @@ works without provider keys.
 
 Open [issues](https://github.com/heyarca/arca/issues/new) and
 [pull requests](https://github.com/heyarca/arca/compare) in **heyarca/arca**.
-Start from a fresh clone. Earlier development history was filtered to remove
-internal material and recordings. Older commit IDs and discussions belong to
-the [read-only archive](https://github.com/heyarca/arca-archived) (access required).
+Start from a fresh clone. Earlier history was filtered to remove internal
+material and recordings. Prior commit IDs and discussions belong to the
+previous private repositories. Do not push branches from those checkouts.
 Port pending changes as reviewed patches rather than merging the old history.
 
 

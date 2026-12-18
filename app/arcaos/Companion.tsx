@@ -1,9 +1,8 @@
 "use client";
 
 // Parametric ARCA companion renderer.
-// Draws a CompanionLook (from lib/companion/generate) in the brand grammar of
-// public/brand/arca-companion.svg — rounded head, two oversized glowing eyes,
-// antenna — with generated variation: ears, gem, mouth, cheeks, industry emblem.
+// Draws a CompanionLook from lib/companion/generate with a rounded head,
+// glowing eyes and an antenna. Ears, gem, mouth, cheeks and emblem can vary.
 // Moods mirror the desktop companion vocabulary.
 
 import { useEffect, useId, useState } from "react";
