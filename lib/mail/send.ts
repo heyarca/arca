@@ -3,8 +3,8 @@
  *
  * Order of preference:
  *   1. Resend, when RESEND_API_KEY is set (proper transactional sender).
- *   2. Gmail through Composio. Existing deployments use ARCA_HARDWARE_MAIL_USER
- *      as the sender account ID for sign-in links and beta grants.
+ *   2. Gmail through Composio. ARCA_HARDWARE_MAIL_USER is the Composio user ID
+ *      used to look up the connected Gmail account.
  *
  * Returns true only when a provider accepted the message. Callers decide how
  * to degrade (the magic-link route hands the link back in non-production).
