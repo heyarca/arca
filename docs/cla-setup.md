@@ -29,7 +29,10 @@ recognized by account ID. No maintainer is exempt.
 Require the `CLA` commit status on the latest PR head when the repository
 plan permits. Otherwise check it manually. A successful workflow job means
 the check ran, not that everyone signed. A missing signature fails the
-status. An API or storage error fails both the status and the job.
+status. If the workflow cannot resolve the PR head, the job fails without
+publishing a new status. The previous status may still be visible. Once
+the check starts, it tries to report an error status if it fails. Check
+the run log and recheck if the latest run failed or the status is missing.
 
 To recheck an open PR, choose **Actions → CLA → Run workflow** on `main`
 and enter its number. A recheck can recover an existing signing comment.

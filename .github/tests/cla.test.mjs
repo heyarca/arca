@@ -44,6 +44,7 @@ function fixture(options = {}) {
   const calls = [];
   let prReads = 0;
   let written = false;
+  let commentUpdated = false;
   const fetchMock = async (url, init) => {
     const path = url.pathname;
     const body = init.body ? JSON.parse(init.body) : undefined;
@@ -68,6 +69,14 @@ function fixture(options = {}) {
     }
     if (init.method === "GET" && path.endsWith("/pulls/42")) {
       prReads++;
+      if (commentUpdated && options.ledgerAfterComment) {
+        doc = options.ledgerAfterComment;
+        return response({ ...pr, base: { ...pr.base, sha: NEXT } });
+      }
+      if (options.ledgerAtFinalCheck && prReads >= 3) {
+        doc = options.ledgerAtFinalCheck;
+        return response({ ...pr, base: { ...pr.base, sha: NEXT } });
+      }
       if (written) return response({ ...pr, base: { ...pr.base, sha: NEXT }, ...options.afterWrite });
       return response(options.changedPr && prReads > 1 ? { ...pr, ...options.changedPr } : pr);
     }
@@ -80,7 +89,8 @@ function fixture(options = {}) {
     }
     if (init.method === "GET" && path.includes("/contents/")) {
       if (options.storageError) return response({ message: "error" }, options.storageError);
-      return response({ type: "file", encoding: "base64", sha: (conflicts ? "d" : "c").repeat(40),
+      const version = commentUpdated && options.ledgerAfterComment ? "f" : written ? "e" : conflicts ? "d" : "c";
+      return response({ type: "file", encoding: "base64", sha: version.repeat(40),
         content: Buffer.from(JSON.stringify(doc)).toString("base64") });
     }
     if (init.method === "GET" && (path.endsWith("/comments") || path.endsWith("/pulls"))) {
@@ -96,6 +106,7 @@ function fixture(options = {}) {
       return response(items.slice((page - 1) * pageSize, page * pageSize), 200, headers);
     }
     if (["POST", "PATCH", "PUT"].includes(init.method)) {
+      if (path.includes("/comments")) commentUpdated = true;
       if (init.method === "PUT" && (options.writeConflict || (options.conflictOnce && conflicts === 0))) {
         conflicts++;
         doc = options.concurrentDocument ?? doc;
@@ -575,6 +586,33 @@ test("only a ledger-only main advance is allowed during a check", async () => {
     expect((await failure(f.run())).message).toMatch(/changed during/);
     expect(statusStates(f)).toEqual(["pending", "error"]);
   }
+});
+test("a signature removed during the final main advance cannot leave a passing status", async () => {
+  const f = fixture({ document: aliceSigned, ledgerAtFinalCheck: { signedContributors: [] } });
+  const result = await f.run();
+  expect(result.state).toBe("failure");
+  expect(result.unsigned).toEqual([{ id: alice.databaseId, name: alice.login }]);
+  expect(statusStates(f)).toEqual(["pending", "failure"]);
+  expect(promptBodies(f)[0]).toContain("Awaiting a signature from: @alice.");
+  expect(signaturesWritten(f)).toHaveLength(0);
+});
+test("a concurrent signature on another PR counts before the final decision", async () => {
+  const f = fixture({ ledgerAtFinalCheck: aliceSigned });
+  expect((await f.run()).state).toBe("success");
+  expect(statusStates(f)).toEqual(["pending", "success"]);
+  expect(promptBodies(f)).toEqual([]);
+  expect(signaturesWritten(f)).toHaveLength(0);
+});
+test("an invalid replacement ledger fails closed after a successful signing write", async () => {
+  const f = fixture({ comments: [signature()], ledgerAtFinalCheck: { signedContributors: [{ id: "2", name: "alice" }] } });
+  expect((await failure(f.run())).message).toMatch(/Invalid CLA storage/);
+  expect(statusStates(f)).toEqual(["pending", "error"]);
+});
+test("a removal while updating the bot comment cannot publish a stale success", async () => {
+  const f = fixture({ document: aliceSigned, ledgerAfterComment: { signedContributors: [] },
+    comments: [signature(bot, "<!-- heyarca-cla:v1 -->\nAwaiting a signature from: @alice.", 77)] });
+  expect((await failure(f.run())).message).toMatch(/ledger changed/i);
+  expect(statusStates(f)).toEqual(["pending", "error"]);
 });
 test("same signer racing on two PRs produces no extra commit or duplicate", async () => {
   const f = fixture({ comments: [signature()], conflictOnce: true, concurrentDocument: aliceSigned });

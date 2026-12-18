@@ -161,7 +161,7 @@ async function saveSignatures(api, storagePath, initial, newSigned, repository, 
   for (let attempt = 0; attempt < 3; attempt++) {
     const ids = new Set(storage.document.signedContributors.map((entry) => entry.id));
     const additions = newSigned.filter((entry) => !ids.has(entry.id));
-    if (!additions.length) return storage;
+    if (!additions.length) return;
     const document = { ...storage.document, signedContributors: [...storage.document.signedContributors, ...additions] };
     try {
       // GitHub attributes the commit to the workflow token's bot. Never
@@ -172,7 +172,7 @@ async function saveSignatures(api, storagePath, initial, newSigned, repository, 
         content: Buffer.from(JSON.stringify(document, null, 2) + "\n").toString("base64"),
       });
       if (!/^[a-f\d]{40}$/.test(data?.commit?.sha)) throw new Error("Missing CLA commit confirmation.");
-      return { document, sha: data.content.sha };
+      return;
     } catch (error) {
       // A bounded compare-and-swap retry merges other PRs' new signatures.
       // Other API errors are not missing/empty storage and must fail closed.
@@ -285,11 +285,10 @@ export async function runCla({ api, eventName, event, repository, dryRun = false
       api.list(`${prefix}/issues/${number}/comments`, event.repository.id),
       editsLedger(api, repository, pr),
     ]);
-    let storage;
     const newSigned = [];
     const storagePath = `${prefix}/contents/${STORAGE_PATH}`;
     if (contributors.users.length) {
-      storage = await readLedger(api, storagePath, event.repository.id);
+      const storage = await readLedger(api, storagePath, event.repository.id);
       const signed = new Set(storage.document.signedContributors.map((entry) => entry.id));
       const unsigned = new Map(contributors.users.filter((user) => !signed.has(user.id)).map((user) => [user.id, user]));
       for (const comment of comments) {
@@ -305,10 +304,14 @@ export async function runCla({ api, eventName, event, repository, dryRun = false
       }
       await assertUnchanged();
       if (newSigned.length && !dryRun && !ledgerEdit) {
-        storage = await saveSignatures(api, storagePath, storage, newSigned, repository, number);
+        await saveSignatures(api, storagePath, storage, newSigned, repository, number);
       }
     }
-    const recorded = storage?.document.signedContributors ?? [];
+    await assertUnchanged();
+    // The compare endpoint tells us which file changed, not which signatures
+    // survived. Always decide from main, including for PRs targeting other refs.
+    const latest = contributors.users.length ? await readLedger(api, storagePath, event.repository.id) : null;
+    const recorded = latest?.document.signedContributors ?? [];
     const result = verdict(contributors, dryRun && !ledgerEdit ? [...recorded, ...newSigned] : recorded, ledgerEdit);
     const { unsigned } = result;
     const passed = result.state === "success";
@@ -324,8 +327,11 @@ export async function runCla({ api, eventName, event, repository, dryRun = false
     if (!dryRun && (!passed || prompt) && prompt?.body !== body) {
       if (prompt) await api.request("PATCH", `${prefix}/issues/comments/${prompt.id}`, { body });
       else await api.request("POST", `${prefix}/issues/${number}/comments`, { body });
+      await assertUnchanged();
+      if (latest && (await readLedger(api, storagePath, event.repository.id)).sha !== latest.sha) {
+        throw new Error("CLA ledger changed while updating the PR comment; post recheck.");
+      }
     }
-    await assertUnchanged();
     await status(result.state, result.description);
     return { ...result, newSigned: ledgerEdit ? [] : newSigned };
   } catch (error) {
