@@ -151,7 +151,6 @@ export function toMemorySummary(memory: Memory): MemorySummary {
  * ---------------------------------------------------------------- */
 
 export type CapabilityKey =
-  | "hardware"
   | "transcription"
   | "analysis"
   | "obsidian"

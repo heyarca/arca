@@ -10,13 +10,6 @@ export const MAX_RECORDING_BYTES = 100 * 1024 * 1024;
 const SUPPORTED_PREFIXES = ["audio/", "video/"];
 const EXTRA_TYPES = new Set(["application/octet-stream", ""]);
 
-export type IngestMetadata = {
-  source?: "dashboard" | "hardware";
-  deviceId?: string;
-  recordedAt?: string;
-  battery?: string;
-};
-
 export function validateRecording(file: File): string | null {
   if (file.size === 0) return "Empty files cannot be processed.";
   if (file.size > MAX_RECORDING_BYTES) return "The current upload limit is 100MB.";
@@ -30,10 +23,7 @@ export function validateRecording(file: File): string | null {
   return null;
 }
 
-export async function ingestRecording(
-  file: File,
-  metadata: IngestMetadata = {},
-): Promise<Memory> {
+export async function ingestRecording(file: File): Promise<Memory> {
   const validationError = validateRecording(file);
   if (validationError) throw new IngestError(validationError);
 
@@ -49,19 +39,15 @@ export async function ingestRecording(
 
   const analysis = await analyze(transcript, fileName);
   const now = new Date().toISOString();
-  const tags = [
-    metadata.source === "hardware" ? "hardware" : "dashboard",
-    metadata.deviceId ? `device:${metadata.deviceId}` : "",
-  ].filter(Boolean);
 
   const memory: Memory = {
     id: newMemoryId(),
-    createdAt: metadata.recordedAt || now,
+    createdAt: now,
     updatedAt: now,
     sourceFileName: fileName,
     durationSec: transcript.durationSec,
     speakerCount: transcript.speakerCount,
-    tags,
+    tags: ["dashboard"],
     transcript,
     analysis,
     integrations: [],
@@ -84,10 +70,7 @@ export async function ingestRecording(
   return memory;
 }
 
-export async function ingestText(
-  text: string,
-  metadata: IngestMetadata = {},
-): Promise<Memory> {
+export async function ingestText(text: string): Promise<Memory> {
   const trimmed = text.trim();
   if (!trimmed) throw new IngestError("Text input is required.");
 
@@ -114,16 +97,15 @@ export async function ingestText(
   const sourceFileName = "typed-notes.txt";
   const analysis = await analyze(transcript, sourceFileName);
   const now = new Date().toISOString();
-  const tags = [metadata.source === "hardware" ? "hardware" : "dashboard", "text"].filter(Boolean);
 
   const memory: Memory = {
     id: newMemoryId(),
-    createdAt: metadata.recordedAt || now,
+    createdAt: now,
     updatedAt: now,
     sourceFileName,
     durationSec: transcript.durationSec,
     speakerCount: transcript.speakerCount,
-    tags,
+    tags: ["dashboard", "text"],
     transcript,
     analysis,
     integrations: [],

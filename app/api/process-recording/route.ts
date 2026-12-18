@@ -24,7 +24,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: "The text field is required." }, { status: 400 });
       }
 
-      const memory = await ingestText(body.text, { source: "dashboard" });
+      const memory = await ingestText(body.text);
       return NextResponse.json(memory);
     }
 
@@ -43,7 +43,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "The recording file is required." }, { status: 400 });
     }
 
-    const memory = await ingestRecording(file, { source: "dashboard" });
+    const memory = await ingestRecording(file);
     return NextResponse.json(memory);
   } catch (cause) {
     if (cause instanceof IngestError) {

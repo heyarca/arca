@@ -104,17 +104,12 @@ xcodebuild -project ARCA.xcodeproj -scheme ARCA \
 See the [mobile guide](apps/arca/README.md) for distribution settings.
 The native app targets are iOS and watchOS. The Swift Mac app is in Git history.
 
-### Web and devices
+### Web dashboard
 
 The root Next.js app serves the dashboard and API. Run `npm ci` and
 `npm run dev` from the repository root, then visit http://localhost:4174.
 See [configuration](lib/config.ts) for provider settings. Demo transcription
 works without provider keys.
-
-The experimental [Core v1 recorder firmware](firmware/arca-core-v1/README.md)
-targets a Waveshare ESP32-S3 board. The [Core v0 enclosures](hardware/arca-core-v0/)
-and [Qbit face animations](hardware/arca-qbit-facepack/) are separate prototypes.
-Desktop and mobile builds do not require this hardware.
 
 ## Contributing and verification
 

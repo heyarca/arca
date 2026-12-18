@@ -20,7 +20,7 @@
     "test:max:integration": "node --experimental-strip-types --test lib/max/store.integration.ts",
     "test:beta": "node --experimental-strip-types --test lib/beta.test.ts",
     "test:private-cloud": "node --experimental-strip-types --import ./scripts/test-alias.mjs --test lib/arca/connectors.test.ts lib/arca/private-credentials.test.ts lib/brain/owner.test.ts",
-    "test:transcription": "node --experimental-strip-types --test lib/transcription/scribe-segments.test.ts",
+    "test:transcription": "node --experimental-strip-types --import ./scripts/test-alias.mjs --test lib/transcription/scribe-segments.test.ts app/api/process-recording/route.test.ts",
     "test:people": "node --experimental-strip-types --test lib/people/logic.test.ts && node --experimental-strip-types --import ./scripts/test-alias.mjs --test lib/people/store.test.ts",
     "test:connect": "node --experimental-strip-types --import ./scripts/test-alias.mjs --test lib/connect/proof.test.ts lib/connect/relay.test.ts lib/connect/sync.test.ts lib/connect/routes.test.ts",
     "check:people-bootstrap": "python3 scripts/people-bootstrap.py --check"

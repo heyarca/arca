@@ -4,8 +4,7 @@ tmp
 apps
 deck
 ir
-examples
-/hardware
+/hardware/captures
 /desktop
 docs
 data
@@ -28,5 +27,4 @@ dist
 *.xcworkspace
 *.xcodeproj
 *.log
-/firmware
 .serena

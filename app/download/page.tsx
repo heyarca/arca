@@ -100,7 +100,6 @@ export default function DownloadPage() {
           <li>A public App Store build (Mac is notarized DMG, iOS is TestFlight)</li>
           <li>Paid plans are not self-serve yet; picking one emails me</li>
           <li>HRV / sleep layer from the Watch and the ring (designed, not wired)</li>
-          <li>ARCA Core, the carry-everywhere device with a face, is at printed prototype stage</li>
         </ul>
 
         <p className="dl-foot">
