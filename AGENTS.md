@@ -7,9 +7,10 @@ have different commit IDs. Use a fresh clone for development.
 Do not merge old branches, push old refs or import the old Git history.
 Reapply reviewed changes to fresh branches if needed.
 
-Read this before classifying the project. This repository contains native
-Apple apps, a Next.js web dashboard, and an Electron desktop app. A root
-`package.json` does not describe the whole repository.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) for review rules. Each app has its own
+build tools. Run commands from the app directory unless noted otherwise.
+The link site lives in [apps/link-site](apps/link-site/). Standalone services
+live in [services](services/).
 
 ## Contributing
 
@@ -22,14 +23,14 @@ Apple apps, a Next.js web dashboard, and an Electron desktop app. A root
 - Use persisted product settings for switchable behavior. Do not add
   environment-variable feature flags or kill switches.
 
-## Native Apple apps: `apps/arca/`
+## Native Apple apps: `apps/mobile/`
 
 - Swift 6 and SwiftUI. Targets include `ARCA` for iOS,
   `ArcaVoiceWatch`, `ArcaVoiceShare`, `ArcaVoiceWidgets`, and `ArcaClip`.
-- Edit `apps/arca/project.yml`, then run `xcodegen generate` from
-  `apps/arca/`. The committed `ARCA.xcodeproj` and Info.plist files are
+- Edit `apps/mobile/project.yml`, then run `xcodegen generate` from
+  `apps/mobile/`. The committed `ARCA.xcodeproj` and Info.plist files are
   generated outputs. Put plist properties in `project.yml`.
-- From `apps/arca/`, run:
+- From `apps/mobile/`, run:
 
   ```sh
   xcodebuild -project ARCA.xcodeproj -scheme ARCA \
@@ -41,7 +42,7 @@ Apple apps, a Next.js web dashboard, and an Electron desktop app. A root
 - The TestFlight bundle identifier is `com.thezone.arca.voice`. Export manages
   build numbers through `manageAppVersionAndBuildNumber`; do not bump
   `CFBundleVersion` by hand.
-- The shared engine is in `apps/arca/Packages/ArcaVoiceKit`.
+- The shared engine is in `apps/mobile/Packages/ArcaVoiceKit`.
 - When a model changes existing text in a file or stored document, use
   `Packages/ArcaVoiceKit/Sources/Intelligence/Hashline.swift`. It accepts tagged
   `N#ID|text` lines and `N#ID`-anchored edits. A stale tag rejects the entire
@@ -49,27 +50,27 @@ Apple apps, a Next.js web dashboard, and an Electron desktop app. A root
 - The iPhone app uses `RelaySync.swift` for GitHub-repository
   sync of tasks and session transcripts. Audio stays local per device.
 
-## Web dashboard: repository root
+## Web dashboard and API: `apps/web/`
 
-- Next.js and TypeScript. Run `npm ci`, then `npm run dev` for port 4174.
+- Next.js and TypeScript. From [apps/web](apps/web/), run `npm ci`, then `npm run dev` for port 4174.
 - Use `npm run typecheck`, `npm run lint`, and `npm run build`.
-  [package.json](package.json) defines focused tests, including
+  [package.json](apps/web/package.json) defines focused tests, including
   `npm run test:brain` and `npm run test:transcription`.
 - Demo recording transcription and analysis work without provider keys.
   Do not confuse demo output with a successful live provider call.
-- Review [lib/config.ts](lib/config.ts) and the relevant route before changing
+- Review [lib/config.ts](apps/web/lib/config.ts) and the relevant route before changing
   server behavior. Integration and smoke tests may require external services;
   do not run them against real accounts without explicit authorization.
 
-## Desktop: `desktop/`
+## Desktop: `apps/desktop/`
 
 - Electron is the only target for new desktop features and release packaging.
   The retained Tauri host is frozen. Do not add Tauri features, extend its
   release packaging, or use its release checks as evidence for Electron.
-- `desktop/apps/electron/` owns the Electron host and adapters.
-  `desktop/apps/desktop/src/` owns the shared React UI and remains active.
-  Rust services live in `desktop/crates/`. Ordinary desktop work does not
-  belong in the Swift app or root web dashboard.
+- `apps/desktop/apps/electron/` owns the Electron host and adapters.
+  `apps/desktop/apps/desktop/src/` owns the shared React UI and remains active.
+  Rust services live in `apps/desktop/crates/`. Ordinary desktop work does not
+  belong in the Swift app or web dashboard.
 - The default packaged app uses private `--desktop-chat` with bundled T3.
   The optional configured general daemon is a separate runtime path.
   Development startup does not automatically use packaged private chat.
@@ -78,7 +79,7 @@ Apple apps, a Next.js web dashboard, and an Electron desktop app. A root
   live Brain; its Dossier is read-only. General fact editing with Undo
   remains incomplete. Do not describe Talk as fully offline: speech runs
   locally, while response generation uses a remote provider.
-- Follow [desktop/AGENTS.md](desktop/AGENTS.md) for ownership, commands, and
+- Follow [apps/desktop/AGENTS.md](apps/desktop/AGENTS.md) for ownership, commands, and
   packaging constraints. The existing `pnpm gate` still builds Tauri and
   is not the Electron release gate.
 

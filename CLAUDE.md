@@ -2,7 +2,7 @@
 
 See `AGENTS.md` for repository-wide instructions.
 
-- 리뷰 규칙: `REVIEW.md` · 검증 절차: `.claude/skills/verify/SKILL.md` · PR 관리 규칙: `.claude/skills/steward/SKILL.md`
+- 리뷰 규칙: `CONTRIBUTING.md` · 검증 절차: `.claude/skills/verify/SKILL.md` · PR 관리 규칙: `.claude/skills/steward/SKILL.md`
 
 ## Data-backed docs: Replication Appendix
 

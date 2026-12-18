@@ -1,0 +1,38 @@
+# Licensing Arca
+
+[Arca Community License 1.0](../LICENSE) is a source-available license from
+Arca Intelligence, Inc. It permits individuals to use the covered software
+for personal, noncommercial purposes. The license text controls.
+
+| Use | Terms |
+| --- | --- |
+| Modify and run your own private copy | No publication required. |
+| Give a modified copy to someone else or run it for others, even for free | Publish that version's corresponding source and provide a link as described in section 3. |
+| Use Arca at work, resell it, provide paid hosting, or bundle it commercially | Obtain a separate written license from Arca Intelligence, Inc. before use. Publishing source is not a substitute. |
+
+For commercial permission, contact Arca Intelligence, Inc. through the
+[Arca organization](https://github.com/heyarca). A commercial agreement
+should identify the licensee, products, permitted uses, distribution and
+hosting rights, term, fees and any source obligations it replaces. No
+commercial rights are granted merely by requesting a license.
+
+## Contributions
+
+The [CLA](../CLA.md) lets the Company license contributions under community
+and commercial terms. Contributors retain copyright. It does not cover
+unsubmitted forks or retroactively establish rights to earlier contributions.
+Before distribution, maintainers must document the Company’s rights to
+earlier contributions or exclude those portions. A commit by itself is not
+a license grant. See the [signing procedure](cla-setup.md).
+
+## Separate material
+
+- The community license excludes hardware, firmware, branding, artwork,
+  recordings, sample data and business documents. Do not assume permission
+  to redistribute these materials.
+- Dependencies and separately licensed components remain under their own
+  terms. The [engine staging script](../apps/desktop/apps/electron/scripts/build-engine.sh)
+  copies the upstream T3 license. Keep the [desktop font notices](../apps/desktop/apps/desktop/src/assets/fonts/)
+  and [Watch font notices](../apps/mobile/ArcaVoiceWatch/Fonts/) with their assets.
+- The standalone [CLA tooling](../.github/scripts/cla/NOTICE.md) retains
+  AGPL-3.0-only. It is not part of the shipped app.

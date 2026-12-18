@@ -1,7 +1,7 @@
 # Arca Max chat interactions
 
 Historical design notes for the former Swift Mac prototype. For current
-desktop behavior, see the [desktop guide](../../desktop/AGENTS.md).
+desktop behavior, see the [desktop guide](../../apps/desktop/AGENTS.md).
 
 ## Keep the conversation usable
 

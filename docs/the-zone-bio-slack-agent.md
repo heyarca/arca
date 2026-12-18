@@ -118,6 +118,7 @@ Important boundary: Slack only sends events the app is allowed to see. For chann
 ## Run
 
 ```bash
+cd apps/web
 npm run dev
 ```
 
