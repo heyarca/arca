@@ -242,8 +242,8 @@ export default function PrivacyPage() {
             <b>Gravatar(Automattic Inc.)</b> (미국): 이메일 주소의 해시값. 프로필 작성 시 공개 프로필 후보 조회.
           </li>
           <li>
-            <b>ElevenLabs</b> (미국): 클라우드 받아쓰기의 녹음 음성과 인식에 필요한 용어, ARCA 하드웨어 시제품의
-            음성 답변 문장. 각 기능을 이용할 때 전송하며, ElevenLabs 정책이 적용됩니다.
+            <b>ElevenLabs</b> (미국): 클라우드 받아쓰기를 이용할 때 녹음 음성과 인식에 필요한 용어를 전송합니다.
+            ElevenLabs 정책이 적용됩니다.
           </li>
           <li>
             <b>Apple Inc.</b> (미국): iPhone에서 기기 안 음성 인식을 쓸 수 없는 경우 음성 대화의 소리.
@@ -449,7 +449,7 @@ export default function PrivacyPage() {
           <li>Slack Technologies, LLC (US): your connected Slack data; our internal crash-report channel.</li>
           <li>Resend (US): email address, for sign-in links and notification mail.</li>
           <li>Gravatar / Automattic Inc. (US): a hash of your email, to look up a public profile during onboarding.</li>
-          <li>ElevenLabs (US): cloud transcription audio and recognition terms; reply text for voice output on the ARCA hardware prototype.</li>
+          <li>ElevenLabs (US): cloud transcription audio and recognition terms.</li>
           <li>Apple Inc. (US): iPhone voice chat audio sent for recognition when on-device recognition is unavailable.</li>
           <li>GitHub, Inc. (US): the device sync described above. Synced data may remain in repository history.</li>
         </ul>

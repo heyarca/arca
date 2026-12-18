@@ -3,10 +3,8 @@
  *
  * Order of preference:
  *   1. Resend, when RESEND_API_KEY is set (proper transactional sender).
- *   2. The owner's own Gmail through Composio — the same connection
- *      lib/hardware/notify.ts already uses in production
- *      (COMPOSIO_API_KEY + ARCA_HARDWARE_MAIL_USER). Good enough for a beta:
- *      every sign-in link arrives from Min's real address.
+ *   2. Gmail through Composio. Existing deployments use ARCA_HARDWARE_MAIL_USER
+ *      as the sender account ID for sign-in links and beta grants.
  *
  * Returns true only when a provider accepted the message. Callers decide how
  * to degrade (the magic-link route hands the link back in non-production).

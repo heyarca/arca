@@ -51,9 +51,6 @@ Vibe: **like Pikmin returning from an expedition** — ARCA went out, did things
 ## 7. The demo (proof of the experience)
 1. **Deep-work guardian (CORE):** during a focus session ARCA autonomously handles things; when the session ends, the user receives a **post-session report**.
 2. **Game-choice decisions (CORE):** items needing the user's call appear as **visual-novel-style quick choices** — tap, tap, done.
-3. **Meeting hardware (SUPPORTING / theatrical prop):** an ARCA device sits in a meeting; afterward it auto-executes doable action items, contacts the right people for the rest, and creates calendar events. Hardware is a **demo prop** (e.g., ESP32 cam) — **not a v1 product**.
-
-> The first two demos are the core. Demo 3 is narrative/vision.
 
 ## 8. Key product primitives
 - **"Enter the ZONE" button** — explicit manual start of a deep-work session (the ritual; brand-aligned).
@@ -92,7 +89,6 @@ Vibe: **like Pikmin returning from an expedition** — ARCA went out, did things
 ## 10. Non-goals (v1)
 - ❌ All channels at once (broad scope was an assumption — dropped).
 - ❌ KakaoTalk integration (API blocked → future).
-- ❌ Hardware as a shipping product (demo prop only).
 - ❌ Headlining as note-storage / second-brain archive (memory *serves* triage; it is not the hero).
 - ❌ Silent "second-self" posting. ARCA may reply autonomously only when THE ZONE mode is explicitly on, the item is low-risk, and the message visibly discloses ARCA assistance.
 - ❌ Enterprise / IT-approved deployment as a *v1 ship target* (v1 is individual bottom-up) — **but the enterprise security stack is in active design**, not deferred to "someday" (see §9.5).
@@ -111,7 +107,6 @@ Vibe: **like Pikmin returning from an expedition** — ARCA went out, did things
 |------------|-----------|------------|
 | All channels needed for v1 | Contrarian: would one channel be useless? | No — a single-channel wedge is fine |
 | KakaoTalk as the wedge | Reality of closed API | Deferred to future |
-| Hardware is a product | What is v1's real boundary? | SW is the product; HW = demo prop |
 | It's a meeting recorder (the prototype) | Hero is Shield, not Capture | Capture *serves* the guardian; hero = flow guardian |
 | Broad "multichannel magic" required | Measured requirement or habit? | Habit — wedge-first, expand later |
 
@@ -124,7 +119,6 @@ Vibe: **like Pikmin returning from an expedition** — ARCA went out, did things
 | Decision Card | core | game-choice surfaced to the user |
 | Report | core | post-session / daily summary of handled + deferred |
 | Channel | supporting | Slack, Meetings (v1); KakaoTalk (future) |
-| Hardware Prop | external / demo | ESP-cam meeting device (non-product) |
 
 ## 13.5. Plans & Packaging (Individual → Enterprise)
 > Pricing below is **illustrative / to-validate** (anchor with the WTP survey results: individuals signalled ~₩5k–30k/mo). The *structure* is the point: a bottom-up PLG ladder that climbs into a conservative-org enterprise contract.
@@ -164,8 +158,8 @@ Vibe: **like Pikmin returning from an expedition** — ARCA went out, did things
 - **R3 Constraints — channels:** broad (work comms + OS notifications + meetings).
 - **R4 Contrarian — scope:** single-channel wedge is OK; broad was an assumption.
 - **R5 Constraints — the wedge:** Slack + meetings first; KakaoTalk deferred (closed API).
-- **R6 Simplifier — success signal:** handles real items (#2) + accurate end-of-day report (#3); demo = deep-work→report, game-choice decisions, (supporting) meeting hardware.
-- **R7 Constraints — v1 boundary:** SW is the product; hardware is a demo prop (ESP cam).
+- **R6 Simplifier — success signal:** handles real items (#2) + accurate end-of-day report (#3); demo = deep-work→report, game-choice decisions.
+- **R7 Constraints — v1 boundary:** SW is the product.
 
 Final ambiguity: 12% (PASSED).
 </details>

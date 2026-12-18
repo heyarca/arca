@@ -183,26 +183,11 @@ export function dataDir(): string {
   return env("ARCA_DATA_DIR") ?? "data";
 }
 
-/* ----------------------------- Hardware --------------------------------- */
-
-export function hardwareIngestToken(): string | undefined {
-  return env("ARCA_INGEST_TOKEN");
-}
-
 /* ----------------------------- Capabilities ------------------------------ */
 
 export function capabilities(): Capabilities {
   const provider = analysisProvider();
   const items: Capability[] = [
-    {
-      key: "hardware",
-      label: "Hardware ingest",
-      configured: true,
-      provider: hardwareIngestToken() ? "token protected" : "local open",
-      detail: hardwareIngestToken()
-        ? "ARCA hardware can upload recordings with x-arca-device-token."
-        : "POST recordings to /api/hardware/ingest. Set ARCA_INGEST_TOKEN before exposing the app.",
-    },
     {
       key: "transcription",
       label: "Transcription + Speakers",

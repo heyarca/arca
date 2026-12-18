@@ -47,7 +47,7 @@ Queried GitHub repository metadata on 2026-07-03.
 ## Architecture
 
 ```text
-audio upload / hardware ingest
+audio upload
   -> transcription router
      -> OpenAI diarized STT
      -> ElevenLabs Scribe fallback
