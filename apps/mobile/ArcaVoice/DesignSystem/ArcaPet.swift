@@ -748,7 +748,7 @@ final class PetTilt {
 #endif
 
 #if os(iOS)
-/// The Mac app's character (desktop/apps/desktop/src/assets/character/arca-character.png). It
+/// The Mac app's character (apps/desktop/apps/desktop/src/assets/character/arca-character.png). It
 /// breathes and sways a little while listening or thinking, so the one Arca still feels alive.
 struct ArcaCharacterArt: View {
     let size: CGFloat

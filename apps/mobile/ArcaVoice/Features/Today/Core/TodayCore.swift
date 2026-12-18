@@ -4,7 +4,7 @@ import ArcaVoiceKit
 #endif
 
 /// The Today screen's rules, kept free of SwiftUI and SwiftData so they can be
-/// checked on their own (`apps/arca/TodayChecks`).
+/// checked on their own (`apps/mobile/TodayChecks`).
 ///
 /// Today never owns work. Every card points back at something an existing
 /// system already holds: an approval-gated reply or task, a calendar

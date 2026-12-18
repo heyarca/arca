@@ -6,7 +6,7 @@
 #   - every PNG in ArcaVoiceWidgets/Assets.xcassets: <= 100 KB and <= 300 px a side
 #   - every Image("Name") in ArcaVoiceWidgets/*.swift exists as Name.imageset here
 #   - imagesets list only files that exist, and multicolor art is not template-tinted
-# usage: check-widget-assets.sh [apps/arca dir]   (defaults to this script's parent)
+# usage: check-widget-assets.sh [apps/mobile dir]   (defaults to this script's parent)
 set -uo pipefail
 ROOT=${1:-${SRCROOT:-$(cd "$(dirname "$0")/.." && pwd)}}
 CAT="$ROOT/ArcaVoiceWidgets/Assets.xcassets"

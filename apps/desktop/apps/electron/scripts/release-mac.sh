@@ -10,7 +10,7 @@ fi
 export PATH="$PATH:$HOME/.cargo/bin:/opt/homebrew/bin"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
 workspace="$(cd ../.. && pwd)"
-out="$workspace/../out"
+out="$workspace/../../out"
 pnpm -C "$workspace" install --frozen-lockfile
 
 if [[ -n "${ARCA_ENGINE_DIR:-}" ]]; then

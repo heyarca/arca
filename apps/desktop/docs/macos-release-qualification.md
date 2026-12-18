@@ -16,7 +16,7 @@ for the build and staging order. If reusing `ARCA_ENGINE_DIR`, it must pass the
 current engine patch-set check. Do not copy resources from a running app or
 re-sign a candidate during qualification.
 
-The release owner runs `pnpm --filter @arca/electron dist` from `desktop/` with
+The release owner runs `pnpm --filter @arca/electron dist` from `apps/desktop/` with
 an approved Developer ID Application identity and a configured
 `APPLE_KEYCHAIN_PROFILE`. This step accesses public dependencies as needed and
 submits to Apple. Do not run it for a local smoke test with sign-in or production
@@ -29,7 +29,7 @@ JSON (`checks.artifacts`). The separately stapled DMG is not an update input.
 On an offline Apple Silicon test host, inspect the artifacts from that build:
 
 ```sh
-cd desktop/apps/electron
+cd apps/desktop/apps/electron
 node scripts/qualify-mac.mjs --isolated-offline \
   "$RC_ZIP" "$RC_DMG" "$EXPECTED_FULL_COMMIT" "$EXPECTED_DEVELOPER_ID_TEAM" \
   "$NEW_EVIDENCE_JSON"
@@ -114,7 +114,7 @@ and unexpected requests or resets as failures until resolved.
    not a successful lossless rollback. Stop cutover until the owner can recover
    that data. Verify no duplicate transfer, calendar write or upload on launch
    or reconnect.
-4. Follow the [Swift Mac handoff instructions](../../apps/arca/docs/mac-handoff.md)
+4. Follow the [Swift Mac handoff instructions](../../mobile/docs/mac-handoff.md)
    with a synthetic legacy account. On the installed apps, pause that account's
    relay, export, and confirm the recording migration once. Verify the original
    and migrated recordings appear together in the Library. Check search, note
@@ -131,7 +131,7 @@ and unexpected requests or resets as failures until resolved.
    updater and both rollback rehearsals on the exact candidate. Include the
    approved performance ceilings, VoiceOver in Chat, Library and Record,
    licensing notices, and a full week of daily use with sign-off by the product
-   owner and Minsung, as specified in the [historic cutover criteria](../../docs/rust-rewrite/porting-plan.md#p6-cutover-and-retirement-of-the-swift-macos-target).
+   owner and Minsung, as specified in the [historic cutover criteria](../../../docs/rust-rewrite/porting-plan.md#p6-cutover-and-retirement-of-the-swift-macos-target).
    The older plan names Tauri; only Electron results count. Keep Swift available
    until explicit release owner approval. This checklist does not remove or
    disable any Swift target.
@@ -139,7 +139,7 @@ and unexpected requests or resets as failures until resolved.
 ## Verify the qualification tools
 
 ```sh
-cd desktop/apps/electron
+cd apps/desktop/apps/electron
 node --test scripts/qualify-mac.test.mjs
 pnpm exec vitest run src/screenAsk.test.ts tests/entitlements.test.ts
 bash -n scripts/release-mac.sh

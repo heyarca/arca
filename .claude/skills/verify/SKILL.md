@@ -1,21 +1,21 @@
 ---
 name: verify
-description: arca-app의 Apple 앱(apps/arca)을 실제로 빌드·실행해 PR 변경을 증명한다. 스위프트 테스트, iOS/watchOS 빌드, 핵심 화면 스샷이 필요할 때 사용.
+description: Arca의 Apple 앱(apps/mobile)을 실제로 빌드·실행해 PR 변경을 증명한다. 스위프트 테스트, iOS/watchOS 빌드, 핵심 화면 스샷이 필요할 때 사용.
 ---
 
-# verify — arca-app
+# verify — Arca
 
-대상은 `apps/arca/` (Swift 6 / SwiftUI). 루트 Next.js 대시보드는 `npm run lint && npm run build`로 따로 본다. 모든 명령은 저장소 루트 기준.
+대상은 `apps/mobile/` (Swift 6 / SwiftUI). Next.js 대시보드는 `apps/web/`에서 `npm run lint && npm run build`로 따로 본다. 모든 명령은 저장소 루트 기준.
 
 ## Launch (순서대로, 하나라도 실패하면 거기서 멈추고 보고)
-1. 프로젝트 생성: `cd apps/arca && xcodegen generate` (`project.yml`이 원본. xcodeproj 차이가 생기면 같이 커밋)
-2. 단위 테스트: `cd apps/arca/Packages/ArcaVoiceKit && swift test` 그리고 `cd ../ArcaMaxKit && swift test` (`.mq.toml`의 test와 동일)
+1. 프로젝트 생성: `cd apps/mobile && xcodegen generate` (`project.yml`이 원본. xcodeproj 차이가 생기면 같이 커밋)
+2. 단위 테스트: `cd apps/mobile/Packages/ArcaVoiceKit && swift test` 그리고 `cd ../ArcaMaxKit && swift test` (`.mq.toml`의 test와 동일)
 3. iOS 빌드: `xcodebuild -project ARCA.xcodeproj -scheme ARCA -destination 'generic/platform=iOS' -derivedDataPath /tmp/arca-verify/dd-ios CODE_SIGNING_ALLOWED=NO build`
 4. UI를 건드렸다면 아래 Drive로 스샷.
 
 ## Doctor (읽기 전용)
 - `xcodebuild -version`, `xcodegen --version`, `xcrun simctl list devices booted` — 이미 켜진 시뮬레이터가 있으면 그것을 재사용하고 새로 만들지 않는다.
-- `git status --short apps/arca` — 의도하지 않은 생성물 변경이 없는지.
+- `git status --short apps/mobile` — 의도하지 않은 생성물 변경이 없는지.
 
 ## Drive (핵심 화면 스샷)
 - **시뮬레이터는 1대만.** 기존 `scripts/sim-proof.sh`는 UDID가 고정(iPhone 17 Pro)이다. 없으면 `xcrun simctl list devices available`에서 1대를 골라 쓴다.
@@ -26,7 +26,7 @@ description: arca-app의 Apple 앱(apps/arca)을 실제로 빌드·실행해 PR 
 ## Evidence
 - 스샷·로그는 `/tmp/arca-verify/<브랜치>/` 아래에 저장하고 PR 본문에 경로(가능하면 첨부)와 실행한 명령·결과를 적는다. 실행하지 않은 단계는 "미실행"으로 쓴다.
 - 실제 앱 경로로 검증한다. 내부 setter나 테스트 전용 진입점으로 화면을 만들지 않는다.
-- 스샷에 개인 전사·토큰·이메일이 보이면 안 된다 (REVIEW.md 4번).
+- 스샷에 개인 전사·토큰·이메일이 보이면 안 된다 (CONTRIBUTING.md 4번).
 
 ## Cleanup
 - 이 작업이 부팅한 시뮬레이터만 `xcrun simctl shutdown <udid>`. 이름이나 프로세스명으로 일괄 kill 금지.

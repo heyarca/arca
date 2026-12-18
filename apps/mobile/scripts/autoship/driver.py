@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ARCA iOS autoship — Mac mini driver (no agents). Run from cron every 30 min.
 
-Watches the TestFlight source branch. When its apps/arca tree changes since the
+Watches the TestFlight source branch. When its apps/mobile tree changes since the
 last upload, ships it: git archive -> MacBook -> build.sh (archive + upload) ->
 ASC: wait VALID, add to the public group, submit beta review. The internal group
 has hasAccessToAllBuilds=true, so Min's phone gets every build without a click.
@@ -144,7 +144,7 @@ def main():
     if f.returncode:
         log(f'fetch failed {f.stderr.strip()[:200]}'); return
     # App content only: scripts/ and docs/ changes don't ship a new build.
-    ls = git('-C', str(MIRROR), 'ls-tree', f'{sha}:apps/arca').stdout.splitlines()
+    ls = git('-C', str(MIRROR), 'ls-tree', f'{sha}:apps/mobile').stdout.splitlines()
     import hashlib
     tree = hashlib.sha1('\n'.join(l for l in ls if l.split('\t')[-1] not in ('scripts', 'docs')).encode()).hexdigest() if ls else ''
     if not force and tree and tree == s.get('last_uploaded_tree'):
@@ -153,7 +153,7 @@ def main():
     if subprocess.run(SSH + ['true'], capture_output=True, timeout=30).returncode:
         log('macbook offline; waiting'); return
     src = f'{REMOTE}/src-{sha[:12]}'
-    arch = subprocess.Popen(GIT + ['-C', str(MIRROR), 'archive', sha, 'apps/arca'], stdout=subprocess.PIPE)
+    arch = subprocess.Popen(GIT + ['-C', str(MIRROR), 'archive', sha, 'apps/mobile'], stdout=subprocess.PIPE)
     put = subprocess.run(SSH + [f'rm -rf {src} && mkdir -p {src} && tar -x -C {src}'], stdin=arch.stdout,
                          capture_output=True, timeout=600)
     arch.wait()

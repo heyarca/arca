@@ -2,7 +2,7 @@
 
 Connect's messenger needs one authenticated channel between two Arca accounts. Nothing existing fits:
 
-- `desktop/relay` (phone link) routes a phone to **its own account's** Mac. Its Durable Object is keyed by one account, so two accounts can never meet in it.
+- `apps/desktop/relay` (phone link) routes a phone to **its own account's** Mac. Its Durable Object is keyed by one account, so two accounts can never meet in it.
 - `arca-connect/server` (ring card relay) is anonymous exchange of contact cards, not conversations, and has no Arca-account session.
 - `data/useRelay.ts` is the GitHub-repo meeting sync, unrelated.
 

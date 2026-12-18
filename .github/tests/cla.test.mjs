@@ -4,9 +4,9 @@ import { expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createGitHubClient, GitHubApiError } from "../.github/scripts/cla/github.mjs";
-import { runCla, loadPullRequest, SIGN_TEXT, STATUS_CONTEXT, parseStorage } from "../.github/scripts/cla/check.mjs";
-import { initializeStorage } from "../.github/scripts/cla/initialize.mjs";
+import { createGitHubClient, GitHubApiError } from "../scripts/cla/github.mjs";
+import { runCla, loadPullRequest, SIGN_TEXT, STATUS_CONTEXT, parseStorage } from "../scripts/cla/check.mjs";
+import { initializeStorage } from "../scripts/cla/initialize.mjs";
 
 // Fictional accounts and IDs. The owner fixture only proves that the owner is
 // not exempt; no test records a signature for a real account.
@@ -363,7 +363,7 @@ test("transport never sends the token to another host or list path", async () =>
 });
 
 test("the workflow runs only trusted default-branch code with minimal permissions", async () => {
-  const text = await readFile(new URL("../.github/workflows/cla.yml", import.meta.url), "utf8");
+  const text = await readFile(new URL("../workflows/cla.yml", import.meta.url), "utf8");
   const workflow = Bun.YAML.parse(text);
   expect(Object.keys(workflow.on).sort()).toEqual(["issue_comment", "pull_request_target"]);
   expect(workflow.on.pull_request_target).toEqual({ types: ["opened", "reopened", "synchronize", "ready_for_review", "edited"] });
@@ -388,7 +388,7 @@ test("the workflow runs only trusted default-branch code with minimal permission
   expect(text).not.toMatch(/pull_request\.head|pull_request\.merge_commit_sha|secrets\./);
 });
 test("CLA.md asks for the same signing sentence that the check accepts", async () => {
-  const document = await readFile(new URL("../CLA.md", import.meta.url), "utf8");
+  const document = await readFile(new URL("../../CLA.md", import.meta.url), "utf8");
   expect(document).toContain(`\n> ${SIGN_TEXT}\n`);
 });
 

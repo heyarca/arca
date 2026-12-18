@@ -2,7 +2,7 @@ import ArcaVoiceKit
 import Foundation
 
 /// The text rules of the phone note editor. A note is plain markdown, the same file the Mac's
-/// Memory → Write editor stores (desktop/apps/desktop/src/components/notes/extensions.ts):
+/// Memory → Write editor stores (apps/desktop/apps/desktop/src/components/notes/extensions.ts):
 /// GitHub task lists, `<details><summary>` toggles, pipe tables. Everything here is a pure
 /// function over the text so typing behavior is testable without a text view.
 enum NoteMarkdown {

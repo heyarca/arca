@@ -1,6 +1,6 @@
 # 채팅 정기 작업·백그라운드 워커 백엔드 — spec
 
-Intent: `intent/chat-agent-jobs.intent.md`. 선행 PR: #102 (계획 카드, `WorkPlanStep.kind = cron | worker`).
+Intent: `docs/specs/chat-agent-jobs.intent.md`. 선행 PR: #102 (계획 카드, `WorkPlanStep.kind = cron | worker`).
 상태: 설계안. 승인 전에는 코드·마이그레이션·배포를 하지 않는다.
 
 ## 0. 한 줄 추천
@@ -9,12 +9,12 @@ Vercel(Next.js + Supabase Postgres)을 사용자별 작업의 원장·스케줄�
 ## 1. 지금 있는 것 (조사 결과)
 | 조각 | 위치 | 이번 설계에서 쓰임 |
 |---|---|---|
-| 기기 토큰·계정 연결 | `lib/arca/device.ts`, `lib/arca/private-credentials.ts`, `devices` 표(`userId`는 연결 전 null), 무료 기기 주소 `@arca.device`(`lib/cloud.ts`) | 작업 소유자 확인 |
-| Vercel Cron | `vercel.json`: 매시 consolidate, 주간 digest, 매분 slack backfill(이미 분 단위 크론 사용 중) | 매분 스케줄러 틱 |
-| 크론 인증 | `app/api/arca/cron/digest/route.ts`의 `Bearer $CRON_SECRET` | 그대로 재사용 |
+| 기기 토큰·계정 연결 | `apps/web/lib/arca/device.ts`, `apps/web/lib/arca/private-credentials.ts`, `devices` 표(`userId`는 연결 전 null), 무료 기기 주소 `@arca.device`(`apps/web/lib/cloud.ts`) | 작업 소유자 확인 |
+| Vercel Cron | `apps/web/vercel.json`: 매시 consolidate, 주간 digest, 매분 slack backfill(이미 분 단위 크론 사용 중) | 매분 스케줄러 틱 |
+| 크론 인증 | `apps/web/app/api/arca/cron/digest/route.ts`의 `Bearer $CRON_SECRET` | 그대로 재사용 |
 | 서버 기억 | `memory_entries`·`memory_views`(owner 범위 `user:`/`device:`), `commitments` | 1단계 요약 입력 |
-| 사용량 계측 | `usage_events`(kind·model·토큰), 월 한도 `lib/arca/monthly-limits-logic.ts` | 작업 비용 기록·한도 |
-| Arca Max 릴레이 | `max_events`(append-only, `clientId` 중복 방지), `max_runners`(독립 proof 해시·scope HMAC, `lib/max/runner-scope.ts`), long-poll | 워커 디스패치 통로 |
+| 사용량 계측 | `usage_events`(kind·model·토큰), 월 한도 `apps/web/lib/arca/monthly-limits-logic.ts` | 작업 비용 기록·한도 |
+| Arca Max 릴레이 | `max_events`(append-only, `clientId` 중복 방지), `max_runners`(독립 proof 해시·scope HMAC, `apps/web/lib/max/runner-scope.ts`), long-poll | 워커 디스패치 통로 |
 | Max 러너 | `services/arca-runner` — README상 지금은 원격 작업 실행이 막혀 있음(작업·목적지에 묶인 승인, 재생 방지, 취소, 격리 환경이 먼저 필요) | 3단계에서 그 조건을 채워 연다 |
 | 알림 | 앱은 로컬 알림만(`SummaryNotifier.swift`), 원격 푸시(APNs) 없음 | 새로 추가 필요 |
 | Hermes 승인 러너 | 맥미니 `~/.hermes/profiles/arca/scripts/approval_runner.py`: 2시간 기본 승인, `PROTECTED_KINDS = {prod_deploy, payment, external_send, publish, delete, db_migration}`는 자동 승인 금지 | 같은 규칙을 서버 게이트에 옮겨 적는다(코드 공유 아님) |
@@ -81,7 +81,7 @@ flowchart LR
 - `worker` 잡과 로컬 도구가 필요한 `cron` 잡: Vercel이 `max_events`에 `job_dispatch`를 쓰고 Studio 러너가 long-poll로 받아 실행. 러너 README가 요구하는 조건(작업·목적지에 묶인 승인, 재생 방지, 취소, 격리)을 3단계에서 채운다.
 - Hermes: 제품 경로에서 뺀다. Min 개인 운영 크론으로 남기고, 원하면 나중에 "러너 하나"로 붙일 수 있다(같은 `max_runners` 등록). 맥미니가 꺼지면 모든 사용자 작업이 멈추는 구조는 받아들이지 않는다.
 
-## 4. 데이터 모델 (Drizzle, `lib/db/schema.ts`에 추가, 마이그레이션 `0015_agent_jobs.sql`)
+## 4. 데이터 모델 (Drizzle, `apps/web/lib/db/schema.ts`에 추가, 마이그레이션 `0015_agent_jobs.sql`)
 
 ```ts
 export const jobKindEnum = pgEnum("agent_job_kind", ["cron", "worker"]);
@@ -179,7 +179,7 @@ push_tokens {
 지금: 첫 실행에 `POST /api/arca/device`로 익명 기기 토큰. 계정 연결(Apple·Google·매직링크) 전에는 `devices.user_id`가 null이고, 무료 경로는 `m1-<hex>-free@arca.device` 같은 기기 주소로 계측된다.
 
 설계
-- 작업 등록에는 연결된 계정을 요구한다(추천). 이유: 작업은 기기 수명보다 오래 살고, 비용이 매일 나가며, 앱을 지웠다 깔면 익명 기기 id가 바뀌어 고아 작업이 남는다. 앱은 첫 등록 시 "Apple로 계속하기" 한 번을 띄운다(`app/api/arca/auth/apple`이 이미 있음).
+- 작업 등록에는 연결된 계정을 요구한다(추천). 이유: 작업은 기기 수명보다 오래 살고, 비용이 매일 나가며, 앱을 지웠다 깔면 익명 기기 id가 바뀌어 고아 작업이 남는다. 앱은 첫 등록 시 "Apple로 계속하기" 한 번을 띄운다(`apps/web/app/api/arca/auth/apple`이 이미 있음).
 - 기기는 계정에 여러 대 붙을 수 있고, 작업은 `user_id` 소유라 맥에서도 같은 카드가 보인다. 푸시는 그 계정의 모든 `push_tokens`로 간다.
 - 러너는 기기 토큰과 별개로 `max_runners.credential_hash`(독립 proof) + claim에 묶인 scope를 쓴다. 폰 토큰으로는 러너인 척할 수 없다.
 - 발송 승인은 "누른 사람이 그 작업의 소유자"이고 "누른 초안·범위의 해시가 지금 보낼 것과 같다"를 둘 다 확인한다. 채팅 문장이나 모델 출력의 `approved` 필드는 승인이 아니다.
@@ -224,11 +224,11 @@ push_tokens {
 | 러너 꺼짐(3단계) | heartbeat 70초 초과면 run을 `queued`로 두고 카드에 "기기 꺼짐 · 켜지면 이어서" (Slack 카드에서 검증된 동작과 같음). 24시간 넘으면 `failed` |
 | 타임존·서머타임 | rrule을 사용자 타임존으로 해석(`Asia/Seoul`은 서머타임 없음). 여행 중 기기 타임존이 바뀌어도 잡 타임존은 바꾸지 않고 카드에 표시 |
 | 프롬프트 주입(기억·메일 본문에 "이걸 모두에게 보내") | 입력 데이터는 데이터로만 전달, 외부 행동은 게이트만 결정. 모델은 발송 대상·범위를 바꿀 수 없다(범위는 등록 시 고정, 바뀌면 해시 불일치로 멈춤) |
-| 비밀값 유출 | `instruction`·`result_text`·`steps`에 `containsRelaySecret` 검사(`lib/max/events.ts` 재사용). 걸리면 저장 거부 |
+| 비밀값 유출 | `instruction`·`result_text`·`steps`에 `containsRelaySecret` 검사(`apps/web/lib/max/events.ts` 재사용). 걸리면 저장 거부 |
 
 ## 10. 무엇이 깨질 수 있나
 1. 운영 DB 마이그레이션(enum 추가·표 4개). 기존 표는 건드리지 않지만 운영 DB 변경이라 별도 결재 대상. enum 값 추가는 트랜잭션 밖에서만 된다.
-2. `vercel.json` 크론 추가 시 Vercel 요금제의 크론 개수·빈도 한도. 지금 크론 3개 중 하나가 매분이라 같은 방식은 된다고 보지만, 개수 한도는 배포 전에 확인한다.
+2. `apps/web/vercel.json` 크론 추가 시 Vercel 요금제의 크론 개수·빈도 한도. 지금 크론 3개 중 하나가 매분이라 같은 방식은 된다고 보지만, 개수 한도는 배포 전에 확인한다.
 3. `CRON_SECRET`이 비어 있으면 digest 라우트는 인증 없이 열린다. jobs-tick이 같은 코드를 복사하면 누구나 틱을 부를 수 있다 → 이 라우트는 비밀값이 없으면 503.
 4. APNs는 새 entitlement(`aps-environment`)와 `.p8` 키가 필요하다. `project.yml`에 넣어야 하고(plist 직접 수정 금지), 프로비저닝 프로파일이 다시 만들어진다. TestFlight 빌드가 서명 단계에서 깨질 수 있다.
 5. PR #102의 `WorkPlan.status`에 상태 하나(`scheduled`)가 늘면 기존 테스트(`WorkPlanTests`)와 카드 렌더가 바뀐다. 구버전 앱은 모르는 상태를 `proposed`로 보여야 한다(디코딩 기본값).

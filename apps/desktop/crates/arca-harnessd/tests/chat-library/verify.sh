@@ -2,8 +2,7 @@
 # On macOS: verify.sh /path/to/release/arca-harnessd
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-repo="$(cd "$here/../../../../.." && pwd)"
-app="$repo/apps/arca"
+app="$(cd "$here/../../../../../mobile" && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 # Run the iOS algorithm on the host's real, disk-backed SwiftData runtime.

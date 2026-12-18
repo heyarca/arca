@@ -1,6 +1,6 @@
 #!/bin/bash
-# Verify this checkout's desktop/ on the Mac Studio (the MacBook has no node_modules and must stay quiet).
-# Usage: desktop/scripts/studio-verify.sh <name> [vitest filter...]
+# Verify this checkout's apps/desktop/ on the Mac Studio (the MacBook has no node_modules and must stay quiet).
+# Usage: apps/desktop/scripts/studio-verify.sh <name> [vitest filter...]
 # Runs: pnpm install, typecheck (desktop + electron), eslint, vitest, cargo test arca-harnessd.
 set -euo pipefail
 name=${1:?name}; shift || true

@@ -1,13 +1,13 @@
 # iPhone as the Mac's remote (phone/mac-remote)
 
-The iPhone app (`apps/arca`, `com.thezone.arca.voice`) becomes the Mac Arca in your pocket. When a Mac is
+The iPhone app (`apps/mobile`, `com.thezone.arca.voice`) becomes the Mac Arca in your pocket. When a Mac is
 linked, Chat is the Mac's main chat and its threads; the phone's own chat stays, clearly labeled, for when
 there is no Mac. Same App Store app and TestFlight slot.
 
 ## Shell (matches the Mac sidebar)
 
-- Bottom tab bar, exactly four tabs, same names and glyphs as the Mac nav (`desktop/apps/desktop/src/App.tsx`):
-  채팅 (the Arca character, `ArcaCurrentCharacter` = `desktop/.../assets/character/arca-character.png`),
+- Bottom tab bar, exactly four tabs, same names and glyphs as the Mac nav (`apps/desktop/apps/desktop/src/App.tsx`):
+  채팅 (the Arca character, `ArcaCurrentCharacter` = `apps/desktop/.../assets/character/arca-character.png`),
   메모리 (`MacSidebarMemory`), 액션 (lightbulb, Mac `insights` icon), 연결 (people, Mac `people` icon).
 - 월드 leaves the tab bar. It is a row under the nav in the chat drawer (☰), like World under the Mac nav.
 - Settings is no longer a tab. The drawer's bottom row is the profile row (avatar, name, gear) and opens
@@ -54,7 +54,7 @@ All opt-in with `details: true`; older phones/Macs ignore unknown keys.
 | `create {title?}` | `created {threadId, title}` | `POST /v3/chat/threads` |
 | `approvals` | `approvals {approvals:[…threadId, threadTitle]}` across waiting threads (≤12 threads) | list + detail |
 
-Worker (`desktop/relay/worker.mjs`) forwards the new types with the same id checks; `decision` is a short
+Worker (`apps/desktop/relay/worker.mjs`) forwards the new types with the same id checks; `decision` is a short
 token, `approval` an event id. Deploy the Worker with the Mac daemon before shipping the phone build.
 
 ## Tests

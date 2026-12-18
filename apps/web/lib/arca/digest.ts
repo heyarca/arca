@@ -2,7 +2,7 @@
  * Weekly recap email (Phase F, "irreversibility"): the honest version of
  * "ARCA remembered this for you" that's buildable from what the server
  * actually has. Meeting content and extracted decisions live only in each
- * device's local SwiftData store (see `apps/arca/.../MemoryModels.swift`) —
+ * device's local SwiftData store (see `apps/mobile/.../MemoryModels.swift`) —
  * nothing about *what* was said reaches this backend, only that a call was
  * made and how long it took (`usage_events`). So the recap is a usage
  * digest ("3.2 hours transcribed across 6 sessions this week"), not a

@@ -1,12 +1,6 @@
 external
 node_modules
 tmp
-apps
-deck
-ir
-/hardware/captures
-/desktop
-docs
 data
 .slack
 result.json

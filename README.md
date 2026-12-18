@@ -69,25 +69,37 @@ provider, which may run remotely and charge for usage.
 
 ## Build and develop
 
+Start in the directory for the part of Arca you want to change. Each app
+has its own build tools and dependencies.
+
+| Directory | What lives there |
+| --- | --- |
+| [apps/desktop](apps/desktop/) | Mac app, Electron host, React UI, and Rust services |
+| [apps/mobile](apps/mobile/) | iPhone, Apple Watch, widgets, and App Clip |
+| [apps/web](apps/web/) | Next.js pages, API routes, and database migrations |
+| [apps/link-site](apps/link-site/) | Deep links and contact cards |
+| [services](services/) | Runner, call relay, and transcription server |
+| [docs](docs/) | [Architecture](docs/architecture/), [design](docs/design/DESIGN.md), [specs](docs/specs/), and [demos](docs/demo/) |
+
 ### Desktop
 
-Use the versions in [desktop/package.json](desktop/package.json),
-[.node-version](desktop/.node-version), and
-[rust-toolchain.toml](desktop/rust-toolchain.toml).
+Use the versions in [package.json](apps/desktop/package.json),
+[.node-version](apps/desktop/.node-version), and
+[rust-toolchain.toml](apps/desktop/rust-toolchain.toml).
 
 ```sh
-cd desktop
+cd apps/desktop
 pnpm install --frozen-lockfile
 pnpm --filter @arca/desktop test
 pnpm --filter @arca/electron test
 ```
 
-For development, configure an isolated [Harness daemon](desktop/crates/arca-harnessd/README.md)
+For development, configure an isolated [Harness daemon](apps/desktop/crates/arca-harnessd/README.md)
 and run `pnpm --filter @arca/electron dev`. Development uses the configured
 daemon. It does not start the packaged private chat or expose its session
 reader. For a packaged Apple Silicon build, see the
-[desktop prerequisites](desktop/AGENTS.md) and
-[release script](desktop/apps/electron/scripts/release-mac.sh).
+[desktop prerequisites](apps/desktop/AGENTS.md) and
+[release script](apps/desktop/apps/electron/scripts/release-mac.sh).
 The retained Tauri host is frozen.
 
 ### iPhone and Apple Watch
@@ -95,21 +107,26 @@ The retained Tauri host is frozen.
 With Xcode and XcodeGen installed:
 
 ```sh
-cd apps/arca
+cd apps/mobile
 xcodegen generate
 xcodebuild -project ARCA.xcodeproj -scheme ARCA \
   -destination "generic/platform=iOS" build CODE_SIGNING_ALLOWED=NO
 ```
 
-See the [mobile guide](apps/arca/README.md) for distribution settings.
+See the [mobile guide](apps/mobile/README.md) for distribution settings.
 The native app targets are iOS and watchOS. The Swift Mac app is in Git history.
 
-### Web dashboard
+### Web and API
 
-The root Next.js app serves the dashboard and API. Run `npm ci` and
-`npm run dev` from the repository root, then visit http://localhost:4174.
-See [configuration](lib/config.ts) for provider settings. Demo transcription
-works without provider keys.
+```sh
+cd apps/web
+npm ci
+npm run dev
+```
+
+Open [the local demo](http://localhost:4174/arcademo). Demo transcription
+works without provider keys. See the [web guide](apps/web/README.md) for
+configuration, existing local data, and deployment paths.
 
 ## Contributing and verification
 
@@ -120,12 +137,8 @@ material and recordings. Prior commit IDs and discussions belong to the
 previous private repositories. Do not push branches from those checkouts.
 Port pending changes as reviewed patches rather than merging the old history.
 
-
-Read [AGENTS.md](AGENTS.md) before making changes. Keep each product change in
-its owning app, use isolated fixtures, and preserve secrets and local user data.
-A successful unit test, build, or merged pull request does not prove that a
-packaged app, sign-in flow, recording session, or external integration works.
-Report the exact checks performed and the checks still needed.
+Read the [contribution guide](CONTRIBUTING.md) and [agent instructions](AGENTS.md)
+for testing, review, and contributor signing.
 
 ## Licensing
 
@@ -133,5 +146,5 @@ Arca Intelligence, Inc. offers the [Arca Community License](LICENSE) for
 personal, noncommercial use. Private changes may stay private. If you
 distribute a modified version or offer it to others as a service, publish
 its corresponding source. Commercial use requires a separate written license
-from Arca Intelligence, Inc. See [licensing and exclusions](LICENSING.md)
+from Arca Intelligence, Inc. See [licensing and exclusions](docs/LICENSING.md)
 and the [contributor agreement](CLA.md).

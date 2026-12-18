@@ -26,12 +26,12 @@ Desktop screens, all mounted under one shell:
 
 Shells. Two host shells exist; only one ships:
 
-- **Electron** (`desktop/apps/electron/`) is the product shell: window 1440 x 900, minimum 900 x 648 (`apps/electron/src/main.ts:48-52`), matching the Swift `defaultSize(width: 1440, height: 900)` and `minWindowWidth 900` / `minHeight 648` (`App/ArcaVoiceApp.swift:139-143`, `Features/Home/CompanionHomeView.swift:92,142`).
-- **Tauri** (`desktop/apps/desktop/src-tauri/`) is frozen. Its configuration remains in the tree for reference; do not build new shell behavior there.
+- **Electron** (`apps/desktop/apps/electron/`) is the product shell: window 1440 x 900, minimum 900 x 648 (`apps/electron/src/main.ts:48-52`), matching the Swift `defaultSize(width: 1440, height: 900)` and `minWindowWidth 900` / `minHeight 648` (`App/ArcaVoiceApp.swift:139-143`, `Features/Home/CompanionHomeView.swift:92,142`).
+- **Tauri** (`apps/desktop/apps/desktop/src-tauri/`) is frozen. Its configuration remains in the tree for reference; do not build new shell behavior there.
 
 ## Tokens
 
-All tokens are defined once in `desktop/apps/desktop/src/design/tokens.css` and consumed everywhere else. Swift values in this section cite `apps/arca/ArcaVoice/DesignSystem/ArcaTheme.swift`.
+All tokens are defined once in `apps/desktop/apps/desktop/src/design/tokens.css` and consumed everywhere else. Swift values in this section cite `apps/mobile/ArcaVoice/DesignSystem/ArcaTheme.swift`.
 
 ### Color
 
@@ -66,7 +66,7 @@ Roles: `ink` for primary text and symbols, `dim` for secondary, `mute` for metad
 
 ### Typography
 
-Bundled fonts (`design/fonts.css`, files in `src/assets/fonts/`): Plus Jakarta Sans Regular 400, Medium 500, SemiBold 600, Bold 700. Hangul: Pretendard Regular/Medium/SemiBold. Stack: `"Plus Jakarta Sans", "Pretendard", system-ui, sans-serif` (`--font`). Swift bundles only Plus Jakarta Sans and lets macOS pick a Hangul fallback (`DesignSystem/ArcaFont.swift:5-35`); the desktop's Pretendard is a deliberate, documented substitute required by `desktop/AGENTS.md`.
+Bundled fonts (`design/fonts.css`, files in `src/assets/fonts/`): Plus Jakarta Sans Regular 400, Medium 500, SemiBold 600, Bold 700. Hangul: Pretendard Regular/Medium/SemiBold. Stack: `"Plus Jakarta Sans", "Pretendard", system-ui, sans-serif` (`--font`). Swift bundles only Plus Jakarta Sans and lets macOS pick a Hangul fallback (`DesignSystem/ArcaFont.swift:5-35`); the desktop's Pretendard is a deliberate, documented substitute required by `apps/desktop/AGENTS.md`.
 
 The type scale is written as literals, not utility classes: Swift sizes are points with explicit line heights (`size/line-height`) and tracking. The recurring sizes:
 
@@ -108,7 +108,7 @@ The glass recipe (`DesignSystem/ArcaCraftComponents.swift:3-33`), used by the si
 
 ### Iconography
 
-Swift uses SF Symbols on macOS. The desktop ships owned template SVGs with the same geometry in `desktop/apps/desktop/src/assets/swift/` and renders them through `components/SwiftGlyph.tsx` with CSS recoloring (`filter` in light, `invert` in dark, set by `--icon-filter`): `TabLibrary`, `TabTasks`, `TabProfile`, `MacSidebarDay`, `MacSidebarMemory`, `MacSidebarCondition`, `MacRecordMic`, `MacInspector`, `MacCompose`, plus action glyphs (mail, calendar, checklist, done, alert) and the brand glyphs `MacChatMail` and `MacActionsCalendar` used as Profile masks. An SF Symbol string must never be assumed to render on the web; add an owned SVG instead. Glyph sizes follow Swift: 20 in the rail's 26 slot, 18 in 44-high rows, 13 in transcript meta, 11 bold for row chevrons colored `#A3A7B0` light / `#6B6E76` dark (`ArcaCraftComponents.swift:387-395`).
+Swift uses SF Symbols on macOS. The desktop ships owned template SVGs with the same geometry in `apps/desktop/apps/desktop/src/assets/swift/` and renders them through `components/SwiftGlyph.tsx` with CSS recoloring (`filter` in light, `invert` in dark, set by `--icon-filter`): `TabLibrary`, `TabTasks`, `TabProfile`, `MacSidebarDay`, `MacSidebarMemory`, `MacSidebarCondition`, `MacRecordMic`, `MacInspector`, `MacCompose`, plus action glyphs (mail, calendar, checklist, done, alert) and the brand glyphs `MacChatMail` and `MacActionsCalendar` used as Profile masks. An SF Symbol string must never be assumed to render on the web; add an owned SVG instead. Glyph sizes follow Swift: 20 in the rail's 26 slot, 18 in 44-high rows, 13 in transcript meta, 11 bold for row chevrons colored `#A3A7B0` light / `#6B6E76` dark (`ArcaCraftComponents.swift:387-395`).
 
 ### Breakpoints
 
@@ -166,11 +166,11 @@ The Dossier family and the gesture layer have no Swift screens to copy. They ext
 
 ## File map
 
-- Tokens and fonts: `desktop/apps/desktop/src/design/` (`tokens.css`, `fonts.css`, `base.css`, `content.css`, `appearance.tsx`)
-- Per-surface styles: `desktop/apps/desktop/src/styles/` (`swift-shell.css`, `swift-chat.css`, `swift-library.css`, `swift-profile.css`, `swift-actions.css`, `swift-local.css`, `dossier.css`, `gestures.css`, `pet.css`)
-- Shared components: `desktop/apps/desktop/src/components/` (`ArcaPet`, `SwiftGlyph`, `Composer`, `MarkdownContent`, `Icon`, runs/)
-- Screens: `desktop/apps/desktop/src/screens/` (Chat, Library, MeetingDetail, Profile, Account, RelayAttach, Browser, actions/, local/, Dossier and PeopleList on the dossier branch)
-- Owned Swift artwork: `desktop/apps/desktop/src/assets/swift/` (see its README for the asset-to-symbol mapping)
+- Tokens and fonts: `apps/desktop/apps/desktop/src/design/` (`tokens.css`, `fonts.css`, `base.css`, `content.css`, `appearance.tsx`)
+- Per-surface styles: `apps/desktop/apps/desktop/src/styles/` (`swift-shell.css`, `swift-chat.css`, `swift-library.css`, `swift-profile.css`, `swift-actions.css`, `swift-local.css`, `dossier.css`, `gestures.css`, `pet.css`)
+- Shared components: `apps/desktop/apps/desktop/src/components/` (`ArcaPet`, `SwiftGlyph`, `Composer`, `MarkdownContent`, `Icon`, runs/)
+- Screens: `apps/desktop/apps/desktop/src/screens/` (Chat, Library, MeetingDetail, Profile, Account, RelayAttach, Browser, actions/, local/, Dossier and PeopleList on the dossier branch)
+- Owned Swift artwork: `apps/desktop/apps/desktop/src/assets/swift/` (see its README for the asset-to-symbol mapping)
 
 ## Parity audit
 

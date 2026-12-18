@@ -6,6 +6,7 @@ import type { NextConfig } from "next";
 const PROD_ORIGIN = "https://arca-the-zone-bio.vercel.app";
 
 const nextConfig: NextConfig = {
+  turbopack: { root: import.meta.dirname },
   assetPrefix: process.env.VERCEL_ENV === "production" ? PROD_ORIGIN : undefined,
   experimental: {
     serverActions: {

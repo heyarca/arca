@@ -4,7 +4,7 @@
 set -uo pipefail
 L=$1
 ROOT=/tmp/arca-autoship
-SRC=$ROOT/src-$L/apps/arca
+SRC=$ROOT/src-$L/apps/mobile
 DD=$ROOT/dd-sim
 OUT=$ROOT/proof-$L
 mkdir -p "$OUT"

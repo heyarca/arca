@@ -8,7 +8,7 @@ import type { BlockNode, ProjectionKey } from "../src/core/index.js";
 const fixtures = new URL("../../../fixtures/markdown/", import.meta.url);
 const contract = new URL("contract/", fixtures);
 const inputs = process.env.ARCA_MARKDOWN_TEST_INPUTS ?? fileURLToPath(new URL("inputs/", fixtures));
-const evidence = new URL("../../../../docs/rust-rewrite/evidence/markdown/adversarial.json", import.meta.url);
+const evidence = new URL("../../../../../docs/rust-rewrite/evidence/markdown/adversarial.json", import.meta.url);
 const cases = readdirSync(contract).filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -5)).sort();
 const expectedCases = JSON.parse(readFileSync(new URL("contract-ids.json", import.meta.url), "utf8")) as readonly string[];
 const classifications = new Set(["kept Arca behavior", "accepted difference", "Swift bug corrected"]);

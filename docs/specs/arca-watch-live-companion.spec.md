@@ -1,6 +1,6 @@
 # Spec — 워치 라이브 컴패니언
 
-Source: `intent/arca-watch-live-companion.intent.md`. 브랜치 `watch-live-main` (origin/main 기반). 작성 2026-09-17.
+Source: `docs/specs/arca-watch-live-companion.intent.md`. 브랜치 `watch-live-main` (origin/main 기반). 작성 2026-09-17.
 
 ## 1. Requirements → 구현
 
@@ -10,7 +10,7 @@ Source: `intent/arca-watch-live-companion.intent.md`. 브랜치 `watch-live-main
 | R2 | 상태별 링 색·눈·몸 모션·캡션 | 같은 파일 (`SpiritBody`에 `lean`, `speakingLevel`) |
 | R3 | 실시간 대화 클라이언트 (WebSocket → OpenAI Realtime GA) | `ArcaVoiceWatch/WatchLiveTalk.swift` |
 | R4 | 임시 키는 아이폰이 발급 (`sendMessage` 요청/응답) | `WatchSync.requestRealtimeSecret` ↔ `PhoneWatchSync` |
-| R5 | 아이폰 발급기: BYOK(`KeychainStore .openAI`) 또는 ARCA Cloud | `ArcaVoice/App/RealtimeSecretMinter.swift`, `app/api/arca/cloud/realtime/secret/route.ts` |
+| R5 | 아이폰 발급기: BYOK(`KeychainStore .openAI`) 또는 ARCA Cloud | `ArcaVoice/App/RealtimeSecretMinter.swift`, `apps/web/app/api/arca/cloud/realtime/secret/route.ts` |
 | R6 | 대화 전사 → 아이폰 `ChatLogEntry`(conversationId `watch-yyyy-MM-dd`) | `WatchSync.send(talk:)` → `PhoneWatchSync.didReceiveUserInfo` |
 | R7 | 빠른 메모 = 기존 녹음 파이프라인 + `kind: memo` 메타 → 제목 "빠른 메모" | `WatchRecorder`, `WatchSync.send(file:)`, `PhoneWatchSync.didReceive file` |
 | R8 | 할 일 페이지: applicationContext `todos` 수신, 완료 시 `todoDone` 회신 | `WatchTodoStore.swift`, `TodoListView.swift`, `PhoneWatchSync.sendTodos` |

@@ -1,12 +1,12 @@
 # Arca desktop
 
-`desktop/` contains the Electron desktop app, its shared React UI, and Rust
-services. Electron is the only target for new desktop features and release
+The desktop workspace contains the Electron host, shared React UI, and Rust
+services. Paths in this guide are relative to this directory unless noted. Electron is the only target for new desktop features and release
 packaging. The Tauri host in `apps/desktop/src-tauri/` is retained but frozen.
 The React source in `apps/desktop/src/` remains active.
 
-Read the [root instructions](../AGENTS.md) first. Do not change the Swift app or
-root web dashboard to implement an ordinary desktop feature.
+Read the [root instructions](../../AGENTS.md) first. Do not change the Swift app or
+web dashboard to implement an ordinary desktop feature.
 
 ## Ownership and runtime
 
@@ -30,7 +30,7 @@ changing [main.ts](apps/electron/src/main.ts),
 
 The [general daemon README](crates/arca-harnessd/README.md) documents its
 configuration contract. It does not describe the default packaged private-chat
-runtime. Older phase plans in [docs/rust-rewrite](../docs/rust-rewrite/) provide
+runtime. Older phase plans in [docs/rust-rewrite](../../docs/rust-rewrite/) provide
 historical context; their Tauri release instructions do not override the
 Electron-only product decision.
 
@@ -63,7 +63,7 @@ Electron-only product decision.
 
 ## Development and focused checks
 
-Run commands from `desktop/`. Use the pins in
+Run commands from `apps/desktop/`. Use the pins in
 [package.json](package.json), [.node-version](.node-version), and
 [rust-toolchain.toml](rust-toolchain.toml). The separate upstream engine build
 has different toolchain requirements; read its script before running it.
@@ -99,7 +99,7 @@ cargo build --locked -p arca-harnessd
 ```
 
 The relay continuity test is separate from the Rust workspace checks. From
-`desktop/relay/`, run `npm ci`, `npm run pretest` to build the daemon with
+`apps/desktop/relay/`, run `npm ci`, `npm run pretest` to build the daemon with
 `relay-e2e`, then `node --test continuity.test.mjs`. It uses a synthetic engine,
 identity service, and push delivery on loopback.
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 # ARCA iOS autoship — MacBook side. Archives + uploads one source snapshot to TestFlight.
-# usage: build.sh <sha> <src-dir containing apps/arca>
+# usage: build.sh <sha> <src-dir containing apps/mobile>
 # exit 0 = uploaded, 75 = busy/not now (not a failure), other = failure. No agents.
 set -uo pipefail
 SHA=$1; SRC=$2
@@ -19,7 +19,7 @@ if [ "$free_kb" -lt $((6*1024*1024)) ]; then echo "WAIT disk<6G"; exit 75; fi
 if pgrep -x xcodebuild >/dev/null; then echo "BUSY another xcodebuild"; exit 75; fi
 # stale snapshots/archives from earlier failed runs
 for d in $ROOT/src-* $ROOT/ARCA-*.xcarchive $ROOT/export-*; do [ -e "$d" ] && [ "$d" != "$SRC" ] && rm -rf "$d"; done
-cd "$SRC/apps/arca" || { echo "no source"; exit 2; }
+cd "$SRC/apps/mobile" || { echo "no source"; exit 2; }
 xcodegen generate >$LOG 2>&1 || { echo "xcodegen failed"; exit 3; }
 security list-keychains -d user -s $K ~/Library/Keychains/login.keychain-db
 security unlock-keychain -p "$(cat ~/.arca/secrets/arca-ci-keychain-pass)" $K && security set-keychain-settings -t 7200 $K

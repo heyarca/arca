@@ -1,7 +1,7 @@
 # ARCA
 
 THE ZONE의 메인 앱. iOS + watchOS (SwiftUI 멀티플랫폼).
-Mac 앱은 [Electron](../../desktop/apps/electron/)에서 개발합니다.
+Mac 앱은 [Electron](../desktop/apps/electron/)에서 개발합니다.
 (구 ArcaVoice — 내부 타깃명/번들ID는 호환성 위해 ArcaVoice/com.thezone.arca.voice 유지)
 
 - **채널 분리 캡처**: 마이크(나) + 시스템 오디오(상대방) 분리 녹음 → 구조적 화자분리, 봇 없음
@@ -13,7 +13,7 @@ Mac 앱은 [Electron](../../desktop/apps/electron/)에서 개발합니다.
 
 ```sh
 brew install xcodegen        # 최초 1회
-cd apps/arca
+cd apps/mobile
 xcodegen generate            # ARCA.xcodeproj 생성
 open ARCA.xcodeproj          # 또는 아래 CLI 빌드
 xcodebuild -project ARCA.xcodeproj -scheme ARCA -destination 'generic/platform=iOS' build CODE_SIGNING_ALLOWED=NO

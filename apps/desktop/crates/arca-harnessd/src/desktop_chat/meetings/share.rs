@@ -2802,7 +2802,7 @@ mod tests {
 
     #[tokio::test]
     async fn imported_phone_meeting_defers_before_and_after_its_phone_claim() {
-        let fixture: Value = serde_json::from_str(include_str!("../../../../../../apps/arca/Packages/ArcaVoiceKit/Tests/ArcaVoiceKitTests/Fixtures/NotesShare/share-wire.json")).unwrap();
+        let fixture: Value = serde_json::from_str(include_str!("../../../../../../mobile/Packages/ArcaVoiceKit/Tests/ArcaVoiceKitTests/Fixtures/NotesShare/share-wire.json")).unwrap();
         let id = Uuid::parse_str(fixture["numeric"]["uid"].as_str().unwrap()).unwrap();
         let dir = tempdir().unwrap();
         let fake = Arc::new(Fake::default());

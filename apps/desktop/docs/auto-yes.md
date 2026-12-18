@@ -27,7 +27,7 @@ Use the per-recording **Exclude this recording from Auto Yes** control to stop f
 
 ## Cutover decision
 
-Keep the Swift Mac app available until qualification passes. This PR does not switch the release channel, deploy services, remove a Swift target, turn off any user's original writer or move an existing SwiftData database. Library sync is not a complete backup. Before migrating existing installations, inventory the account's local-only data, including audio, unsynced drafts, pending processing, tasks, chat and memory, and verify a reversible transfer against a disposable account. Do not infer equivalence from record counts or copy credentials. If distinct desktop writers would operate on the same data, verify exclusive handoff before enabling the new writer. The [historical data ownership requirements](../../docs/rust-rewrite/porting-plan.md#22-data-ownership) describe that separate prerequisite. Record explicit deferrals and keep a working rollback route.
+Keep the Swift Mac app available until qualification passes. This PR does not switch the release channel, deploy services, remove a Swift target, turn off any user's original writer or move an existing SwiftData database. Library sync is not a complete backup. Before migrating existing installations, inventory the account's local-only data, including audio, unsynced drafts, pending processing, tasks, chat and memory, and verify a reversible transfer against a disposable account. Do not infer equivalence from record counts or copy credentials. If distinct desktop writers would operate on the same data, verify exclusive handoff before enabling the new writer. The [historical data ownership requirements](../../../docs/rust-rewrite/porting-plan.md#22-data-ownership) describe that separate prerequisite. Record explicit deferrals and keep a working rollback route.
 
 ## Replication Appendix
 
@@ -41,7 +41,7 @@ Use production admission, delivery and storage limits, not settings placeholders
 
 ### Verbatim commands
 
-From `desktop/`:
+From `apps/desktop/`:
 
 ```sh
 rg -n 'HISTORY|fn replace|fn grant|fn apply' crates/arca-harnessd/src/desktop_chat/meetings/auto_yes.rs

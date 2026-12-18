@@ -30,7 +30,7 @@ consent. Protect the ledger and require the `CLA` status on main when the
 repository plan permits. Otherwise check the latest head's status manually
 before merging. Do not treat a green workflow job alone as approval.
 
-Install Bun 1.4 or later for the offline suite and run `npm run test:cla`
+Install Bun 1.4 or later for the offline suite and run `bun test ./.github/tests/cla.test.mjs`
 from the repository root. GitHub Actions runs the checker with Node.js. Validate the live
 flow with a consenting author after merge. Before revising terms, preserve
 the old signed version and ledger, use a new ledger and signing sentence,

@@ -8,9 +8,9 @@ import tempfile
 from pathlib import Path
 
 DESKTOP = Path(__file__).resolve().parents[2]
-REPO = DESKTOP.parent
-TEST = REPO / "apps/arca/MarkdownTests/MarkdownParsingTests.swift"
-PARSER = REPO / "apps/arca/ArcaVoice/Features/Shared/MarkdownParsing.swift"
+REPO = DESKTOP.parent.parent
+TEST = REPO / "apps/mobile/MarkdownTests/MarkdownParsingTests.swift"
+PARSER = REPO / "apps/mobile/ArcaVoice/Features/Shared/MarkdownParsing.swift"
 EVIDENCE = REPO / "docs/rust-rewrite/evidence/markdown"
 FIXTURES = DESKTOP / "fixtures/markdown"
 CATEGORIES = {

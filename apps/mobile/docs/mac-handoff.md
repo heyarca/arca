@@ -31,7 +31,7 @@ Reopen the original Swift Mac account. Exports and offline restores do not chang
 
 ## Synthetic verification
 
-From `apps/arca/Packages/ArcaVoiceKit`, the focused tests use in-memory source containers, synthetic files, and new offline restore directories:
+From `apps/mobile/Packages/ArcaVoiceKit`, the focused tests use in-memory source containers, synthetic files, and new offline restore directories:
 
 ```sh
 swift test --skip-update --disable-automatic-resolution -j 2 --filter MacHandoffArchiveTests
@@ -52,18 +52,18 @@ root="$PWD"
 scratch="$(mktemp -d)"
 mkdir "$scratch/return"
 (
-  cd "$root/apps/arca/Packages/ArcaVoiceKit"
+  cd "$root/apps/mobile/Packages/ArcaVoiceKit"
   ARCA_TEST_HANDOFF_OUTPUT="$scratch/source" \
     swift test --skip-update --disable-automatic-resolution -j 2 \
     --filter MacHandoffArchiveTests/emitDeterministicSyntheticFixtureWhenRequested
 )
 (
-  cd "$root/desktop"
+  cd "$root/apps/desktop"
   ARCA_TEST_HANDOFF_INPUT="$scratch/source" ARCA_TEST_HANDOFF_RETURN="$scratch/return" \
     pnpm --filter @arca/electron exec vitest run src/legacyArchive.test.ts -t 'round-trips the synthetic fixture'
 )
 (
-  cd "$root/apps/arca/Packages/ArcaVoiceKit"
+  cd "$root/apps/mobile/Packages/ArcaVoiceKit"
   ARCA_TEST_HANDOFF_INPUT="$(find "$scratch/return" -name 'Arca-Swift-*' -type d)" \
     swift test --skip-update --disable-automatic-resolution -j 2 \
     --filter MacHandoffArchiveTests/restoreSyntheticFixtureAfterElectronExportWhenRequested

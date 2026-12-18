@@ -19,8 +19,6 @@ export default defineConfig([
   globalIgnores([
     ".next/**",
     "node_modules/**",
-    "apps/**",
-    "desktop/**",
     "external/**",
     "tmp/**",
   ]),

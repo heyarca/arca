@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { TextDecoder } from "node:util";
-import { validateEvent } from "../../../lib/max/events.ts";
+import { validateEvent } from "../../../apps/web/lib/max/events.ts";
 import type { MaxEventInput } from "./types.ts";
 
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;

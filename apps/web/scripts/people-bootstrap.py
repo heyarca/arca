@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Regenerates lib/people/schema-bootstrap.ts from drizzle/0008_people.sql.
 
-Run from the repo root after editing the people tables and re-running
+Run from apps/web after editing the people tables and re-running
 `npx drizzle-kit generate`. Each statement is rewritten to be idempotent
 (IF NOT EXISTS, guarded ADD CONSTRAINT) so the runtime bootstrap can run on a
 database that already has some or all of it.

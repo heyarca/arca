@@ -2,7 +2,7 @@ import Foundation
 import ArcaVoiceKit
 
 /// Arca's reaction under a message the person sent, the same one the desktop chat shows
-/// (`desktop/apps/desktop/src/data/reaction.ts`): deterministic from the text, so the phone and the
+/// (`apps/desktop/apps/desktop/src/data/reaction.ts`): deterministic from the text, so the phone and the
 /// Mac always agree and nothing travels through the relay. Read-only.
 enum PhoneReaction: String, CaseIterable, Equatable {
     case heart, wave, wrench, bolt, laugh, fire, think, eyes
