@@ -30,6 +30,7 @@ import type { ArcaAppInfo, HarnessEndpointInfo } from "./bridge";
 import { createBrowserManager, guardShellWindow, type BrowserManager } from "./browserWindows";
 import { guardPreviewWindow } from "./devPreview";
 import { windowShower } from "./launchFocus";
+import { watchChatWindowVisibility } from "./chatWindowVisibility";
 import { assertWebUrl } from "./externalLinks";
 import { readDaemonEndpoint, resolveConfigPath, DEFAULT_HARNESS_TARGET, type HarnessTarget } from "./harnessEndpoint";
 import { resolveSidecarBinary, shutdownSidecar, spawnSidecar, waitForEndpoint } from "./sidecar";
@@ -83,30 +84,9 @@ let notchColor: string | null = null;
 // The window's main chat, kept here so a helper that (re)starts learns it at once.
 let notchMain: string | null = null;
 let chatBackend: Awaited<ReturnType<typeof startBundledChat>> | null = null;
-let visibilityUpdate = Promise.resolve();
-let visibilityRetry: ReturnType<typeof setTimeout> | undefined;
+let stopChatWindowVisibility = () => {};
+let syncChatWindowVisibility = () => {};
 
-function syncChatWindowVisibility(): void {
-  clearTimeout(visibilityRetry);
-  visibilityUpdate = visibilityUpdate.then(async () => {
-    const backend = chatBackend;
-    if (!backend || quitting) return;
-    const window = mainWindow;
-    const visible = Boolean(window && !window.isDestroyed() && window.isVisible() && !window.isMinimized());
-    try {
-      const response = await fetch(`http://127.0.0.1:${backend.target.port}${WINDOW_VISIBILITY_PATH}`, {
-        method: "POST", redirect: "error", signal: AbortSignal.timeout(2_000),
-        headers: { authorization: `Bearer ${backend.bearer}`, "content-type": "application/json" },
-        body: JSON.stringify({ visible }),
-      });
-      if (!response.ok) throw new Error(`daemon returned ${response.status}`);
-    } catch (error) {
-      log(`chat window visibility: ${describe(error)}`);
-      clearTimeout(visibilityRetry);
-      visibilityRetry = setTimeout(syncChatWindowVisibility, 5_000);
-    }
-  });
-}
 // A login item starts in the background: the daemon and the phone link run, the window waits for the Dock icon.
 const startHidden = process.argv.includes("--hidden") || (process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
 
@@ -685,10 +665,11 @@ function createWindow(): BrowserWindow {
     syncChatWindowVisibility();
     stopVoice();
   });
-  window.on("show", syncChatWindowVisibility);
-  window.on("hide", syncChatWindowVisibility);
-  window.on("minimize", syncChatWindowVisibility);
-  window.on("restore", syncChatWindowVisibility);
+  const reportVisibility = () => syncChatWindowVisibility();
+  window.on("show", reportVisibility);
+  window.on("hide", reportVisibility);
+  window.on("minimize", reportVisibility);
+  window.on("restore", reportVisibility);
   window.on("focus", () => alerts.clear());
   window.on("blur", () => { leftAt = Date.now(); });
   markStartup("window");
@@ -728,7 +709,7 @@ app.on("activate", () => {
 app.on("before-quit", (event) => {
   if (quitting) return;
   quitting = true;
-  clearTimeout(visibilityRetry);
+  stopChatWindowVisibility();
   screenAsk?.stop();
   stopVoice();
   syncNotch();
@@ -812,7 +793,21 @@ async function startBackend(store: SignInStore): Promise<HarnessEndpointInfo | n
     const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), owner, (child) => { chatSidecar = child; }, line => { console.log(`[arca] ${line}`); logs.write("daemon.log", line); }, signal => { void deliverChatSignal(signal, store); });
     attachPhoneLink(store, backend);
     chatBackend = backend;
-    syncChatWindowVisibility();
+    stopChatWindowVisibility();
+    const visibility = watchChatWindowVisibility(
+      () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()),
+      async (visible) => {
+        const response = await fetch(`http://127.0.0.1:${backend.target.port}${WINDOW_VISIBILITY_PATH}`, {
+          method: "POST", redirect: "error", signal: AbortSignal.timeout(2_000),
+          headers: { authorization: `Bearer ${backend.bearer}`, "content-type": "application/json" },
+          body: JSON.stringify({ visible }),
+        });
+        if (!response.ok) throw new Error(`daemon returned ${response.status}`);
+      },
+      (error) => log(`chat window visibility: ${describe(error)}`),
+    );
+    stopChatWindowVisibility = visibility.stop;
+    syncChatWindowVisibility = visibility.sync;
     syncNotch();
     chatProxy = await startHarnessProxy({ ...backend, recordingMedia: true });
     if (!existsSync(configPath)) return { baseUrl: chatProxy.url, chatBaseUrl: chatProxy.url, chatOnly: true };
