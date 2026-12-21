@@ -337,11 +337,13 @@ mod tests {
         }));
 
         let started = run(&app, "start").await.unwrap().0;
-        assert_eq!(started["phase"], "recording");
+        let id = Uuid::parse_str(started["sessionId"].as_str().unwrap()).unwrap();
+        assert!(poll(&app, id).await);
+        assert_eq!(run(&app, "status").await.unwrap().0["phase"], "recording");
         assert!(!reap_after_hidden_timeout(&chat).await);
 
         let stopped = run(&app, "stop").await.unwrap().0;
-        assert_eq!(stopped, started["sessionId"]);
+        assert_eq!(stopped, json!(id));
         assert!(reap_after_hidden_timeout(&chat).await);
     }
 
