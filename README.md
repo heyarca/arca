@@ -1,13 +1,12 @@
 [![Arca](.github/assets/cover.jpg)](https://heyarca.app)
 
 <p align="center">
-  <a href="https://github.com/heyarca/arca-releases/releases/download/mac-beta-20261206/Arca-beta.dmg"><img src=".github/assets/download-mac.png" width="181" height="36" alt="Download Arca for Mac (beta DMG)"></a>
-  <a href="https://github.com/heyarca/arca-releases/releases/tag/mac-beta-20261206"><img src=".github/assets/macos.png" width="210" height="36" alt="macOS 15 or later on Apple silicon. Release notes and checksum"></a>
+  <a href="https://github.com/heyarca/arca/releases/download/v0.1.1/Arca.dmg"><img src=".github/assets/download-mac.png" width="181" height="36" alt="Download Arca 0.1.1 for Mac (DMG)"></a>
+  <a href="https://github.com/heyarca/arca/releases/tag/v0.1.1"><img src=".github/assets/macos.png" width="210" height="36" alt="macOS 15 or later on Apple silicon. Release notes and checksum"></a>
   <a href="LICENSE"><img src=".github/assets/license.png" width="168" height="36" alt="Arca Community License"></a>
 </p>
 
-The [Mac beta](https://github.com/heyarca/arca-releases/releases/tag/mac-beta-20261206) is signed and notarized.
-Agent Sessions is available in the [source build](#desktop) and is not included in this beta.
+The [Arca 0.1.1 Mac release](https://github.com/heyarca/arca/releases/tag/v0.1.1) is signed and notarized.
 
 ## Pick up a conversation where another agent left off
 
