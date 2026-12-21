@@ -68,9 +68,7 @@ async fn visible_window_keeps_idle_engine_alive_until_hidden_for_ten_minutes() {
         "the clock starts when the window is hidden"
     );
 
-    let mut usage = s.idle.state.lock().unwrap();
-    usage.hidden_since = Some(Instant::now() - HIDDEN_IDLE_TIMEOUT);
-    drop(usage);
+    s.idle.state.lock().unwrap().hidden_since = Some(Instant::now() - HIDDEN_IDLE_TIMEOUT);
     s.idle.set_window_visible(false);
     stop_if_idle(&s, HIDDEN_IDLE_TIMEOUT).await.unwrap();
     assert!(
