@@ -5,7 +5,7 @@ use std::path::Path as FsPath;
 
 const SAVED_READ: Failure = Failure("could not read saved chat");
 
-fn open(state: &FsPath) -> Result<Option<Connection>> {
+pub(super) fn open(state: &FsPath) -> Result<Option<Connection>> {
     let path = state.join("engine/userdata/statev2.sqlite");
     if !path.try_exists()? {
         return Ok(None);
@@ -15,6 +15,15 @@ fn open(state: &FsPath) -> Result<Option<Connection>> {
     db.busy_timeout(Duration::from_millis(150))
         .map_err(|_| Failure("could not open saved chat"))?;
     Ok(Some(db))
+}
+
+pub(super) fn has_table(db: &Connection, name: &str) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+        [name],
+        |row| row.get(0),
+    )
+    .map_err(|_| SAVED_READ)
 }
 
 fn rows(db: &Connection, query: &str, params: impl rusqlite::Params) -> Result<Vec<Value>> {
@@ -42,30 +51,38 @@ pub(super) async fn list(s: &Service) -> Result<Vec<Value>> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-        let Some(db) = open(&state)? else {
+        let Some(mut db) = open(&state)? else {
             return Ok(Vec::new());
         };
+        let snapshot = db
+            .transaction_with_behavior(TransactionBehavior::Deferred)
+            .map_err(|_| SAVED_READ)?;
         // A profile from before the sidebar cache still has its thread metadata.
         // During first launch the engine may have created the file before migrating it.
-        let projected = db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master
-             WHERE type='table' AND name='orchestration_v2_projection_threads')",
-                [],
-                |row| row.get::<_, bool>(0),
-            )
-            .map_err(|_| SAVED_READ)?;
-        if !projected {
+        if !has_table(&snapshot, "orchestration_v2_projection_threads")? {
             return Ok(Vec::new());
         }
         let threads = rows(
-            &db,
+            &snapshot,
             "SELECT payload_json FROM orchestration_v2_projection_threads
              WHERE deleted_at IS NULL AND archived_at IS NULL AND thread_id IS NOT ?1
              ORDER BY updated_at DESC, thread_id",
             [hidden.as_deref()],
         )?;
-        shell_rows(&json!({"threads": threads}), hidden.as_deref())
+        let projects = if has_table(&snapshot, "projection_projects")? {
+            rows(
+                &snapshot,
+                "SELECT json_object('id', project_id, 'title', title)
+                 FROM projection_projects WHERE deleted_at IS NULL",
+                [],
+            )?
+        } else {
+            Vec::new()
+        };
+        shell_rows(
+            &json!({"threads": threads, "projects": projects}),
+            hidden.as_deref(),
+        )
     })
     .await
     .map_err(|_| SAVED_READ)?
@@ -103,6 +120,9 @@ fn transcript(state: &FsPath, id: &str) -> Result<Value> {
     let snapshot = db
         .transaction_with_behavior(TransactionBehavior::Deferred)
         .map_err(|_| SAVED_READ)?;
+    if !has_table(&snapshot, "orchestration_v2_projection_threads")? {
+        return Err(Failure("unknown chat thread"));
+    }
     let payload: String = snapshot
         .query_row(
             "SELECT payload_json FROM orchestration_v2_projection_threads

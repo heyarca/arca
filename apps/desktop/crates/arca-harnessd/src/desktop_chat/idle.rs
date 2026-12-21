@@ -249,4 +249,4 @@ async fn terminal_open(engine: &Engine) -> Result<bool> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

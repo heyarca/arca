@@ -322,6 +322,29 @@ mod tests {
         .await
     }
 
+    #[tokio::test]
+    async fn starting_and_stopping_capture_controls_engine_idle_reaping() {
+        use crate::desktop_chat::idle::tests::{fixture, reap_after_hidden_timeout};
+
+        let (_temp, chat, _db) = fixture().await;
+        let app = super::super::tests::service_with_chat(
+            chat.clone(),
+            share::Share::new(Arc::new(share::Offline)),
+        );
+        let _worker = app.worker.lock().await;
+        app.set_capture_recorder(Arc::new(|_| {
+            Recording::new(Box::new(speech()), None, Box::<ManualClock>::default())
+        }));
+
+        let started = run(&app, "start").await.unwrap().0;
+        assert_eq!(started["phase"], "recording");
+        assert!(!reap_after_hidden_timeout(&chat).await);
+
+        let stopped = run(&app, "stop").await.unwrap().0;
+        assert_eq!(stopped, started["sessionId"]);
+        assert!(reap_after_hidden_timeout(&chat).await);
+    }
+
     #[test]
     fn empty_failed_captures_do_not_offer_recovery() {
         let temp = tempfile::tempdir().unwrap();

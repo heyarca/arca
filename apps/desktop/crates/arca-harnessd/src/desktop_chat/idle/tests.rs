@@ -3,7 +3,7 @@ use std::path::Path as FsPath;
 
 const TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
-async fn fixture() -> (tempfile::TempDir, App, rusqlite::Connection) {
+pub(in crate::desktop_chat) async fn fixture() -> (tempfile::TempDir, App, rusqlite::Connection) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
     let memory = Arc::new(
@@ -53,6 +53,12 @@ async fn resident(s: &Service) -> bool {
     s.engine_child.alive().await
 }
 
+pub(in crate::desktop_chat) async fn reap_after_hidden_timeout(s: &Service) -> bool {
+    age(s, HIDDEN_IDLE_TIMEOUT);
+    stop_if_idle(s, HIDDEN_IDLE_TIMEOUT).await.unwrap();
+    !resident(s).await
+}
+
 #[tokio::test]
 async fn visible_window_keeps_idle_engine_alive_until_hidden_for_ten_minutes() {
     let (_dir, s, _db) = fixture().await;
@@ -96,13 +102,18 @@ async fn saved_history_is_available_without_a_sidebar_cache_while_engine_slot_is
     assert!(!s.state.join("thread-list.json").exists());
     let id = "a".repeat(64);
     let at = "2026-12-01T09:00:00Z";
+    db.execute_batch(
+        "CREATE TABLE projection_projects(project_id, title, deleted_at);
+         INSERT INTO projection_projects VALUES ('p','Saved project',NULL);",
+    )
+    .unwrap();
     db.execute(
         "INSERT INTO orchestration_v2_projection_threads(thread_id,updated_at,payload_json)
          VALUES (?1,?2,?3)",
         [
             id.as_str(),
             at,
-            &json!({"id": id,"title":"Saved thread","updatedAt":at}).to_string(),
+            &json!({"id": id,"title":"Saved thread","updatedAt":at,"projectId":"p"}).to_string(),
         ],
     )
     .unwrap();
@@ -125,8 +136,54 @@ async fn saved_history_is_available_without_a_sidebar_cache_while_engine_slot_is
             .iter()
             .any(|row| row["title"] == "Saved thread")
     );
+    assert_eq!(rows[0]["projectTitle"], "Saved project");
     let saved = saved::detail(State(s.clone()), Path(id)).await.unwrap().0;
     assert_eq!(saved["messages"][0]["markdown"], "Saved reply");
+}
+
+#[tokio::test]
+async fn phone_history_is_available_before_the_engine_creates_its_thread_table() {
+    let (_dir, s, db) = fixture().await;
+    db.execute("DROP TABLE orchestration_v2_projection_threads", [])
+        .unwrap();
+    let id = "a".repeat(64);
+    let phone = rusqlite::Connection::open(s.state.join("chat-library.sqlite")).unwrap();
+    phone
+        .execute_batch(
+            "CREATE TABLE history(thread, id, role, at, body, complete, PRIMARY KEY(thread,id));",
+        )
+        .unwrap();
+    phone
+        .execute(
+            "INSERT INTO history VALUES (?1,'message','user','2026-12-01T09:00:00Z','From iPhone',1)",
+            [&id],
+        )
+        .unwrap();
+
+    let _booting = s.engine.lock().await;
+    let rows = list(State(s.clone())).await.unwrap().0;
+    assert_eq!(rows[0]["id"], id);
+    let saved = saved::detail(State(s.clone()), Path(id)).await.unwrap().0;
+    assert_eq!(saved["messages"][0]["markdown"], "From iPhone");
+    let missing = saved::detail(State(s.clone()), Path("b".repeat(64)))
+        .await
+        .unwrap_err();
+    assert_eq!(missing.0, "unknown chat thread");
+}
+
+#[tokio::test]
+async fn failed_live_sidebar_refresh_uses_the_saved_list() {
+    let (_dir, s, _db) = fixture().await;
+    let id = "b".repeat(64);
+    std::fs::write(
+        s.state.join("thread-list.json"),
+        json!([{"id":id,"title":"Cached thread"}]).to_string(),
+    )
+    .unwrap();
+    std::fs::create_dir(s.state.join("thread-list.tmp")).unwrap();
+
+    let rows = list(State(s)).await.unwrap().0;
+    assert_eq!(rows[0]["title"], "Cached thread");
 }
 
 #[tokio::test]

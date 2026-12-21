@@ -480,7 +480,7 @@ export function useChat(data: DesktopData) {
   }, [data, loadThreads]);
   // The composer is already visible while the selected thread's detail is loading.
   const listed = selectedId && Array.isArray(threads) ? threads.find(t => t.id === selectedId) : null;
-  const running = !opening && isChatTurnInProgress(detail ?? listed ?? null);
+  const running = isChatTurnInProgress(detail ?? listed ?? null);
   const hasPending = pending !== null;
   useEffect(() => {
     if (!selectedId || opening || (!following && (!running || hasPending))) return;

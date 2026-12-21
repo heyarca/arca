@@ -5,6 +5,7 @@ export function watchChatWindowVisibility(
   onError: (error: unknown) => void,
 ) {
   let acknowledged: boolean | undefined;
+  let failed = false;
   let sending = false;
   let stopped = false;
 
@@ -16,10 +17,12 @@ export function watchChatWindowVisibility(
     try {
       await send(visible);
       acknowledged = visible;
+      failed = false;
     } catch (error) {
       // The daemon may have applied a request whose response was lost.
       acknowledged = undefined;
-      if (!stopped) onError(error);
+      if (!stopped && !failed) onError(error);
+      failed = true;
       return;
     } finally {
       sending = false;

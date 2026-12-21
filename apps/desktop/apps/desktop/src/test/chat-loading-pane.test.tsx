@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { Chat } from "../screens/Chat";
 import { LanguageProvider } from "../strings/language";
 import { catalogs } from "../strings/catalog";
@@ -51,4 +51,24 @@ it("shows saved history through startup and keeps it visible if the live read fa
   expect(screen.getByText("Loaded body")).toBeTruthy();
   expect(screen.getByRole("button", { name: labels.tryAgain })).toBeTruthy();
   expect(screen.queryByText(labels.chatEngineStarting)).toBeNull();
+});
+
+it("keeps a listed active turn busy until the live thread loads", async () => {
+  let finish!: (value: ChatThread) => void;
+  const pending = new Promise<ChatThread>((resolve) => { finish = resolve; });
+  const data = fixtureData({
+    listChatThreads: async () => [{ ...thread, status: "running", messages: [] }],
+    readSavedChatThread: async () => thread,
+    readChatThread: () => pending,
+    sendFollowUp: vi.fn(),
+    stopChatRun: vi.fn(),
+  });
+  render(<LanguageProvider><Chat data={data} /></LanguageProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Loading target" }));
+  expect(await screen.findByText("Loaded body")).toBeTruthy();
+  expect(screen.getByRole("button", { name: labels.chatStopTask })).toBeTruthy();
+  expect(screen.getByRole("button", { name: labels.send })).toHaveProperty("disabled", true);
+
+  await act(async () => { finish({ ...thread, status: "completed" }); });
+  expect(screen.queryByRole("button", { name: labels.chatStopTask })).toBeNull();
 });

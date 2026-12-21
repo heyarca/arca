@@ -12,7 +12,7 @@ import { randomBytes } from "node:crypto";
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import type { HarnessTarget } from "./harnessEndpoint";
 import { SWIFT_IMPORT_PATH } from "./swiftArchiveRoute";
-import { WINDOW_VISIBILITY_PATH } from "./bundledChat";
+import { WINDOW_VISIBILITY_PATH } from "./chatWindowVisibilityRoute";
 
 export type HarnessProxyOptions = {
   target: HarnessTarget;

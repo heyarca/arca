@@ -591,7 +591,10 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
     let briefing_row = briefing::list_row(&s.briefing)?;
     let live = match s.engine.try_lock() {
         Ok(guard) => match guard.as_ref() {
-            Some(engine) if s.engine_child.alive().await => cache_threads(&s, engine).await.ok(),
+            Some(engine) if s.engine_child.alive().await => cache_threads(&s, engine)
+                .await
+                .inspect_err(|e| eprintln!("Arca thread list refresh: {}", e.0))
+                .ok(),
             _ => None,
         },
         Err(_) => None,
