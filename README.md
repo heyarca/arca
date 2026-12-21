@@ -7,7 +7,6 @@
 </p>
 
 The [Arca 0.1.1 Mac release](https://github.com/heyarca/arca/releases/tag/v0.1.1) is signed and notarized.
-To reproduce the Agent Sessions demo, see the [source build instructions](#desktop).
 
 ## Pick up a conversation where another agent left off
 
