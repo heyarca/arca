@@ -15,9 +15,14 @@ use tokio::{
     io::AsyncWriteExt,
     process::{Child, Command},
     sync::Mutex,
+    time::Instant,
 };
 
 use super::{Failure, Result};
+
+const READINESS_TIMEOUT: Duration = Duration::from_secs(45);
+const READINESS_GRACE: Duration = Duration::from_secs(30);
+const READINESS_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) fn random_id() -> String {
     let mut bytes = [0u8; 32];
@@ -98,9 +103,18 @@ impl Engine {
         if process.is_closing() {
             return Err(Failure("desktop chat is shutting down"));
         }
+        let started = Instant::now();
         // A caller may have disconnected halfway through a previous bootstrap.
-        process.stop().await?;
-        let result = Self::boot(process, binary, state).await;
+        let result = async {
+            process.stop().await?;
+            Self::boot(process, binary, state).await
+        }
+        .await;
+        let elapsed = started.elapsed().as_millis();
+        match &result {
+            Ok(_) => eprintln!("Arca engine ready (bundled 8bbdd336, protocol 2) in {elapsed} ms"),
+            Err(error) => eprintln!("Arca engine startup failed after {elapsed} ms: {}", error.0),
+        }
         if result.is_err() && !process.is_closing() {
             let _ = process.stop().await;
         }
@@ -141,42 +155,15 @@ impl Engine {
             .timeout(Duration::from_secs(20))
             .build()
             .map_err(|_| Failure("loopback transport unavailable"))?;
-        tokio::time::timeout(Duration::from_secs(45), async {
-            loop {
-                if let Some(status) = process.status().await? {
-                    eprintln!("Arca engine exited before readiness: {status}");
-                    return Err(Failure("engine exited before readiness"));
-                }
-                let challenge = random_id();
-                let proof = http
-                    .get(format!(
-                        "{origin}/.well-known/t3/desktop-readiness?challenge={challenge}"
-                    ))
-                    .send()
-                    .await;
-                if let Ok(r) = proof
-                    && r.status().is_success()
-                    && let Ok(body) = r.text().await
-                {
-                    let mut h =
-                        Hmac::<Sha256>::new_from_slice(readiness.as_bytes()).expect("HMAC key");
-                    h.update(format!("t3-desktop-readiness:{challenge}").as_bytes());
-                    let expected: String = h
-                        .finalize()
-                        .into_bytes()
-                        .iter()
-                        .map(|b| format!("{b:02x}"))
-                        .collect();
-                    if body.trim() != expected {
-                        return Err(Failure("engine readiness proof mismatch"));
-                    }
-                    return Ok(());
-                }
-                tokio::time::sleep(Duration::from_millis(35)).await;
-            }
-        })
-        .await
-        .map_err(|_| Failure("engine startup timed out"))??;
+        wait_for_readiness(
+            process,
+            &http,
+            port,
+            &readiness,
+            READINESS_TIMEOUT,
+            READINESS_GRACE,
+        )
+        .await?;
         let r = http
             .post(format!("{origin}/oauth/token"))
             .form(&[
@@ -213,7 +200,6 @@ impl Engine {
             T3Auth::Bearer(bearer.clone()),
         )
         .await?;
-        eprintln!("Arca engine ready (bundled 8bbdd336, protocol 2)");
         Ok(Self {
             rpc,
             http,
@@ -242,6 +228,171 @@ impl Engine {
             .map_err(|_| Failure("invalid engine snapshot"))
     }
 }
+
+async fn wait_for_readiness(
+    process: &EngineChild,
+    http: &reqwest::Client,
+    port: u16,
+    readiness: &str,
+    initial: Duration,
+    grace: Duration,
+) -> Result<()> {
+    let mut stats = ReadinessStats::default();
+    if let Ok(result) = tokio::time::timeout(
+        initial,
+        readiness_probes(process, http, port, readiness, &mut stats),
+    )
+    .await
+    {
+        return result;
+    }
+    eprintln!(
+        "Arca engine readiness after {} ms: {} probe timeouts, {} transport errors, last HTTP status {:?}",
+        initial.as_millis(),
+        stats.timeouts,
+        stats.transport_errors,
+        stats.last_status,
+    );
+    // A TCP connection only qualifies the child for more time. The signed
+    // proof is still required before exchanging any credentials.
+    tokio::time::timeout(grace, async {
+        if !process.alive().await
+            || !matches!(
+                tokio::time::timeout(
+                    READINESS_PROBE_TIMEOUT,
+                    tokio::net::TcpStream::connect(("127.0.0.1", port))
+                )
+                .await,
+                Ok(Ok(_))
+            )
+        {
+            return Err(Failure("engine startup timed out"));
+        }
+        eprintln!(
+            "Arca engine still listening; extending readiness wait by up to {} ms",
+            grace.as_millis()
+        );
+        readiness_probes(process, http, port, readiness, &mut stats).await
+    })
+    .await
+    .unwrap_or(Err(Failure("engine startup timed out")))
+}
+
+#[derive(Default)]
+struct ReadinessStats {
+    timeouts: usize,
+    transport_errors: usize,
+    last_status: Option<reqwest::StatusCode>,
+}
+
+async fn readiness_probes(
+    process: &EngineChild,
+    http: &reqwest::Client,
+    port: u16,
+    readiness: &str,
+    stats: &mut ReadinessStats,
+) -> Result<()> {
+    loop {
+        if let Some(status) = process.status().await? {
+            eprintln!("Arca engine exited before readiness: {status}");
+            return Err(Failure("engine exited before readiness"));
+        }
+        let challenge = random_id();
+        let proof = http
+            .get(format!(
+                "http://127.0.0.1:{port}/.well-known/t3/desktop-readiness?challenge={challenge}"
+            ))
+            .timeout(READINESS_PROBE_TIMEOUT)
+            .send()
+            .await;
+        let body = match proof {
+            Ok(response) => {
+                stats.last_status = Some(response.status());
+                if response.status().is_success() {
+                    Some(response.text().await)
+                } else {
+                    None
+                }
+            }
+            Err(error) => Some(Err(error)),
+        };
+        match body {
+            Some(Ok(body)) => {
+                let mut h = Hmac::<Sha256>::new_from_slice(readiness.as_bytes()).expect("HMAC key");
+                h.update(format!("t3-desktop-readiness:{challenge}").as_bytes());
+                let expected: String = h
+                    .finalize()
+                    .into_bytes()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                if body.trim() != expected {
+                    return Err(Failure("engine readiness proof mismatch"));
+                }
+                return Ok(());
+            }
+            Some(Err(error)) if error.is_timeout() => stats.timeouts += 1,
+            Some(Err(_)) => stats.transport_errors += 1,
+            None => {}
+        }
+        tokio::time::sleep(Duration::from_millis(35)).await;
+    }
+}
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn readiness_timeout_keeps_the_listening_child() {
+        let process = EngineChild::default();
+        let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let dir = tempfile::tempdir().unwrap();
+        let stall = dir.path().join("stall-readiness");
+        fs::write(&stall, "").unwrap();
+        let binary = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/idle-engine.py");
+        let mut child = Command::new(binary);
+        child.stdin(Stdio::piped()).kill_on_drop(true);
+        let mut stdin = process.spawn(&mut child).await.unwrap();
+        let envelope = json!({"port":port,"t3Home":dir.path().join("engine"),"desktopReadinessSecret":"test-secret"});
+        stdin
+            .write_all(format!("{envelope}\n").as_bytes())
+            .await
+            .unwrap();
+        drop(stdin);
+
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        // Wait for the test child to bind before timing the withheld HTTP proof.
+        let pid = process.child.lock().await.as_ref().unwrap().id();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .is_err()
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let initial = Duration::from_millis(100);
+        let grace = Duration::from_secs(5);
+        let (result, ()) = tokio::join!(
+            wait_for_readiness(&process, &http, port, "test-secret", initial, grace),
+            async {
+                tokio::time::sleep(initial * 4).await;
+                fs::remove_file(stall).unwrap();
+            },
+        );
+        result.unwrap();
+        assert_eq!(process.child.lock().await.as_ref().unwrap().id(), pid);
+        assert!(process.alive().await);
+        process.stop().await.unwrap();
+    }
+}
+
 /// Copies one engine output stream to the daemon's stderr line by line, cut to 2,000 characters.
 fn forward_output(stream: Option<impl tokio::io::AsyncRead + Unpin + std::marker::Send + 'static>) {
     let Some(stream) = stream else { return };

@@ -25,6 +25,7 @@ mod projects;
 mod questions;
 mod recaps;
 mod runs;
+mod saved;
 mod schedules;
 mod setup;
 mod skill_links;
@@ -234,12 +235,21 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     // The relay has no routes for local raw recording bytes or waveforms.
     #[cfg(target_os = "macos")]
     let routes = routes.merge(meeting_media::router(&state));
-    // The phone relay only receives the public router above. The shell holds this
-    // HTTP response open while Squirrel stages a restart; disconnect releases it.
-    let routes = routes.route(
-        "/desktop-update/reserve",
-        post(reserve_update).with_state(update_state),
-    );
+    // Desktop-only routes stay off the phone relay's copy of the router.
+    let routes = routes
+        .route(
+            "/v3/chat/threads/{id}/saved",
+            get(saved::detail).with_state(app.clone()),
+        )
+        .route(
+            "/desktop-window/visibility",
+            post(idle::window_visibility).with_state(app.clone()),
+        )
+        // The shell holds this response open while Squirrel stages a restart.
+        .route(
+            "/desktop-update/reserve",
+            post(reserve_update).with_state(update_state),
+        );
     let router = crate::tcp::authenticated_router(
         routes,
         Arc::new(CallerAuthenticator::new(uid.clone(), secret.clone())),
@@ -579,43 +589,21 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
     // stays visible whenever the engine cannot answer. Normal history is never
     // invented in that case: the row list holds exactly what was readable.
     let briefing_row = briefing::list_row(&s.briefing)?;
-    let mut guard = s.engine.lock().await;
-    let cache = s.state.join("thread-list.json");
-    if guard.is_none() && !cache.exists() && s.state.join("engine/userdata/statev2.sqlite").exists()
-    {
-        // Upgrade a desktop profile with pre-cache history once.
-        s.idle.touch();
-        match Engine::start(&s.engine_child, &s.binary, &s.state).await {
-            Ok(engine) => *guard = Some(engine),
-            Err(e) => {
-                return match briefing_row {
-                    Some(row) => Ok(Json(json!([row]))),
-                    None => Err(e),
-                };
-            }
-        }
-    }
-    let rows = match guard.as_mut() {
-        Some(engine) => cache_threads(&s, engine).await?,
-        None => match std::fs::read(&cache) {
-            Ok(bytes) => {
-                let mut rows: Vec<Value> = serde_json::from_slice(&bytes)
-                    .map_err(|_| Failure("invalid thread list cache"))?;
-                if let Some(hidden) = s.memory.memory_thread() {
-                    rows.retain(|row| row["id"].as_str() != Some(hidden.as_str()));
-                }
-                rows
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => {
-                return match briefing_row {
-                    Some(row) => Ok(Json(json!([row]))),
-                    None => Err(e.into()),
-                };
-            }
+    let live = match s.engine.try_lock() {
+        Ok(guard) => match guard.as_ref() {
+            Some(engine) if s.engine_child.alive().await => cache_threads(&s, engine).await.ok(),
+            _ => None,
+        },
+        Err(_) => None,
+    };
+    let mut rows = match live {
+        Some(rows) => rows,
+        None => match saved::list(&s).await {
+            Ok(rows) => rows,
+            Err(_) if briefing_row.is_some() => Vec::new(),
+            Err(e) => return Err(e),
         },
     };
-    let mut rows = rows;
     schedules::decorate(&s.state, &mut rows);
     for phone in chat_sync::sidebar(&s.state)? {
         if !rows.iter().any(|row| row["id"] == phone["id"])
@@ -910,6 +898,23 @@ async fn command_output(rpc: &T3Client, thread: &str, item: &str) -> Result<Valu
         "status": i["status"],
     }))
 }
+fn merge_phone_messages(view: &mut Value, phone: Vec<Value>) -> Result<()> {
+    if phone.is_empty() {
+        return Ok(());
+    }
+    let rows = view["messages"]
+        .as_array_mut()
+        .ok_or(Failure("invalid thread messages"))?;
+    rows.extend(phone);
+    rows.sort_by(|a, b| {
+        a["createdAt"]
+            .as_str()
+            .cmp(&b["createdAt"].as_str())
+            .then(a["id"].as_str().cmp(&b["id"].as_str()))
+    });
+    Ok(())
+}
+
 async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Value>> {
     if briefing::is_reserved(&id) {
         return Ok(Json(briefing::detail_view(&s.briefing)?));
@@ -927,18 +932,7 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
     let p = s.detail(&id).await?;
     let mut view = thread(&p["thread"], &p);
     schedules::decorate(&s.state, std::slice::from_mut(&mut view));
-    if !phone.is_empty() {
-        let rows = view["messages"]
-            .as_array_mut()
-            .ok_or(Failure("invalid thread messages"))?;
-        rows.extend(phone);
-        rows.sort_by(|a, b| {
-            a["createdAt"]
-                .as_str()
-                .cmp(&b["createdAt"].as_str())
-                .then(a["id"].as_str().cmp(&b["id"].as_str()))
-        });
-    }
+    merge_phone_messages(&mut view, phone)?;
     let receipts = s
         .memory
         .store

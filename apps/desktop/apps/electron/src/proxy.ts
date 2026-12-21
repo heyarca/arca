@@ -12,6 +12,7 @@ import { randomBytes } from "node:crypto";
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import type { HarnessTarget } from "./harnessEndpoint";
 import { SWIFT_IMPORT_PATH } from "./swiftArchiveRoute";
+import { WINDOW_VISIBILITY_PATH } from "./bundledChat";
 
 export type HarnessProxyOptions = {
   target: HarnessTarget;
@@ -66,10 +67,10 @@ export function startHarnessProxy(options: HarnessProxyOptions): Promise<Harness
       return;
     }
     clientRequest.url = path.slice(prefix.length) || "/";
-    // Unlike ordinary Library actions, this route is called only by the
-    // trusted main process after an approved archive record is verified.
+    // Only the trusted main process calls these routes.
     try {
-      if (decodeURIComponent(new URL(clientRequest.url, "http://127.0.0.1").pathname) === SWIFT_IMPORT_PATH) {
+      const route = decodeURIComponent(new URL(clientRequest.url, "http://127.0.0.1").pathname);
+      if (route === SWIFT_IMPORT_PATH || route === WINDOW_VISIBILITY_PATH) {
         clientResponse.writeHead(404).end();
         return;
       }

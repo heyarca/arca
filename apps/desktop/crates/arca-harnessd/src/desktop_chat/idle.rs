@@ -3,7 +3,7 @@ use axum::{extract::Request, middleware::Next};
 use std::sync::Mutex as SyncMutex;
 use tokio::{sync::OwnedRwLockReadGuard, time::Instant};
 
-const IDLE_TIMEOUT: Duration = Duration::from_secs(2 * 60);
+const HIDDEN_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
@@ -14,14 +14,17 @@ pub(super) struct Activity {
 
 struct Usage {
     last: Instant,
+    hidden_since: Option<Instant>,
     in_flight: usize,
     observed_busy: bool,
 }
 
 impl Default for Usage {
     fn default() -> Self {
+        let now = Instant::now();
         Self {
-            last: Instant::now(),
+            last: now,
+            hidden_since: Some(now),
             in_flight: 0,
             observed_busy: false,
         }
@@ -29,6 +32,15 @@ impl Default for Usage {
 }
 
 impl Activity {
+    fn set_window_visible(&self, visible: bool) {
+        let mut usage = self.state.lock().unwrap();
+        if visible {
+            usage.hidden_since = None;
+        } else {
+            usage.hidden_since.get_or_insert_with(Instant::now);
+        }
+    }
+
     pub(super) fn touch(&self) {
         self.state.lock().unwrap().last = Instant::now();
     }
@@ -56,8 +68,24 @@ impl Activity {
 
 impl Usage {
     fn should_check(&self, timeout: Duration) -> bool {
-        self.in_flight == 0 && (self.observed_busy || self.last.elapsed() >= timeout)
+        self.hidden_since
+            .is_some_and(|since| since.elapsed() >= timeout)
+            && self.in_flight == 0
+            && (self.observed_busy || self.last.elapsed() >= timeout)
     }
+}
+
+#[derive(Deserialize)]
+pub(super) struct WindowVisibility {
+    visible: bool,
+}
+
+pub(super) async fn window_visibility(
+    State(s): State<App>,
+    Json(visibility): Json<WindowVisibility>,
+) -> StatusCode {
+    s.idle.set_window_visible(visibility.visible);
+    StatusCode::NO_CONTENT
 }
 
 pub(super) struct InFlight(Arc<SyncMutex<Usage>>);
@@ -109,7 +137,7 @@ pub(super) async fn reap(s: App) {
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         interval.tick().await;
-        match stop_if_idle(&s, IDLE_TIMEOUT).await {
+        match stop_if_idle(&s, HIDDEN_IDLE_TIMEOUT).await {
             Ok(()) => {}
             Err(e) => {
                 s.idle.touch();

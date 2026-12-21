@@ -32,3 +32,23 @@ it("holds the transcript space while a conversation loads, without the welcome f
   expect(await screen.findByText("Loaded body")).toBeTruthy();
   expect(screen.queryByRole("status", { name: labels.loading })).toBeNull();
 });
+
+it("shows saved history through startup and keeps it visible if the live read fails", async () => {
+  let fail!: () => void;
+  const pending = new Promise<ChatThread>((_, reject) => { fail = () => reject(new Error("startup timed out")); });
+  const data = fixtureData({
+    listChatThreads: async () => [{ ...thread, messages: [] }],
+    readSavedChatThread: async () => thread,
+    readChatThread: () => pending,
+  });
+  render(<LanguageProvider><Chat data={data} /></LanguageProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Loading target" }));
+  expect(await screen.findByText("Loaded body")).toBeTruthy();
+  expect(screen.getByText(labels.chatEngineStarting)).toBeTruthy();
+  expect(screen.getByRole("button", { name: labels.send })).toHaveProperty("disabled", true);
+
+  await act(async () => { fail(); });
+  expect(screen.getByText("Loaded body")).toBeTruthy();
+  expect(screen.getByRole("button", { name: labels.tryAgain })).toBeTruthy();
+  expect(screen.queryByText(labels.chatEngineStarting)).toBeNull();
+});

@@ -7,6 +7,8 @@ import { codexDirectory } from "./codexInstall";
 import { searchDirs } from "./providerLogin";
 import { createInterface } from "node:readline";
 
+export const WINDOW_VISIBILITY_PATH = "/desktop-window/visibility";
+
 export async function startBundledChat(resources: string, profile: string, owner: { userId: string; organizationId: string } | null, onChild: (child: ChildProcess) => void, log: (line: string) => void, notify: (signal: ChatSignal) => void) {
   const scope = createHash("sha256").update(owner ? JSON.stringify([owner.organizationId, owner.userId]) : "local").digest("hex");
   // Resolve the OS-provided app data anchor, not the account-specific children.

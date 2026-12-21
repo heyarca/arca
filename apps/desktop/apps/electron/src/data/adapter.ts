@@ -159,8 +159,8 @@ export async function createElectronRuntime(
     signIn,
     data: {
       ...desktop,
-      // The Settings routes exist only on the bundled private-chat daemon.
-      ...(local ? {} : { admin: undefined }),
+      // The Settings and saved-chat routes belong to the bundled private daemon.
+      ...(local ? {} : { admin: undefined, readSavedChatThread: undefined }),
       ...(appInfo ? { appInfo } : {}),
       ...(snapshots && await snapshotStatus ? { snapshots } : {}),
       async dispatchGesture(request) {
