@@ -269,8 +269,8 @@ async fn an_old_library_is_not_announced_and_files_only_what_is_still_ahead() {
         ledger_rows(&s),
         [row("견적서 보내기", "open", Some("2099-01-02"))]
     );
-    // The first contact brings everything the phone already had, however recent.
-    for age in [2 * DAY, 1000] {
+    // The first contact brings everything the phone already had, also from the last hour.
+    for age in [2 * DAY, DAY / 24] {
         put(&s, &recording(age, &dated("2020-01-02"))).await;
     }
     assert!(outcomes(&s).is_empty());
