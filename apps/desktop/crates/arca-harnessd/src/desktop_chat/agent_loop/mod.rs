@@ -30,7 +30,7 @@ pub(super) use main_chat::{
 pub(super) use owner::is_owner;
 pub(super) use tasks::{
     End, Job, follow_job, label_work, launch, open_turn, progress, settle_turn, task_text,
-    turn_ended, without_rules,
+    turn_ended, without_rules, working_on,
 };
 
 use super::briefing::events::{ArcaMessage, Event, EventKind};
@@ -183,15 +183,19 @@ pub(super) fn recording_finished(s: &Service, id: uuid::Uuid, outcome: &str) {
 /// A part of a run ended by itself: Arca reports it.
 pub(super) fn task_ended(s: &App, run: &captain::Run, index: usize) {
     let ended = |t: &&captain::Task| matches!(t.status.as_str(), "done" | "failed");
-    if run.tasks.get(index).filter(ended).is_none() {
+    let Some(task) = run.tasks.get(index).filter(ended) else {
         return;
-    }
+    };
     let b = &s.briefing;
     let now = b.clock().now_ms();
     let subject = format!("{}:{index}", run.id);
     let added = stored(b, |store| {
         store.add_event(&format!("task:{subject}"), EventKind::Task, &subject, now)
     });
+    if let (Ok(true), "done", Some(message)) = (&added, task.status.as_str(), &run.asked_in) {
+        let (main, message) = (run.main.clone(), message.clone());
+        tokio::spawn(asks::after_task(s.clone(), main, message, task.clone()));
+    }
     wake(b, added);
 }
 

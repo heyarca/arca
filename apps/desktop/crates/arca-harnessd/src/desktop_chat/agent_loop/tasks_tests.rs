@@ -442,6 +442,48 @@ async fn a_message_that_steers_a_running_turn_does_not_hand_its_work_off_twice()
     assert!(captain::load(f.dir.path()).open_turns.is_empty());
 }
 
+#[tokio::test]
+async fn an_ask_is_judged_by_the_report_of_its_work_and_the_person_is_never_chased() {
+    let f = Fixture::new(json!([codex()]));
+    let main = f.main("codex").await;
+    let ask = |quote: &str| {
+        let ask = json!({"action":quote,"doneWhen":"it is there","due":null,"quote":quote});
+        json!({ "asks": [ask] }).to_string()
+    };
+    let verdict = |v: Value| json!({ "verdicts": [v] }).to_string();
+    f.rules(json!([
+        {"when":"colleague of","reply":"B가 더 싸요."},
+        {"when":"<<<MESSAGE\n요금제 비교해 줘","reply":ask("요금제 비교해 줘")},
+        {"when":"<<<MESSAGE\n표 만들어 줘","reply":ask("표 만들어 줘")},
+        {"when":"<<<REPLY\nPlan B is cheaper","reply":verdict(json!({"ask":1,"state":"kept","evidence":"plans.md"}))},
+        {"when":"<<<ASKS","reply":verdict(json!({"ask":1,"state":"open","missing":"the table"}))},
+        {"when":"비교해 줘","reply":block(json!({"title":"요금제 비교","task":"Compare plans A and B"}))},
+        {"when":"Compare plans A and B","reply":"Plan B is cheaper, see plans.md","hold":"go"},
+        {"when":"표 만들어 줘","reply":"음."},
+    ]));
+    let asks = || f.s.memory.thread_asks(&main).unwrap();
+    f.say(&main, "요금제 비교해 줘", false).await;
+    until("the ask", || asks()[0]["state"] == "open").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let judged = || {
+        let calls = f.requests("orchestration.toollessTurn");
+        let text = |c: &Value| c["text"].as_str().unwrap().contains("<<<ASKS");
+        calls.iter().filter(|c| text(c)).count()
+    };
+    assert_eq!(judged(), 0, "its work still runs");
+    f.touch("go");
+    until("the verdict", || asks()[0]["state"] == "kept").await;
+    assert_eq!(asks()[0]["evidence"], "plans.md");
+
+    // What the chat itself left open stays on the list; Arca does not write to itself about it.
+    f.idle().await;
+    f.say(&main, "표 만들어 줘", false).await;
+    until("the check", || asks()[1]["missing"] == "the table").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let sent = f.commands("message.dispatch");
+    assert_eq!(sent.len(), 3, "two messages and one task");
+}
+
 // --- Reading the engine's record ------------------------------------------------------------------
 
 #[test]

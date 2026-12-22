@@ -587,6 +587,16 @@ pub(in crate::desktop_chat) fn label_work(s: &Service, thread: &str, view: &mut 
     }
 }
 
+/// Whether work this message asked for is still going, so its asks are not judged yet.
+pub(in crate::desktop_chat) fn working_on(state: &std::path::Path, message: &str) -> bool {
+    captain::load(state)
+        .runs
+        .iter()
+        .filter(|r| r.asked_in.as_deref() == Some(message))
+        .flat_map(|r| &r.tasks)
+        .any(|t| matches!(t.status.as_str(), "waiting" | "running"))
+}
+
 #[cfg(test)]
 #[path = "tasks_tests.rs"]
 mod tests;
