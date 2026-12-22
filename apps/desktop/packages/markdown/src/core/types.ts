@@ -61,7 +61,7 @@ export interface ExternalMarkdownLink {
   readonly url: string;
 }
 
-/** A path to a Markdown file. Opens only through a host that checks it (RenderHooks.onOpenFile). */
+/** A path to a Markdown file, or the full path of any file. Opens only through a host that checks it (RenderHooks.onOpenFile). */
 export interface FileMarkdownLink {
   readonly kind: "file";
   readonly path: string;

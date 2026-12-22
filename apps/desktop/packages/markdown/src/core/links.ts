@@ -47,3 +47,13 @@ export function markdownFilePath(destination: string): string | null {
   if (controls.test(path) || /^[a-z][a-z0-9+.-]*:/i.test(path) || path.includes("\\")) return null;
   return /\.(md|markdown)$/i.test(path) ? path : null;
 }
+
+/** A link's destination that names any file by its full path, the way an agent cites one it made or
+ *  changed. The line it may add (`:12`, `#L12`) comes back as `#L12`. */
+export function fullFilePath(destination: string): string | null {
+  const found = /^(\/[^/].*?\.[a-z0-9]{1,10})(?:(?::|#L)(\d+)(?:[:C-]L?\d+)*)?$/i.exec(destination);
+  if (!found || controls.test(destination) || destination.includes("\\")) return null;
+  let path = found[1]!;
+  try { path = decodeURIComponent(path); } catch { /* a name with a plain % in it */ }
+  return controls.test(path) ? null : found[2] ? `${path}#L${found[2]}` : path;
+}

@@ -168,6 +168,18 @@ it("cards stand under the reply that handed the work off, change only their stat
   expect(row("The draft is ready.").querySelector(".chat-bubble")).toBeTruthy();
 });
 
+it("a file a reply links to opens beside the chat", async () => {
+  const path = "/profile/engine/scratch/plans/요금제 비교.csv";
+  const readWorkspaceFile = vi.fn<NonNullable<DesktopData["readWorkspaceFile"]>>(async () =>
+    ({ path, relativePath: "요금제 비교.csv", kind: "text", text: "plan,price\nB,9\n", truncated: false, size: 16, mtimeMs: 1 }));
+  open([chat(OTHER, "Plans", [say("made", `[요금제 비교](<${path}>) 만들었어요.`)])],
+    { readWorkspaceFile, readMarkdownFile: async () => { throw new Error("not a document"); } });
+  fireEvent.click(await screen.findByRole("button", { name: "Plans" }));
+  fireEvent.click(await screen.findByRole("link", { name: "요금제 비교" }));
+  expect(await screen.findByRole("columnheader", { name: "price" })).toBeTruthy();
+  expect(readWorkspaceFile).toHaveBeenCalledWith(path, OTHER);
+});
+
 it("a click on a card opens its thread, where the handed-over instructions are not the person's words", async () => {
   open([
     chat(MAIN, "Arca", [say("reply", "I'll compare them.")], { isMain: true }),
