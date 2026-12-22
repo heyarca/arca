@@ -12,13 +12,12 @@ Last reviewed: 2026-11-30 against Swift HEAD `6f9717f7` (the `ArcaVoice` sources
 
 ## Product surfaces
 
-Desktop screens, all mounted under one shell. The sidebar holds three places: Notetaker, Agent, World.
+Desktop screens, all mounted under one shell. The sidebar holds two places: Notetaker and Agent.
 
 1. Shell and sidebar (always visible)
 2. Notetaker: recordings list, meeting note and transcript, live recording stage, with the Wiki on its toggle (people, projects, writings, biography, the person's own notes, and the Dossier page of one person)
 3. Agent: the main chat, the other chats in the sidebar, empty welcome, thread, composer, the Quests panel, and the selection bar (HighlightBar)
-4. World: the agents that are running, as an office
-5. Settings sheet: account and settings sections, from the account row
+4. Settings sheet: account and settings sections, from the account row
 
 The Swift app's Actions, Day, Memory graph and Condition screens have no desktop counterpart.
 
@@ -157,7 +156,7 @@ The Dossier page and the selection bar have no Swift screens to copy. They exten
 - Tokens and fonts: `apps/desktop/apps/desktop/src/design/` (`tokens.css`, `fonts.css`, `base.css`, `content.css`, `appearance.tsx`)
 - Per-surface styles: `apps/desktop/apps/desktop/src/styles/` (`swift-shell.css`, `swift-chat.css`, `swift-library.css`, `memory-wiki.css`, `swift-profile.css`, `dossier.css`, `gestures.css`, `pet.css`)
 - Shared components: `apps/desktop/apps/desktop/src/components/` (`ArcaPet`, `SwiftGlyph`, `Composer`, `MarkdownContent`, `Icon`)
-- Screens: `apps/desktop/apps/desktop/src/screens/` (`Library` is the Notetaker with `LocalMeetings` and `MemoryWiki` on its two sides, `Chat` is the Agent, then `World`, `Profile`, `Account`, `Dossier`)
+- Screens: `apps/desktop/apps/desktop/src/screens/` (`Library` is the Notetaker with `LocalMeetings` and `MemoryWiki` on its two sides, `Chat` is the Agent, then `Profile`, `Account`, `Dossier`)
 - Owned Swift artwork: `apps/desktop/apps/desktop/src/assets/swift/` (see its README for the asset-to-symbol mapping)
 
 ## Parity audit

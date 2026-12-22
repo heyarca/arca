@@ -59,15 +59,6 @@ export type ThreadAction = { action: "rename"; title: string } | { action: "pin"
 /** The engine's shell state of a thread, as the sidebar rows carry it (absent on phone chats and old caches). */
 export type ThreadLineage = { parentThreadId: string | null; relationshipToParent: "fork" | "subagent" | null; rootThreadId: string; sideChat?: boolean; workflowStep?: boolean };
 export type ThreadRun = { id?: string; status: string; requestedAt?: string | null; startedAt?: string | null; completedAt?: string | null };
-/** One little Arca on World's floor: a thread (or a sub-agent's child thread) and what it is doing. */
-export type WorldAgent = {
-  id: string; title: string; model: string | null; provider: string | null;
-  role: "builder" | "reviewer" | "content" | "researcher" | "ops";
-  status: "working" | "approval" | "failed" | "done" | "idle";
-  startedAt: string | null; updatedAt: string | null; parentId: string | null; lastLine: string;
-};
-/** A project as a department; `title` is null for chats that belong to no project. */
-export type WorldDepartment = { id: string; title: string | null; agents: WorldAgent[] };
 /** An active thread on the thread map: where it works and which files it touched lately. */
 export type MapThread = { id: string; title: string; projectId: string; projectTitle: string | null; folder: string; ownWorktree: boolean;
   branch: string | null; status: "working" | "blocked" | "idle"; files: string[] };
@@ -495,8 +486,6 @@ export interface DesktopData {
   };
   /** Reviewed calendar events: writable calendars and one confirmed write per draft. */
   calendarEvents?: import("./calendarEvents").CalendarEventApi;
-  /** World's agents: recent threads and their sub-agents, grouped by project (`GET /v3/chat/world`). */
-  worldAgents?(): Promise<WorldDepartment[]>;
   /** Running, blocked and recently active threads and which of them collide (`GET /v3/chat/map`). */
   threadMap?(): Promise<ThreadMap>;
   /** Posts a short labelled note into another thread; it never starts work on its own. */

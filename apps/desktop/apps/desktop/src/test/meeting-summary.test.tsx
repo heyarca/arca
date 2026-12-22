@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { MeetingSummary, summaryLines } from "../components/MeetingSummary";
-import { modelDisplay } from "../data/worldAgents";
+import { modelDisplay } from "../data/modelNames";
 import { catalogs } from "../strings/catalog";
 import { LanguageProvider } from "../strings/language";
 

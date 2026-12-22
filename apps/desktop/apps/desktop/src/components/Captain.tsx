@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { CaptainRun, CaptainTask, ChatProject, ChatThread, DesktopData, MapThread, ThreadMap, WorkKind } from "../data/contract";
 import { overlapsOf, projectFor, refreshThreadMap, useThreadMap, type SplitProposal } from "../data/captain";
 import { shortAgo } from "../data/threadCards";
-import { modelShort } from "../data/worldAgents";
+import { modelShort } from "../data/modelNames";
 import { useLanguage } from "../strings/language";
 import type { StringKey } from "../strings/catalog";
 import { clock, useNow } from "./ChatMotion";

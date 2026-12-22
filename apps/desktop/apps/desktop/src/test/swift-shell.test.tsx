@@ -42,7 +42,7 @@ it("keeps one recording subscription and safety Stop available across navigation
   const subscriptionsBeforeNavigation = vi.mocked(capture.data.subscribe).mock.calls.length;
   const nav = within(screen.getByRole("navigation"));
   fireEvent.click(screen.getByRole("button", { name: labels.account }));
-  for (const place of [labels.agent, labels.world, labels.notetaker]) fireEvent.click(nav.getByRole("button", { name: place }));
+  for (const place of [labels.agent, labels.notetaker]) fireEvent.click(nav.getByRole("button", { name: place }));
   expect(capture.data.subscribe).toHaveBeenCalledTimes(subscriptionsBeforeNavigation);
   fireEvent.click(screen.getByRole("button", { name: labels.recordStop }));
   await waitFor(() => expect(capture.data.stop).toHaveBeenCalledTimes(1));

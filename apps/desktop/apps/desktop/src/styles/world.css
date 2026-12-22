@@ -1,2 +1,0 @@
-/* World: the office takes the whole screen (WorldFloor fills it edge to edge). */
-.world { position: relative; flex: 1; min-width: 0; min-height: 0; height: 100%; overflow: hidden; }

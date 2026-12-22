@@ -237,7 +237,6 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     ...(options.client ? { admin: electronAdmin(options.client), memoryImport: electronMemoryImport(options.client) } : {}),
     ...(shell.system ? { system: shell.system } : {}),
     ...(options.client ? { myNotes: electronMyNotes(options.client) } : {}),
-    worldAgents: async () => (await daemon().json<{ departments: import("../../../desktop/src/data/contract").WorldDepartment[] }>("GET", "/v3/chat/world")).departments,
     threadMap: () => daemon().json("GET", "/v3/chat/map"),
     sendThreadNote: (id, text, from) => daemon().json("POST", threadPath(id) + "/notes", { text, ...(from ? { from } : {}) }),
     moveThreadToWorktree: (id) => daemon().json("POST", threadPath(id) + "/move-to-worktree", {}),

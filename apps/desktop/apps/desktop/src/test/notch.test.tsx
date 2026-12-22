@@ -126,7 +126,7 @@ describe("Arca in the notch", () => {
     const { system, listeners } = notchBridge();
     render(<App data={fixtureData({ system, listChatThreads: async () => [thread("side", "Weekend plan"), thread("main", "Main control")] })} />);
     await screen.findByRole("button", { name: "Main control" });
-    fireEvent.click(screen.getByRole("button", { name: en.world }));
+    fireEvent.click(screen.getByRole("button", { name: en.notetaker }));
     await act(async () => listeners.actions!());
     expect(await screen.findByText("Body of Main control")).toBeTruthy();
   });

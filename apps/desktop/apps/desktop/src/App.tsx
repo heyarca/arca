@@ -44,7 +44,6 @@ import "./styles/swift-shell.css";
 
 // The chat canvas loads with the shell, since the agent can speak at any time; the other screens load on first visit.
 const Library = lazy(() => import("./screens/Library").then((m) => ({ default: m.Library })));
-const World = lazy(() => import("./screens/World").then((m) => ({ default: m.World })));
 
 export function App({ data = desktopData, recording }: {
   data?: DesktopData; recording?: RecordingData;
@@ -181,8 +180,7 @@ function Shell({ data, recording }: { data: DesktopData; recording?: RecordingDa
   const goTo = useCallback((to: Destination) => {
     if (to === "agent") openAgent();
     else if (to === "wiki") openNotetaker({}, "wiki");
-    else if (to === "notetaker") openRecording(null);
-    else { setPlace(to); setSheet(null); setWaiting(null); }
+    else openRecording(null);
   }, [openAgent, openNotetaker, openRecording]);
   // Briefing "Ask about this": an ordinary new chat with the quoted brief in the composer.
   const askAbout = useCallback((text: string) => { openChat(null); setDraft(text); }, [openChat]);
@@ -357,7 +355,7 @@ function Shell({ data, recording }: { data: DesktopData; recording?: RecordingDa
             {PLACES.map((to) => (
               <button key={to} type="button" aria-current={place === to ? "page" : undefined} className="nav-button"
                 aria-label={to === "agent" && news ? t("agentUnread") : t(to)} title={t(to)} onClick={() => goTo(to)}>
-                <span className="nav-glyph">{to === "notetaker" ? <SwiftGlyph name="library" /> : to === "agent" ? <ArcaPet size="nav" /> : <Icon name="globe" />}
+                <span className="nav-glyph">{to === "notetaker" ? <SwiftGlyph name="library" /> : <ArcaPet size="nav" />}
                   {to === "agent" && news && <span className="thread-live" data-status={news} />}</span>
                 <span>{t(to)}</span>
               </button>
@@ -448,10 +446,9 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
           welcomeExtra={<PhoneOffer signIn={signIn} />} owner={props.owner} onOpenNote={props.onOpenNote} />
         <QuestPanel key={signIn.ownerGeneration} data={data} chat={chat} onOpenPromise={props.onOpenPromise} onOpenChat={props.onOpenChat} />
       </div>
-        : place === "notetaker" ? <Library key={props.notetaker.entry} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord}
+        : <Library key={props.notetaker.entry} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord}
           recording={props.recordingState} recordingControl={props.recordingControl} focus={props.notetaker.focus} startWiki={props.wiki} onWiki={props.onWiki}
-          promiseId={props.notetaker.promiseId} noteId={props.notetaker.noteId} newNote={props.newNote} onNewNoteTaken={props.onNewNoteTaken} onOpenChat={props.onOpenChat} />
-          : <World data={data} onOpen={props.onOpenChat} />}
+          promiseId={props.notetaker.promiseId} noteId={props.notetaker.noteId} newNote={props.newNote} onNewNoteTaken={props.onNewNoteTaken} onOpenChat={props.onOpenChat} />}
     </Suspense>
     {sheet && <AccountSheet data={data} key={sheet.entry} section={sheet.section} signIn={signIn} relay={relay} cloudProfile={props.cloudProfile}
       reloadCloudProfile={props.reloadCloudProfile} onClose={props.closeSheet} onOpenPeople={props.onOpenWiki}

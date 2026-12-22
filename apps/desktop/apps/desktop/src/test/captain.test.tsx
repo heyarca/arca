@@ -1,8 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { WorldFloor } from "../components/WorldFloor";
 import { overlapsOf, projectFor, readSplit } from "../data/captain";
-import type { ChatThread, DesktopData, ThreadMap, WorldAgent } from "../data/contract";
+import type { ChatThread, DesktopData, ThreadMap } from "../data/contract";
 import { Chat } from "../screens/Chat";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
@@ -156,17 +155,6 @@ it("a steered note shows as a labelled note, and a held one waits above the comp
   expect(await screen.findByText(labels.noteFrom.replace("{title}", "Add docs"))).toBeTruthy();
   expect(screen.getByText("auth.ts changed").closest(".chat-bubble")).toBeNull();
   expect(screen.getByText(labels.resultFrom.replace("{title}", "Add docs") + labels["actionsUi.separator"] + labels.noteHeld)).toBeTruthy();
-});
-
-it("World draws a dashed line between two agents that overlap", () => {
-  const agent = (id: string, title: string): WorldAgent => ({ id, title, model: "gpt-6.2-sol", provider: "codex", role: "builder", status: "working",
-    startedAt: at, updatedAt: at, parentId: null, lastLine: "" });
-  const { container } = render(<WorldFloor departments={[{ id: "p1", title: "Arca", agents: [agent(A, "Fix login"), agent(B, "Add docs")] }]}
-    overlaps={map().overlaps} />);
-  expect(container.querySelector(`.overlap-lines line[data-overlap="${A}:${B}"]`)).toBeTruthy();
-  expect(screen.getByRole("button", { name: /Fix login.*Overlaps with Add docs/ })).toBeTruthy();
-  const plain = render(<WorldFloor departments={[{ id: "p1", title: "Arca", agents: [agent(A, "Fix login")] }]} overlaps={map().overlaps} />);
-  expect(plain.container.querySelector(".overlap-lines")).toBeNull();
 });
 
 it("Settings turns the busy-folder worktree default off through the daemon", async () => {

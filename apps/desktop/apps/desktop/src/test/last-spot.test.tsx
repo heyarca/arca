@@ -56,6 +56,7 @@ describe("launch", () => {
     [{ place: "chat" }, "Body of Main chat"],
     [{ place: "insights", thread: null }, "Body of Main chat"],
     [{ place: "actions", thread: null }, "Body of Main chat"],
+    [{ place: "world", thread: null }, "Body of Main chat"],
   ])("opens the agent for the older spot %j", async (saved, body) => {
     spot(saved);
     renderApp();
@@ -88,9 +89,9 @@ describe("while the chat list is still loading", () => {
     spot({ place: "agent", thread: "w" });
     const { listChatThreads, listed } = pending();
     renderApp({ listChatThreads });
-    fireEvent.click(entry("world"));
+    fireEvent.click(entry("notetaker"));
     await listed(threads);
-    await onView("world");
+    await onView("notetaker");
     expect(screen.queryByText("Body of Weekend plan")).toBeNull();
   });
 

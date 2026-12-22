@@ -35,10 +35,10 @@ describe("desktop shell navigation", () => {
     await screen.findByText(labels.emptyChats);
   });
 
-  it("shows exactly Notetaker, Agent and World, in that order", async () => {
+  it("shows exactly Notetaker and Agent, in that order", async () => {
     render(<App data={fixtureData()} />);
     expect(within(screen.getByRole("navigation")).getAllByRole("button").map((button) => button.getAttribute("aria-label")))
-      .toEqual(["Notetaker", "Agent", "World"]);
+      .toEqual(["Notetaker", "Agent"]);
     expect(entry(labels.agent).getAttribute("aria-current")).toBe("page");
     await screen.findByText(labels.emptyChats);
   });
@@ -53,7 +53,7 @@ describe("desktop shell navigation", () => {
     // The same from another place, after a side chat.
     fireEvent.click(screen.getByRole("button", { name: "Weekend plan" }));
     await screen.findByText("Body of Weekend plan");
-    fireEvent.click(entry(labels.world));
+    fireEvent.click(entry(labels.notetaker));
     fireEvent.click(entry(labels.agent));
     expect(await screen.findByText("Body of 메인 관제")).toBeTruthy();
   });
@@ -84,7 +84,7 @@ describe("desktop shell navigation", () => {
     fireEvent.click(await screen.findByRole("button", { name: labels.agentUnread }));
     expect(await screen.findByText("Body of 메인 관제")).toBeTruthy();
     expect(visit).toHaveBeenCalledWith(id, { action: "visit", opened: true });
-    fireEvent.click(entry(labels.world));
+    fireEvent.click(entry(labels.notetaker));
     await waitFor(() => expect(entry(labels.agent)).toBeTruthy());
     expect(screen.queryByRole("button", { name: labels.agentUnread })).toBeNull();
   });
@@ -278,7 +278,7 @@ describe("desktop shell navigation", () => {
     focus.mockReturnValue(true);
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     expect(visit).toHaveBeenCalledWith(id, { action: "visit", opened: false });
-    fireEvent.click(entry(labels.world));
+    fireEvent.click(entry(labels.notetaker));
     expect(entry(labels.agent)).toBeTruthy();
   });
 
@@ -389,12 +389,6 @@ describe("desktop shell navigation", () => {
     await act(async () => publish(current));
     await waitFor(() => expect(screen.getByRole("button", { name: labels.account }).textContent).toContain(identity.email));
     expect((await screen.findByRole("button", { name: labels.libraryUiWiki })).getAttribute("aria-current")).toBe("true");
-  });
-
-  it("opens World as the office", async () => {
-    render(<App data={fixtureData()} />);
-    fireEvent.click(entry(labels.world));
-    expect(await screen.findByRole("group", { name: labels.world })).toBeTruthy();
   });
 });
 

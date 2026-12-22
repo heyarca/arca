@@ -1,5 +1,5 @@
 /** The sidebar's places, in order. The first one is what a first launch opens. */
-export const PLACES = ["notetaker", "agent", "world"] as const;
+export const PLACES = ["notetaker", "agent"] as const;
 export type Place = typeof PLACES[number];
 
 /** Where the person was: the place, the Notetaker's Wiki side, and the chat that was open. */
@@ -7,7 +7,7 @@ export type Spot = { place: Place; wiki: boolean; thread: string | null };
 
 const KEY = "arca:lastSpot";
 /** Names saved by older versions, and the place that holds their content now. Any other name opens the first place. */
-const RENAMED: Record<string, Place> = { library: "notetaker", memory: "notetaker", chat: "agent", insights: "agent", actions: "agent" };
+const RENAMED: Record<string, Place> = { library: "notetaker", memory: "notetaker", chat: "agent", insights: "agent", actions: "agent", world: "agent" };
 
 export function readSpot(): Spot {
   let saved: { place?: unknown; wiki?: unknown; thread?: unknown } = {};

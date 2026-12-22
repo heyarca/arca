@@ -125,7 +125,7 @@ const PROBE = `(() => {
       w.interactive = performance.timeOrigin + performance.now();
       const scripts = performance.getEntriesByType("resource").filter((e) => /[.]m?js([?]|$)/.test(e.name));
       w.js = { files: scripts.length, kb: Math.round(scripts.reduce((n, e) => n + (e.decodedBodySize || 0), 0) / 1024) };
-      w.screen = el.closest(".chat-stage") ? "agent" : el.closest(".library-split") ? "notetaker" : "world";
+      w.screen = el.closest(".chat-stage") ? "agent" : "notetaker";
     }
   }
   return JSON.stringify({

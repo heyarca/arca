@@ -11,7 +11,7 @@ import { MarkdownContent } from "../components/MarkdownContent";
 import { MeetingSummary } from "../components/MeetingSummary";
 import { requestSettingsSection } from "../data/settingsNav";
 import { ProviderLogo } from "../components/ModelPicker";
-import { agentMark, modelDisplay } from "../data/worldAgents";
+import { agentMark, modelDisplay } from "../data/modelNames";
 import { MeetingDiagram } from "../components/MeetingDiagram";
 import { MeetingSnapshots } from "../components/MeetingSnapshots";
 import { RecordingAudioBar, useRecordingPlayback } from "../components/RecordingAudioBar";

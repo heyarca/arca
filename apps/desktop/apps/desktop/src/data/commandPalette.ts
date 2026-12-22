@@ -42,7 +42,7 @@ export const neighbourThread = (ids: string[], selectedId: string | null, step: 
 };
 
 // How the list reads top to bottom; anything not named sorts last.
-const ORDER = ["new-chat", "go-notetaker", "go-wiki", "go-agent", "go-world", "settings",
+const ORDER = ["new-chat", "go-notetaker", "go-wiki", "go-agent", "settings",
   "thread-previous", "thread-next", "search-chats", "terminal", "terminal-new", "diff"];
 const orderOf = (id: string) => { const at = ORDER.indexOf(id); return at < 0 ? ORDER.length : at; };
 

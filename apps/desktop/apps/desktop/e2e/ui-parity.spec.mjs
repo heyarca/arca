@@ -30,10 +30,10 @@ it("keeps the Swift layout functional in both languages, appearances and window 
       await $('[data-fixture="arca-e2e-ui-fixture"]').waitForExist({ reverse: true });
       log(`UI-PROOF route ${language} ${appearance}`);
       await browser.execute(() => { window.location.hash = "#ui-fixture"; });
-      // The app opens on the Notetaker; the sidebar is Notetaker, Agent, World.
+      // The app opens on the Notetaker; the sidebar is Notetaker, Agent.
       await $('[data-fixture="arca-e2e-ui-fixture"] .swiftLib').waitForDisplayed();
       const nav = await $$(".primary-nav .nav-button");
-      assert.equal(nav.length, 3, "The sidebar must hold exactly three places");
+      assert.equal(nav.length, 2, "The sidebar must hold exactly two places");
       await browser.setWindowSize(1440, 900);
       await $("button.swiftLib-row").waitForDisplayed();
       await snapshot(`${language}-${appearance}-notetaker-wide`);
@@ -77,9 +77,6 @@ it("keeps the Swift layout functional in both languages, appearances and window 
       assert.ok(loadedMasks.every(Boolean), "The packaged CSP must permit the actual mask assets");
       await snapshot(`${language}-${appearance}-profile-wide`);
       await $(".account-sheet-close").click();
-      await nav[2].click();
-      await $(".world").waitForDisplayed();
-      await snapshot(`${language}-${appearance}-world-wide`);
       await $(".account-chip").click();
       await $(".account-sheet .swift-profile").waitForDisplayed();
       await browser.setWindowSize(900, 700);
