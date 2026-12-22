@@ -1,4 +1,4 @@
-/* Threads that know about each other: the overlap banner, the main chat's thread map and the split card. */
+/* Threads that know about each other: the overlap banner, the main chat's thread map, and the task and split cards. */
 .overlap-banner { display: grid; gap: 6px; margin-bottom: 8px; }
 .overlap-row { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: start; gap: 4px 10px; padding: 9px 12px;
   border: 1px solid color-mix(in srgb, #e8572a 38%, var(--line2)); border-radius: var(--radius-md); background: color-mix(in srgb, #e8572a 7%, var(--surface2));
@@ -31,6 +31,27 @@
 .map-meta { grid-column: 2; color: var(--mute); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .map-run { display: grid; padding: 5px 6px 5px 22px; }
 
+/* Work a reply handed off, close under that reply. The card is quieter than the words above it. */
+.task-cards { display: grid; justify-items: start; gap: 6px; margin-top: -6px; }
+.task-card { display: flex; align-items: center; gap: 10px; width: min(100%, 340px); min-height: 60px; padding: 10px 14px; border: 0; border-radius: 18px;
+  background: var(--surface); color: var(--ink); font: 500 15px/20px var(--font); text-align: start; }
+button.task-card { cursor: pointer; transition: background-color .15s ease, scale .18s cubic-bezier(.34, 1.56, .64, 1); }
+button.task-card:hover { background: color-mix(in srgb, var(--ink) 5%, var(--surface)); }
+button.task-card:active { scale: .985; }
+button.task-card:focus-visible { outline: 2px solid #e8572a; outline-offset: 2px; }
+.task-card > .icon { flex: 0 0 14px; width: 14px; height: 14px; margin-inline-start: auto; color: var(--mute); }
+.task-emoji { flex: 0 0 auto; font-size: 20px; line-height: 24px; }
+.task-text { display: grid; gap: 1px; min-width: 0; }
+.task-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-text strong { font-weight: 600; }
+.task-state { color: var(--mute); font: 400 13px/18px var(--font); font-variant-numeric: tabular-nums; }
+.task-state i { display: inline-block; width: 7px; height: 7px; margin-inline-end: 6px; border-radius: 50%; background: var(--mute); vertical-align: 1px; }
+.task-card[data-status="running"] .task-state i { background: var(--live); }
+.task-card[data-status="needsYou"] .task-state i { background: #e8a317; }
+.task-card[data-status="failed"] .task-state i { background: var(--rec); }
+.task-card[data-status="done"] .task-state i, .task-card[data-status="stopped"] .task-state i { display: none; }
+.task-card[data-status="needsYou"] .task-state, .task-card[data-status="failed"] .task-state { color: var(--ink); }
+
 .split-card { width: min(100%, 560px); margin-top: 6px; padding: 14px; border-radius: 20px 20px 20px 6px; background: var(--surface); color: var(--ink); font: 500 14px/20px var(--font); }
 .split-card h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding-inline: 4px; font: 650 16px/22px var(--font); }
 .split-card h3 .icon { width: 16px; height: 16px; color: #e8572a; }
@@ -52,6 +73,8 @@
 .chat-note[data-kind="result"] { border-color: color-mix(in srgb, var(--live) 50%, var(--line2)); }
 
 @media (prefers-reduced-motion: no-preference) {
-  .overlap-row, .split-card, .chat-note { animation: captain-in .28s cubic-bezier(.2, .9, .3, 1.15) both; }
+  .overlap-row, .task-card, .split-card, .chat-note { animation: captain-in .28s cubic-bezier(.2, .9, .3, 1.15) both; }
+  .task-card[data-status="running"] .task-state i { animation: task-pulse 1.8s ease-in-out infinite; }
 }
+@keyframes task-pulse { 50% { opacity: .35; } }
 @keyframes captain-in { from { opacity: 0; transform: translateY(4px) scale(.985); } }

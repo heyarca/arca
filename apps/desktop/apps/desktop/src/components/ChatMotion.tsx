@@ -48,9 +48,19 @@ export function TypingEyes({ size = 34 }: { size?: number }) {
   );
 }
 
-function clock(ms: number) {
+/** Elapsed time: `4:07`, or `1:04:07` from an hour on. */
+export function clock(ms: number) {
   const seconds = Math.max(0, Math.floor(ms / 1000));
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds / 60) % 60;
+  const two = (n: number) => String(n).padStart(2, "0");
+  return hours ? `${hours}:${two(minutes)}:${two(seconds % 60)}` : `${minutes}:${two(seconds % 60)}`;
+}
+
+/** The time now, read again every `everyMs` while the window is visible. */
+export function useNow(everyMs: number) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => pollWhileVisible(() => setNow(Date.now()), everyMs, false), [everyMs]);
+  return now;
 }
 
 /// The working row under a turn in flight: moving eyes, dots and elapsed time.
@@ -58,8 +68,7 @@ function clock(ms: number) {
 export function WorkingRow({ since }: { since: string }) {
   const { t } = useLanguage();
   const start = new Date(since).getTime();
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => pollWhileVisible(() => setNow(Date.now()), 1000, false), []);
+  const now = useNow(1000);
   return (
     <div className="working-row" role="status" aria-live="polite">
       <TypingEyes />

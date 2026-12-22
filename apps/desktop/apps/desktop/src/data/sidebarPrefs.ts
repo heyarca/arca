@@ -4,7 +4,8 @@ import { useSyncExternalStore } from "react";
 
 const KEY = "arcaSidebarPrefs";
 /** `onlyProject`: the "show only this project" filter; the sidebar and ⌘1-9 both read it.
- *  `mainThread`: the one ongoing chat with Arca, pinned on top (Muse's main chat). `historyOpen`: the grey History fold. */
+ *  `mainThread`: the one ongoing chat with Arca, pinned on top. The daemon owns the choice; this is a copy of
+ *  its answer. `historyOpen`: the grey History fold. */
 export type SidebarPrefs = { snoozedOpen: boolean; settledOpen: boolean; onlyProject: string | null; mainThread: string | null; historyOpen: boolean };
 const DEFAULTS: SidebarPrefs = { snoozedOpen: true, settledOpen: false, onlyProject: null, mainThread: null, historyOpen: false };
 const listeners = new Set<() => void>();

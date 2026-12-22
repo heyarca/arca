@@ -73,20 +73,37 @@ export type MapThread = { id: string; title: string; projectId: string; projectT
   branch: string | null; status: "working" | "blocked" | "idle"; files: string[] };
 /** Two threads that collide: one folder without separate worktrees, or the same file. */
 export type ThreadOverlap = { threads: [string, string]; kind: "folder" | "file"; files: string[] };
-/** One part of an approved captain split and how it went. */
-export type CaptainTask = { title: string; projectId: string; provider: string | null; model: string | null; threadId: string | null;
-  status: "waiting" | "running" | "done" | "failed"; summary: string | null; commit: string | null; after: number[]; followed?: boolean };
-export type CaptainRun = { id: string; mainThreadId: string; title: string; createdAt: string; tasks: CaptainTask[] };
-export type ThreadMap = { threads: MapThread[]; overlaps: ThreadOverlap[]; captain?: CaptainRun[] };
+/** What kind of work it is; the daemon picks the model from it. */
+export type WorkKind = "routine" | "hard" | "ui";
+/** One piece of work in its own thread: a task the main chat handed off, or a part of an approved split. */
+export type CaptainTask = { title: string; emoji: string | null; projectId: string; provider: string | null; model: string | null; threadId: string | null;
+  /** "stopped": the person stopped it in its thread. */
+  status: "waiting" | "running" | "done" | "failed" | "stopped"; summary: string | null; commit: string | null; after: number[];
+  startedAt: string | null; endedAt: string | null;
+  /** It waits for an answer or an approval in its thread. */
+  needsYou: boolean;
+  /** The newest thing it did, while it runs. */
+  step: { type: ChatActivity["type"]; title?: string | null; detail?: string | null } | null };
+/** `replyId`: the reply in the main chat that handed the task off; null for a split. */
+export type CaptainRun = { id: string; mainThreadId: string; title: string; createdAt: string; replyId: string | null; tasks: CaptainTask[] };
+export type ThreadMap = { threads: MapThread[]; overlaps: ThreadOverlap[]; captain?: CaptainRun[];
+  /** The model each kind of work would run on now; a kind without one has nothing ready. */
+  models?: Partial<Record<WorkKind, { provider: string; model: string }>> };
 /** A note another thread (or Arca) sent this one; `delivery` says whether it reached the agent yet. */
 export type ThreadNote = { id: string; from: string | null; fromTitle: string; kind: "note" | "result"; text: string; createdAt: string;
   delivery: "held" | "steered" | "with-message" };
-export type SplitTaskInput = { title: string; task: string; projectId: string; provider?: string; model?: string; after: number[] };
+export type SplitTaskInput = { title: string; task: string; projectId: string; kind: WorkKind; after: number[] };
+/** Why Arca started a message itself. */
+export type ArcaReason = { kind: "recording" | "morning" | "deadline" | "task"; title?: string; outcome?: "notes" | "transcript" | "done" | "failed" };
 /** A thread whose message text matches a search (the engine's bounded thread search). */
 export type ThreadSearchHit = { threadId: string; snippet: string; source?: "user" | "assistant" };
 export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null; delivery?: "sending" | "queued" | "steered"; attachments?: ChatAttachment[]; briefing?: BriefingMessageMeta;
   /** "arca": Arca sent this itself (the follow-up on unfinished asks), not the person. */
   sender?: "arca";
+  /** Arca started this message; the reasons make the small line above it. */
+  reasons?: ArcaReason[];
+  /** In a task's thread: the instructions the main chat handed over. The person did not type them. */
+  handedOff?: boolean;
   /** A note another thread sent, shown as a labelled note instead of the person's bubble. */
   note?: { fromTitle: string; kind: "note" | "result" } };
 /** One thing the person asked in a chat message, tracked outside the model until it is kept, put off or dropped. */
@@ -126,6 +143,8 @@ export type ChatThread = Omit<NativeChatThread, "messages"> & {
   lastActivity?: string;
   empty?: boolean;
   system?: boolean;
+  /** The one ongoing chat with Arca, as the daemon has it. */
+  isMain?: boolean;
   projectTitle?: string;
   options?: { id: string; value: string | boolean }[];
   accessMode?: string;
@@ -170,15 +189,16 @@ export type ChatThread = Omit<NativeChatThread, "messages"> & {
   autoWorktree?: boolean;
 };
 
-/// Proactive briefings (the daemon's owner-bound briefing store). Wire DTOs of
-/// `/v3/briefings*`; reason codes are stable technical identifiers the UI maps
-/// to strings in ./briefings.ts.
+/// Arca speaking first (`/v3/briefings*`): the saved settings, the newest events, and the messages
+/// of the old Briefings chat. Reasons are technical codes the UI maps to strings in ./briefings.ts.
 export type WeatherLocation = { name: string; latitude: number; longitude: number };
 export type ApprovedSource = { id: string; label: string; url: string; kind: "feed" | "page" };
 export type BriefingSettings = {
+  /** On until the person turns it off. */
   enabled: boolean;
-  consentToModelProcessing: boolean;
-  language: "en" | "ko";
+  /** null: the language of the chat. */
+  language: "en" | "ko" | null;
+  /** Empty: this Mac's. */
   timezone: string;
   morningTime: string;
   quietStart: string;
@@ -190,23 +210,29 @@ export type BriefingSettings = {
   weather: WeatherLocation | null;
   sources: ApprovedSource[];
 };
-export type BriefingRun = {
+/** Something Arca may start a message about, and what became of it. */
+export type ArcaEvent = {
   id: string;
-  kind: "morning" | "deadline" | "manual";
-  status: "queued" | "collecting" | "generating" | "delivered" | "suppressed" | "failed";
-  createdAt: string;
-  updatedAt: string;
-  deliveredAt: string | null;
-  /** Stable technical reason for suppressed/failed/deferred runs; never a provider error. */
+  kind: ArcaReason["kind"];
+  status: "waiting" | "said" | "quiet" | "dropped";
+  /** Why it was not told, or why the last try failed. It can hold an engine's words: never show it as it is. */
   reason: string | null;
+  createdAt: string;
+  settledAt: string | null;
   messageId: string | null;
 };
 export type BriefingState = {
   revision: number;
   settings: BriefingSettings;
+  /** The time zone the settings mean now. */
+  zone: string;
   nextScheduledAt: string | null;
-  recentRuns: BriefingRun[];
+  /** Why the main chat's model cannot write first, or null when it can. */
+  silent: "signedOut" | "cannotRun" | null;
+  recent: ArcaEvent[];
   settingsAudit: { at: string; revision: number; fields: string[] }[];
+  /** How many messages the old Briefings chat still holds. */
+  oldMessages: number;
 };
 export type BriefingSource = {
   id: string;
@@ -313,8 +339,8 @@ export type ChatSelection = {
   sourcePlanId?: string;
   /** Starts a fresh provider session without the earlier conversation (`/clear`). */
   freshContext?: boolean;
-  /** Sent from Arca's main chat: the agent sees the other threads and may propose a split. */
-  captain?: boolean;
+  /** New chats only: this becomes the main chat, or opens the one there is. */
+  main?: boolean;
 };
 export type ChatOption = { id: string; name: string; isDefault?: boolean };
 export type ChatModel = { isDefault?: boolean; id: string; name: string; reasoningLevels: ChatOption[]; speedTiers: ChatOption[]; meetingGateway?: boolean };
@@ -455,16 +481,16 @@ export interface DesktopData {
     onOpenMeeting?(listener: (meetingId: string | null) => void): () => void;
     onQuestionsChanged(listener: (thread: string) => void): () => void;
   };
-  /** The daemon's briefing store; absent where the host has no briefing routes. */
+  /** Arca speaking first; absent where the host has no such routes. */
   briefings?: {
     state(): Promise<BriefingState>;
     /** Whole-settings write; the daemon rejects a stale `expectedRevision` with 409. */
     saveSettings(expectedRevision: number, settings: BriefingSettings): Promise<BriefingState>;
     /** Explicit location lookup (`GET /v3/briefings/locations?q=`); never called on the user's behalf alone. */
     locations(query: string): Promise<WeatherLocation[]>;
-    /** Idempotent by `commandId`; a deferred or quiet run comes back queued, never as a false success. */
-    run(commandId: string): Promise<BriefingRun>;
-    /** Hides delivered bodies; the daemon keeps the dedup ledger and audit. */
+    /** The morning message now, whatever the hour. One event per `commandId`. */
+    run(commandId: string): Promise<ArcaEvent>;
+    /** Empties the old Briefings chat. */
     clearHistory(expectedRevision: number): Promise<BriefingState>;
   };
   /** Reviewed calendar events: writable calendars and one confirmed write per draft. */
@@ -477,6 +503,8 @@ export interface DesktopData {
   sendThreadNote?(threadId: string, text: string, from?: string): Promise<{ id: string; delivery: ThreadNote["delivery"] }>;
   /** Gives a thread that shares its project folder its own new worktree (between runs only). */
   moveThreadToWorktree?(threadId: string): Promise<{ worktreePath: string; branch: string }>;
+  /** Hands over the main chat this window remembers from before the daemon kept it, or null. The answer is the daemon's own choice. */
+  claimMainChat?(threadId: string | null): Promise<{ threadId: string | null }>;
   /** Starts an approved captain split: one thread per part, each in a new worktree. */
   startCaptainSplit?(split: { id: string; mainThreadId: string; title: string; tasks: SplitTaskInput[] }): Promise<{ run: CaptainRun }>;
   /** Whether a new chat in a folder another thread works in gets its own worktree (default on). */

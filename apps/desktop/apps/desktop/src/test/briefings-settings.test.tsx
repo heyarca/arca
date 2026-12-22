@@ -1,6 +1,6 @@
-// Regression tests for the Briefings settings section: capability gating,
-// consent before enable, revision-checked saves, run history with mapped
-// reasons, explicit weather lookup, idempotent send-now and confirmed clear.
+// Settings for Arca writing first: one switch that is on by default and applies at once, what the
+// text says about reading and sending, why Arca is silent, revision-checked saves, what it told
+// lately, "send now", and emptying the old Briefings chat.
 
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -49,7 +49,7 @@ describe("briefing settings section", () => {
   it("shows the section and the saved schedule values", async () => {
     const { api, data } = briefingData();
     openBriefings(data);
-    expect(await screen.findByRole("switch", { name: labels.briefingEnable })).toBeTruthy();
+    expect((await screen.findByRole<HTMLInputElement>("switch", { name: labels.briefingEnable })).checked).toBe(true);
     expect(api.state).toHaveBeenCalledExactlyOnceWith();
     expect((screen.getByLabelText(labels.briefingMorningTime) as HTMLInputElement).value).toBe("08:00");
     expect((screen.getByLabelText(labels.briefingQuietStart) as HTMLInputElement).value).toBe("22:00");
@@ -85,41 +85,72 @@ describe("briefing settings section", () => {
     })));
   });
 
-  it("requires the processing consent before briefings can be enabled", async () => {
+  it("asks no question: the switch is on, says what Arca reads and sends, and an off is saved at once", async () => {
     const { api, data } = briefingData();
     openBriefings(data);
-    const enable = await screen.findByRole("switch", { name: labels.briefingEnable }) as HTMLInputElement;
-    expect(enable.disabled).toBe(true);
-    fireEvent.click(screen.getByRole("checkbox", { name: labels.briefingConsent }));
-    expect((screen.getByRole("switch", { name: labels.briefingEnable }) as HTMLInputElement).disabled).toBe(false);
-    fireEvent.click(screen.getByRole("switch", { name: labels.briefingEnable }));
+    const enable = await screen.findByRole<HTMLInputElement>("switch", { name: labels.briefingEnable });
+    expect(enable.checked).toBe(true);
+    expect(document.getElementById(enable.getAttribute("aria-describedby")!)?.textContent).toBe(labels.briefingReads);
+    expect(screen.getByText(labels.briefingAlways)).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: /agree/i })).toBeNull();
+    // An edit that is not saved yet stays an edit.
+    fireEvent.change(screen.getByLabelText(labels.briefingMorningTime), { target: { value: "07:30" } });
+    fireEvent.click(enable);
+    await vi.waitFor(() => expect(api.saveSettings).toHaveBeenCalledExactlyOnceWith(7, { ...briefingSettingsBase, enabled: false }));
+    await vi.waitFor(() => expect(enable.checked).toBe(false));
+    expect((screen.getByLabelText(labels.briefingMorningTime) as HTMLInputElement).value).toBe("07:30");
     fireEvent.click(screen.getByRole("button", { name: labels.briefingSave }));
-    await vi.waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith(7,
-      expect.objectContaining({ enabled: true, consentToModelProcessing: true })));
+    await vi.waitFor(() => expect(api.saveSettings).toHaveBeenLastCalledWith(8, { ...briefingSettingsBase, enabled: false, morningTime: "07:30" }));
   });
 
-  it("lists run history with kind, status and a mapped reason", async () => {
+  it("says why Arca cannot write first, and only then", async () => {
+    for (const [silent, text] of [["signedOut", labels.briefingSilentSignedOut], ["cannotRun", labels.briefingSilentCannotRun]] as const) {
+      const view = renderSettings(fixtureData({ briefings: briefingApi(briefingState({ silent })) }));
+      fireEvent.click(screen.getByRole("tab", { name: labels["settingsUi.briefings"] }));
+      expect(await screen.findByText(text)).toBeTruthy();
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: labels.briefingSendNow }).disabled).toBe(true);
+      view.unmount();
+    }
+    openBriefings(briefingData().data);
+    await screen.findByRole("switch", { name: labels.briefingEnable });
+    expect(screen.queryByText(labels.briefingSilentSignedOut)).toBeNull();
+    expect(screen.queryByText(labels.briefingSilentCannotRun)).toBeNull();
+  });
+
+  it("follows the language of the chat and this Mac's time zone until one is chosen", async () => {
+    const api = briefingApi(briefingState({ settings: { ...briefingSettingsBase, timezone: "" }, zone: "Europe/Lisbon" }));
+    openBriefings(fixtureData({ briefings: api }));
+    const zone = await screen.findByLabelText<HTMLInputElement>(labels.briefingTimezone);
+    expect([zone.value, zone.placeholder]).toEqual(["", "Europe/Lisbon"]);
+    expect(screen.queryByText(labels.briefingInvalidTimezone)).toBeNull();
+    expect(selectTrigger(labels.briefingLanguage).textContent).toBe(labels.briefingLanguageAuto);
+    pickOption(labels.briefingLanguage, labels.languageKorean);
+    pickOption(labels.briefingLanguage, labels.briefingLanguageAuto);
+    fireEvent.change(zone, { target: { value: "Asia/Tokyo" } });
+    fireEvent.click(screen.getByRole("button", { name: labels.briefingSave }));
+    await vi.waitFor(() => expect(api.saveSettings).toHaveBeenCalledExactlyOnceWith(7, expect.objectContaining({ timezone: "Asia/Tokyo", language: null })));
+  });
+
+  it("lists what Arca told lately, and what it did not and why", async () => {
     const { data } = briefingData();
     openBriefings(data);
     const history = await screen.findByRole("list", { name: labels.briefingRecent });
     const rows = within(history).getAllByRole("listitem");
-    expect(within(rows[0]!).getByText(labels.briefingRunMorning)).toBeTruthy();
-    expect(within(rows[0]!).getByText(labels.briefingStatusDelivered)).toBeTruthy();
-    expect(within(rows[1]!).getByText(labels.briefingStatusSuppressed)).toBeTruthy();
-    expect(within(rows[1]!).getByText(labels.briefingReasonNoContent)).toBeTruthy();
+    expect(within(rows[0]!).getByText(labels.briefingEventMorning)).toBeTruthy();
+    expect(within(rows[0]!).getByText(labels.briefingEventSaid)).toBeTruthy();
+    expect(within(rows[1]!).getByText(labels.briefingEventRecording)).toBeTruthy();
+    expect(within(rows[1]!).getByText(labels.briefingEventDropped)).toBeTruthy();
+    expect(within(rows[1]!).getByText(labels.briefingWhyDeleted)).toBeTruthy();
   });
 
-  it("sends a manual run with a fresh idempotent id and shows the queued outcome", async () => {
-    const enabled = briefingState({ settings: { ...briefingSettingsBase, enabled: true, consentToModelProcessing: true } });
-    const api = briefingApi(enabled);
+  it("asks for a message now, also with the switch off, under a fresh id each time", async () => {
+    const api = briefingApi(briefingState({ settings: { ...briefingSettingsBase, enabled: false } }));
     openBriefings(fixtureData({ briefings: api }));
     fireEvent.click(await screen.findByRole("button", { name: labels.briefingSendNow }));
-    await vi.waitFor(() => expect(api.run).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^.{8,}$/)));
-    expect(await screen.findByText(labels.briefingStatusQueued)).toBeTruthy();
-    const firstId = api.run.mock.calls[0]?.[0];
-    fireEvent.click(screen.getByRole("button", { name: labels.briefingSendNow }));
-    await vi.waitFor(() => expect(api.run).toHaveBeenCalledTimes(2));
-    expect(api.run.mock.calls[1]?.[0]).not.toBe(firstId);
+    await vi.waitFor(() => expect(api.run).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^[A-Za-z0-9-]{8,}$/)));
+    expect(await screen.findByText(labels.briefingEventWaiting)).toBeTruthy();
+    // One at a time: the button waits for the answer.
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: labels.briefingSendNow }).disabled).toBe(true);
   });
 
   it("shows a concise timezone error and blocks save until the zone is valid", async () => {
@@ -131,48 +162,39 @@ describe("briefing settings section", () => {
     expect(save.disabled).toBe(true);
     fireEvent.click(save);
     expect(api.saveSettings).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: labels["briefingUseMacTimezone"] }));
-    expect((screen.getByLabelText(labels.briefingTimezone) as HTMLInputElement).value).not.toBe("Not/AZone");
+    fireEvent.click(screen.getByRole("button", { name: labels.briefingUseMacTimezone }));
+    expect((screen.getByLabelText(labels.briefingTimezone) as HTMLInputElement).value).toBe("");
     expect(screen.queryByText(labels.briefingInvalidTimezone)).toBeNull();
   });
 
-  it("keeps send now disabled until the saved settings enable and consent to briefings", async () => {
-    const { api, data } = briefingData();
-    openBriefings(data);
-    const send = await screen.findByRole("button", { name: labels.briefingSendNow }) as HTMLButtonElement;
-    expect(send.disabled).toBe(true);
-    fireEvent.click(send);
-    expect(api.run).not.toHaveBeenCalled();
-  });
-
-  it("polls a manual run while visible and never overwrites unsaved form edits", { timeout: 15_000 }, async () => {
-    const enabled = briefingState({ settings: { ...briefingSettingsBase, enabled: true, consentToModelProcessing: true } });
-    const delivered = briefingState({
-      settings: enabled.settings,
-      recentRuns: [
-        { id: "run-9", kind: "manual", status: "delivered", createdAt: "2026-12-01T10:00:00+09:00", updatedAt: "2026-12-01T10:01:00+09:00", deliveredAt: "2026-12-01T10:01:00+09:00", reason: null, messageId: "brief-9" },
-        ...enabled.recentRuns,
-      ],
-    });
-    const api = briefingApi(enabled);
-    api.state.mockResolvedValueOnce(enabled).mockResolvedValueOnce(delivered).mockResolvedValue(delivered);
+  it("follows the asked message while visible and never overwrites unsaved form edits", { timeout: 15_000 }, async () => {
+    const api = briefingApi();
     openBriefings(fixtureData({ briefings: api }));
     fireEvent.click(await screen.findByRole("button", { name: labels.briefingSendNow }));
     const line = await screen.findByRole("status");
-    expect(within(line).getByText(labels.briefingStatusQueued)).toBeTruthy();
-    // The person keeps typing while the run is followed in the background.
+    expect(within(line).getByText(labels.briefingEventWaiting)).toBeTruthy();
+    const asked = await api.run.mock.results[0]!.value;
+    api.state.mockResolvedValue(briefingState({ recent: [{ ...asked, status: "said", settledAt: "2026-12-01T10:01:00+09:00", messageId: "arca-9" }] }));
+    // The person keeps typing while Arca writes.
     fireEvent.change(screen.getByLabelText(labels.briefingMorningTime), { target: { value: "07:45" } });
     await vi.waitFor(() => {
-      const status = screen.getByRole("status");
-      expect(within(status).getByText(labels.briefingStatusDelivered)).toBeTruthy();
+      expect(within(screen.getByRole("status")).getByText(labels.briefingEventSaid)).toBeTruthy();
       expect((screen.getByLabelText(labels.briefingMorningTime) as HTMLInputElement).value).toBe("07:45");
     }, { timeout: 12_000 });
-    expect(api.state.mock.calls.length).toBeGreaterThanOrEqual(2);
+    // Then another one can be asked for.
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: labels.briefingSendNow }).disabled).toBe(false);
   });
 
-  it("asks for confirmation before clearing the briefing history", async () => {
-    const { api, data } = briefingData();
-    openBriefings(data);
+  it("offers to empty the old Briefings chat only while it holds something, and asks first", async () => {
+    const { data } = briefingData();
+    const view = renderSettings(data);
+    fireEvent.click(screen.getByRole("tab", { name: labels["settingsUi.briefings"] }));
+    await screen.findByRole("switch", { name: labels.briefingEnable });
+    expect(screen.queryByRole("button", { name: labels.briefingClear })).toBeNull();
+    view.unmount();
+
+    const api = briefingApi(briefingState({ oldMessages: 3 }));
+    openBriefings(fixtureData({ briefings: api }));
     fireEvent.click(await screen.findByRole("button", { name: labels.briefingClear }));
     const dialog = screen.getByRole("alertdialog", { name: labels.briefingClear });
     fireEvent.click(within(dialog).getByRole("button", { name: labels.cancel }));
@@ -180,6 +202,8 @@ describe("briefing settings section", () => {
     fireEvent.click(screen.getByRole("button", { name: labels.briefingClear }));
     fireEvent.click(within(screen.getByRole("alertdialog", { name: labels.briefingClear })).getByRole("button", { name: labels.briefingClearConfirmButton }));
     await vi.waitFor(() => expect(api.clearHistory).toHaveBeenCalledExactlyOnceWith(7));
+    expect(await screen.findByText(labels.briefingCleared)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: labels.briefingClear })).toBeNull();
   });
 
   it("looks up a weather location only when asked and saves the picked result", async () => {
@@ -212,23 +236,21 @@ describe("briefing settings section", () => {
       expect.objectContaining({ sources: [{ id: expect.any(String), label: "Arca notes", url: "https://arca.test/blog", kind: "page" }] })));
   });
 
-  it("renders an unmapped reason as a fixed localized status without leaking raw text", async () => {
+  it("never shows the raw words of a failure", async () => {
     const leaky = "status-503 https://provider.example/callback?token=1";
     const state = briefingState({
-      recentRuns: [
-        { id: "run-x", kind: "morning", status: "failed", createdAt: "2026-12-01T08:00:00+09:00", updatedAt: "2026-12-01T08:01:00+09:00", deliveredAt: null, reason: leaky, messageId: null },
-        { id: "run-y", kind: "manual", status: "suppressed", createdAt: "2026-11-30T18:00:00+09:00", updatedAt: "2026-11-30T18:00:10+09:00", deliveredAt: null, reason: "validation:citation", messageId: null },
-        { id: "run-z", kind: "deadline", status: "failed", createdAt: "2026-11-29T18:00:00+09:00", updatedAt: "2026-11-29T18:00:10+09:00", deliveredAt: null, reason: "status-503", messageId: null },
+      recent: [
+        { id: "a", kind: "morning", status: "waiting", createdAt: "2026-12-01T08:00:00+09:00", settledAt: null, reason: leaky, messageId: null },
+        { id: "b", kind: "task", status: "dropped", createdAt: "2026-11-30T18:00:00+09:00", settledAt: "2026-11-30T18:00:10+09:00", reason: leaky, messageId: null },
+        { id: "c", kind: "deadline", status: "dropped", createdAt: "2026-11-29T18:00:00+09:00", settledAt: "2026-11-29T18:00:10+09:00", reason: "failed", messageId: null },
       ],
     });
     openBriefings(fixtureData({ briefings: briefingApi(state) }));
     const history = await screen.findByRole("list", { name: labels.briefingRecent });
-    expect(within(history).getByText(labels.briefingReasonUnknown)).toBeTruthy();
-    expect(within(history).getByText(labels.briefingReasonValidation.replace("{code}", "citation"))).toBeTruthy();
-    expect(within(history).getByText(labels.briefingReasonSourceStatus.replace("{code}", "503"))).toBeTruthy();
-    // Neither the raw unmapped reason nor its URL/provider text reaches the DOM.
+    expect(within(history).getByText(labels.briefingWhyRetry)).toBeTruthy();
+    expect(within(history).getByText(labels.briefingWhyFailed)).toBeTruthy();
     expect(document.body.textContent).not.toContain("provider.example");
-    expect(document.body.textContent).not.toContain(leaky);
+    expect(document.body.textContent).not.toContain("503");
   });
 
   it("reports a revision conflict and reloads the latest state", async () => {

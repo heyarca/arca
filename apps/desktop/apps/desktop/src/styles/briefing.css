@@ -1,5 +1,4 @@
-/* Briefing surfaces: provenance under a delivered brief, the read-only
-   reserved conversation, and the Briefings settings form rows. */
+/* The sources under a message of the old Briefings chat, and the settings for Arca writing first. */
 
 .briefing-aside {
   display: grid;
@@ -86,6 +85,7 @@
   gap: 12px;
 }
 .briefing-save-row .button { min-height: 38px; }
+.briefing-silent { color: var(--ink); }
 .briefing-results {
   display: grid;
   gap: 6px;

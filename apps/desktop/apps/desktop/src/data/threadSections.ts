@@ -5,21 +5,24 @@ import type { ChatThread } from "./contract";
 import { mainThreadId } from "./sidebarPrefs";
 import { isListed, isSettled, isSnoozed, isWorking, threadStatus } from "./threadStatus";
 
-const MAIN_TITLES = ["메인 관제", "main control", "main control tower"];
-const str = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
+const FORMER_TITLES = ["메인 관제", "main control", "main control tower"];
 
 /** The daemon's reserved read-only Briefings conversation. */
 export function isBriefingThread(thread: ChatThread) {
   return thread.briefing === true || thread.id === "arca-briefings";
 }
 
-/** The main chat: the one this Mac chose (sidebar prefs), flagged by the engine, or titled that way. */
+/** The main chat, as the daemon marks it. The sidebar prefs hold the same answer until the list is here. */
 export function isMainThread(thread: ChatThread) {
-  if (thread.id === mainThreadId()) return true;
-  const extra = thread as ChatThread & { isMain?: unknown; kind?: unknown; role?: unknown };
-  if (extra.isMain === true || str(extra.kind) === "main" || str(extra.role) === "main") return true;
-  const title = thread.title.trim().toLocaleLowerCase();
-  return MAIN_TITLES.some((name) => title === name || title.startsWith(`${name} `) || title.startsWith(`${name}(`));
+  return thread.isMain === true || thread.id === mainThreadId();
+}
+
+/** A chat titled like the main one, which made it that before the daemon kept the choice. */
+export function titledMainThread(threads: ChatThread[]): ChatThread | undefined {
+  return threads.find((thread) => {
+    const title = thread.title.trim().toLocaleLowerCase();
+    return !thread.archived && FORMER_TITLES.some((name) => title === name || title.startsWith(`${name} `) || title.startsWith(`${name}(`));
+  });
 }
 
 export const isSystem = (thread: ChatThread) => thread.system === true || isMainThread(thread) || isBriefingThread(thread);

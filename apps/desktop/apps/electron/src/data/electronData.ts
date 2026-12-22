@@ -31,7 +31,7 @@ import type {
   ChatAttachment,
   ChatUpload,
   ComposerScope,
-  BriefingRun,
+  ArcaEvent,
   BriefingState,
   WeatherLocation,
 } from "../../../desktop/src/data/contract";
@@ -68,16 +68,15 @@ function parseJson<T>(text: string): T | null {
 // DesktopData: sign-in over the cloud flow, relay and meetings degraded
 // ---------------------------------------------------------------------------
 
-/// The briefing capability over the daemon client. The adapter attaches it
-/// only for the bundled private-chat endpoint (the daemon that owns the
-/// briefing store), never as a probe of the configured general daemon: no
-/// 404 polling fallback.
+/// Arca writing first, over the daemon client. The adapter attaches it only
+/// for the bundled private-chat endpoint (the daemon that owns the store),
+/// never as a probe of the configured general daemon: no 404 polling fallback.
 export function electronBriefings(client: DaemonClient): NonNullable<DesktopData["briefings"]> {
   return {
     state: () => client.json<BriefingState>("GET", "/v3/briefings"),
     saveSettings: (expectedRevision, settings) => client.json<BriefingState>("PUT", "/v3/briefings/settings", { expectedRevision, settings }),
     locations: (query) => client.json<WeatherLocation[]>("GET", "/v3/briefings/locations?q=" + encodeURIComponent(query)),
-    run: (commandId) => client.json<BriefingRun>("POST", "/v3/briefings/run", { commandId }),
+    run: (commandId) => client.json<ArcaEvent>("POST", "/v3/briefings/run", { commandId }),
     clearHistory: (expectedRevision) => client.json<BriefingState>("POST", "/v3/briefings/history/clear", { expectedRevision }),
   };
 }
@@ -242,6 +241,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     threadMap: () => daemon().json("GET", "/v3/chat/map"),
     sendThreadNote: (id, text, from) => daemon().json("POST", threadPath(id) + "/notes", { text, ...(from ? { from } : {}) }),
     moveThreadToWorktree: (id) => daemon().json("POST", threadPath(id) + "/move-to-worktree", {}),
+    claimMainChat: (threadId) => daemon().json("POST", "/v3/chat/main", { threadId }),
     startCaptainSplit: (split) => daemon().json("POST", "/v3/chat/captain/runs", split),
     captainSettings: {
       read: () => daemon().json("GET", "/v3/chat/captain/settings"),

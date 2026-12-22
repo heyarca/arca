@@ -1,17 +1,15 @@
-// The main chat as captain: the split card an agent proposes (`arca-split` block), which model each
-// part runs on, and the thread map every chat polls. Nothing here starts work; the card does that
-// only after the person approves it.
+// Work the main chat gives to other threads: the split card an agent proposes (`arca-split` block),
+// the tasks a reply handed off, and the thread map every chat polls. Nothing here starts work: a
+// split starts when the person approves its card, a task when the daemon reads the reply.
 import { parse } from "@arca/markdown/core";
 import { useEffect, useState } from "react";
-import type { ChatProject, ChatProvider, DesktopData, ThreadMap, ThreadOverlap } from "./contract";
+import type { ChatProject, DesktopData, ThreadMap, ThreadOverlap, WorkKind } from "./contract";
 import { pollWhileVisible } from "./visiblePolling";
-import { canSelectAutomatically } from "./modelFilter";
 
-export type SplitKind = "routine" | "hard" | "ui";
-export type SplitPart = { title: string; task: string; project: string; kind: SplitKind; after: number[] };
+export type SplitPart = { title: string; task: string; project: string; kind: WorkKind; after: number[] };
 export type SplitProposal = { title: string; tasks: SplitPart[] };
 
-const KINDS: readonly SplitKind[] = ["routine", "hard", "ui"];
+const KINDS: readonly WorkKind[] = ["routine", "hard", "ui"];
 const text = (value: unknown, max: number) => typeof value === "string" && value.trim() && value.length <= max ? value.trim() : null;
 
 function decode(source: string): SplitProposal | null {
@@ -25,7 +23,7 @@ function decode(source: string): SplitProposal | null {
     if (!item || typeof item !== "object") return null;
     const t = item as Record<string, unknown>;
     const name = text(t.title, 120), task = text(t.task, 8000), project = text(t.project, 200) ?? "";
-    const kind = KINDS.includes(t.kind as SplitKind) ? t.kind as SplitKind : "routine";
+    const kind = KINDS.includes(t.kind as WorkKind) ? t.kind as WorkKind : "routine";
     const after = Array.isArray(t.after) ? t.after.filter((n): n is number => Number.isInteger(n) && n >= 0 && n < index) : [];
     return name && task ? { title: name, task, project, kind, after: [...new Set(after)] } : null;
   });
@@ -54,26 +52,6 @@ export function projectFor(name: string, projects: readonly ChatProject[], fallb
     ?? (usable.length === 1 ? usable[0]! : null);
 }
 
-/** Default routing: routine coding on GPT-6.2 Sol, hard work on Opus, UI on Sonnet; the first ready
- *  model of each family the engine reports, else any ready model. */
-const WANT: Record<SplitKind, { driver: string; model: RegExp }[]> = {
-  routine: [{ driver: "codex", model: /sol/i }, { driver: "codex", model: /gpt/i }, { driver: "claudeAgent", model: /sonnet/i }],
-  hard: [{ driver: "claudeAgent", model: /opus/i }, { driver: "codex", model: /astra/i }, { driver: "codex", model: /gpt/i }],
-  ui: [{ driver: "claudeAgent", model: /sonnet/i }, { driver: "claudeAgent", model: /opus/i }, { driver: "codex", model: /gpt/i }],
-};
-export function modelFor(kind: SplitKind, providers: readonly ChatProvider[]): { provider: string; model: string } | null {
-  const ready = providers.filter((p) => p.available).map((p) => ({ ...p, models: p.models.filter((m) => canSelectAutomatically(m.name, p.subscription)) })).filter((p) => p.models.length > 0);
-  for (const want of WANT[kind]) {
-    for (const p of ready.filter((p) => (p.driver ?? p.id) === want.driver)) {
-      const m = p.models.find((m) => want.model.test(m.id) || want.model.test(m.name));
-      if (m) return { provider: p.id, model: m.id };
-    }
-  }
-  const p = ready[0];
-  const m = p?.models.find((m) => m.isDefault) ?? p?.models[0];
-  return p && m ? { provider: p.id, model: m.id } : null;
-}
-
 /** The overlaps a thread is in, with the other thread's id. */
 export function overlapsOf(map: ThreadMap | null | undefined, id: string | null | undefined): (ThreadOverlap & { other: string })[] {
   if (!map || !id) return [];
@@ -81,8 +59,11 @@ export function overlapsOf(map: ThreadMap | null | undefined, id: string | null 
 }
 
 export const MAP_POLL_MS = 3000;
-type Shared = { value: ThreadMap | null | undefined; listeners: Set<(v: ThreadMap | null | undefined) => void>; stop?: () => void };
+type Shared = { value: ThreadMap | null | undefined; listeners: Set<(v: ThreadMap | null | undefined) => void>; read: () => void; stop?: () => void };
 const shared = new Map<DesktopData, Shared>();
+
+/** Reads the map now instead of with the next poll, for every screen that shows it. */
+export const refreshThreadMap = (data: DesktopData) => shared.get(data)?.read();
 
 /** The thread map, read every 3 s while the window is visible; every caller shares one poll. */
 export function useThreadMap(data: DesktopData, enabled = true): ThreadMap | null | undefined {
@@ -92,13 +73,20 @@ export function useThreadMap(data: DesktopData, enabled = true): ThreadMap | nul
     if (!read || !enabled) return;
     let entry = shared.get(data);
     if (!entry) {
-      const fresh: Shared = { value: undefined, listeners: new Set() };
+      let asked = 0, answered = 0;
+      const fresh: Shared = { value: undefined, listeners: new Set(), read: () => {
+        const request = ++asked;
+        void read().then((next) => {
+          // One that a later answer overtook would show an older state again.
+          if (request < answered) return;
+          answered = request;
+          if (JSON.stringify(next) === JSON.stringify(fresh.value)) return;
+          fresh.value = next;
+          for (const l of fresh.listeners) l(next);
+        }, () => {});
+      } };
       shared.set(data, fresh);
-      fresh.stop = pollWhileVisible(() => void read().then((next) => {
-        if (JSON.stringify(next) === JSON.stringify(fresh.value)) return;
-        fresh.value = next;
-        for (const l of fresh.listeners) l(next);
-      }, () => {}), MAP_POLL_MS);
+      fresh.stop = pollWhileVisible(fresh.read, MAP_POLL_MS);
       entry = fresh;
     }
     const current = entry;

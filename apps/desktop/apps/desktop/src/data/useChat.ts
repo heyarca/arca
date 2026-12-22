@@ -2,8 +2,9 @@ import { pollWhileVisible } from "./visiblePolling";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatActivity, ChatMessage, ChatProject, ChatSelection, ChatThread, ChatUpload, DesktopData, ProjectChange, QueueAction, ThreadAction } from "./contract";
 import { dropFiles } from "./sidebarDrafts";
-import { setSidebarPrefs } from "./sidebarPrefs";
+import { mainThreadId, setSidebarPrefs } from "./sidebarPrefs";
 import { findProjectLogo } from "./threadCards";
+import { titledMainThread } from "./threadSections";
 import { hasUnseenCompletion, hasUnseenFailure } from "./threadStatus";
 
 export type ChatThreadList = ChatThread[] | "error" | null;
@@ -70,18 +71,35 @@ export function useChat(data: DesktopData, showing = true) {
   }, []);
   useEffect(() => { selectedRef.current = selectedId; }, [selectedId]);
 
+  // The daemon keeps which chat is the main one. This window used to, so it hands its choice over
+  // once and keeps a copy of the answer. A failed try is repeated with the next poll.
+  const claimed = useRef(false);
+  const claimMain = useCallback(async (rows: ChatThread[]) => {
+    if (claimed.current) return;
+    claimed.current = true;
+    const former = mainThreadId() ?? titledMainThread(rows)?.id ?? null;
+    try {
+      const main = data.claimMainChat ? (await data.claimMainChat(former)).threadId : former;
+      if (main !== mainThreadId()) setSidebarPrefs({ mainThread: main });
+    } catch { claimed.current = false; }
+  }, [data]);
+
   const loadThreads = useCallback(async () => {
     try {
       const value = await data.listChatThreads();
+      void claimMain(value);
       // The list is polled: an unchanged answer leaves the sidebar alone.
       if (mounted.current) setThreads((current) => Array.isArray(current) && JSON.stringify(current) === JSON.stringify(value) ? current : value);
     } catch {
       // A failed poll keeps the list the person is looking at.
       if (mounted.current) setThreads((current) => Array.isArray(current) ? current : "error");
     }
-  }, [data]);
+  }, [data, claimMain]);
 
   useEffect(() => { void loadThreads(); }, [loadThreads]);
+  // The daemon can also start the main chat itself, when it has something to say first.
+  const main = Array.isArray(threads) ? threads.find((row) => row.isMain && !row.archived)?.id : undefined;
+  useEffect(() => { if (main && main !== mainThreadId()) setSidebarPrefs({ mainThread: main }); }, [main]);
   // The sidebar follows the engine: status, unread and the order change while a run works elsewhere.
   useEffect(() => pollWhileVisible(() => { void loadThreads(); }, LIST_POLL_MS, false), [loadThreads]);
   const projectRequest = useRef<{ controller: AbortController; done: Promise<void> } | null>(null);
@@ -344,11 +362,12 @@ export function useChat(data: DesktopData, showing = true) {
       let open = fixed ? fixed.threadId : selectedRef.current;
       if (!open) {
         const where = fixed ?? targetRef.current;
-        const created = await data.createChatThread({ title: trimmed || uploads[0]!.name, ...selection, projectId: where.projectId ?? undefined, workspace: where.workspace, ...(where.workspace === "worktree" && where.baseRef ? { baseRef: where.baseRef } : {}),
+        // The first message of "Main chat" makes the thread that stays the main chat.
+        const asMain = startingMain.current;
+        const created = await data.createChatThread({ title: trimmed || uploads[0]!.name, ...selection, ...(asMain ? { main: true } : {}), projectId: where.projectId ?? undefined, workspace: where.workspace, ...(where.workspace === "worktree" && where.baseRef ? { baseRef: where.baseRef } : {}),
           ...(where.workspace === "worktree" && "worktreePath" in where && where.worktreePath ? { worktreePath: where.worktreePath } : {}) });
         options?.onCreated?.(created.id);
-        // The first message of "Main chat" makes the thread that stays the main chat.
-        if (startingMain.current) { startingMain.current = false; setSidebarPrefs({ mainThread: created.id }); }
+        if (asMain) { startingMain.current = false; setSidebarPrefs({ mainThread: created.id }); }
         if (!currentView()) { void loadThreads(); return false; }
         creating = false;
         open = created.id;

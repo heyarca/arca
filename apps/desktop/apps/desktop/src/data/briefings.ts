@@ -1,96 +1,63 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BriefingRun, BriefingSettings, BriefingState, DesktopData, WeatherLocation } from "./contract";
+import type { StringKey, Translate } from "../strings/catalog";
+import type { ArcaEvent, ArcaReason, BriefingSettings, BriefingState, DesktopData, WeatherLocation } from "./contract";
 
-/** The daemon's reserved read-only thread; also the chat-event thread id. */
+/** The old Briefings chat, which keeps its history and gets nothing new. */
 export const BRIEFING_THREAD_ID = "arca-briefings";
 
 export type BriefingsApi = NonNullable<DesktopData["briefings"]>;
 
-/** A run the user asked for by hand; the id comes from the first request and a retry reuses it. */
-export function briefingCommandId(): string {
-  return crypto.randomUUID();
+const REASON = {
+  recording: { plain: "arcaWhyRecording", titled: "arcaWhyRecordingTitled" },
+  transcript: { plain: "arcaWhyTranscript", titled: "arcaWhyTranscriptTitled" },
+  morning: { plain: "arcaWhyMorning", titled: "arcaWhyMorning" },
+  deadline: { plain: "arcaWhyDeadline", titled: "arcaWhyDeadlineTitled" },
+  done: { plain: "arcaWhyDone", titled: "arcaWhyDoneTitled" },
+  failed: { plain: "arcaWhyFailed", titled: "arcaWhyFailedTitled" },
+} as const satisfies Record<string, { plain: StringKey; titled: StringKey }>;
+/** Reasons named in full; the rest are counted. */
+const NAMED = 2;
+
+/** Why Arca wrote first, in one short line for above its message. */
+export function reasonLine(reasons: readonly ArcaReason[], t: Translate): string {
+  const line = (reason: ArcaReason) => {
+    const kind = reason.kind === "task" ? reason.outcome === "failed" ? "failed" : "done"
+      : reason.kind === "recording" && reason.outcome === "transcript" ? "transcript" : reason.kind;
+    const { title } = reason;
+    return title ? t(REASON[kind].titled).replace("{title}", () => title) : t(REASON[kind].plain);
+  };
+  const named = [...new Set(reasons.map(line))];
+  const rest = named.length - NAMED;
+  return [...named.slice(0, NAMED), ...(rest > 0 ? [t("arcaWhyMore").replace("{count}", String(rest))] : [])].join(t("actionsUi.separator"));
 }
 
-/// Stable reason codes -> string keys. Unknown codes render a generic
-/// localized status, never the raw string: backend reasons are fixed safe
-/// statuses, and an unmapped code could carry provider or URL text.
-const REASONS = {
-  "no-provider": "briefingReasonNoProvider",
-  "toolless-unsupported": "briefingReasonUnsupported",
-  "empty-reply": "briefingReasonEmpty",
-  "no-content": "briefingReasonNoContent",
-  "settings-changed": "briefingReasonSettingsChanged",
-  disabled: "briefingReasonDisabled",
-  "missed-window": "briefingReasonMissed",
-  "budget-exhausted": "briefingReasonBudget",
-  "busy-deferred": "briefingReasonDeferred",
-  "update-reserved": "briefingReasonUpdating",
-  stale: "briefingReasonStale",
-  timeout: "briefingReasonTimeout",
-  "too-large": "briefingReasonTooLarge",
-  "content-type": "briefingReasonContentType",
-  tls: "briefingReasonTls",
-  "dns-failed": "briefingReasonDns",
-  "dns-private": "briefingReasonDns",
-} as const satisfies Record<string, import("../strings/catalog").StringKey>;
+export const EVENT_KEYS = { recording: "briefingEventRecording", morning: "briefingEventMorning", deadline: "briefingEventDeadline", task: "briefingEventTask" } as const satisfies Record<ArcaEvent["kind"], StringKey>;
+export const STATUS_KEYS = { waiting: "briefingEventWaiting", said: "briefingEventSaid", quiet: "briefingEventQuiet", dropped: "briefingEventDropped" } as const satisfies Record<ArcaEvent["status"], StringKey>;
 
-/// A source status (`status-503`) or a validation rule (`validation:citation`).
-/// The suffix is only shown when it is the bounded shape the taxonomy defines
-/// (digits / a bare token); anything else falls through to the generic status,
-/// so a stray backend string can never render as chat-visible text.
-export function briefingReasonKey(reason: string): import("../strings/catalog").StringKey {
-  if (reason in REASONS) return REASONS[reason as keyof typeof REASONS];
-  if (reason.startsWith("status-") && /^\d{3}$/.test(reason.slice("status-".length))) return "briefingReasonSourceStatus";
-  if (reason.startsWith("validation:") && /^[a-z][a-z0-9-]*$/i.test(reason.slice("validation:".length))) return "briefingReasonValidation";
-  return "briefingReasonUnknown";
+const WHY = { deleted: "briefingWhyDeleted", late: "briefingWhyLate", off: "briefingWhyOff", failed: "briefingWhyFailed" } as const satisfies Record<string, StringKey>;
+
+/** Why an event was not told. A waiting one's reason holds an engine's own words, so it only says that Arca tries again. */
+export function eventReason(event: ArcaEvent, t: Translate): string | null {
+  if (!event.reason) return null;
+  if (event.status === "waiting") return t("briefingWhyRetry");
+  return event.reason in WHY ? t(WHY[event.reason as keyof typeof WHY]) : null;
 }
 
-/// One-line status for a run: a fixed localized status for every reason,
-/// known or not. `null` for delivered runs (they have nothing to explain).
-export function briefingReasonText(run: BriefingRun, t: (key: import("../strings/catalog").StringKey) => string): string | null {
-  if (!run.reason) return null;
-  const key = briefingReasonKey(run.reason);
-  const fragment = key === "briefingReasonSourceStatus" ? run.reason.slice("status-".length)
-    : key === "briefingReasonValidation" ? run.reason.slice("validation:".length)
-      : run.reason;
-  return t(key).replace("{code}", fragment);
-}
-
-export const briefingStatusKeys = {
-  queued: "briefingStatusQueued", collecting: "briefingStatusCollecting", generating: "briefingStatusGenerating",
-  delivered: "briefingStatusDelivered", suppressed: "briefingStatusSuppressed", failed: "briefingStatusFailed",
-} as const;
-export const briefingKindKeys = { morning: "briefingRunMorning", deadline: "briefingRunDeadline", manual: "briefingRunManual" } as const;
-
-export function briefingStatusKey(status: BriefingRun["status"]): import("../strings/catalog").StringKey {
-  return briefingStatusKeys[status];
-}
+export const SILENT_KEYS = { signedOut: "briefingSilentSignedOut", cannotRun: "briefingSilentCannotRun" } as const satisfies Record<NonNullable<BriefingState["silent"]>, StringKey>;
 
 /** HH:mm wall time as the settings contract defines it. */
 export function isHhMm(value: string): boolean {
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
 
-/** An IANA zone the local Intl can schedule in (the daemon validates with jiff). */
+/** Empty for this Mac's, else an IANA zone the local Intl can schedule in (the daemon validates with jiff). */
 export function isValidTimezone(zone: string): boolean {
   const candidate = zone.trim();
-  if (!candidate) return false;
+  if (!candidate) return true;
   try {
     new Intl.DateTimeFormat("en", { timeZone: candidate }).format(new Date());
     return true;
   } catch { return false; }
-}
-
-const DEFAULT_SETTINGS: BriefingSettings = {
-  enabled: false, consentToModelProcessing: false, language: "en", timezone: "UTC",
-  morningTime: "08:00", quietStart: "22:00", quietEnd: "07:00",
-  deadlineNudges: true, notifications: true, interests: "", displayName: "",
-  weather: null, sources: [],
-};
-
-export function thisMacTimezone(): string {
-  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || DEFAULT_SETTINGS.timezone; }
-  catch { return DEFAULT_SETTINGS.timezone; }
 }
 
 /// Server state plus the draft the form edits. A save sends the revision it
@@ -105,11 +72,11 @@ export function useBriefings(api: BriefingsApi) {
   const revision = useRef<number | null>(null);
   const serverSettings = useRef<BriefingSettings | null>(null);
 
-  const apply = useCallback((value: BriefingState) => {
+  const apply = useCallback((value: BriefingState, edits?: Partial<BriefingSettings>) => {
     revision.current = value.revision;
     setState(value);
     serverSettings.current = value.settings;
-    setDraft(value.settings);
+    setDraft({ ...value.settings, ...edits });
   }, []);
 
   const reload = useCallback(async () => {
@@ -121,14 +88,14 @@ export function useBriefings(api: BriefingsApi) {
 
   useEffect(() => { void reload(); }, [reload]);
 
-  const save = useCallback(async (settings: BriefingSettings): Promise<boolean> => {
+  const save = useCallback(async (settings: BriefingSettings, edits?: Partial<BriefingSettings>): Promise<boolean> => {
     if (revision.current === null) return false;
     setSaving(true);
     setConflict(false);
     setSaveFailed(false);
     const sent = revision.current;
     try {
-      apply(await api.saveSettings(sent, settings));
+      apply(await api.saveSettings(sent, settings), edits);
       return true;
     } catch {
       // A rejected write changes nothing server-side. Reload, and read the
@@ -141,9 +108,18 @@ export function useBriefings(api: BriefingsApi) {
     } finally { setSaving(false); }
   }, [api, apply, reload]);
 
-  const runNow = useCallback(() => api.run(briefingCommandId()), [api]);
+  /** Saves one switch at once. What else the form holds stays there, unsaved. */
+  const saveNow = useCallback(async (change: Partial<BriefingSettings>): Promise<boolean> => {
+    const saved = serverSettings.current;
+    if (!saved || !draft) return false;
+    const edits = Object.fromEntries(Object.entries(draft).filter(([key, value]) =>
+      !(key in change) && JSON.stringify(value) !== JSON.stringify(saved[key as keyof BriefingSettings])));
+    return save({ ...saved, ...change }, edits);
+  }, [draft, save]);
 
-  /// A background refresh (run-status polling): state and revision follow the
+  const runNow = useCallback(() => api.run(crypto.randomUUID()), [api]);
+
+  /// A background refresh (following an event): state and revision follow the
   /// server, but the form draft only follows when it holds no unsaved edits.
   const refreshState = useCallback(async (): Promise<BriefingState | null> => {
     try {
@@ -168,6 +144,6 @@ export function useBriefings(api: BriefingsApi) {
   return {
     state, draft, setDraft,
     loadFailed, conflict, saveFailed, saving,
-    reload, save, runNow, refreshState, clearHistory, locations,
+    reload, save, saveNow, runNow, refreshState, clearHistory, locations,
   };
 }

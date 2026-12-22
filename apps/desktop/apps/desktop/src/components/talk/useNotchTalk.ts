@@ -13,7 +13,7 @@ export function useNotchTalk(data: DesktopData, main: ChatThread | undefined) {
   const talk = useTalk(data.talk, 0, async (text, callbacks) => {
     if (!mainId) return false;
     try {
-      const reply = await data.sendChatMessage(mainId, text, () => {}, { subscriptionOnly: true, talkTurn: true, captain: true },
+      const reply = await data.sendChatMessage(mainId, text, () => {}, { subscriptionOnly: true, talkTurn: true },
         undefined, callbacks.onDispatched);
       callbacks.onCompleted(reply.markdown);
       return true;

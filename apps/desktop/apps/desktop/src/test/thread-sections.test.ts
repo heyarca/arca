@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { ChatThread } from "../data/contract";
-import { cardTier, chipOrder, groupThreads, keyBetween, planReorder, sectionOrder, sortCards } from "../data/threadSections";
+import { cardTier, chipOrder, groupThreads, isMainThread, keyBetween, planReorder, sectionOrder, sortCards, titledMainThread } from "../data/threadSections";
 import { canSnooze, hasUnseenCompletion, hasUnseenFailure, isSnoozed, needsAttention, threadStatus } from "../data/threadStatus";
 
 const at = "2026-12-03T09:00:00Z";
@@ -54,13 +54,21 @@ it("lays threads out as one card list: waiting on the person, working, pinned, t
     row("child", { projectId: "p", lineage: { parentThreadId: "later", relationshipToParent: "subagent", rootThreadId: "later" } }),
     row("side", { projectId: "p", lineage: { parentThreadId: "later", relationshipToParent: null, rootThreadId: "later", sideChat: true } }),
     row("loose", { updatedAt: "2026-12-03T09:00:00Z" }),
-    row("main", { title: "메인 관제" }),
+    row("main", { isMain: true }),
   ], now);
   expect(groups.system.map(({ id }) => id)).toEqual(["main"]);
   expect(groups.cards.map(({ id }) => id)).toEqual(["ask", "work", "pinned", "later", "loose", "plain"]);
   expect(groups.snoozed.map(({ id }) => id)).toEqual(["snoozed"]);
   expect(groups.settled.map(({ id }) => id)).toEqual(["settled"]);
   expect(sectionOrder(groups)).toEqual(["main", "ask", "work", "pinned", "later", "loose", "plain"]);
+});
+
+it("knows the main chat by the daemon's mark, and its old title only to hand the choice over", () => {
+  expect(isMainThread(row("a", { isMain: true }))).toBe(true);
+  expect(isMainThread(row("a", { title: "메인 관제" }))).toBe(false);
+  const rows = [row("old", { title: "메인 관제", archived: true }), row("other", { title: "Main controls" }), row("mine", { title: "메인 관제 (work)" })];
+  expect(titledMainThread(rows)?.id).toBe("mine");
+  expect(titledMainThread(rows.slice(0, 2))).toBeUndefined();
 });
 
 it("orders pinned cards by the engine's pin keys, keyed rows first", () => {
