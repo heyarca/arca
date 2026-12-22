@@ -989,6 +989,47 @@ fn an_open_promise_is_discarded_without_a_verdict_and_stays_retired() {
 }
 
 #[test]
+fn a_corrected_wording_keeps_the_promise_and_leaves_a_closed_one_alone() {
+    let s = store();
+    let owner = person(&s, "p-1", "Owner");
+    let keeper = s
+        .create_entity(&commit("keeper"), EntityKind::Topic, "Arca")
+        .unwrap()
+        .value;
+    let promise = typed_todo(&s, "pr-20", &owner.id, &keeper.id, "2026-12-05");
+    let first = promise.action.clone();
+    // Back and forth: the same wording can return.
+    for (tag, wording) in [
+        ("pr-21", "Send the final quote"),
+        ("pr-22", first.as_str()),
+        ("pr-21", "Send the final quote"),
+    ] {
+        let saved = s
+            .correct_promise_action(&commit(tag), &promise.id, &format!(" {wording} "))
+            .unwrap()
+            .value;
+        assert_eq!(saved.action, wording);
+    }
+    let rows = s.list_promises(None).unwrap();
+    let expected = Promise {
+        action: "Send the final quote".into(),
+        ..promise.clone()
+    };
+    assert_eq!(rows, [expected]);
+    assert_eq!(s.promise_history(&promise.id).unwrap().len(), 1);
+    assert!(matches!(
+        s.correct_promise_action(&commit("pr-23"), &promise.id, "  "),
+        Err(arca_brain::BrainError::Invalid(_))
+    ));
+    s.discard_promise(&commit("pr-24"), &promise.id, promise.seq)
+        .unwrap();
+    assert!(matches!(
+        s.correct_promise_action(&commit("pr-25"), &promise.id, "Too late"),
+        Err(arca_brain::BrainError::InvalidTransition(_))
+    ));
+}
+
+#[test]
 fn discard_and_reopen_refuse_settled_promises() {
     let s = store();
     let owner = person(&s, "p-1", "Owner");
