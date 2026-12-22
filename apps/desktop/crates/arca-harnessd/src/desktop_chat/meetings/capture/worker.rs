@@ -364,10 +364,10 @@ impl Thread {
         if !self.started {
             next.phase = Phase::Starting;
         }
-        // The elapsed time is there for whoever looks. Only a new phase or source is news.
+        // The elapsed time is there for whoever looks. Everything else is news.
         self.report.send_if_modified(|report| {
-            let news = report.snapshot.phase != next.phase
-                || report.snapshot.system_audio != next.system_audio;
+            let elapsed = report.snapshot.elapsed;
+            let news = report.snapshot != Snapshot { elapsed, ..next };
             report.snapshot = next;
             news
         });

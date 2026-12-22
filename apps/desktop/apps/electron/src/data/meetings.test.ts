@@ -161,14 +161,14 @@ it("routes note corrections, roster corrections and due edits to their own endpo
 it("passes the recorder's source state and live projection through the status poll", async () => {
   const live = { active: true, lines: [{ channel: "mic", startMs: 0, endMs: 12000, text: "hello" }], provisional: [] };
   const request = vi.fn(async () => Response.json({
-    phase: "recording", elapsedMs: 12500, sessionId: "a", recoverable: false, systemAudio: false, live,
+    phase: "recording", elapsedMs: 12500, sessionId: "a", recoverable: false, systemAudio: false, microphoneSilent: true, live,
   }));
   const capture = localCapture(new DaemonClient({ baseUrl: "http://localhost", fetch: request }), () => 1);
   const seen: unknown[] = [];
   const leave = await capture.subscribe((state) => seen.push(state));
   await capture.status();
   leave();
-  expect(seen[0]).toMatchObject({ systemAudio: false, live });
+  expect(seen[0]).toMatchObject({ systemAudio: false, microphoneSilent: true, live });
 });
 
 it("reads and saves the per-recording draft with the typed-notes opt-in", async () => {

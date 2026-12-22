@@ -1,4 +1,4 @@
-//! What system audio may do to a recording: join it, and nothing else.
+//! What system audio and a silent microphone may do to a recording: never end it.
 
 use super::*;
 use crate::fake::ManualClock;
@@ -103,6 +103,15 @@ impl Meeting {
     fn speak(&mut self, frames: usize) -> Snapshot {
         self.mic.send(frames);
         self.clock.advance(Duration::from_secs(60));
+        self.recording.poll().unwrap()
+    }
+
+    /// The microphone delivers one and the same sample for this many seconds.
+    fn deliver(&mut self, sample: f32, seconds: usize) -> Snapshot {
+        for _ in 0..seconds * 10 {
+            let packet = pcm(1, vec![sample; 1_600]);
+            self.mic.edit(|script| script.events.push_back(packet));
+        }
         self.recording.poll().unwrap()
     }
 
@@ -304,4 +313,69 @@ fn system_audio_that_cannot_be_saved_leaves_the_microphone_recording() {
         artifacts.duration(Channel::SystemAudio),
         Duration::from_millis(100)
     );
+}
+
+#[test]
+fn ten_seconds_of_exact_zeros_are_reported_and_the_recording_goes_on() {
+    let mut meeting = Meeting::start(|_| {});
+    assert!(!meeting.deliver(0.0, 9).microphone_silent);
+    let silent = meeting.deliver(0.0, 1);
+    assert!(silent.microphone_silent);
+    assert_eq!(silent.phase, Phase::Recording);
+    assert!(meeting.deliver(0.0, 60).microphone_silent);
+    // Not opened again, and nothing is thrown away.
+    assert_eq!(meeting.mic.edit(|script| script.opens), 1);
+    let artifacts = meeting.recording.stop().unwrap();
+    assert_eq!(artifacts.elapsed(), Duration::from_secs(70));
+}
+
+#[test]
+fn zeros_count_from_the_last_sound_and_the_first_other_sample_ends_them() {
+    let mut meeting = Meeting::start(|_| {});
+    assert!(!meeting.deliver(0.5, 30).microphone_silent);
+    assert!(!meeting.deliver(0.0, 9).microphone_silent);
+    assert!(meeting.deliver(0.0, 1).microphone_silent);
+    let mut samples = vec![0.0; 1_600];
+    samples[800] = -1e-6;
+    let barely = pcm(1, samples);
+    meeting.mic.edit(|script| script.events.push_back(barely));
+    assert!(!meeting.recording.poll().unwrap().microphone_silent);
+    assert!(!meeting.deliver(0.0, 9).microphone_silent);
+    assert!(meeting.deliver(0.0, 1).microphone_silent);
+}
+
+#[test]
+fn a_quiet_room_is_not_a_silent_microphone_even_when_it_is_saved_as_zeros() {
+    let mut meeting = Meeting::start(|_| {});
+    assert!(!meeting.deliver(1e-6, 60).microphone_silent);
+    let artifacts = meeting.recording.stop().unwrap();
+    let saved = std::fs::read(&artifacts.files[0].path).unwrap();
+    assert!(saved[68..].iter().all(|byte| *byte == 0));
+}
+
+#[test]
+fn a_pause_says_nothing_and_starts_the_ten_seconds_again() {
+    let mut meeting = Meeting::start(|_| {});
+    assert!(!meeting.deliver(0.0, 9).microphone_silent);
+    meeting.recording.pause().unwrap();
+    meeting.recording.resume().unwrap();
+    assert!(!meeting.deliver(0.0, 9).microphone_silent);
+    assert!(meeting.deliver(0.0, 1).microphone_silent);
+    meeting.recording.pause().unwrap();
+    assert!(!meeting.recording.poll().unwrap().microphone_silent);
+    meeting.recording.resume().unwrap();
+    assert!(!meeting.deliver(0.0, 9).microphone_silent);
+}
+
+#[test]
+fn another_microphone_gets_ten_seconds_of_its_own() {
+    let mut meeting = Meeting::start(|_| {});
+    assert!(meeting.deliver(0.0, 10).microphone_silent);
+    meeting
+        .mic
+        .edit(|script| script.events.push_back(SourceEvent::DeviceChanged));
+    assert!(!meeting.recording.poll().unwrap().microphone_silent);
+    assert_eq!(meeting.mic.edit(|script| script.opens), 2);
+    assert!(!meeting.deliver(0.0, 9).microphone_silent);
+    assert!(meeting.deliver(0.0, 1).microphone_silent);
 }

@@ -165,6 +165,13 @@ public struct Capture: Decodable, Equatable, Sendable {
     /// False while only the microphone is recorded; system audio can still join. Missing before the
     /// microphone is heard, and from older daemons.
     public var systemAudio: Bool?
+    /// The microphone has delivered nothing but digital silence for ten seconds. The recording goes on.
+    /// Older daemons leave it out.
+    public var microphoneSilent: Bool?
+    /// What the recording is missing, the worst first: without sound there may be nothing to keep.
+    public var hints: [CaptureHint] {
+        (microphoneSilent == true ? [.microphoneSilent] : []) + (systemAudio == false ? [.microphoneOnly] : [])
+    }
     public var starting: Bool { phase == "starting" }
     /// Waiting for a microphone that was unplugged or paused by the person: the clock stands still.
     public var waiting: Bool { phase == "paused" || phase == "recovering" }
@@ -173,6 +180,9 @@ public struct Capture: Decodable, Equatable, Sendable {
     /// The recorder is busy with a recording, from the click on Record until its audio is saved.
     public var active: Bool { ["starting", "recording", "paused", "recovering", "stopping"].contains(phase) }
 }
+
+/// What a running recording is missing.
+public enum CaptureHint: Hashable, Sendable { case microphoneSilent, microphoneOnly }
 
 /// Why a recording could not start, as the shell names it (recordingRefusal.ts).
 public enum RecordFailure: String, Equatable, Sendable {

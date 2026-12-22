@@ -107,6 +107,21 @@ final class StatusTests: XCTestCase {
         XCTAssertEqual(micOnly.systemAudio, false)
     }
 
+    func testAMicrophoneWithoutSoundIsSaidBeforeAMissingOtherSide() throws {
+        func hints(_ sources: String) throws -> [CaptureHint] {
+            let json = #"{"phase":"recording","elapsedMs":65000,"sessionId":"x","recoverable":false\#(sources)}"#
+            let capture = try JSONDecoder().decode(Capture.self, from: Data(json.utf8))
+            return try XCTUnwrap(snapshot(threads: [], capture: capture, notes: nil, share: nil, now: now).capture).hints
+        }
+        XCTAssertEqual(try hints(#","systemAudio":false,"microphoneSilent":true"#), [.microphoneSilent, .microphoneOnly])
+        XCTAssertEqual(try hints(#","systemAudio":true,"microphoneSilent":true"#), [.microphoneSilent])
+        XCTAssertEqual(try hints(#","systemAudio":false,"microphoneSilent":false"#), [.microphoneOnly])
+        XCTAssertEqual(try hints(#","systemAudio":true,"microphoneSilent":false"#), [])
+        // A daemon that does not say, and a start that is only just asked for.
+        XCTAssertEqual(try hints(""), [])
+        XCTAssertEqual(Capture.requested.hints, [])
+    }
+
     func testNotesWaitForApprovalOnlyUntilApproved() throws {
         let created = now.timeIntervalSince1970 * 1000 - 3_600_000
         let meetings = try JSONDecoder().decode([MeetingRow].self, from: Data("""

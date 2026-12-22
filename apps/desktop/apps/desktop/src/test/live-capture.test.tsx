@@ -78,6 +78,18 @@ it("warns that only the microphone is captured while the recording runs", async 
   expect(screen.queryByText(labels.recordErrorSystemAudio)).toBeNull();
 });
 
+it("says that the microphone has no sound first, on the card and on the live page", async () => {
+  const api = apiWith([]);
+  const { props, view } = library({ api, recording: liveStatus({ systemAudio: false, microphoneSilent: true }) });
+  const card = await screen.findByRole("button", { name: new RegExp(labels.libraryUiRecordingNow) });
+  fireEvent.click(card);
+  const hints = (place: HTMLElement) => within(place).queryAllByRole("status").map((hint) => hint.textContent);
+  expect(hints(card.parentElement!)).toEqual([labels.recordMicrophoneSilent, labels.libraryUiMicOnly]);
+  expect(hints(screen.getByRole("article"))).toEqual([labels.recordMicrophoneSilent, labels.recordErrorSystemAudio]);
+  view.rerender(<LocalLibrary {...props} recording={liveStatus({ systemAudio: true, microphoneSilent: false })} />);
+  expect(screen.queryAllByRole("status")).toEqual([]);
+});
+
 it("shows live text with provisional wording apart from the final lines", async () => {
   const api = apiWith([]);
   library({ api, recording: liveStatus() });

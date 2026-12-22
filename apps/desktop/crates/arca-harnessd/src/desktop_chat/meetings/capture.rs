@@ -133,7 +133,9 @@ async fn status(s: &MeetingsApp) -> Result<Json<Value>> {
         let phase = a.phase();
         // Before the microphone is heard there is nothing to say about the sources.
         let system_audio = (phase != Phase::Starting).then_some(snap.system_audio);
-        json!({"phase":format!("{phase:?}").to_lowercase(),"elapsedMs":snap.elapsed.as_millis(),"sessionId":a.id,"recoverable":false,"systemAudio":system_audio,"live":s.live.snapshot(a.id)})
+        // While it is saved or opened again, there is no microphone to unmute.
+        let microphone_silent = phase == Phase::Recording && snap.microphone_silent;
+        json!({"phase":format!("{phase:?}").to_lowercase(),"elapsedMs":snap.elapsed.as_millis(),"sessionId":a.id,"recoverable":false,"systemAudio":system_audio,"microphoneSilent":microphone_silent,"live":s.live.snapshot(a.id)})
     } else {
         let sessions = OwnerSessions::open(&s.chat.state, "desktop")?;
         let recoverable = recoverable_sessions(s, &sessions)?.into_iter().next();
@@ -447,6 +449,8 @@ mod tests {
         stuck: bool,
         /// It cannot be opened, or is lost when it runs.
         error: Option<io::ErrorKind>,
+        /// It delivers digital silence, a second at a time so that no test has to wait for ten.
+        muted: bool,
         opened: usize,
         closed: usize,
         ready: bool,
@@ -500,13 +504,16 @@ mod tests {
                     return Err(error.into());
                 }
                 device.ready = !device.ready;
-                Ok(device.ready.then(|| {
-                    SourceEvent::Pcm(PcmPacket {
-                        sample_rate: 16000,
-                        channels: 1,
-                        samples: vec![0.1; 1600],
-                    })
-                }))
+                let samples = if device.muted {
+                    vec![0.0; 16000]
+                } else {
+                    vec![0.1; 1600]
+                };
+                Ok(device.ready.then_some(SourceEvent::Pcm(PcmPacket {
+                    sample_rate: 16000,
+                    channels: 1,
+                    samples,
+                })))
             })
         }
         fn stop(&mut self) {
@@ -868,6 +875,36 @@ content-length: 2
             .map(|file| file.part)
             .collect();
         assert_eq!(parts.len(), 2);
+        assert!(interruptions(&app).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_microphone_without_sound_is_news_and_the_recording_goes_on() {
+        let mic = Fake::default();
+        let (app, _temp) = service(&[(&mic, None)]);
+        let _worker = app.worker.lock().await;
+        let started = run(&app, "start").await.unwrap().0;
+        assert_eq!(started["microphoneSilent"], false);
+        let mut recorder = {
+            let slot = app.capture.lock().await;
+            slot.as_ref().unwrap().worker.clone()
+        };
+        for silent in [true, false, true] {
+            mic.edit(|device| device.muted = silent);
+            // The window and the notch are told, and do not have to find out at their next poll.
+            while recorder.snapshot().microphone_silent != silent {
+                let news = tokio::time::timeout(Duration::from_secs(20), recorder.changed());
+                assert!(news.await.expect("nobody was told"));
+            }
+            let status = run(&app, "status").await.unwrap().0;
+            assert_eq!(status["phase"], "recording");
+            assert_eq!(status["microphoneSilent"], silent);
+        }
+        let paused = run(&app, "pause").await.unwrap().0;
+        assert_eq!(paused["microphoneSilent"], false);
+        let id = run(&app, "stop").await.unwrap().0;
+        assert!(saved(&app, &id).elapsed() >= Duration::from_secs(20));
+        assert_eq!(mic.edit(|device| device.opened), 1);
         assert!(interruptions(&app).is_empty());
     }
 

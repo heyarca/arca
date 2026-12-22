@@ -14,6 +14,13 @@ pub struct PcmPacket {
     pub samples: Vec<f32>,
 }
 
+impl PcmPacket {
+    /// Digital silence. A quiet room is close to zero, but never exactly zero.
+    pub(crate) fn is_silent(&self) -> bool {
+        self.samples.iter().all(|sample| *sample == 0.0)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum SourceEvent {
     Pcm(PcmPacket),

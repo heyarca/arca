@@ -22,6 +22,8 @@ export interface LiveTranscript {
 export type LiveRecordingStatus = RecordingStatus & {
   /** False while only the microphone is recorded; system audio can still join. Absent before the microphone is heard. */
   systemAudio?: boolean | null;
+  /** True after ten seconds of nothing but digital silence from the microphone. The recording goes on. */
+  microphoneSilent?: boolean;
   /** The live projection, or null before the first live round and after the recording ends. */
   live?: LiveTranscript | null;
 };
@@ -74,7 +76,7 @@ const NOT_STARTED: ReadonlySet<StringKey> = new Set<StringKey>(["recordErrorMicr
 
 /** True when the live projection and reported sources are identical, so a poll can be dropped. */
 function sameLive(previous: LiveRecordingStatus, next: LiveRecordingStatus): boolean {
-  return previous.systemAudio === next.systemAudio
+  return previous.systemAudio === next.systemAudio && previous.microphoneSilent === next.microphoneSilent
     && JSON.stringify(previous.live ?? null) === JSON.stringify(next.live ?? null);
 }
 

@@ -75,6 +75,10 @@ impl Recording {
             phase: self.lifecycle.phase(),
             elapsed: duration(self.sealed_frames + active_frames),
             system_audio,
+            microphone_silent: self
+                .active
+                .as_ref()
+                .is_some_and(|active| active.part.microphone_silent()),
         }
     }
 

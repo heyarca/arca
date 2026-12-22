@@ -479,6 +479,7 @@
   "recordErrorMicrophoneDenied": "시스템 설정 › 개인정보 보호 및 보안 › 마이크에서 Arca를 켜면 녹음할 수 있어요.",
   "recordErrorMicrophoneMissing": "연결된 마이크가 없어요. 마이크를 연결하고 다시 눌러 주세요.",
   "recordErrorMicrophoneBusy": "다른 앱이 마이크를 쓰고 있어요. 그 앱을 닫고 다시 눌러 주세요.",
+  "recordMicrophoneSilent": "마이크에서 소리가 들어오지 않아요. 음소거를 풀거나, 맥북을 닫아 뒀다면 열어 주세요.",
   "recordErrorSystemAudio": "상대방 소리는 못 듣고 내 목소리만 녹음하고 있어요. 설정 › 개인정보 보호 › 화면 및 시스템 오디오 녹음을 확인해주세요",
   "recordErrorNotLinked": "Arca에 로그인하면 녹음할 수 있어요.",
   "recordErrorAlreadyRecording": "이미 녹음이 진행 중이에요.",

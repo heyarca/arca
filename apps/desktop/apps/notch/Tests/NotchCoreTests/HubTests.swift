@@ -100,6 +100,9 @@ final class HubTests: XCTestCase {
         XCTAssertEqual(en.talkPhase(.listening), "Listening")
         let failures: [RecordFailure] = [.microphoneDenied, .microphoneMissing, .microphoneBusy, .startFailed]
         for copy in [ko, en] { XCTAssertEqual(Set(failures.map(copy.recordFailed)).count, failures.count) }
+        XCTAssertEqual(ko.hint(.microphoneSilent).what, "마이크에서 소리가 들어오지 않아요")
+        XCTAssertEqual(en.hint(.microphoneSilent).help, "Unmute it, or open your MacBook if it is closed")
+        XCTAssertEqual(en.hint(.microphoneOnly).what, "Recording the microphone only")
         XCTAssertEqual(ko.due("2026-12-05"), "12/5")
         XCTAssertEqual(en.due("2026-12-05"), "Dec 5")
         XCTAssertTrue(validThreadId(main))

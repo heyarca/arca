@@ -804,6 +804,7 @@ impl PartStore {
         };
         Ok(Part {
             microphone: Track::create(directory, Channel::Microphone)?,
+            sound_until: 0,
             system_audio: None,
             directory: directory.try_clone()?,
         })
@@ -931,16 +932,32 @@ impl SyncHandle<'_> {
     }
 }
 
+/// Ten seconds of digital silence. A muted headset or a closed MacBook delivers nothing else.
+const SILENT_MICROPHONE: u64 = 10 * SAMPLE_RATE as u64;
+
 pub(crate) struct Part {
     directory: Dir,
     microphone: Track,
+    /// Where the microphone's last packet ended that was not digital silence.
+    sound_until: u64,
     /// Created with the first sound. A recording nobody else is heard in keeps one track.
     system_audio: Option<Track>,
 }
 
 impl Part {
     pub(crate) fn write(&mut self, packet: PcmPacket) -> io::Result<()> {
-        self.microphone.write(packet)
+        // Asked before it is saved, because 16 bits round a quiet room to zero as well.
+        let silent = packet.is_silent();
+        self.microphone.write(packet)?;
+        if !silent {
+            self.sound_until = self.microphone.frames;
+        }
+        Ok(())
+    }
+
+    /// Every microphone has a part of its own, so a pause or another microphone starts this again.
+    pub(crate) fn microphone_silent(&self) -> bool {
+        self.microphone.frames - self.sound_until >= SILENT_MICROPHONE
     }
 
     /// Adds system audio that ends now, at the microphone's last frame. After a gap it is lined up

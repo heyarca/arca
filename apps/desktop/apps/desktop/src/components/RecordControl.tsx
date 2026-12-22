@@ -3,7 +3,7 @@ import { useRecording } from "../data/recording";
 import { matches } from "../data/shortcuts";
 import { SwiftGlyph } from "./SwiftGlyph";
 import { Icon } from "./Icon";
-import type { RecordingPhase } from "../data/recording";
+import type { LiveRecordingStatus, RecordingPhase } from "../data/recording";
 import type { StringKey } from "../strings/catalog";
 import { transcriptTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
@@ -18,6 +18,17 @@ export const recordingBadges: Record<RecordingPhase, StringKey> = {
   failed: "recordBadgeFailed",
   recovering: "recordBadgeRecovering",
 };
+
+/** What a running recording is missing, the worst first: without sound there may be nothing to keep. */
+export function RecordingHints({ recording, className, micOnly = "recordErrorSystemAudio" }: {
+  recording: LiveRecordingStatus; className: string; micOnly?: StringKey;
+}) {
+  const { t } = useLanguage();
+  return <>
+    {recording.microphoneSilent && <p className={className} role="status">{t("recordMicrophoneSilent")}</p>}
+    {recording.systemAudio === false && <p className={className} role="status">{t(micOnly)}</p>}
+  </>;
+}
 
 type RecordingController = ReturnType<typeof useRecording>;
 type RecordControlProps = { controller?: RecordingController; variant?: "panel" | "sidebar"; onRecord?: () => void; showIssue?: boolean; canManage?: boolean };
@@ -63,7 +74,7 @@ function RecordingButtons({ recording, variant = "panel", onRecord, showIssue = 
         <button type="button" aria-label={t(stopLabel)} title={t(stopLabel)} disabled={phase !== "starting" && (busy || phase === "stopping")} onClick={recording.stop}><Icon name="stop" /></button>
       </div>}
       {recoverable && <button type="button" className="button recover-recording" disabled={busy || !canManage} onClick={recording.recover}>{t("recordRecover")}</button>}
-      {recording.state.systemAudio === false && <p className="recording-mic-only" role="status">{t("recordErrorSystemAudio")}</p>}
+      <RecordingHints recording={recording.state} className="recording-mic-only" />
     </div>;
   }
   const stopButton = (
@@ -81,7 +92,7 @@ function RecordingButtons({ recording, variant = "panel", onRecord, showIssue = 
           {t("recordRecover")}
         </button>
       )}
-      {recording.state.systemAudio === false && <p className="recording-mic-only" role="status">{t("recordErrorSystemAudio")}</p>}
+      <RecordingHints recording={recording.state} className="recording-mic-only" />
       {phase === "recording" ? (
         <>
           <button type="button" className="button" disabled={busy} onClick={recording.pause}>{t("recordPause")}</button>

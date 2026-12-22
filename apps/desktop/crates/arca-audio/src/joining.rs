@@ -73,9 +73,7 @@ impl Stretch {
     }
 
     pub(crate) fn is_silent(&self) -> bool {
-        self.packets
-            .iter()
-            .all(|packet| packet.samples.iter().all(|sample| *sample == 0.0))
+        self.packets.iter().all(PcmPacket::is_silent)
     }
 }
 

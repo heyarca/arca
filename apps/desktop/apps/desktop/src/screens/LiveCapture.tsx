@@ -6,7 +6,7 @@ import type { Translate } from "../strings/catalog";
 import { transcriptTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
 import { MeetingDraftEditor, type DraftFlush } from "../components/MeetingDraft";
-import { recordingBadges } from "../components/RecordControl";
+import { recordingBadges, RecordingHints } from "../components/RecordControl";
 import "../styles/live-capture.css";
 
 const stamp = (ms: number) =>
@@ -44,13 +44,12 @@ export function LiveCaptureCard({ recording, current, onOpen }: {
           </span>
         </span>
       </button>
-      {recording.systemAudio === false &&
-        <p className="meeting-live-warning" role="status">{t("libraryUiMicOnly")}</p>}
+      <RecordingHints recording={recording} className="meeting-live-warning" micOnly="libraryUiMicOnly" />
     </div>
   );
 }
 
-/** The stage for the recording in progress: source warning, live text and the attached draft. */
+/** The stage for the recording in progress: source warnings, live text and the attached draft. */
 export function LiveCaptureStage({ api, recording, control }: {
   api: LocalMeetings;
   recording: LiveRecordingStatus;
@@ -82,8 +81,7 @@ export function LiveCaptureStage({ api, recording, control }: {
           <span role="timer" aria-label={t("recordElapsed")}>{transcriptTime(recording.elapsedMs / 1000, lang)}</span>
         </p>
       </header>
-      {recording.systemAudio === false &&
-        <p className="meeting-live-warning" role="status">{t("recordErrorSystemAudio")}</p>}
+      <RecordingHints recording={recording} className="meeting-live-warning" />
       {control && (
         <div className="record-control meeting-live-controls" role="group" aria-label={t("recordingControls")}>
           {recording.phase === "paused" || recording.phase === "recovering"

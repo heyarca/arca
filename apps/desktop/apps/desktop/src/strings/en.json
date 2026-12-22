@@ -479,6 +479,7 @@
   "recordErrorMicrophoneDenied": "Turn on Arca in System Settings › Privacy & Security › Microphone to record.",
   "recordErrorMicrophoneMissing": "No microphone found. Connect one and try again.",
   "recordErrorMicrophoneBusy": "Another app is using the microphone. Close it and try again.",
+  "recordMicrophoneSilent": "No sound is coming from the microphone. Unmute it, or open your MacBook if it is closed.",
   "recordErrorSystemAudio": "Recording your mic only. To include the other side, check Settings › Privacy & Security › Screen & System Audio Recording",
   "recordErrorNotLinked": "Sign in to Arca to record.",
   "recordErrorAlreadyRecording": "A recording is already in progress.",

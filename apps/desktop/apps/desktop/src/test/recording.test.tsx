@@ -219,3 +219,18 @@ it("lets the person take back a start that has no answer yet", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByRole("button", { name: labels.record })).toBeTruthy();
 });
+
+it.each(["panel", "sidebar"] as const)("says that the microphone has no sound before it says that it is alone (%s)", async (variant) => {
+  render(<RecordControl variant={variant} />);
+  await screen.findByRole("button", { name: labels.record });
+  const hints = () => screen.queryAllByRole("status").map((hint) => hint.textContent);
+  await act(async () => emit({ ...recording(), systemAudio: true, microphoneSilent: true }));
+  expect(hints()).toEqual([labels.recordMicrophoneSilent]);
+  await act(async () => emit({ ...recording(), systemAudio: false, microphoneSilent: true }));
+  expect(hints()).toEqual([labels.recordMicrophoneSilent, labels.recordErrorSystemAudio]);
+  // The first sound takes it back, also when nothing else in the status changed.
+  await act(async () => emit({ ...recording(), systemAudio: false, microphoneSilent: false }));
+  expect(hints()).toEqual([labels.recordErrorSystemAudio]);
+  await act(async () => emit(idle));
+  expect(hints()).toEqual([]);
+});

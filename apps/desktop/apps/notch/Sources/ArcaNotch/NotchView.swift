@@ -230,12 +230,12 @@ struct NotchView: View {
                 }
                 Spacer(minLength: 0)
             }
-            // Only the microphone is recorded so far; say so while the meeting runs.
-            if capture != nil, capture?.systemAudio == false {
+            // What the recording is missing; say so while the meeting runs.
+            ForEach(capture?.hints ?? [], id: \.self) { hint in
                 VStack(alignment: .leading, spacing: 3) {
-                    Label(copy.micOnlyRecording, systemImage: "mic.fill")
+                    Label(copy.hint(hint).what, systemImage: hint == .microphoneSilent ? "mic.slash.fill" : "mic.fill")
                         .font(.system(size: 11, weight: .medium)).foregroundStyle(ember)
-                    Text(copy.micOnlyHint)
+                    Text(copy.hint(hint).help)
                         .font(.system(size: 11, weight: .medium)).foregroundStyle(dim)
                 }
                 .padding(.leading, 4)

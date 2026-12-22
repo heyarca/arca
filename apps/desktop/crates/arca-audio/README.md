@@ -20,6 +20,11 @@ not published. Core Audio can hold a microphone back without a limit while it
 opens. `Recording::opening` lets another thread give up on it: the recording then
 writes nothing more, and its session can be recovered at once.
 
+`Snapshot.microphone_silent` turns true after ten seconds of nothing but exact
+zeros, which is what a muted headset or a closed MacBook delivers. A quiet room is
+never exactly zero. It is only reported: the recording goes on, and the first other
+sample, a pause or another microphone clears it.
+
 System audio opens after the microphone on its own thread and joins when it
 delivers. It is opened again when it fails, stalls or moves to another output.
 Nothing about it delays, blocks or ends a recording, and a source that is stuck
