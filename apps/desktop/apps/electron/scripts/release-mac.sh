@@ -25,7 +25,10 @@ else
   engine="$PWD/resources/engine"
 fi
 export ARCA_ENGINE_DIR="$engine"
-if [[ ! -x resources/whisper/whisper-cli || ! -x resources/whisper/talk-decoder ]]; then
+decoder=resources/whisper/talk-decoder
+if [[ ! -x resources/whisper/whisper-cli || ! -x "$decoder" ||
+      scripts/build-whisper.sh -nt "$decoder" || scripts/talk-decoder/CMakeLists.txt -nt "$decoder" ||
+      scripts/talk-decoder/main.cpp -nt "$decoder" ]]; then
   sh scripts/build-whisper.sh
 fi
 cargo build --release --locked --manifest-path "$workspace/Cargo.toml" --target-dir "$workspace/target" -p arca-harnessd
