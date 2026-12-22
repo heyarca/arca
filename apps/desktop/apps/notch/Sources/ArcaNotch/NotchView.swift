@@ -298,10 +298,9 @@ struct NotchView: View {
 
     private func dotColor(_ status: ThreadStatus) -> Color {
         switch status {
-        case .approval, .input, .plan: return ember
+        case .approval, .input, .plan, .completed: return ember
         case .failed: return Color(red: 0.94, green: 0.33, blue: 0.31)
         case .working, .connecting: return ink.opacity(0.7)
-        case .completed: return Color(red: 0.3, green: 0.78, blue: 0.47)
         }
     }
 

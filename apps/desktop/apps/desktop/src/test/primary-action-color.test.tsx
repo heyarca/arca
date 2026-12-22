@@ -75,7 +75,7 @@ describe("primary action chat color", () => {
     const send = screen.getByRole("button", { name: "Send" });
     const commit = screen.getByRole("button", { name: "Commit changes" });
     const talk = screen.getByRole("button", { name: "Stop talking" });
-    const semanticTokens = ["--rec", "--recording", "--o1", "--ember", "--live"].map(token);
+    const semanticTokens = ["--rec", "--recording", "--o1", "--ember"].map(token);
 
     // jsdom preserves var() references, so check the control rules and root values separately.
     for (const action of [record, send, commit, talk]) {
@@ -98,7 +98,7 @@ describe("primary action chat color", () => {
       expect(getComputedStyle(microphone).filter).toBe("var(--onAccentFilter)");
       expect(root.dataset.appearance).toBe(appearance);
       expect(document.querySelector(".color-preview .arca-pet")?.getAttribute("data-character")).toBe("pine");
-      expect(["--rec", "--recording", "--o1", "--ember", "--live"].map(token)).toEqual(semanticTokens);
+      expect(["--rec", "--recording", "--o1", "--ember"].map(token)).toEqual(semanticTokens);
       expect(getComputedStyle(document.querySelector(".recording-dot")!).background).toBe("var(--rec)");
       expect(getComputedStyle(screen.getByRole("button", { name: "Delete chat" })).background).toBe("var(--rec)");
       view.unmount();

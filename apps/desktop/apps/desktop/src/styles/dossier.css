@@ -52,10 +52,8 @@
   flex: none; padding: 1px 8px; border: 1px solid var(--line2); border-radius: 999px;
   color: var(--o1); font: 500 11px/16px var(--font); background: var(--surface2);
 }
-.dossier-badge[data-polarity="open"] { color: var(--dim); }
-.dossier-badge[data-polarity="done"] { color: var(--live); }
-.dossier-badge[data-polarity="broken"] { color: var(--o1); }
-.dossier-badge[data-polarity="snoozed"] { color: var(--dim); }
+.dossier-badge:is([data-polarity="open"], [data-polarity="snoozed"]) { color: var(--dim); }
+.dossier-badge[data-polarity="done"] { color: var(--mute); }
 
 .dossier-source { position: relative; display: inline-flex; flex-direction: column; align-items: flex-start; }
 
