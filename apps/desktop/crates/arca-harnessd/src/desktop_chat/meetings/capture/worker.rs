@@ -66,7 +66,6 @@ impl Worker {
             recording,
             report: teller,
             directory,
-            opened_at: 0,
             started: false,
             lost: None,
         };
@@ -202,7 +201,6 @@ struct Thread {
     recording: Recording,
     report: watch::Sender<Report>,
     directory: SessionDir,
-    opened_at: i64,
     /// The microphone was heard. Before that, a failure is a start that failed.
     started: bool,
     lost: Option<Lost>,
@@ -216,7 +214,6 @@ struct Lost {
 
 impl Thread {
     fn run(mut self, inbox: &Receiver<Command>) {
-        self.opened_at = super::now();
         let mut result = self.recording.start(&self.directory);
         if let Err(error) = result {
             result = self.lose(error);
@@ -251,20 +248,17 @@ impl Thread {
             {
                 return Ok(());
             }
-            _ => {
-                if !self.started {
-                    self.opened_at = super::now();
-                }
-                self.recording.resume()
-            }
+            _ => self.recording.resume(),
         };
         if let Err(error) = result {
             return self.lose(error);
         }
-        if self.recording.snapshot().phase == Phase::Recording {
+        let snapshot = self.recording.snapshot();
+        if snapshot.phase == Phase::Recording {
             if !self.started {
                 self.started = true;
-                if self.directory.mark_capture_started(self.opened_at).is_err() {
+                let began = super::now() - snapshot.elapsed.as_millis() as i64;
+                if self.directory.mark_capture_started(began).is_err() {
                     eprintln!("Could not persist recording start time");
                 }
             }

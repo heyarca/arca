@@ -39,7 +39,7 @@ struct CaptureTime {
 }
 
 impl SessionDir {
-    /// Call immediately after the capture sources start, before polling.
+    /// Call once the microphone was heard, with the time of its first frame.
     pub fn mark_capture_started(&self, start: i64) -> io::Result<()> {
         self.write_capture_time(CaptureTime {
             start,

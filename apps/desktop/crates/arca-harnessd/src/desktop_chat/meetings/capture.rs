@@ -192,9 +192,6 @@ async fn settle(
         _ = &mut gone => Err(nobody_waits()),
     };
     if started.is_ok() {
-        if transfer_admission.persist(&s, id).is_err() {
-            eprintln!("Could not persist private transfer admission");
-        }
         s.live.begin(id);
         live::spawn(s.clone(), id);
         tokio::spawn(supervise(s.clone(), id, worker.clone()));
@@ -208,6 +205,10 @@ async fn settle(
         eprintln!("Arca recording: could not start ({error})");
         withdraw(&s, id, &worker).await;
         return Err(refusal(&error));
+    }
+    // Only now, because it makes the folder of the meeting this recording becomes.
+    if transfer_admission.persist(&s, id).is_err() {
+        eprintln!("Could not persist private transfer admission");
     }
     Ok(())
 }
@@ -809,14 +810,29 @@ mod tests {
     async fn a_start_nobody_waits_for_never_becomes_a_hidden_recording() {
         let mic = Fake::stuck();
         let (app, _temp) = service(&[(&mic, None)]);
-        let request = tokio::spawn({
-            let app = app.clone();
-            async move { run(&app, "start").await.map(drop).is_ok() }
-        });
+        // Over a real connection, because what matters is that the server notices the hang-up.
+        let routes = Router::new()
+            .route("/v3/meetings/capture/{action}", post(command_http))
+            .with_state(app.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, routes).await });
+        let mut caller = tokio::net::TcpStream::connect(address).await.unwrap();
+        let request = "POST /v3/meetings/capture/start HTTP/1.1
+host: localhost
+content-type: application/json
+content-length: 2
+
+{}";
+        tokio::io::AsyncWriteExt::write_all(&mut caller, request.as_bytes())
+            .await
+            .unwrap();
         wait_for(&app, "starting").await;
-        // What the server does when the notch or the window hangs up.
-        request.abort();
+        let hung_up = Instant::now();
+        drop(caller);
         assert_nothing_left(&app).await;
+        assert!(hung_up.elapsed() < START_LIMIT, "it only ran out of time");
+        server.abort();
         mic.release();
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_nothing_left(&app).await;
