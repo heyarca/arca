@@ -23,7 +23,14 @@ public struct CohereTranscriber: LiveTranscriber, FinalTranscriber {
 
     private func text(_ samples: [Float]) async throws -> String {
         try Task.checkCancellation()
-        let words = try await decode(CohereSpeechWindow.leveled(samples), language)
+        var audio = CohereSpeechWindow.leveled(samples)
+        if CohereSpeechWindow.isDoubtful(samples) {
+            // The model likes to write "Okay." or "Yeah." for a breath. With
+            // silence around the sound it writes a word only if there is one.
+            let silence = [Float](repeating: 0, count: 8_000)
+            audio = silence + audio + silence
+        }
+        let words = try await decode(audio, language)
         try Task.checkCancellation()
         return words.trimmingCharacters(in: .whitespacesAndNewlines)
     }

@@ -192,6 +192,54 @@ struct CohereTranscriberTests {
         #expect(try await pass("a", perSecond: 0) == (0, 0, 1), "a noise without words isn't searched for some")
     }
 
+    private func sine(_ hertz: Float, seconds: Double, level: Float) -> [Float] {
+        (0..<Int(seconds * 16_000)).map { level * sin(2 * .pi * hertz * Float($0) / 16_000) }
+    }
+
+    /// Air without a voice, the same in every run.
+    private func breath(seconds: Double, level: Float) -> [Float] {
+        var state: UInt32 = 1
+        return (0..<Int(seconds * 16_000)).map { _ in
+            state = state &* 1_664_525 &+ 1_013_904_223
+            return level * (Float(state >> 16) / 32_768 - 1)
+        }
+    }
+
+    /// Someone breathes, or the room hums, until the recording is stopped. The
+    /// model used to write "Okay." for that. With silence around the sound it
+    /// writes nothing.
+    @Test func aBreathOrAHumBeforeTheStopDoesNotTurnIntoAWord() async throws {
+        let sentence = sine(300, seconds: 2, level: 0.1), pause = [Float](repeating: 0, count: rate / 2)
+        let recognizer = CohereTranscriber(language: "auto") { samples, _ in
+            if samples.count >= 32_000 { return "sentence" }
+            return samples.prefix(8_000).allSatisfy { $0 == 0 } ? "" : "Okay."
+        }
+        for rest in [pause + breath(seconds: 0.4, level: 0.01), sine(120, seconds: 0.9, level: 0.003)] {
+            let location = try saved(sentence + rest)
+            defer { try? FileManager.default.removeItem(at: location) }
+            let pass = try await recognizer.transcribe(fileURL: location, channel: .microphone, hints: .init())
+            #expect(pass.segments.map(\.text) == ["sentence"])
+            let live = try await results([audio(sentence + rest, at: 0)], using: recognizer)
+            #expect(live.filter { !$0.isVolatile }.map(\.text) == ["sentence"])
+        }
+    }
+
+    /// A short answer may be quiet, and the only thing in the recording. A
+    /// voice is decoded just as it was recorded. A whisper has no voice, but
+    /// the model hears its words with silence around them too.
+    @Test func aShortAnswerIsNotTakenForABreath() async throws {
+        let pause = [Float](repeating: 0, count: rate / 5)
+        let recognizer = CohereTranscriber(language: "auto") { samples, _ in "네. \(samples.count)" }
+        func heard(_ recording: [Float]) async throws -> [String] {
+            let location = try saved(recording)
+            defer { try? FileManager.default.removeItem(at: location) }
+            return try await recognizer.transcribe(fileURL: location, channel: .microphone, hints: .init()).segments.map(\.text)
+        }
+        #expect(try await heard(pause + sine(150, seconds: 0.3, level: 0.005)) == ["네. 8000"])
+        #expect(try await heard(pause + breath(seconds: 0.3, level: 0.005)) == ["네. 24000"])
+        #expect(try await heard(breath(seconds: 1, level: 0.005)) == ["네. 16000"], "long enough to be decoded as it is")
+    }
+
     /// The queue gives a pass's place away after ten minutes without one.
     @Test func aFilePassGivesASignOfLifeAfterEveryClip() async throws {
         let voice = [Float](repeating: 0.03, count: 40_000), pause = [Float](repeating: 0, count: rate)

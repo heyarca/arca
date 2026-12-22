@@ -75,6 +75,31 @@ struct CohereSpeechWindow {
         }
     }
 
+    /// Under a second in which nothing stands out or nothing sounds like a
+    /// voice: a breath, or the room until someone taps stop.
+    static func isDoubtful(_ samples: [Float]) -> Bool {
+        guard samples.count < 16_000 else { return false }
+        let levels = Self.levels(samples).sorted()
+        let floor = vDSP.mean(levels.prefix(max(1, levels.count / 10)))
+        return (levels.last ?? 0) < 8 * floor || !repeatsItself(samples)
+    }
+
+    /// A voice repeats itself 70 to 400 times a second, a breath does not.
+    private static func repeatsItself(_ samples: [Float]) -> Bool {
+        // Rumble looks regular too: take out what is below 100 Hz (Butterworth).
+        var highPass = vDSP.Biquad(coefficients: [0.9726139, -1.9452278, 0.9726139, -1.94447766, 0.94597794],
+                                   channelCount: 1, sectionCount: 1, ofType: Float.self)
+        guard let sound = highPass?.apply(input: samples) else { return true }
+        let width = 512, lags = 40...230
+        return stride(from: 0, through: sound.count - width - lags.upperBound, by: frame).contains { start in
+            let now = sound[start..<(start + width)], energy = vDSP.sumOfSquares(now)
+            return lags.contains { lag in
+                let later = sound[(start + lag)..<(start + lag + width)]
+                return vDSP.dot(now, later) > 0.55 * (energy * vDSP.sumOfSquares(later) + 1e-12).squareRoot()
+            }
+        }
+    }
+
     /// Seconds of a leveled clip with a voice in them.
     static func voiced(_ leveled: [Float]) -> Double {
         Double(levels(leveled).count { $0 > 0.02 } * frame) / 16_000
