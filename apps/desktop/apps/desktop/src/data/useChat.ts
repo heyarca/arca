@@ -520,6 +520,8 @@ export function useChat(data: DesktopData, showing = true) {
     reloadThreads,
     viewGeneration: viewGeneration.current,
     selectedId,
+    /** The main chat Arca just started itself, while the empty one was on view here. */
+    startedMain: startingMain.current && !selectedId && !pending ? main : undefined,
     openThread,
     newChat,
     messages,

@@ -222,6 +222,12 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     window.addEventListener(NEW_CHAT_FILES_EVENT, take);
     return () => window.removeEventListener(NEW_CHAT_FILES_EVENT, take);
   }, [canAttach, chat.selectedId, attach]);
+  // Arca wrote first: its message shows here at once. What is being typed stays, and goes to the same chat when it is sent.
+  const { startedMain, openThread: openStarted } = chat;
+  const composing = attachments.length > 0 || talk.phase !== null || queued !== null;
+  useEffect(() => {
+    if (startedMain && !composing && !draftStore.get(draftScope).trim()) void openStarted(startedMain);
+  }, [startedMain, openStarted, composing, draftStore, draftScope]);
   const removeAttachment = useCallback((key: string) => setDrafts((current) => {
     const list = current[draftScope] ?? [];
     release(list.filter((item) => item.key === key));
