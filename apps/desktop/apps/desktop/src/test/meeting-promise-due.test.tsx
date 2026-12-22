@@ -4,7 +4,6 @@ import { MeetingPromiseAction } from "../components/MeetingPromiseAction";
 import type { PrintedPdf } from "../data/contract";
 import type { LocalDetail, LocalMeetings } from "../data/localMeetings";
 import { MeetingHandoffContext } from "../data/meetingHandoff";
-import type { HarnessData } from "../data/harness";
 import { LocalLibrary } from "../screens/LocalMeetings";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
@@ -138,30 +137,26 @@ it("corrects the due date of a snoozed promise the meeting still lists", async (
   expect(api.editPromiseDue).toHaveBeenCalledWith("m1", expect.objectContaining({ receipt: "p-1", due: "2026-12-22", expectedSeq: 7 }));
 });
 
-it("does not put a cleared deadline back into a worker or calendar draft", () => {
-  const open = vi.fn();
+it("does not put a cleared deadline back into a chat or calendar draft", () => {
+  const draft = vi.fn();
   const openCalendar = vi.fn();
   render(
-    <MeetingHandoffContext.Provider value={{ owner: "owner-id", ownerName: "Riley", open, openCalendar,
-      harness: { getRun: vi.fn() } as unknown as HarnessData }}>
+    <MeetingHandoffContext.Provider value={{ owner: "owner-id", ownerName: "Riley", draft, openCalendar }}>
       <MeetingPromiseAction
         promise={{ receipt: "p-1", who: "Me", what: "Draft the summary email", due: "2026-12-04", segment: 0, beneficiary: null }}
         meetingId="m1" index={0} title="Planning" summary="Report is due." effectiveDue={null} />
     </MeetingHandoffContext.Provider>,
   );
   fireEvent.click(screen.getByRole("button", { name: en.meetingArcaIt }));
-  expect(open).toHaveBeenCalledWith(expect.objectContaining({text: expect.stringContaining(en.meetingNoDue)}));
-  expect(open.mock.calls[0]![0].text).not.toContain("2026-12-04");
+  expect(draft).toHaveBeenCalledWith(expect.stringContaining(en.meetingNoDue));
+  expect(draft.mock.calls[0]![0]).not.toContain("2026-12-04");
   fireEvent.click(screen.getByRole("button", { name: en.meetingAddCalendar }));
   expect(openCalendar).toHaveBeenCalledWith(expect.objectContaining({draft: expect.objectContaining({date: ""})}));
 });
 
 it("hands the corrected deadline to the next draft instead of the note's original", async () => {
-  const open = vi.fn();
-  const context = {
-    owner: "owner-id", ownerName: "Riley", open,
-    harness: { getRun: vi.fn() } as unknown as HarnessData,
-  };
+  const draft = vi.fn();
+  const context = { owner: "owner-id", ownerName: "Riley", draft };
   render(
     <MeetingHandoffContext.Provider value={context}>
       <MeetingPromiseAction
@@ -170,9 +165,7 @@ it("hands the corrected deadline to the next draft instead of the note's origina
     </MeetingHandoffContext.Provider>,
   );
   fireEvent.click(screen.getByRole("button", { name: en.meetingArcaIt }));
-  expect(open).toHaveBeenCalledTimes(1);
-  const target = open.mock.calls[0]![0] as { kind: string; text: string };
-  expect(target.kind).toBe("draft");
-  expect(target.text).toContain("2026-12-18");
-  expect(target.text).not.toContain("2026-12-04");
+  expect(draft).toHaveBeenCalledTimes(1);
+  expect(draft.mock.calls[0]![0]).toContain("2026-12-18");
+  expect(draft.mock.calls[0]![0]).not.toContain("2026-12-04");
 });

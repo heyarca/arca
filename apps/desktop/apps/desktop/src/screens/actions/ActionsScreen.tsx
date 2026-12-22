@@ -14,7 +14,6 @@ import { dateAndTime } from "../../strings/format";
 import { useLanguage } from "../../strings/language";
 import type { StringKey } from "../../strings/catalog";
 import { errorKey, runStateKey } from "../../components/runs/labels";
-import type { MeetingRunTarget } from "../../data/meetingHandoff";
 import { NewRunForm } from "./NewRunForm";
 import { deriveTaskTitle } from "../../data/taskTitle";
 import { RunDetail } from "./RunDetail";
@@ -41,6 +40,7 @@ const segmentEmptyKey: Record<SegmentId, StringKey> = {
   running: "actionsUi.emptyRunning",
   done: "actionsUi.emptyDone",
 };
+type MeetingRunTarget = { kind: "draft"; text: string; promiseKey: string } | { kind: "run"; runId: string };
 type GlyphName = ComponentProps<typeof SwiftGlyph>["name"];
 // Swift card artwork per state (MacActionsPane.card): failed alerts, finished
 // tasks use the done glyph, needs-user uses mail, everything else checklist.

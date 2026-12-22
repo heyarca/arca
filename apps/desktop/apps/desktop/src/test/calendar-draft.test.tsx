@@ -60,7 +60,7 @@ function promiseScreen(api: CalendarEventApi) {
   const fixture = meetingHandoffFixture();
   // The promise actions live in the meeting detail, reached through Library.
   localStorage.setItem("arca:lastSpot", JSON.stringify({ place: "library" }));
-  const view = render(<App data={{ ...fixture.data, calendarEvents: api }} harness={fixture.harness} />);
+  const view = render(<App data={{ ...fixture.data, calendarEvents: api }} />);
   return { fixture, view };
 }
 

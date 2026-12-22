@@ -124,12 +124,6 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const [sessionsScope, setSessionsScope] = useState<number | null>(null);
   const [folderFailed, setFolderFailed] = useState(false);
   const [replied, setReplied] = useState(readReplied);
-  // A draft handed over while the canvas is open (briefing "Ask about this") reseeds the composer.
-  useEffect(() => {
-    if (!draft) return;
-    setSeed((current) => ({ key: (current?.key ?? 0) + 1, scope: chat.viewGeneration, text: draft }));
-    onDraftUsed?.();
-  }, [draft, onDraftUsed, chat.viewGeneration]);
   const threadRef = useRef<HTMLElement>(null);
   const pinned = useRef(true);
   const [picker, setPicker] = useState(false);
@@ -182,6 +176,14 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
     const current = draftStore.get(draftScope)?.trimEnd();
     seedDraft(current ? current + "\n\n" + text : text);
   }, [draftStore, draftScope, seedDraft]);
+  // A draft handed over from another screen (a meeting's "Arca it", a briefing's "Ask about this") goes under
+  // what is already typed here, once.
+  useEffect(() => {
+    if (!draft) return;
+    const typed = draftStore.get(draftScope);
+    seedDraft(!typed.trim() ? draft : typed.endsWith(draft) ? typed : typed.trimEnd() + "\n\n" + draft);
+    onDraftUsed?.();
+  }, [draft, onDraftUsed, draftStore, draftScope, seedDraft]);
   const [drafts, setDrafts] = useState<Record<string, ComposerAttachment[]>>({});
   const reservedFiles = useRef(new Set<string>());
   const attachments = drafts[draftScope]?.filter(file => !reservedFiles.current.has(file.key)) ?? NO_FILES;
