@@ -2,15 +2,14 @@ import XCTest
 import ArcaVoiceKit
 
 final class PhoneReactionTests: XCTestCase {
-    // The same cases as desktop `src/test/reaction.test.ts`, so the two stay in step.
-    func testMatchesTheDesktopRules() {
+    func testPicksTheReactionThatFitsTheText() {
         let cases: [(String, PhoneReaction)] = [
             ("yo", .wave), ("thanks!", .heart), ("고마워", .heart), ("build the release", .bolt),
             ("이거 만들어줘", .bolt), ("why is it slow?", .think), ("the login is broken", .wrench),
             ("ㅋㅋ 대박", .laugh), ("this is perfect", .fire), ("ok", .eyes),
-            // first rule wins, as on the desktop
+            // first rule wins
             ("thanks, can you fix it?", .heart),
-            // JS `\b` is ASCII-only: Korean next to a keyword still counts as a boundary
+            // Korean next to a keyword still counts as a boundary
             ("bug가 났어", .wrench), ("HELLO there", .wave), ("what now?\n", .think),
             // a keyword inside a longer word does not
             ("rerun", .eyes), ("typo", .eyes),

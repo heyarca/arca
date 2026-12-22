@@ -1,14 +1,13 @@
 import Foundation
 import ArcaVoiceKit
 
-/// Arca's reaction under a message the person sent, the same one the desktop chat shows
-/// (`apps/desktop/apps/desktop/src/data/reaction.ts`): deterministic from the text, so the phone and the
-/// Mac always agree and nothing travels through the relay. Read-only.
+/// Arca's reaction under a message the person sent: deterministic from the text, so it is the same every
+/// time and nothing travels through the relay. Read-only.
 enum PhoneReaction: String, CaseIterable, Equatable {
     case heart, wave, wrench, bolt, laugh, fire, think, eyes
 
-    // Same rules, same order as the desktop. JS `\b` is ASCII-only, so it is spelled out here:
-    // ICU's `\b` would not break between "bug" and "가".
+    // The first rule that fits wins. The word edges are spelled out as ASCII: ICU's `\b` would not break
+    // between "bug" and "가".
     private static let left = "(?<![A-Za-z0-9_])"
     private static let right = "(?![A-Za-z0-9_])"
     private static let rules: [(String, PhoneReaction)] = [
