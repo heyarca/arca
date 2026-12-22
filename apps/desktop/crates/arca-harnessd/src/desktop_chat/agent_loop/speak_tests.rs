@@ -188,3 +188,18 @@ fn a_message_has_at_most_three_items_and_ends_with_a_whole_paragraph() {
     let long = format!("{}\n\n{}", "가".repeat(2_000), "나".repeat(2_000));
     assert_eq!(cleaned(&long).unwrap(), "가".repeat(2_000));
 }
+
+#[test]
+fn a_choice_block_does_not_repeat_the_offers_of_a_message() {
+    let block = "```arca-choice\n{\"kind\":\"choices\",\"title\":\"뭐부터 할까요?\",\"options\":[{\"label\":\"공정표 만들기\"},{\"label\":\"수량표 만들기\"}]}\n```";
+    let offers = "1. **공정표** 내일까지예요.\n→ 초안 만들어 드릴까요?\n\n2. **수량표** 목요일까지예요.\n→ 양식 만들어 드릴까요?";
+    assert_eq!(
+        cleaned(&format!("{offers}\n\n{block}")).as_deref(),
+        Some(offers)
+    );
+    assert_eq!(
+        cleaned(&format!("두 가지가 남았어요.\n\n{block}")).as_deref(),
+        Some("두 가지가 남았어요.\n\n뭐부터 할까요?\n\n1. 공정표 만들기\n2. 수량표 만들기"),
+        "without them it is the offer"
+    );
+}

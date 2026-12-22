@@ -2,7 +2,7 @@
 //! where the model can be called without tools, it is; anywhere else a throwaway thread writes it
 //! (`draft.rs`). The text is cleaned before anyone sees it.
 use super::super::*;
-use super::blocks::{choices_as_text, visible};
+use super::blocks::{choices_as_text, numbered, visible};
 use super::context::local_time;
 use super::news::{self, News};
 use super::recordings::{clip, when};
@@ -203,8 +203,11 @@ pub(super) struct Known<'a> {
 /// The message as it is posted: plain text and simple Markdown, no blocks, no pictures, no link to
 /// anything but what is `known`, at most three numbered items. None when nothing is left.
 pub(super) fn clean(reply: &str, known: &Known<'_>) -> Option<String> {
-    let text = without_blocks(&choices_as_text(&visible(unwrapped(reply))));
-    let text = three_items(&only_known_links(&text, known));
+    let text = visible(unwrapped(reply));
+    // Beside offers in sentences, a choice block only makes the same offers again.
+    let offers = text.lines().any(|line| line.trim_start().starts_with('→'));
+    let text = if offers { text } else { choices_as_text(&text) };
+    let text = three_items(&only_known_links(&without_blocks(&text), known));
     let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
     let mut text = lines.join("\n").trim().to_owned();
     if text.chars().count() > MAX_CHARS {
@@ -307,15 +310,6 @@ fn only_known_links(text: &str, known: &Known<'_>) -> String {
 
 /// Keeps the first three top-level numbered items; the model puts the most urgent first.
 fn three_items(text: &str) -> String {
-    let numbered = |line: &str| {
-        let indent = line.len() - line.trim_start().len();
-        let digits = line.trim_start().trim_start_matches(['*', '_']);
-        let rest = digits.trim_start_matches(|c: char| c.is_ascii_digit());
-        indent < 3 && rest.len() < digits.len() && rest.starts_with(['.', ')']) && {
-            let after = rest[1..].chars().next();
-            after.is_some_and(|c| c.is_whitespace())
-        }
-    };
     let mut items = 0;
     let kept = text.lines().take_while(|line| {
         items += usize::from(numbered(line));

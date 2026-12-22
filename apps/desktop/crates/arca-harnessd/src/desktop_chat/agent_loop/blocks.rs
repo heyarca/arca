@@ -183,13 +183,19 @@ pub(in crate::desktop_chat) fn visible(reply: &str) -> String {
 
 /// A reply of the main chat, where the person answers in their own words: an `arca-choice` block
 /// that still arrives reads as plain text instead of turning into buttons. One that is still
-/// arriving is held back until it is whole.
+/// arriving is held back until it is whole. A single action right under an offer ("→ …") is that
+/// offer once more, so it goes; options under a numbered list get no numbers of their own, so
+/// "number 2" means one thing.
 pub(in crate::desktop_chat) fn choices_as_text(reply: &str) -> String {
     let mut out = String::with_capacity(reply.len());
     let mut at = 0;
     for (start, end, body) in spans(reply, CHOICE) {
         out.push_str(&reply[at..start]);
-        if let Some(text) = body.and_then(choice_text) {
+        let offered = out.trim_end().lines().last();
+        let offered = offered.is_some_and(|line| line.trim_start().starts_with('→'));
+        let listed = out.lines().any(numbered);
+        let text = body.and_then(|body| choice_text(body, listed));
+        if let Some(text) = text.filter(|text| !(offered && text.starts_with('→'))) {
             out.push_str(&text);
             out.push('\n');
         }
@@ -203,20 +209,34 @@ pub(in crate::desktop_chat) fn choices_as_text(reply: &str) -> String {
     }
 }
 
-fn choice_text(body: &str) -> Option<String> {
+/// Whether the line starts an item of a numbered list that is not inside another item.
+pub(super) fn numbered(line: &str) -> bool {
+    let text = line.trim_start();
+    let item = text.trim_start_matches(['*', '_']);
+    let rest = item.trim_start_matches(|c: char| c.is_ascii_digit());
+    let after = rest.strip_prefix(['.', ')']);
+    line.len() - text.len() < 3
+        && rest.len() < item.len()
+        && after.is_some_and(|after| after.starts_with(char::is_whitespace))
+}
+
+/// `listed` is whether a numbered list stands above it already.
+fn choice_text(body: &str, listed: bool) -> Option<String> {
     let v: Value = serde_json::from_str(body.trim()).ok()?;
     let label = |v: &Value| field(&v["label"], 400);
     if v["kind"] == "action" {
         return label(&v).map(|l| format!("→ {l}"));
     }
-    let options: Vec<String> = v["options"]
-        .as_array()?
-        .iter()
-        .filter_map(label)
+    let title = field(&v["title"], 300).unwrap_or_default();
+    let labels = v["options"].as_array()?.iter().filter_map(label);
+    if listed {
+        let options = labels.collect::<Vec<_>>().join(" · ");
+        return Some(format!("{title} {options}").trim().to_owned());
+    }
+    let options: Vec<String> = labels
         .enumerate()
         .map(|(i, l)| format!("{}. {l}", i + 1))
         .collect();
-    let title = field(&v["title"], 300).unwrap_or_default();
     Some(
         format!("{title}\n\n{}", options.join("\n"))
             .trim()
@@ -311,6 +331,19 @@ mod tests {
         );
         let one = "```arca-choice\n{\"kind\":\"action\",\"label\":\"Draft it\"}\n```\n";
         assert_eq!(choices_as_text(one), "→ Draft it");
+        assert_eq!(
+            choices_as_text(&format!("Due today.\n→ Want me to draft it?\n\n{one}")),
+            "Due today.\n→ Want me to draft it?",
+            "the same offer is not made twice"
+        );
+        for item in ["1. **Mail** due today.", "**1) Mail** due today."] {
+            let listed = reply.replace("Two are due.", &format!("{item}\n→ Draft it?"));
+            assert_eq!(
+                choices_as_text(&listed),
+                format!("{item}\n→ Draft it?\n\nWhich first? Draft the mail · Fix the page"),
+                "one list has the numbers"
+            );
+        }
         assert_eq!(
             choices_as_text("Hold on\n```arca-choice\n{\"ki"),
             "Hold on",
