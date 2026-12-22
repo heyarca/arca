@@ -1593,10 +1593,28 @@ fn source_message(state: &std::path::Path, target: &GestureTarget) -> Result<Opt
         .transpose()
 }
 
+/// The message a passage was marked in, with the text every client shows. A message Arca started is
+/// not in the engine.
+fn shown_message(s: &Service, target: &GestureTarget) -> Result<Option<Value>> {
+    let (thread, id) = (&target.thread_id, &target.message_id);
+    if let Some(own) = agent_loop::own_message(s, thread, id) {
+        return Ok(Some(own));
+    }
+    let mut message = source_message(&s.state, target)?;
+    if let Some(m) = &mut message
+        && let Some(text) = m["text"].as_str()
+    {
+        let main = agent_loop::is_main(&s.state, thread);
+        let role = m["role"].as_str().unwrap_or_default();
+        m["text"] = json!(shown_in(main, role, text));
+    }
+    Ok(message)
+}
+
 pub(super) async fn gestures(State(s): State<App>, Json(mut g): Json<Gesture>) -> Response {
-    let state = s.state.clone();
-    let target = g.target.clone();
-    let message = match tokio::task::spawn_blocking(move || source_message(&state, &target)).await {
+    let (service, target) = (s.clone(), g.target.clone());
+    let message = tokio::task::spawn_blocking(move || shown_message(&service, &target)).await;
+    let message = match message {
         Ok(Ok(row)) => row.unwrap_or(Value::Null),
         Ok(Err(f)) => return f.into_response(),
         Err(_) => return Failure("could not verify the source message").into_response(),

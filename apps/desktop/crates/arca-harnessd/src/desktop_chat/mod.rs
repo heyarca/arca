@@ -824,6 +824,16 @@ fn shown(role: &str, text: &str) -> String {
         agent_loop::without_rules(captain::strip_context(text)).to_owned()
     }
 }
+/// The same for a message of one chat. In the main chat an offer reads as text, because the person
+/// answers it in their own words there.
+fn shown_in(main: bool, role: &str, text: &str) -> String {
+    let text = shown(role, text);
+    if main && role == "assistant" {
+        agent_loop::choices_as_text(&text)
+    } else {
+        text
+    }
+}
 /// One compact work-log row (T3's work log): commands, file edits, searches, tools and
 /// sub-agents. Conversation text and reasoning are not work rows.
 pub(super) fn work_item(i: &Value) -> Option<Value> {

@@ -188,6 +188,15 @@ pub(super) fn messages(s: &Service, id: &str) -> Vec<ArcaMessage> {
         .unwrap_or_default()
 }
 
+/// One of them in the shape of an engine message, for a passage the person marks in it.
+pub(in crate::desktop_chat) fn own_message(s: &Service, thread: &str, id: &str) -> Option<Value> {
+    let m = messages(s, thread).into_iter().find(|m| m.id == id)?;
+    let at = schedule::iso_ms(m.created_at);
+    Some(
+        json!({"id":id,"threadId":thread,"role":"assistant","text":m.markdown,"createdAt":at,"updatedAt":at}),
+    )
+}
+
 fn row(m: &ArcaMessage) -> Value {
     let at = schedule::iso_ms(m.created_at);
     json!({"id":m.id,"role":"assistant","markdown":m.markdown,"createdAt":at,"revision":at,"runId":null,

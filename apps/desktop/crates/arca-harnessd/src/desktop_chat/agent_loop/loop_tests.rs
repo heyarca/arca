@@ -422,6 +422,105 @@ async fn nothing_in_a_message_of_arcas_can_start_work_or_load_anything() {
     assert!(captain::load(f.dir.path()).runs.is_empty());
 }
 
+/// The engine's own database, as far as the phone's history and a marked passage read it.
+fn engine_record(f: &Fixture, rows: &[(&str, &str, &str, &str)]) {
+    let folder = f.dir.path().join("engine/userdata");
+    std::fs::create_dir_all(&folder).unwrap();
+    let db = rusqlite::Connection::open(folder.join("statev2.sqlite")).unwrap();
+    db.execute_batch(
+        "CREATE TABLE orchestration_v2_projection_threads(thread_id UNIQUE, archived_at, deleted_at, payload_json);
+         CREATE TABLE orchestration_v2_projection_messages(message_id, thread_id, run_id, role, created_at, payload_json, streaming);
+         CREATE TABLE orchestration_v2_projection_runs(run_id, status);",
+    )
+    .unwrap();
+    for (thread, id, role, text) in rows {
+        let at = schedule::iso_ms(NOW);
+        let message = json!({"id":id,"threadId":thread,"role":role,"text":text,"createdAt":at,"updatedAt":at});
+        db.execute(
+            "INSERT OR IGNORE INTO orchestration_v2_projection_threads VALUES (?1, NULL, NULL, '{}')",
+            [thread],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO orchestration_v2_projection_messages VALUES (?1, ?2, NULL, ?3, ?4, ?5, 0)",
+            rusqlite::params![id, thread, role, at, message.to_string()],
+        )
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn the_phone_and_a_marked_passage_see_what_the_chat_shows() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let f = Fixture::new(json!([codex()]));
+    f.rules(says(OFFER));
+    let main = f.main("codex").await;
+    f.recorded("견적 회의");
+    f.pass().await;
+    let own = f.messages().remove(0);
+    let (other, draft) = ("e".repeat(64), "f".repeat(64));
+    captain::edit(f.dir.path(), |b| b.drafts.push(draft.clone()));
+    let context = captain::block(&["Work you handed off".into()]);
+    let task = "```arca-task\n{\"title\":\"견적서\",\"task\":\"Draft it\"}\n```";
+    let choice = "```arca-choice\n{\"kind\":\"action\",\"label\":\"보내기\"}\n```";
+    engine_record(
+        &f,
+        &[
+            (&main, "m1", "user", &format!("{context}초안 써 줘")),
+            (&main, "m2", "assistant", &format!("쓸게요.\n\n{task}")),
+            (&main, "m3", "assistant", task),
+            (&main, "m4", "assistant", choice),
+            (&other, "o1", "assistant", choice),
+            (&draft, "d1", "assistant", "[[quiet]]"),
+        ],
+    );
+    let (mut got, mut cursor) = (vec![], Value::Null);
+    loop {
+        let page = json!({"cursor":cursor,"part":null});
+        let page = chat_sync::exchange_page(f.s.clone(), serde_json::from_value(page).unwrap());
+        let page = page.map_err(|e| e.0).unwrap().0;
+        if page["part"].is_null() {
+            break;
+        }
+        let field = |key: &str| page["part"][key].as_str().unwrap().to_owned();
+        let text = STANDARD.decode(field("bytes")).unwrap();
+        got.push((
+            field("thread"),
+            field("id"),
+            String::from_utf8(text).unwrap(),
+        ));
+        cursor = page["cursor"].clone();
+    }
+    let row = |thread: &str, id: &str, text: &str| (thread.into(), id.into(), text.into());
+    let mut want = vec![
+        row(&main, &format!("a:{}", own.id), OFFER),
+        row(&main, "m:m1", "초안 써 줘"),
+        row(&main, "m:m2", "쓸게요."),
+        row(&main, "m:m4", "→ 보내기"),
+        // Other chats keep their choice cards.
+        row(&other, "m:o1", choice),
+    ];
+    want.sort();
+    assert_eq!(got, want);
+
+    // A passage is found where the person marked it, also in a message the engine does not have.
+    let mark = |message: &str, at: i64, shown: &str, quote: &str| {
+        let start = shown.find(quote).unwrap();
+        json!({"kind":"highlight","commandId":format!("mark-{message}"),"collectionId":"chat","action":"remember",
+            "target":{"threadId":main,"messageId":message,"sourceRevision":schedule::iso_ms(at),
+                "startByte":start,"endByte":start + quote.len(),"quote":quote}})
+    };
+    for mark in [
+        mark(&own.id, own.created_at, OFFER, "목요일까지"),
+        mark("m1", NOW, "초안 써 줘", "초안"),
+        mark("m2", NOW, "쓸게요.", "쓸게요."),
+    ] {
+        let mark = Json(serde_json::from_value(mark).unwrap());
+        let answer = brain::gestures(State(f.s.clone()), mark).await;
+        assert_eq!(answer.status(), 200);
+    }
+}
+
 // --- Which model writes ------------------------------------------------------------------------
 
 #[tokio::test]

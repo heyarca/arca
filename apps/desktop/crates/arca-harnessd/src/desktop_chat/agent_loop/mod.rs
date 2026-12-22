@@ -25,7 +25,8 @@ mod tasks;
 pub(super) use blocks::{Kind, choices_as_text, visible};
 pub(super) use context::context;
 pub(super) use main_chat::{
-    claim_main, forget, is_main, model as main_model, one_line, open_main, show_main, show_row,
+    claim_main, forget, is_main, model as main_model, one_line, open_main, own_message, show_main,
+    show_row,
 };
 pub(super) use owner::is_owner;
 pub(super) use tasks::{
