@@ -36,6 +36,10 @@ export interface LocalMeeting extends Pick<MeetingRow, "id" | "createdAt" | "pha
   notes: { title: string; tldr: string; topics: { title: string; body: string }[]; decisions: string[]; promises: Commitment[] } | null;
   durationMs: number; transcriptionMs: number; notesMs: number; error: string | null;
   transcription?: "local" | "elevenLabs" | "mixed";
+  /** Parts of the recording that have audio but no transcript. */
+  missing?: { startMs: number; endMs: number; channel: string | null }[];
+  /** What the person can do about a saved transcript without notes. */
+  nextStep?: "connectAi" | "chooseModel" | "tryAgain";
 }
 export type LocalIndex = { meetings: MeetingRow[]; promises: { id: string; createdAt: number; promise: Commitment }[] };
 /** One per meeting, drawn once from the summary by the daemon; laid out and drawn in the app. */
@@ -116,6 +120,8 @@ export type LocalMeetingAudio = {
   peaks: number[];
 };
 export type ScribeSettings = { scope: string | null; automatic: boolean };
+/** `choice` is a language code, or null for Automatic. */
+export type TranscriptionLanguage = { choice: string | null; languages: string[] };
 export type RecordingTranscription = { transcription: "local" } | { transcription: "allowOnce"; scribeScope: string };
 
 export type PrivateTransferKind = "audioSync" | "draftSync";
@@ -173,6 +179,9 @@ export interface LocalMeetings {
   deleteSnapshots?(id: string): Promise<void>;
   automatic(): Promise<boolean>;
   setAutomatic(enabled: boolean): Promise<boolean>;
+  /** The language recordings are transcribed in, and the ones on offer. */
+  language?(): Promise<TranscriptionLanguage>;
+  setLanguage?(choice: string | null): Promise<string | null>;
   /** Configured Scribe scope and whether Auto Yes currently approves new recordings. */
   scribe?(): Promise<ScribeSettings>;
   /** Recording audio on disk for the active profile and what the saved policy can reclaim. */

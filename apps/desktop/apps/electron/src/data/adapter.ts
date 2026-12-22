@@ -14,7 +14,7 @@ import type { ChatSelection, DesktopData } from "../../../desktop/src/data/contr
 import type { HarnessData } from "../../../desktop/src/data/harness";
 import type { RecordingData } from "../../../desktop/src/data/recording";
 import type { ArcaBridge } from "../bridge";
-import { localMeetings, localCapture } from "./meetings";
+import { localMeetings, localCapture, meetingContext } from "./meetings";
 import { DaemonClient, createSseParser } from "./daemon";
 import { electronBrowserData } from "./electronBrowser";
 import { electronGmailMemory } from "./electronGmailMemory";
@@ -155,10 +155,18 @@ export async function createElectronRuntime(
     shell: { system: resolved.system, loginInTerminal: resolved.loginInTerminal, providerLogin: resolved.providerLogin, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, revealProject: resolved.revealProject, shareText: resolved.shareText, printPdf: resolved.printPdf },
     clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
   });
+  const context = local ? meetingContext(local) : null;
+  const readProfile = desktop.cloudProfile;
   const built: ElectronRuntime = {
     signIn,
     data: {
       ...desktop,
+      ...(context && readProfile ? { cloudProfile: async () => {
+        const profile = await readProfile();
+        const { state } = signIn.snapshot();
+        context.ownerName(profile?.displayName.trim() || (state.status === "linked" ? state.identity.name : null));
+        return profile;
+      } } : {}),
       // The Settings routes exist only on the bundled private-chat daemon.
       ...(local ? {} : { admin: undefined }),
       ...(appInfo ? { appInfo } : {}),
@@ -224,7 +232,7 @@ export async function createElectronRuntime(
     },
     harness: electronHarnessData({ client, ownerGeneration: () => signIn.ownerGeneration(), chatOnly: endpoint.chatOnly === true }),
     recording: local ? localCapture(local, () => signIn.ownerGeneration(), resolved.microphoneAccess) : electronRecordingData,
-    dispose: () => signIn.dispose(),
+    dispose: () => { context?.dispose(); signIn.dispose(); },
   };
   runtime = built;
   return built;

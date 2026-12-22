@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { DaemonClient } from "./daemon";
-import { localCapture, localMeetings } from "./meetings";
+import { localCapture, localMeetings, meetingContext } from "./meetings";
 
 it("shares the idle status poll and switches cadence as soon as recording starts", async () => {
   vi.useFakeTimers();
@@ -230,4 +230,40 @@ it("passes the one-time transcription choice only to the requested capture or im
   expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body))).toMatchObject({ transcription: "local" });
   expect(new URL(String(request.mock.calls[3]?.[0])).searchParams.get("scribeScope")).toBe("fixture-scope");
   expect(new URL(String(request.mock.calls[4]?.[0])).searchParams.has("transcription")).toBe(false);
+});
+
+it("reads and saves the transcription language without touching the other settings", async () => {
+  const json = vi.fn(async (method: string, _path: string, body?: unknown) =>
+    method === "GET" ? { disabled: true, transcriptionLanguages: ["ko", "en"] } : { disabled: true, ...(body as { transcriptionLanguage: string | null }).transcriptionLanguage ? body as object : {} });
+  const api = localMeetings({ json } as unknown as DaemonClient);
+  expect(await api.language!()).toEqual({ choice: null, languages: ["ko", "en"] });
+  expect(await api.setLanguage!("ko")).toBe("ko");
+  expect(await api.setLanguage!(null)).toBeNull();
+  expect(json.mock.calls.slice(1).map(call => call[2])).toEqual([{ transcriptionLanguage: "ko" }, { transcriptionLanguage: null }]);
+});
+
+it("reports Arca's language and the owner's name once each, and again after a failure", async () => {
+  const json = vi.fn<(method: string, path: string, body?: unknown) => Promise<unknown>>(async () => ({}));
+  const root = { lang: "en" };
+  let changed = () => {};
+  const disconnect = vi.fn();
+  vi.stubGlobal("MutationObserver", class { constructor(run: () => void) { changed = run; } observe() {} disconnect = disconnect; });
+  const context = meetingContext({ json } as unknown as DaemonClient, root as HTMLElement);
+  const sent = () => json.mock.calls.map(call => call[2]);
+  // The page's own default is not the person's choice.
+  expect(sent()).toEqual([]);
+  root.lang = "ko";
+  changed();
+  changed();
+  expect(sent()).toEqual([{ appLanguage: "ko" }]);
+  json.mockRejectedValueOnce(new Error("starting"));
+  context.ownerName(" 박민성 ");
+  await new Promise(resolve => setTimeout(resolve));
+  context.ownerName("박민성");
+  context.ownerName("박민성");
+  context.ownerName(null);
+  expect(sent().slice(1)).toEqual([{ ownerName: "박민성" }, { ownerName: "박민성" }]);
+  context.dispose();
+  expect(disconnect).toHaveBeenCalledOnce();
+  vi.unstubAllGlobals();
 });

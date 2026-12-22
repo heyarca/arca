@@ -71,6 +71,15 @@ const phases: Record<MeetingPhase, StringKey> = {
   complete: "meetingComplete",
   failed: "meetingFailed",
 };
+/** The first step without notes opens the page of Settings that can solve it. */
+const noteSteps = {
+  connectAi: { label: "meetingNotesConnect", section: "providers" },
+  chooseModel: { label: "meetingNotesChooseModel", section: "recording" },
+} satisfies Record<string, { label: StringKey; section: string }>;
+function openSettingsPage(section: string) {
+  requestSettingsSection(section);
+  window.dispatchEvent(new Event("arca:provider-settings"));
+}
 const stamp = (ms: number) =>
   Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
 
@@ -262,6 +271,32 @@ function MeetingModelSetting({ read, save, providers, gatewayRevision }: {
     {failed && <small role="alert">{t("meetingModelSaveFailed")}</small>}
   </div>;
 }
+function MeetingLanguageSetting({ read, save }: {
+  read: NonNullable<LocalMeetings["language"]>;
+  save: NonNullable<LocalMeetings["setLanguage"]>;
+}) {
+  const { t, lang } = useLanguage();
+  const { value, error } = useRead(read, false);
+  const [updated, setUpdated] = useState<string | null>();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const names = useMemo(() => new Intl.DisplayNames([lang], { type: "language" }), [lang]);
+  const choice = updated === undefined ? value?.choice : updated;
+  async function submit(next: string | null) {
+    setBusy(true); setFailed(false);
+    try { setUpdated(await save(next)); } catch { setFailed(true); } finally { setBusy(false); }
+  }
+  return <div className="meeting-model-setting">
+    <Select label={t("meetingLanguage")} isDisabled={busy || !value} selectedKey={!value ? "loading" : choice ?? ""}
+      onSelectionChange={key => void submit(key ? String(key) : null)}>
+      {!value ? <SelectItem id="loading">{t(error ? "meetingLoadError" : "loading")}</SelectItem> : null}
+      <SelectItem id="">{t("meetingLanguageAuto")}</SelectItem>
+      {(value?.languages ?? []).map(code => <SelectItem key={code} id={code}>{names.of(code) ?? code}</SelectItem>)}
+    </Select>
+    <small>{t("meetingLanguageHelp")}</small>
+    {failed && <small role="alert">{t("meetingLanguageSaveFailed")}</small>}
+  </div>;
+}
 export function MeetingPreferences({ api, providers }: { api: LocalMeetings; providers?: DesktopData["listChatProviders"] }) {
   const { t } = useLanguage();
   const { value, error } = useRead(api.automatic, false);
@@ -291,6 +326,7 @@ export function MeetingPreferences({ api, providers }: { api: LocalMeetings; pro
         />{" "}
         {t("meetingAuto")}
       </label>
+      {api.language && api.setLanguage && <MeetingLanguageSetting read={api.language} save={api.setLanguage} />}
       {api.model && api.setModel && providers && <MeetingModelSetting read={api.model} save={api.setModel} providers={providers} gatewayRevision={gatewayRevision} />}
       {api.gateway && api.setGateway && <MeetingGatewaySetting read={api.gateway} save={api.setGateway} onChange={() => setGatewayRevision(n => n + 1)} />}
       {api.share && <SharePreferences api={api.share} />}
@@ -495,7 +531,9 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
   const readyToGenerate = m.phase === "transcriptReady" && !notes && value.canResummarize;
   const retryAvailable = !!actionRevision && noteModel !== undefined;
   const metered = noteModel?.allowMetered === true && (value.canResummarize || (m.phase === "failed" && !notes && m.segments.length > 0));
-  const processingError = m.error && meetingActionFailureCopy({ message: m.error }, "meetingFailedHelp");
+  const nextStep = readyToGenerate ? m.nextStep : undefined;
+  const processingError = m.error && meetingActionFailureCopy({ message: m.error }, nextStep ? "meetingNotesWaiting" : "meetingFailedHelp");
+  const settingsStep = nextStep && nextStep !== "tryAgain" ? noteSteps[nextStep] : undefined;
   const todos = (notes?.promises ?? []).map((p, i) => ({ p, i })).filter(({ p }) => !(live && p.receipt && !live.has(p.receipt)));
   return (
     <RecordingDetailTools api={api} data={data} meeting={sent} title={title}
@@ -544,6 +582,9 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
           )}
           {m.phase === "transcriptReady" && !m.error && <p>{t("meetingAutomaticOff")}</p>}
           {processingError && <p>{t(processingError)}</p>}
+          <div className="meeting-next-step">
+          {settingsStep && <button className="button primary" type="button"
+            onClick={() => openSettingsPage(settingsStep.section)}>{t(settingsStep.label)}</button>}
           {(readyToGenerate || m.phase === "failed") && (
             <button
               className="button"
@@ -563,12 +604,15 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
                 }
               }}
             >
-              {t(readyToGenerate ? "meetingActionsGenerate" : "meetingRetry")}
+              {t(readyToGenerate && nextStep !== "tryAgain" ? "meetingActionsGenerate" : "meetingRetry")}
             </button>
           )}
+          </div>
           {retryError && <p role="alert">{t(retryError)}</p>}
         </section>
       )}
+      {!!m.missing?.length && <p className="meeting-actions-status">{t("meetingMissingPart").replace("{times}",
+        m.missing.map(part => `${stamp(part.startMs)}${t("rangeSeparator")}${stamp(part.endMs)}`).filter((time, i, all) => all.indexOf(time) === i).join(", "))}</p>}
       {m.provider && (() => {
         const mark = agentMark({ provider: m.provider, model: m.model });
         return mark ? <small className="meeting-model"><ProviderLogo mark={mark} size={14} />{modelDisplay(m.provider, m.model)}</small>

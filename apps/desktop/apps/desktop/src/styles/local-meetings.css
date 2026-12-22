@@ -81,10 +81,10 @@
   width: min(100%, 28rem);
   box-sizing: border-box;
 }
-.settings-pane .meeting-setting .meeting-gateway-setting small {
+.settings-pane .meeting-setting :is(.meeting-gateway-setting, .meeting-model-setting) small {
   padding-left: 0;
 }
-.meeting-gateway-actions {
+.meeting-gateway-actions, .meeting-next-step {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;

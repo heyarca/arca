@@ -72,6 +72,13 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
     setAutomatic: async (enabled) =>
       !(await client.json<{ disabled: boolean }>("POST", base + "/settings", { disabled: !enabled }))
         .disabled,
+    language: async () => {
+      const saved = await client.json<{ transcriptionLanguage?: string; transcriptionLanguages?: string[] }>("GET", base + "/settings");
+      return { choice: saved.transcriptionLanguage ?? null, languages: saved.transcriptionLanguages ?? [] };
+    },
+    setLanguage: async (choice) =>
+      (await client.json<{ transcriptionLanguage?: string }>("POST", base + "/settings", { transcriptionLanguage: choice }))
+        .transcriptionLanguage ?? null,
     scribe: async () =>
       (await client.json<{ scribe?: ScribeSettings }>("GET", base + "/settings")).scribe ?? { scope: null, automatic: false },
     audioStorage: () => client.json("GET", base + "/storage"),
@@ -89,6 +96,24 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
       slack: () => client.json("GET", base + "/sharing/slack"),
     },
   };
+}
+/** Tells the daemon what only the window knows: the language Arca is shown in, and the owner's
+ *  name, which the iPhone writes on their lines and action items. */
+export function meetingContext(client: DaemonClient, root = globalThis.document?.documentElement) {
+  const sent: Record<string, string> = {};
+  const send = (field: "appLanguage" | "ownerName", value: string | null | undefined) => {
+    const text = value?.trim();
+    if (!text || sent[field] === text) return;
+    sent[field] = text;
+    void client.json("POST", "/v3/meetings/settings", { [field]: text }).catch(() => { delete sent[field]; });
+  };
+  let watch: MutationObserver | undefined;
+  if (root) {
+    // The page starts in English until React has read the saved choice, so wait for its first word.
+    watch = new MutationObserver(() => send("appLanguage", root.lang));
+    watch.observe(root, { attributes: true, attributeFilter: ["lang"] });
+  }
+  return { ownerName: (name?: string | null) => send("ownerName", name), dispose: () => watch?.disconnect() };
 }
 export function localCapture(client: DaemonClient, generation: () => number, microphoneAccess?: () => Promise<boolean>): RecordingData {
   const call = <T>(action: string, transcription?: RecordingTranscription) => client.json<T>("POST", "/v3/meetings/capture/" + action, action === "status" ? {} : { ...choice(), ...transcription });
