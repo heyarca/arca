@@ -1,6 +1,7 @@
 import type {
   BrainData, ClaimPredicate, EventChannel, Evidence, Fact, MutualPromise, PersonDossier, PersonSummary, PromiseState, RecentConversation,
 } from "./brain";
+import { isMeetingOwner } from "./meetingOwner";
 
 // The local Brain as the Memory screen reads it: GET /v3/memory (index),
 // /v3/memory/entities/:id (one page), /v3/memory/search?q= (remembered notes).
@@ -183,9 +184,17 @@ export function buildSection(index: MemoryIndex, kind: "person" | "project", now
   return { needsYou, rest };
 }
 
-export function openOwnerPromises(index: MemoryIndex, now: Date = new Date()): MemoryPromise[] {
+/** A promise the owner made. A recording files theirs under a person with their name, or "Me", never under the owner. */
+export function isOwnersPromise(index: MemoryIndex, promise: MemoryPromise, ownerName: string | null): boolean {
+  if (promise.promisorId === index.ownerId) return true;
+  // Someone the index has no name for could be anyone; isMeetingOwner reads a blank name as the owner's.
+  const name = entityName(index, promise.promisorId)?.trim();
+  return Boolean(name) && isMeetingOwner(name, ownerName ?? "");
+}
+
+export function openOwnerPromises(index: MemoryIndex, now: Date = new Date(), ownerName: string | null = null): MemoryPromise[] {
   return index.promises
-    .filter(p => p.status === "open" && (p.promisorId === index.ownerId || p.beneficiaryId === index.ownerId))
+    .filter(p => p.status === "open" && (p.beneficiaryId === index.ownerId || isOwnersPromise(index, p, ownerName)))
     .sort((a, b) => comparePromises(a, b, now));
 }
 

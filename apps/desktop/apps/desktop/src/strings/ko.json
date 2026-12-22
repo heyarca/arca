@@ -470,7 +470,7 @@
   "askDone": "완료",
   "nextAutomation": "다음 실행 · {time}",
   "questWorkersEmpty": "일하는 에이전트가 없어요.",
-  "questTodayNew": "대화에서 약속한 일이 여기에 모여요.",
+  "questTodayNew": "녹음과 대화에서 약속한 일이 여기에 모여요.",
   "questUsageRemaining": "{percent} 남음",
   "questUsageSession": "세션 한도",
   "questUsageWeekly": "주간 한도",

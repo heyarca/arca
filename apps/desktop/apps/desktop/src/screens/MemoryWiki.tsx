@@ -7,8 +7,9 @@ import { SearchField } from "../components/SearchField";
 import { PREDICATE_LABELS } from "../data/brain";
 import type { DesktopData } from "../data/contract";
 import type { LocalMeetings, MeetingPhase, MeetingRow } from "../data/localMeetings";
+import { MeetingHandoffContext } from "../data/meetingHandoff";
 import {
-  buildSection, decisionHistory, entityName, hasMemory, isOverdue, liveBrain, searchIndex, sortedDecisions, timezoneOffset,
+  buildSection, decisionHistory, entityName, hasMemory, isOverdue, isOwnersPromise, liveBrain, searchIndex, sortedDecisions, timezoneOffset,
 } from "../data/memory";
 import type { MemoryClaim, MemoryData, MemoryDay, MemoryDecision, MemoryIndex, MemoryPage, MemoryPromise, MemorySource, SectionRow } from "../data/memory";
 import { prepareNoteMarkdown } from "../data/notes";
@@ -637,7 +638,7 @@ function Quote({ source, onOpenChat }: { source: MemorySource; onOpenChat?: (thr
 
 function PromisePage({ index, promise, onOpen, onOpenChat }: { index: MemoryIndex; promise: MemoryPromise; onOpen: (s: Selection) => void; onOpenChat?: (threadId: string) => void }) {
   const { t, lang } = useLanguage();
-  const mine = promise.promisorId === index.ownerId;
+  const mine = isOwnersPromise(index, promise, useContext(MeetingHandoffContext)?.ownerName ?? null);
   const other = mine ? promise.beneficiaryId : promise.promisorId;
   const overdue = isOverdue(promise);
   return <div className="memory-page">

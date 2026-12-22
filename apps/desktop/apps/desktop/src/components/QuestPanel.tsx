@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { ChatAsk, ChatProvider, DesktopData } from "../data/contract";
-import { hasMemory, isOverdue, openOwnerPromises } from "../data/memory";
+import { MeetingHandoffContext } from "../data/meetingHandoff";
+import { hasMemory, isOverdue, isOwnersPromise, openOwnerPromises } from "../data/memory";
 import type { MemoryPromise } from "../data/memory";
 import { isChatTurnInProgress, type useChat } from "../data/useChat";
 import { useMemoryIndex } from "../data/useMemoryIndex";
@@ -45,6 +46,9 @@ export function QuestPanel({ data, chat, onOpenChat, onOpenPromise }: {
   const [open, setOpen] = useState(readOpen);
   const memory = open && hasMemory(data) ? data : null;
   const { index, failed: memoryFailed } = useMemoryIndex(memory);
+  const ownerName = useContext(MeetingHandoffContext)?.ownerName ?? null;
+  // Other people's promises pile up in the index, and a streaming reply renders this panel over and over.
+  const promises = useMemo(() => index ? openOwnerPromises(index, new Date(), ownerName) : [], [index, ownerName]);
   const [providers, setProviders] = useState<ChatProvider[]>([]);
   const [asks, setAsks] = useState<ChatAsk[]>([]);
   const { loadThreads } = chat;
@@ -94,7 +98,6 @@ export function QuestPanel({ data, chat, onOpenChat, onOpenPromise }: {
   }
   const threads = runningThreads(chat);
   const now = new Date();
-  const promises = index ? openOwnerPromises(index, now) : [];
   const count = promises.length;
   const newHere = index && !index.entries.length && !index.promises.length && !index.decisions.length && !index.memoryCount;
   const usage = providers.filter(provider => provider.authStatus === "authenticated").flatMap(provider => {
@@ -117,7 +120,7 @@ export function QuestPanel({ data, chat, onOpenChat, onOpenPromise }: {
       </header>
       <QuestSection title={t("questToday")} count={count}>
         {count > 0 && <QuestItems limit={5}>{promises.map(promise => <PromiseItem key={promise.id} promise={promise} overdue={isOverdue(promise, now)}
-          mine={promise.promisorId === index?.ownerId} complete={data.completePromise} onOpen={() => onOpenPromise(promise.id)} />)}</QuestItems>}
+          mine={index !== null && isOwnersPromise(index, promise, ownerName)} complete={data.completePromise} onOpen={() => onOpenPromise(promise.id)} />)}</QuestItems>}
         {!memory || memoryFailed ? <p className="quest-note">{t("memoryUnavailable")}</p>
           : !index ? <p className="quest-note" role="status">{t("loading")}</p>
             : count === 0 && <p className="quest-note">{t(newHere ? "questTodayNew" : "questTodayEmpty")}</p>}

@@ -4,7 +4,7 @@ import { App } from "../App";
 import type { ChatProvider, ChatThread, DesktopData } from "../data/contract";
 import type { MemoryIndex, MemoryPromise } from "../data/memory";
 import labels from "../strings/en.json";
-import { fixtureData, startOnAgent } from "./fixtures";
+import { fixtureData, identity, snapshot, startOnAgent } from "./fixtures";
 
 const at = "2026-12-01T08:00:00Z";
 const empty: MemoryIndex = { ownerId: "me", entries: [], decisions: [], promises: [] };
@@ -56,6 +56,25 @@ describe("Quests", () => {
     expect(panel.queryByRole("button", { name: labels.memoryShowMore })).toBeNull();
     fireEvent.click(panel.getByRole("button", { name: /Receive the estimates/ }));
     expect(await screen.findByRole("heading", { name: "Receive the estimates" })).toBeTruthy();
+  });
+
+  it.each([
+    ["signed in as Dana Lee", "Dana Lee", ["Draft the announcement", "Book the demo room"]],
+    ["signed out", null, ["Book the demo room"]],
+  ])("lists what the person promised in recordings, and nobody else's, when %s", async (_state, name, mine) => {
+    const person = (id: string, called: string) => ({ id, name: called, kind: "person" as const, lastAt: null, role: null, org: null });
+    // A recording files each promise under whoever made it, never under the owner.
+    const said = (by: string, action: string) => promise(by, action, { promisorId: by, beneficiaryId: "participants" });
+    show({ ...empty, entries: [person("named", "Dana Lee"), person("self", "Me"), person("other", "Maya")], promises: [
+      said("named", "Draft the announcement"), said("self", "Book the demo room"), said("other", "Record the walkthrough"), said("nameless", "Send the mockups"),
+    ] }, name ? { signInState: async () => snapshot({ status: "linked", identity: { ...identity, name } }) } : {});
+
+    await screen.findByText(mine[0]!);
+    const panel = within(screen.getByRole("region", { name: labels.quests }));
+    expect(titles(panel)).toEqual(mine);
+    expect(panel.getAllByText(labels.memoryIOwe)).toHaveLength(mine.length);
+    fireEvent.click(panel.getByRole("button", { name: /^Book the demo room/ }));
+    expect(await within(await screen.findByRole("article")).findByText(labels.memoryIOwe)).toBeTruthy();
   });
 
   it("closes a checked promise after a few seconds, takes the check back until then, and says when it could not", async () => {

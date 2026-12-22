@@ -470,7 +470,7 @@
   "askDone": "Done",
   "nextAutomation": "Next run · {time}",
   "questWorkersEmpty": "No workers are running.",
-  "questTodayNew": "Promises you make in chats show up here.",
+  "questTodayNew": "Promises you make in recordings and chats show up here.",
   "questUsageRemaining": "{percent} left",
   "questUsageSession": "Session",
   "questUsageWeekly": "Weekly",
