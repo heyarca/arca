@@ -1,5 +1,6 @@
 use crate::joining::{JoiningAudio, Timing};
 use crate::lifecycle::{Event, Lifecycle, Phase, Snapshot};
+use crate::opening::Opening;
 use crate::parts::{Part, PartStore, RecordingArtifacts, duration};
 use crate::session_fs::SessionDir;
 use crate::source::{
@@ -29,6 +30,7 @@ pub struct Recording {
     sealed_frames: u64,
     active: Option<ActivePart>,
     system_audio_issue: Option<io::Error>,
+    opening: Opening,
 }
 
 struct ActivePart {
@@ -55,6 +57,7 @@ impl Recording {
             sealed_frames: 0,
             active: None,
             system_audio_issue: None,
+            opening: Opening::default(),
         }
     }
 
@@ -63,19 +66,21 @@ impl Recording {
             .active
             .as_ref()
             .map_or(0, |active| active.part.frames());
-        let microphone_only = self
-            .active
-            .as_ref()
-            .is_some_and(|active| active.microphone_only);
+        let system_audio = match (&self.system_audio, &self.active) {
+            (_, Some(active)) if active.microphone_only => false,
+            (Some(system), _) => system.delivering(),
+            (None, _) => false,
+        };
         Snapshot {
             phase: self.lifecycle.phase(),
             elapsed: duration(self.sealed_frames + active_frames),
-            system_audio: !microphone_only
-                && self
-                    .system_audio
-                    .as_ref()
-                    .is_some_and(JoiningAudio::delivering),
+            system_audio,
         }
+    }
+
+    /// For another thread, in case the microphone gets stuck while it opens.
+    pub fn opening(&self) -> Opening {
+        self.opening.clone()
     }
 
     /// Why the recording has no system audio, once per reason and without device names. For logs.
@@ -200,12 +205,10 @@ impl Recording {
 
     fn open_part(&mut self) -> io::Result<()> {
         let gate = CaptureGate::default();
-        let prepared = self.microphone.prepare(gate.clone());
-        self.device_open_result(prepared)?;
+        self.open_microphone(|microphone| microphone.prepare(gate.clone()))?;
         let result = self.store.as_ref().expect("No recording store").new_part();
         let part = self.fail_on_error(result)?;
-        let started = self.microphone.start();
-        self.device_open_result(started)?;
+        self.open_microphone(|microphone| microphone.start())?;
         self.active = Some(ActivePart {
             part,
             gate: gate.clone(),
@@ -222,7 +225,17 @@ impl Recording {
         Ok(())
     }
 
-    fn device_open_result(&mut self, result: io::Result<()>) -> io::Result<()> {
+    fn open_microphone(
+        &mut self,
+        step: impl FnOnce(&mut dyn MicrophoneSource) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.opening.begin();
+        let result = step(self.microphone.as_mut());
+        if !self.opening.finish() {
+            return self.fail_on_error(Err(io::Error::other(
+                "Given up while the microphone was opening",
+            )));
+        }
         if result.is_err() {
             self.stop_sources();
             self.transition(Event::Recover)?;

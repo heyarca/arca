@@ -24,7 +24,7 @@ pub(crate) struct Timing {
     /// Audio that returns after this long has lost its place and is lined up again.
     gap: Duration,
     /// An open source that delivers nothing for this long is opened again.
-    stall: Duration,
+    pub(crate) stall: Duration,
     /// Waits before opening it again, doubling from the first to the second.
     retry: (Duration, Duration),
 }

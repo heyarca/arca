@@ -106,24 +106,36 @@ impl Meeting {
         self.recording.poll().unwrap()
     }
 
-    /// Polls a microphone that has nothing new until system audio is there, or gone.
-    fn wait_for_system_audio(&mut self, expected: bool) {
-        let limit = Instant::now() + Duration::from_secs(20);
-        while self.recording.poll().unwrap().system_audio != expected {
-            assert!(
-                Instant::now() < limit,
-                "system audio never became {expected}"
-            );
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        // The answer can arrive just after this poll took what was delivered before it.
-        self.recording.poll().unwrap();
+    /// Polls a microphone that has nothing new until this much system audio is saved. The snapshot
+    /// is no help here: a busy machine can sleep through the moment before the source stalls.
+    fn wait_until_heard(&mut self, frames: usize) {
+        self.wait_until("system audio joins", |meeting| {
+            meeting.heard().iter().filter(|sound| **sound).count() == frames
+        });
     }
 
-    /// Whether each frame of the system track is sound.
+    fn wait_until_missing(&mut self) {
+        self.wait_until("system audio is missing", |meeting| {
+            !meeting.recording.snapshot().system_audio
+        });
+    }
+
+    fn wait_until(&mut self, what: &str, reached: impl Fn(&Self) -> bool) {
+        let limit = Instant::now() + Duration::from_secs(20);
+        loop {
+            self.recording.poll().unwrap();
+            if reached(self) {
+                return;
+            }
+            assert!(Instant::now() < limit, "timed out until {what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Whether each frame of the system track is sound. Empty before there is a track.
     fn heard(&self) -> Vec<bool> {
-        let bytes = std::fs::read(self.session.path().join("systemAudio.caf")).unwrap();
-        let samples = bytes[68..].as_chunks::<2>().0;
+        let bytes = std::fs::read(self.session.path().join("systemAudio.caf")).unwrap_or_default();
+        let samples = bytes.get(68..).unwrap_or_default().as_chunks::<2>().0;
         samples.iter().map(|sample| *sample != [0, 0]).collect()
     }
 }
@@ -156,6 +168,41 @@ fn system_audio_that_never_opens_cannot_delay_pause_or_end_the_recording() {
 }
 
 #[test]
+fn a_recording_given_up_while_its_microphone_is_stuck_writes_nothing_more() {
+    let mut meeting = Meeting::start(|_| {});
+    meeting.speak(1_600);
+    meeting.recording.pause().unwrap();
+    let opening = meeting.recording.opening();
+    assert!(!opening.in_progress() && !opening.abandon());
+
+    let (mic, session) = (meeting.mic.clone(), meeting.session.try_clone().unwrap());
+    mic.edit(|script| script.blocked = true);
+    let stuck = std::thread::spawn(move || {
+        let resumed = meeting.recording.resume();
+        (resumed, meeting)
+    });
+    while mic.edit(|script| script.opens) < 2 {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(opening.in_progress() && opening.abandon());
+
+    // Its session can be finished without waiting for the stuck call.
+    let nothing = Box::new(Scripted::default());
+    let mut finisher = Recording::new(nothing, None, Box::new(ManualClock::default()));
+    finisher.recover(&session).unwrap();
+    let saved = finisher.stop().unwrap();
+    assert_eq!(saved.elapsed(), Duration::from_millis(100));
+
+    mic.send(1_600);
+    mic.edit(|script| script.blocked = false);
+    let (resumed, mut meeting) = stuck.join().unwrap();
+    assert!(resumed.is_err());
+    assert_eq!(meeting.recording.poll().unwrap().phase, Phase::Failed);
+    let kept = RecordingArtifacts::open_finished(session.path()).unwrap();
+    assert_eq!(kept, saved);
+}
+
+#[test]
 fn system_audio_that_never_delivers_or_is_refused_is_tried_again_and_reported_once() {
     for refused in [false, true] {
         let mut meeting = Meeting::start(|script| script.refused = refused);
@@ -172,7 +219,7 @@ fn system_audio_that_never_delivers_or_is_refused_is_tried_again_and_reported_on
         // It joins once it works, however late.
         meeting.system.edit(|script| script.refused = false);
         meeting.system.send(16);
-        meeting.wait_for_system_audio(true);
+        meeting.wait_until_heard(16);
         let artifacts = meeting.recording.stop().unwrap();
         assert_eq!(
             channels(&artifacts),
@@ -186,15 +233,15 @@ fn system_audio_that_joins_late_or_returns_after_a_stall_stays_on_the_same_timel
     let mut meeting = Meeting::start(|_| {});
     meeting.speak(8_000);
     meeting.system.send(800);
-    meeting.wait_for_system_audio(true);
+    meeting.wait_until_heard(800);
     let mut expected = [vec![false; 7_200], vec![true; 800]].concat();
     assert!(meeting.heard() == expected);
 
     // Nothing for a while, and the recording goes on with the microphone.
-    meeting.wait_for_system_audio(false);
+    meeting.wait_until_missing();
     assert_eq!(meeting.speak(16_000).phase, Phase::Recording);
     meeting.system.send(1_600);
-    meeting.wait_for_system_audio(true);
+    meeting.wait_until_heard(2_400);
     expected.extend([vec![false; 14_400], vec![true; 1_600]].concat());
     assert!(meeting.heard() == expected);
 
@@ -208,10 +255,13 @@ fn system_audio_that_joins_late_or_returns_after_a_stall_stays_on_the_same_timel
 
 #[test]
 fn another_output_does_not_look_like_missing_system_audio() {
-    let mut meeting = Meeting::start_with(Timing::default(), |_| {});
+    let mut patient = Timing::quick();
+    patient.stall = Duration::from_secs(60);
+    let mut meeting = Meeting::start_with(patient, |_| {});
     meeting.speak(1_600);
     meeting.system.send(160);
-    meeting.wait_for_system_audio(true);
+    meeting.wait_until_heard(160);
+    assert!(meeting.recording.snapshot().system_audio);
     let opens = meeting.system.edit(|script| {
         script.events.push_back(SourceEvent::DeviceChanged);
         script.opens
@@ -229,13 +279,17 @@ fn system_audio_that_cannot_be_saved_leaves_the_microphone_recording() {
     let mut meeting = Meeting::start(|_| {});
     meeting.speak(1_600);
     meeting.system.send(800);
-    meeting.wait_for_system_audio(true);
+    meeting.wait_until_heard(800);
     // Half a stereo frame is not audio.
     let broken = pcm(2, vec![0.5]);
     meeting
         .system
         .edit(|script| script.events.push_back(broken));
-    meeting.wait_for_system_audio(false);
+    meeting.wait_until("the write fails", |meeting| {
+        let active = meeting.recording.active.as_ref();
+        active.is_some_and(|active| active.microphone_only)
+    });
+    assert!(!meeting.recording.snapshot().system_audio);
     assert!(meeting.recording.take_system_audio_issue().is_some());
     meeting.system.send(800);
     assert_eq!(meeting.speak(1_600).phase, Phase::Recording);

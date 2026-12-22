@@ -16,7 +16,9 @@ PCM, not wall time, and does not rewind on a timeout. On callback overflow the
 worker saves the queued prefix. An interrupted `poll` or `stop` can return a
 source error with phase `Recovering`; the caller can resume into a new part or
 call `stop` to save what remains. A capture without PCM returns an error and is
-not published.
+not published. Core Audio can hold a microphone back without a limit while it
+opens. `Recording::opening` lets another thread give up on it: the recording then
+writes nothing more, and its session can be recovered at once.
 
 System audio opens after the microphone on its own thread and joins when it
 delivers. It is opened again when it fails, stalls or moves to another output.
@@ -24,8 +26,9 @@ Nothing about it delays, blocks or ends a recording, and a source that is stuck
 in the system leaves only its thread behind. Its track begins with the first
 sound, lined up with the microphone, and silence fills every gap, so both tracks
 of a part share one timeline. `take_system_audio_issue` says why it is missing.
-macOS hands silence to a tap without permission. `Snapshot.system_audio` turns
-false when a tap stays silent for 15 seconds while another app plays.
+`Snapshot.system_audio` is false until it delivers. macOS hands silence to a tap
+without permission, so it also turns false when a tap stays silent for 15 seconds
+while another app plays.
 
 ## Recording parts
 
