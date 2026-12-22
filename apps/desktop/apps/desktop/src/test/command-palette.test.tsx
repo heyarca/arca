@@ -1,11 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { filterPalette, imeActive, isPaletteShortcut, shellCommands, threadEntries } from "../data/commandPalette";
 import type { PaletteCommand } from "../data/commandPalette";
 import type { ChatThread } from "../data/contract";
 import { catalogs } from "../strings/catalog";
-import { fixtureData } from "./fixtures";
+import { fixtureData, startOnAgent } from "./fixtures";
 
 const labels = catalogs.en;
 const ko = catalogs.ko;
@@ -17,22 +17,24 @@ const t = (key: keyof typeof labels) => labels[key];
 
 const command = (id: string, label: string, extra: Partial<PaletteCommand> = {}): PaletteCommand => ({ id, label, run: vi.fn(), ...extra });
 const shell = (over: Partial<Parameters<typeof shellCommands>[0]> = {}) => shellCommands({
-  t, place: "chat", selectedId: null, threadIds: ["a", "b", "c"], newChat: vi.fn(), goTo: vi.fn(), openSettings: vi.fn(), openThread: vi.fn(), ...over,
+  t, here: "agent", selectedId: null, threadIds: ["a", "b", "c"], newChat: vi.fn(), goTo: vi.fn(), openSettings: vi.fn(), openThread: vi.fn(), ...over,
 });
 
 describe("command palette: command list and filter", () => {
-  it("lists only existing actions: new chat, the other tabs, settings, with the shortcuts the app already has", () => {
+  it("lists only existing actions: new chat, the other places, settings, with the shortcuts the app already has", () => {
     const list = shell();
-    expect(list.map((c) => c.id)).toEqual(["new-chat", "go-memory", "go-world", "settings"]);
-    expect(list.map((c) => c.label)).toEqual(["New chat", "Open Memory", "Open World", "Open settings"]);
+    expect(list.map((c) => c.id)).toEqual(["new-chat", "go-notetaker", "go-wiki", "go-world", "settings"]);
+    expect(list.map((c) => c.label)).toEqual(["New chat", "Open Notetaker", "Open Wiki", "Open World", "Open settings"]);
     expect(Object.fromEntries(list.filter((c) => c.shortcut).map((c) => [c.id, c.shortcut]))).toEqual({ "new-chat": "⌘N", settings: "⌘," });
   });
 
-  it("leaves out the tab you are on and neighbours that do not exist", () => {
-    expect(shell({ place: "world" }).map((c) => c.id)).toContain("go-chat");
-    expect(shell({ place: "world" }).map((c) => c.id)).not.toContain("go-world");
-    // The library is part of Memory.
-    expect(shell({ place: "library" }).map((c) => c.id)).not.toContain("go-memory");
+  it("leaves out what is on view and neighbours that do not exist", () => {
+    const places = (here: Parameters<typeof shellCommands>[0]["here"]) => shell({ here }).map((c) => c.id).filter((id) => id.startsWith("go-"));
+    expect(places("notetaker")).toEqual(["go-wiki", "go-agent", "go-world"]);
+    expect(places("wiki")).toEqual(["go-notetaker", "go-agent", "go-world"]);
+    expect(places("world")).toEqual(["go-notetaker", "go-wiki", "go-agent"]);
+    // In a side chat the agent's own conversation is somewhere to go.
+    expect(places(null)).toEqual(["go-notetaker", "go-wiki", "go-agent", "go-world"]);
     const open = vi.fn();
     const middle = shell({ selectedId: "b", openThread: open });
     middle.find((c) => c.id === "thread-previous")!.run();
@@ -66,8 +68,12 @@ describe("command palette: command list and filter", () => {
     expect(filterPalette([command("diff", "View diff", { enabled: () => false })], [], "").commands).toEqual([]);
   });
 
+  it("finds the Wiki by its old name", () => {
+    expect(filterPalette(shell(), [], "memory").commands.map((c) => c.label)).toEqual(["Open Wiki"]);
+  });
+
   it("matches Korean labels", () => {
-    const list = shellCommands({ ...{ t: (key) => ko[key], place: "chat" as const, selectedId: null, threadIds: [], newChat: vi.fn(), goTo: vi.fn(), openSettings: vi.fn(), openThread: vi.fn() } });
+    const list = shellCommands({ t: (key) => ko[key], here: "agent", selectedId: null, threadIds: [], newChat: vi.fn(), goTo: vi.fn(), openSettings: vi.fn(), openThread: vi.fn() });
     expect(filterPalette(list, [], "월드").commands.map((c) => c.label)).toEqual(["월드 열기"]);
     expect(filterPalette(list, [], "설정").commands.map((c) => c.id)).toEqual(["settings"]);
   });
@@ -98,6 +104,8 @@ const selected = () => screen.getByRole("option", { selected: true }).textConten
 const renderApp = (extra: Parameters<typeof fixtureData>[0] = {}) => render(<App data={fixtureData({ listChatThreads: async () => threads, ...extra })} />);
 
 describe("command palette in the app", () => {
+  beforeEach(startOnAgent);
+
   it("opens on ⌘K, closes on Esc and on ⌘K again, ignores Ctrl+K, and focuses the field", async () => {
     renderApp();
     await screen.findByRole("region", { name: labels.recentChats });
@@ -148,13 +156,13 @@ describe("command palette in the app", () => {
     const dialog = within(palette()!);
     expect(dialog.getByText(labels.cpCommands)).toBeTruthy();
     expect(options()).toEqual([
-      "New chat⌘N", "Open Memory", "Open World", "Open settings⌘,", "Search chats", "Show or hide terminal⌘J",
+      "New chat⌘N", "Open Notetaker", "Open Wiki", "Open World", "Open settings⌘,", "Search chats", "Show or hide terminal⌘J",
       "New chat without a project⌥⌘N", "Toggle sidebar⌘B", "Theme: light", "Theme: dark", "Theme: follow system",
       "Release notes⌘1", "Weekend plan⌘2", "Tax filing⌘3",
     ]);
     expect(selected()).toBe("New chat⌘N");
     fireEvent.keyDown(search(), { key: "ArrowDown" });
-    expect(selected()).toBe("Open Memory");
+    expect(selected()).toBe("Open Notetaker");
     fireEvent.keyDown(search(), { key: "ArrowUp" });
     fireEvent.keyDown(search(), { key: "ArrowUp" });
     expect(selected()).toBe("Tax filing⌘3");
@@ -164,7 +172,7 @@ describe("command palette in the app", () => {
     expect(dialog.getByRole("status").textContent).toBe(labels.cpEmpty);
   });
 
-  it("runs a tab command with Enter and closes", async () => {
+  it("runs a place command with Enter and closes", async () => {
     renderApp();
     await screen.findByRole("region", { name: labels.recentChats });
     fireEvent.keyDown(window, { key: "k", metaKey: true });
@@ -172,6 +180,12 @@ describe("command palette in the app", () => {
     fireEvent.keyDown(search(), { key: "Enter" });
     expect(palette()).toBeNull();
     expect(screen.getByRole("button", { name: labels.world }).getAttribute("aria-current")).toBe("page");
+    // The Wiki is a side of the Notetaker.
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    fireEvent.change(search(), { target: { value: "memory" } });
+    fireEvent.keyDown(search(), { key: "Enter" });
+    expect(screen.getByRole("button", { name: labels.notetaker }).getAttribute("aria-current")).toBe("page");
+    expect((await screen.findByRole("button", { name: labels.libraryUiWiki })).getAttribute("aria-current")).toBe("true");
   });
 
   it("opens settings, and jumps to a chat by title (also by click)", async () => {
@@ -208,7 +222,7 @@ describe("command palette in the app", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByPlaceholderText(labels.searchChatsPlaceholder)));
   });
 
-  it("offers only what exists on other tabs", async () => {
+  it("offers only what exists on other places", async () => {
     renderApp();
     await screen.findByRole("region", { name: labels.recentChats });
     fireEvent.click(screen.getByRole("button", { name: labels.world }));
@@ -216,7 +230,7 @@ describe("command palette in the app", () => {
     await waitFor(() => expect(document.querySelector(".chat-canvas")).toBeNull());
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     expect(options().filter((o) => /terminal|Search chats|diff/i.test(o!))).toEqual([]);
-    expect(options()).toContain("Open Chat");
+    expect(options()).toContain("Open Agent");
     expect(options()).not.toContain("Open World");
   });
 
@@ -227,6 +241,6 @@ describe("command palette in the app", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     expect(screen.getByRole("dialog", { name: ko.cpTitle })).toBeTruthy();
     expect(screen.getByPlaceholderText(ko.cpPlaceholder)).toBeTruthy();
-    expect(options().slice(0, 3)).toEqual(["새 대화⌘N", "메모리 열기", "월드 열기"]);
+    expect(options().slice(0, 4)).toEqual(["새 대화⌘N", "노트테이커 열기", "위키 열기", "월드 열기"]);
   });
 });

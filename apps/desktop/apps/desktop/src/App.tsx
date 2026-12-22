@@ -13,7 +13,7 @@ import { ThreadList, threadOrder } from "./components/ThreadList";
 import { AppearanceProvider, useAppearance } from "./design/appearance";
 import { characterHue, DEFAULT_CHARACTER_ID } from "./design/characterColor";
 import { CommandRegistryContext, extraCommands, imeActive, isPaletteShortcut, neighbourThread, shellCommands, threadEntries } from "./data/commandPalette";
-import type { CommandRegistry, PaletteCommand, PaletteThread } from "./data/commandPalette";
+import type { CommandRegistry, Destination, PaletteCommand, PaletteThread } from "./data/commandPalette";
 import { desktopData } from "./data/contract";
 import type { AccountIdentity, CloudProfile, DesktopData } from "./data/contract";
 import { MeetingHandoffContext } from "./data/meetingHandoff";
@@ -22,7 +22,9 @@ import { CalendarEventDraft } from "./components/CalendarEventDraft";
 import { OwnerGenerationContext } from "./data/ownerGeneration";
 import { useRecording } from "./data/recording";
 import type { RecordingController, RecordingData, RecordingStatus } from "./data/recording";
-import { useSidebarPrefs } from "./data/sidebarPrefs";
+import { PLACES, readSpot, saveSpot } from "./data/places";
+import type { Place } from "./data/places";
+import { setSidebarPrefs, useSidebarPrefs } from "./data/sidebarPrefs";
 import { queueNewChatFiles } from "./data/sidebarDrafts";
 import { isListed, isSettled, isSnoozed, needsAttention } from "./data/threadStatus";
 import { useChat } from "./data/useChat";
@@ -40,18 +42,9 @@ import arcaLockupDark from "./assets/brand/Arca-dark.svg?no-inline";
 import arcaLockupLight from "./assets/brand/Arca-light.svg?no-inline";
 import "./styles/swift-shell.css";
 
-// Chat is the first view and loads with the shell; every other screen loads on first visit.
+// The chat canvas loads with the shell, since the agent can speak at any time; the other screens load on first visit.
 const Library = lazy(() => import("./screens/Library").then((m) => ({ default: m.Library })));
-const MemoryWiki = lazy(() => import("./screens/MemoryWiki").then((m) => ({ default: m.MemoryWiki })));
 const World = lazy(() => import("./screens/World").then((m) => ({ default: m.World })));
-
-// The nav, in order. Library opens from Memory's recent recordings and the Record button.
-const places = ["chat", "memory", "world"] as const;
-type Place = typeof places[number] | "library";
-const LAST_SPOT_KEY = "arca:lastSpot";
-function readLastSpot(): { place?: string; thread?: string | null } | null {
-  try { const value = JSON.parse(localStorage.getItem(LAST_SPOT_KEY) ?? "null"); return value && typeof value === "object" ? value : null; } catch { return null; }
-}
 
 export function App({ data = desktopData, recording }: {
   data?: DesktopData; recording?: RecordingData;
@@ -60,37 +53,37 @@ export function App({ data = desktopData, recording }: {
 }
 
 /** `skillProjectId`: only when `/agent-skills` opened Settings, the chat's project to preview. */
-/** What the main chat opens with. Nothing is sent. */
-type AgentRequest = { text?: string };
 type Sheet = { section: "profile" | "settings"; entry: number; skillProjectId?: string } | null;
+/** What the agent opens with: an unsent draft, files for its composer, or the chat the person was in before a launch or a sign-in. */
+type AgentRequest = { text?: string; files?: File[]; thread?: string | null };
+/** What the Notetaker opens on: a recording, or on its Wiki side a promise or a note. */
+type NotetakerView = { focus?: string; promiseId?: string; noteId?: string };
 
 function Shell({ data, recording }: { data: DesktopData; recording?: RecordingData }) {
-  const [place, setPlace] = useState<Place>("chat");
-  const [memoryEntry, setMemoryEntry] = useState(0);
-  const [memoryPromiseId, setMemoryPromiseId] = useState<string>();
-  const [memoryNoteId, setMemoryNoteId] = useState<string>();
-  // ⌘I: a count the Memory screen takes once to open a new blank note (0: none pending).
+  // Launch: back where the person left off; the first launch opens the Notetaker.
+  const [spot] = useState(readSpot);
+  const [place, setPlace] = useState<Place>(spot.place);
+  // `entry` opens the Notetaker afresh for each request; `wiki` follows its Recordings | Wiki toggle.
+  const [notetaker, setNotetaker] = useState<NotetakerView & { entry: number }>({ entry: 0 });
+  const [wiki, setWiki] = useState(spot.wiki);
+  // ⌘I: a count the Wiki takes once to open a new blank note (0: none pending).
   const [newNote, setNewNote] = useState(0);
   const takeNewNote = useCallback(() => setNewNote(0), []);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [palette, setPalette] = useState(false);
   const [registry] = useState<CommandRegistry>(() => new Map());
   const [recordRequested, setRecordRequested] = useState(false);
-  const [libraryFocus, setLibraryFocus] = useState<string | null>(null);
-  // Memory's "See all" (no recording) lands on the search field; the Record button does not.
-  const [librarySearch, setLibrarySearch] = useState(false);
-  const openLibrary = useCallback((recordingId: string | null) => { setLibraryFocus(recordingId); setLibrarySearch(recordingId === null); setPlace("library"); setSheet(null); }, []);
   const [draft, setDraft] = useState("");
   const consumeDraft = useCallback(() => setDraft(""), []);
-  // Something for the main chat that arrived before the thread list said which chat that is.
-  const [waiting, setWaiting] = useState<AgentRequest | null>(null);
+  // The thread list says which chat is the main one, so what is meant for the agent waits here until it has loaded.
+  const [waiting, setWaiting] = useState<AgentRequest | null>(() => spot.place === "agent" ? { thread: spot.thread } : null);
   const { t } = useLanguage();
   const sidebarLayout = useSidebarResize();
   const signIn = useSignIn(data);
   const capture = useRecording(recording, signIn.ownerGeneration);
   const identity = signIn.state.status === "linked" ? signIn.state.identity : null;
   const { profile: cloudProfile, reload: reloadCloudProfile } = useCloudProfile(data, identity);
-  const chat = useChat(data);
+  const chat = useChat(data, place === "agent");
   const owner = identity ? `${identity.organizationId}:${identity.userId}` : "local";
   const sidebarPrefs = useSidebarPrefs();
   const threadList = Array.isArray(chat.threads) ? chat.threads : null;
@@ -101,40 +94,49 @@ function Shell({ data, recording }: { data: DesktopData; recording?: RecordingDa
   const accountName = cloudProfile?.displayName.trim() || identity?.name?.trim() || null;
   // A new owner reads its own threads; the first render already loads them.
   const ownerGeneration = useRef(signIn.ownerGeneration);
-  const { newChat, reloadThreads } = chat;
+  const { newChat, reloadThreads, selectedId } = chat;
   useEffect(() => {
     if (ownerGeneration.current === signIn.ownerGeneration) return;
     ownerGeneration.current = signIn.ownerGeneration;
     newChat();
     reloadThreads();
-  }, [signIn.ownerGeneration, newChat, reloadThreads]);
+    if (place === "agent") setWaiting((request) => request ?? { thread: selectedId });
+  }, [signIn.ownerGeneration, newChat, reloadThreads, place, selectedId]);
   const openProfile = useCallback(() => setSheet((current) => ({ section: "profile", entry: (current?.entry ?? 0) + 1 })), []);
   const openSettings = useCallback(() => setSheet((current) => ({ section: "settings", entry: (current?.entry ?? 0) + 1 })), []);
   // Settings imported sessions: the sidebar reads the engine's threads and projects again.
   useEffect(() => { window.addEventListener("arca:threads-changed", reloadThreads); return () => window.removeEventListener("arca:threads-changed", reloadThreads); }, [reloadThreads]);
   useEffect(() => { window.addEventListener("arca:provider-settings", openSettings); return () => window.removeEventListener("arca:provider-settings", openSettings); }, [openSettings]);
-  const selectPlace = useCallback((next: Place) => { setPlace(next); setSheet(null); setWaiting(null); if (next === "memory") { setMemoryPromiseId(undefined); setMemoryNoteId(undefined); setMemoryEntry((entry) => entry + 1); } }, []);
+  const openNotetaker = useCallback((view: NotetakerView = {}, side: "recordings" | "wiki" = "recordings") => {
+    setNotetaker(({ entry }) => ({ entry: entry + 1, ...view }));
+    setWiki(side === "wiki");
+    setPlace("notetaker");
+    setSheet(null);
+    setWaiting(null);
+  }, []);
+  // Recordings already on view stay as they are, with the meeting that is open.
+  const onRecordings = useRef(false);
+  onRecordings.current = place === "notetaker" && !wiki;
+  const openRecording = useCallback((id: string | null) => {
+    if (id) openNotetaker({ focus: id }); else if (onRecordings.current) setSheet(null); else openNotetaker();
+  }, [openNotetaker]);
   // `/agent-skills` opens Settings on Agent Skills for the chat's project. The project rides on
   // this one sheet, so Settings opened any other way starts with no project chosen.
   const openAgentSkills = useCallback((projectId: string | undefined) => {
     requestSettingsSection("skills");
     setSheet((current) => ({ section: "settings", entry: (current?.entry ?? 0) + 1, skillProjectId: projectId }));
   }, []);
-  function openPromise(id: string) { selectPlace("memory"); setMemoryPromiseId(id); }
+  const openPromise = useCallback((id: string) => openNotetaker({ promiseId: id }, "wiki"), [openNotetaker]);
   // A memoized chat row receives this; it must keep one identity while replies stream.
-  const openNote = useCallback((id: string) => { selectPlace("memory"); setMemoryNoteId(id); }, [selectPlace]);
+  const openNote = useCallback((id: string) => openNotetaker({ noteId: id }, "wiki"), [openNotetaker]);
   const startNote = useCallback(() => {
     if (!data.myNotes) return;
-    setSheet(null);
-    setPlace((current) => {
-      if (current !== "memory") { setMemoryPromiseId(undefined); setMemoryEntry((entry) => entry + 1); }
-      return "memory";
-    });
+    if (place === "notetaker") setSheet(null); else openNotetaker({}, "wiki");
     setNewNote((n) => n + 1);
-  }, [data.myNotes]);
+  }, [data.myNotes, place, openNotetaker]);
   // ⌘[ and ⌘] walk the chats visited, like a browser (T3 navigation.back / forward).
-  const visited = useRef<{ stack: (string | null)[]; at: number; replaying: boolean }>({ stack: [null], at: 0, replaying: false });
-  const openChat = useCallback((id: string | null) => {
+  const visited = useRef<{ stack: (string | null)[]; at: number; replaying: boolean }>({ stack: [], at: -1, replaying: false });
+  const showChat = useCallback((id: string | null) => {
     const trail = visited.current;
     if (!trail.replaying && trail.stack[trail.at] !== id) {
       trail.stack = [...trail.stack.slice(0, trail.at + 1), id].slice(-50);
@@ -142,44 +144,66 @@ function Shell({ data, recording }: { data: DesktopData; recording?: RecordingDa
     }
     setDraft("");
     setWaiting(null);
-    setPlace("chat");
+    setPlace("agent");
     setSheet(null);
+  }, []);
+  const openChat = useCallback((id: string | null) => {
+    showChat(id);
     if (id) void chat.openThread(id); else chat.newChat();
-  }, [chat]);
+  }, [chat, showChat]);
   /** The agent is one conversation: this opens the main chat, or before there is one, the composer that starts it. */
   const openAgent = useCallback((request: AgentRequest = {}) => {
-    if (!threadList) { setPlace("chat"); setSheet(null); setWaiting(request); return; }
     // A main chat this window just made may not be on the list yet.
-    const id = mainThread?.id ?? (chat.selectedId === sidebarPrefs.mainThread ? chat.selectedId : null);
-    openChat(id);
+    const id = threadList?.find((thread) => thread.id === request.thread && thread.archived !== true)?.id
+      ?? mainThread?.id ?? (chat.selectedId === sidebarPrefs.mainThread ? chat.selectedId : null);
+    if (!id && !threadList) {
+      if (chat.selectedId) chat.newChat();
+      setPlace("agent");
+      setSheet(null);
+      setWaiting(request);
+      return;
+    }
+    showChat(id);
     if (!id) chat.startMain();
+    // Already the open chat: read it again, but keep a reply that is still streaming.
+    else if (chat.selectedId === id && chat.messages !== "error") void chat.refresh(id).catch(() => undefined);
+    else void chat.openThread(id);
     if (request.text) setDraft(request.text);
-  }, [threadList, mainThread, sidebarPrefs.mainThread, chat, openChat]);
-  useEffect(() => { if (waiting && threadList) openAgent(waiting); }, [waiting, threadList, openAgent]);
+    if (request.files?.length) { if (id) chat.attachFiles?.(id, request.files); else queueNewChatFiles(request.files); }
+  }, [threadList, mainThread, sidebarPrefs.mainThread, chat, showChat]);
+  useEffect(() => {
+    if (!waiting || !threadList) return;
+    if (!chat.selectedId || waiting.text || waiting.files) { openAgent(waiting); return; }
+    // A first message sent before the list had loaded: its chat stays open, and is the main chat if there was none.
+    if (!mainThread) setSidebarPrefs({ mainThread: chat.selectedId });
+    setWaiting(null);
+  }, [waiting, threadList, openAgent, mainThread, chat.selectedId]);
+  const goTo = useCallback((to: Destination) => {
+    if (to === "agent") openAgent();
+    else if (to === "wiki") openNotetaker({}, "wiki");
+    else if (to === "notetaker") openRecording(null);
+    else { setPlace(to); setSheet(null); setWaiting(null); }
+  }, [openAgent, openNotetaker, openRecording]);
   // Briefing "Ask about this": an ordinary new chat with the quoted brief in the composer.
   const askAbout = useCallback((text: string) => { openChat(null); setDraft(text); }, [openChat]);
   const openThreadFromAlert = chat.openThread;
   useEffect(() => data.chatAlerts?.onOpen(id => {
     setSheet(null);
-    setPlace("chat");
+    setPlace("agent");
     setDraft("");
+    setWaiting(null);
     void openThreadFromAlert(id);
   }), [data, openThreadFromAlert]);
-  // Arca in the notch: a meeting row opens it in the library; files dropped there start a new chat.
+  // Arca in the notch: a meeting row opens in the Notetaker; dropped files, and a to-do that no chat stands behind, go to the agent.
   const notch = data.system?.notch;
-  useEffect(() => notch?.onOpenMeeting(openLibrary), [notch, openLibrary]);
+  useEffect(() => notch?.onOpenMeeting(openRecording), [notch, openRecording]);
   // A finished or failed background recording raises a native alert; its click opens the same item.
-  useEffect(() => data.chatAlerts?.onOpenMeeting?.(id => {
-    openLibrary(id);
-    if (id === null) setLibrarySearch(false);
-  }), [data.chatAlerts, openLibrary]);
+  useEffect(() => data.chatAlerts?.onOpenMeeting?.(openRecording), [data.chatAlerts, openRecording]);
   // The notch draws the same Arca in the same saved color.
   const { characterId } = useAppearance();
   useEffect(() => { notch?.setCharacter?.(characterId === DEFAULT_CHARACTER_ID ? null : characterHue(characterId)); }, [notch, characterId]);
-  useEffect(() => notch?.onAttach(files => {
-    openChat(null);
-    queueNewChatFiles(files.map(file => new File([file.bytes], file.name)));
-  }), [notch, openChat]);
+  useEffect(() => notch?.onAttach(files => openAgent({ files: files.map(file => new File([file.bytes], file.name)) })), [notch, openAgent]);
+  useEffect(() => notch?.onOpenActions?.(() => openAgent()), [notch, openAgent]);
   // "Ask about a screen": the shell captured first and only then came forward;
   // the picture waits in a new chat draft until Send.
   const screenAsk = data.screenAsk;
@@ -192,10 +216,6 @@ function Shell({ data, recording }: { data: DesktopData; recording?: RecordingDa
     setSheet(current => ({ section: "settings", entry: (current?.entry ?? 0) + 1 }));
   }, []);
   useEffect(() => screenAsk?.onUnavailable(() => openSettingsSection("screenAsk")), [screenAsk, openSettingsSection]);
-  function trySkill(text: string) {
-    openChat(null);
-    setDraft(text);
-  }
   useEffect(() => {
     const open = (event: Event) => {
       if ((event as CustomEvent<string>).detail === "autoYes" && !sheet) openSettings();
@@ -213,28 +233,12 @@ function Shell({ data, recording }: { data: DesktopData; recording?: RecordingDa
         void capture.start();
       }
     }
-    setLibraryFocus(null);
-    setLibrarySearch(false);
-    setPlace("library");
-    setSheet(null);
+    openRecording(null);
   };
-  // Launch: back where the person left off (screen and chat); the first launch opens the main chat.
-  const restored = useRef(false);
-  useEffect(() => {
-    if (restored.current || !threadList) return;
-    restored.current = true;
-    const spot = readLastSpot();
-    const place = spot?.place && (places as readonly string[]).concat("library").includes(spot.place) ? spot.place as Place : "chat";
-    if (place !== "chat") { setPlace(place); return; }
-    const thread = threadList.find((row) => row.id === spot?.thread && row.archived !== true) ?? mainThread;
-    if (thread) void chat.openThread(thread.id);
-  }, [threadList, mainThread, chat]);
-  useEffect(() => {
-    if (!restored.current) return;
-    try { localStorage.setItem(LAST_SPOT_KEY, JSON.stringify({ place, thread: chat.selectedId })); } catch { /* not remembered; next launch opens the main chat */ }
-  }, [place, chat.selectedId]);
-  // A to-do in the notch that no chat stands behind opens the agent.
-  useEffect(() => notch?.onOpenActions?.(() => openAgent()), [notch, openAgent]);
+  useEffect(() => { if (!waiting) saveSpot({ place, wiki, thread: chat.selectedId }); }, [waiting, place, wiki, chat.selectedId]);
+  // Arca can speak first: the Agent entry shows what is new in the main chat until the person is looking at it.
+  const mainOpen = place === "agent" && chat.selectedId === (mainThread?.id ?? null);
+  const unread = mainThread !== undefined && !mainOpen && needsAttention(mainThread);
   const order = threadOrder(chat.threads, chat.projects.map(({ id }) => id), { only: sidebarPrefs.onlyProject });
   const { setChoice: setTheme } = useAppearance();
   const goVisited = useCallback((step: -1 | 1) => {
@@ -310,7 +314,7 @@ function Shell({ data, recording }: { data: DesktopData; recording?: RecordingDa
         event.preventDefault(); sidebarLayout.toggleHidden(); return;
       }
       if (event.shiftKey) return;
-      // ⌘I is a new note in Memory, from anywhere in the app.
+      // ⌘I is a new note in the Wiki, from anywhere in the app.
       if (keyOf(event) === "i" && !event.ctrlKey) { event.preventDefault(); startNote(); return; }
       // ⌘N is a new chat (T3 Code); recording moved to ⇧⌘N (RecordControl).
       if (event.key.toLowerCase() === "n") { event.preventDefault(); openChat(null); return; }
@@ -326,7 +330,14 @@ function Shell({ data, recording }: { data: DesktopData; recording?: RecordingDa
     return () => window.removeEventListener("keydown", shortcut);
   }, [openSettings, openProfile, openChat, openScratch, goVisited, sidebarLayout, sheet, order, palette, chat.selectedId, data.admin, startNote]);
   const closePalette = useCallback(() => setPalette(false), []);
+  const here = mainOpen ? "agent" : place === "agent" ? null : place === "notetaker" && wiki ? "wiki" : place;
   const runPalette = useCallback((row: PaletteCommand | PaletteThread) => { setPalette(false); row.run(); }, []);
+  const workspace: WorkspaceProps = {
+    data, signIn, place, chat, owner, cloudProfile, reloadCloudProfile, openProfile, sheet, closeSheet: () => setSheet(null),
+    onRecord: () => void startRecording(), startWithOptions: startRecording, recordingState: capture.state, recordingControl: capture,
+    notetaker, wiki, onWiki: setWiki, onOpenWiki: () => openNotetaker({}, "wiki"), onOpenRecording: openRecording, onOpenPromise: openPromise, onOpenNote: openNote,
+    newNote, onNewNoteTaken: takeNewNote, onOpenChat: openChat, draft, onDraftUsed: consumeDraft, onAskAbout: askAbout, onAskAgent: openAgent, onAgentSkills: openAgentSkills,
+  };
   return (
     <OwnerGenerationContext.Provider value={signIn.ownerGeneration}>
       <CommandRegistryContext.Provider value={registry}>
@@ -343,16 +354,16 @@ function Shell({ data, recording }: { data: DesktopData; recording?: RecordingDa
           {!sidebarLayout.collapsed && <button type="button" className="icon-button subtle sidebar-hide" aria-label={t("sidebarHide")} title={`${t("sidebarHide")} ⌘B`}
             onClick={sidebarLayout.toggleHidden}><Icon name="sidebarRight" /></button>}
           <nav className="primary-nav" aria-label={t("primaryNavigation")}>
-            {places.map((location) => (
-              <button key={location} type="button" aria-current={place === location || (location === "memory" && place === "library") ? "page" : undefined}
-                className="nav-button" aria-label={t(location)} title={t(location)} onClick={() => selectPlace(location)}>
-                <span className="nav-glyph">{location === "chat" ? <ArcaPet size="nav" /> : location === "memory" ? <SwiftGlyph name="memory" />
-                  : <Icon name="globe" />}</span>
-                <span>{t(location)}</span>
+            {PLACES.map((to) => (
+              <button key={to} type="button" aria-current={place === to ? "page" : undefined} className="nav-button"
+                aria-label={to === "agent" && unread ? t("agentUnread") : t(to)} title={t(to)} onClick={() => goTo(to)}>
+                <span className="nav-glyph">{to === "notetaker" ? <SwiftGlyph name="library" /> : to === "agent" ? <ArcaPet size="nav" /> : <Icon name="globe" />}
+                  {to === "agent" && unread && <span className="nav-dot" />}</span>
+                <span>{t(to)}</span>
               </button>
             ))}
           </nav>
-          <ThreadList chat={chat} active={place === "chat"} onOpen={openChat} />
+          <ThreadList chat={chat} active={place === "agent"} onOpen={openChat} />
           <div className="sidebar-bottom">
             <RecordControl controller={capture} variant="sidebar" onRecord={() => void startRecording()} canManage={Boolean(identity || data.localMeetings) && capture.isCurrent} showIssue={recordRequested || capture.state.phase !== "idle"} />
             <button type="button" className="account-chip" onClick={openProfile} aria-label={t("account")} aria-haspopup="dialog"
@@ -368,23 +379,11 @@ function Shell({ data, recording }: { data: DesktopData; recording?: RecordingDa
         </aside>
         {sidebarLayout.separator}
         <main className="workspace">
-          {identity ? <LinkedWorkspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} identity={identity}
-            chat={chat} onRecord={() => void startRecording()} startWithOptions={startRecording} recordingState={capture.state} recordingControl={capture}
-            cloudProfile={cloudProfile} reloadCloudProfile={reloadCloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
-            memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} memoryNoteId={memoryNoteId} onOpenNote={openNote} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} onAskAgent={openAgent} owner={owner}
-            newNote={newNote} onNewNoteTaken={takeNewNote}
-            onAgentSkills={openAgentSkills} />
-            : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} relay={null}
-              chat={chat} onRecord={() => void startRecording()} startWithOptions={startRecording} recordingState={capture.state} recordingControl={capture}
-              cloudProfile={cloudProfile} reloadCloudProfile={reloadCloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
-              memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} memoryNoteId={memoryNoteId} onOpenNote={openNote} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-              onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} onAskAgent={openAgent} owner={owner}
-              newNote={newNote} onNewNoteTaken={takeNewNote}
-              onAgentSkills={openAgentSkills} />}
+          {identity ? <LinkedWorkspace key={signIn.ownerGeneration} {...workspace} identity={identity} />
+            : <Workspace key={signIn.ownerGeneration} {...workspace} relay={null} />}
         </main>
         {palette && <CommandPalette commands={[
-          ...shellCommands({ t, place, selectedId: chat.selectedId, threadIds: order, newChat: () => openChat(null), goTo: selectPlace, openSettings, openThread: openChat }),
+          ...shellCommands({ t, here, selectedId: chat.selectedId, threadIds: order, newChat: () => openChat(null), goTo, openSettings, openThread: openChat }),
           ...[...registry.values()].flat(),
           ...extraCommands({
             t, projects: chat.projects, addProject: chat.addProject ? () => void chat.addProject!().then((added) => { if (added) openChat(null); }) : undefined,
@@ -405,14 +404,18 @@ type WorkspaceProps = {
   startWithOptions: (choice: RecordingTranscription) => void;
   onRecord: () => void; recordingState: RecordingStatus; recordingControl?: RecordingController;
   cloudProfile?: CloudProfile | null; reloadCloudProfile?: () => void;
-  openProfile: () => void; onNavigate: (place: Place) => void; onOpenChat: (id: string | null) => void;
-  memoryEntry: number; memoryPromiseId?: string; onOpenPromise: (id: string) => void;
-  /** Opens Memory on one My Notes note (a chat reply saved with Save). */
-  memoryNoteId?: string; onOpenNote: (id: string) => void; sheet: Sheet; closeSheet: () => void; openPeople: () => void;
-  /** Opens Library from Memory's recent recordings, on one recording or the whole list. */
-  onOpenLibrary: (recordingId: string | null) => void; libraryFocus: string | null; librarySearch: boolean;
-  /** World's "Try it": a new chat with the prompt in the composer, not sent. */
-  onTry: (prompt: string) => void; draft: string; onDraftUsed: () => void;
+  openProfile: () => void; sheet: Sheet; closeSheet: () => void;
+  notetaker: NotetakerView & { entry: number };
+  /** Which side of Recordings | Wiki is on view, kept here so a sign-in that remounts the workspace keeps it. */
+  wiki: boolean; onWiki: (wiki: boolean) => void; onOpenWiki: () => void;
+  /** Opens a recording, or for null the list of them. */
+  onOpenRecording: (id: string | null) => void;
+  onOpenPromise: (id: string) => void;
+  /** Opens one My Notes note (a chat reply saved with Save). */
+  onOpenNote: (id: string) => void;
+  /** ⌘I: a pending new note for the Wiki (0: none). */
+  newNote: number; onNewNoteTaken: () => void;
+  onOpenChat: (id: string | null) => void; draft: string; onDraftUsed: () => void;
   /** Briefing "Ask about this": a new chat pre-filled with the quoted brief, not sent. */
   onAskAbout: (text: string) => void;
   /** Opens the main chat, with an unsent draft when there is one. */
@@ -420,8 +423,6 @@ type WorkspaceProps = {
   /** Whose chat this is: keys the waiting first message. */
   owner: string;
   onAgentSkills: (projectId: string | undefined) => void;
-  /** ⌘I: a pending new note for Memory (0: none). */
-  newNote: number; onNewNoteTaken: () => void;
 };
 
 function LinkedWorkspace(props: WorkspaceProps & { identity: AccountIdentity }) {
@@ -441,29 +442,24 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
   };
   return <MeetingHandoffContext.Provider value={meetingHandoff}>
     <Suspense fallback={<div className="workspace-loading" aria-hidden="true" />}>
-      {place === "chat" ? <div className="chat-stage">
+      {place === "agent" ? <div className="chat-stage">
         <ChatCanvas data={data} chat={chat} onRecord={props.onRecord} draft={props.draft} onDraftUsed={props.onDraftUsed} onAskAbout={props.onAskAbout} onAgentSkills={props.onAgentSkills}
           onCalendarDraft={data.calendarEvents ? () => setCalendarRequest({ draft: emptyDraft() }) : undefined}
           welcomeExtra={<PhoneOffer signIn={signIn} />} owner={props.owner} onOpenNote={props.onOpenNote} />
         <QuestPanel key={signIn.ownerGeneration} data={data} chat={chat} onOpenPromise={props.onOpenPromise} onOpenChat={props.onOpenChat} />
       </div>
-        : place === "library" ? <Library key={props.libraryFocus ?? "all"} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord} recording={props.recordingState}
-          recordingControl={props.recordingControl}
-          focus={props.libraryFocus} startSearching={props.librarySearch} onOpenChat={props.onOpenChat} />
-          : place === "memory" && data.localMeetings ? <Library key={`wiki${props.memoryEntry}`} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord}
-            recording={props.recordingState} recordingControl={props.recordingControl} startWiki promiseId={props.memoryPromiseId} noteId={props.memoryNoteId} onOpenChat={props.onOpenChat}
-            newNote={props.newNote} onNewNoteTaken={props.onNewNoteTaken} />
-          : place === "memory" ? <MemoryWiki key={props.memoryEntry} initialPromiseId={props.memoryPromiseId} initialNoteId={props.memoryNoteId} data={data} onOpenChat={props.onOpenChat} onOpenLibrary={props.onOpenLibrary}
-            newNote={props.newNote} onNewNoteTaken={props.onNewNoteTaken} />
-            : <World data={data} onOpen={props.onOpenChat} />}
+        : place === "notetaker" ? <Library key={props.notetaker.entry} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord}
+          recording={props.recordingState} recordingControl={props.recordingControl} focus={props.notetaker.focus} startWiki={props.wiki} onWiki={props.onWiki}
+          promiseId={props.notetaker.promiseId} noteId={props.notetaker.noteId} newNote={props.newNote} onNewNoteTaken={props.onNewNoteTaken} onOpenChat={props.onOpenChat} />
+          : <World data={data} onOpen={props.onOpenChat} />}
     </Suspense>
     {sheet && <AccountSheet data={data} key={sheet.entry} section={sheet.section} signIn={signIn} relay={relay} cloudProfile={props.cloudProfile}
-      reloadCloudProfile={props.reloadCloudProfile} onClose={props.closeSheet} onOpenPeople={props.openPeople}
+      reloadCloudProfile={props.reloadCloudProfile} onClose={props.closeSheet} onOpenPeople={props.onOpenWiki}
       transcriptionOptions={data.localMeetings?.scribe && <ScribeOptions read={data.localMeetings.scribe}
-        importWav={data.localMeetings.import} onImported={props.onOpenLibrary}
+        importWav={data.localMeetings.import} onImported={props.onOpenRecording}
         start={props.recordingControl?.isCurrent && !props.recordingControl.busy && ["idle", "finished", "failed"].includes(props.recordingState.phase)
           ? props.startWithOptions : undefined} />}
-      onOpenLibrary={() => props.onOpenLibrary(null)} skillProjectId={sheet.skillProjectId} />}
+      onOpenLibrary={() => props.onOpenRecording(null)} skillProjectId={sheet.skillProjectId} />}
     {calendarRequest && data.calendarEvents && <CalendarEventDraft api={data.calendarEvents} initial={calendarRequest.draft} receiptKey={calendarRequest.receiptKey}
       onWritten={() => window.dispatchEvent(new Event(CALENDAR_RECEIPT_EVENT))} onClose={() => setCalendarRequest(null)} />}
   </MeetingHandoffContext.Provider>;

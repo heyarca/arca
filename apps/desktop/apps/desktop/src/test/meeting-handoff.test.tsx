@@ -7,14 +7,10 @@ import { catalogs } from "../strings/catalog";
 import { meetingHandoffFixture } from "./meeting-handoff-fixture";
 
 const en = catalogs.en;
-function openMeeting(fixture: ReturnType<typeof meetingHandoffFixture>) {
-  localStorage.setItem("arca:lastSpot", JSON.stringify({ place: "library" }));
-  return render(<App data={fixture.data} />);
-}
 
 it("offers the owner and unassigned digital work, excluding another person and in-person work", async () => {
   const fx = meetingHandoffFixture();
-  openMeeting(fx);
+  render(<App data={fx.data} />);
   await screen.findAllByRole("button", { name: en.meetingArcaIt });
   for (const [i, eligible] of [true, false, false, true].entries()) {
     const row = document.querySelector<HTMLElement>(`[data-note-ref="promise:${i}"]`)!;
@@ -31,12 +27,11 @@ const arcaIt = async () => fireEvent.click((await screen.findAllByRole("button",
 it("puts the task in the main chat as an unsent draft, under what is already typed there", async () => {
   const send = vi.fn();
   const fx = meetingHandoffFixture({ listChatThreads: async () => [chat("side", "Weekend plan"), chat("main", "Main control")], sendChatMessage: send });
-  openMeeting(fx);
+  render(<App data={fx.data} />);
   fireEvent.click(await screen.findByRole("button", { name: "Main control" }));
   await screen.findByText("Body of Main control");
   fireEvent.input(composer(), { target: { value: "Half a thought" } });
-  fireEvent.click(within(screen.getByRole("navigation", { name: en.primaryNavigation })).getByRole("button", { name: en.memory }));
-  fireEvent.click(await screen.findByRole("button", { name: en.recordings }));
+  fireEvent.click(within(screen.getByRole("navigation", { name: en.primaryNavigation })).getByRole("button", { name: en.notetaker }));
   await arcaIt();
   expect(await screen.findByText("Body of Main control")).toBeTruthy();
   await waitFor(() => expect(composer().value.startsWith("Half a thought\n\n")).toBe(true));
@@ -49,7 +44,7 @@ it("puts the task in the main chat as an unsent draft, under what is already typ
 it("starts the main chat when there is none yet: the first message sent from the draft makes it", async () => {
   const send = vi.fn<DesktopData["sendChatMessage"]>(async () => ({ id: "r", role: "assistant", markdown: "On it.", createdAt: at }));
   const fx = meetingHandoffFixture({ createChatThread: async () => ({ ...chat("made", "Compare plans"), messages: [] }), sendChatMessage: send });
-  openMeeting(fx);
+  render(<App data={fx.data} />);
   await arcaIt();
   await waitFor(() => expect(composer().value).toContain(fx.notes.promises[0]!.what));
   expect(send).not.toHaveBeenCalled();
@@ -64,9 +59,6 @@ it("waits for the chat list instead of starting a second main chat", async () =>
   const fx = meetingHandoffFixture({ listChatThreads: () => new Promise((resolve) => { listed = resolve; }), readChatThread: async (id) => chat(id, "Main control") });
   localStorage.setItem("arcaSidebarPrefs", JSON.stringify({ mainThread: "main" }));
   render(<App data={fx.data} />);
-  await screen.findByText("서진");
-  fireEvent.click(within(screen.getByRole("navigation", { name: en.primaryNavigation })).getByRole("button", { name: en.memory }));
-  fireEvent.click(await screen.findByRole("button", { name: en.recordings }));
   await arcaIt();
   await act(async () => listed([chat("main", "Main control")]));
   expect(await screen.findByText("Body of Main control")).toBeTruthy();

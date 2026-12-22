@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { App } from "../App";
 import type { RecordingData, RecordingStatus } from "../data/recording";
 import { catalogs } from "../strings/catalog";
-import { fixtureData, identity, snapshot } from "./fixtures";
+import { fixtureData, identity, snapshot, startOnAgent } from "./fixtures";
 
 const labels = catalogs.en;
 function recorder() {
@@ -42,9 +42,7 @@ it("keeps one recording subscription and safety Stop available across navigation
   const subscriptionsBeforeNavigation = vi.mocked(capture.data.subscribe).mock.calls.length;
   const nav = within(screen.getByRole("navigation"));
   fireEvent.click(screen.getByRole("button", { name: labels.account }));
-  fireEvent.click(nav.getByRole("button", { name: labels.memory }));
-  fireEvent.click(within(await screen.findByRole("region", { name: labels.memoryRecentRecordings })).getByRole("button", { name: labels.memorySeeAll }));
-  fireEvent.click(nav.getByRole("button", { name: labels.chat }));
+  for (const place of [labels.agent, labels.world, labels.notetaker]) fireEvent.click(nav.getByRole("button", { name: place }));
   expect(capture.data.subscribe).toHaveBeenCalledTimes(subscriptionsBeforeNavigation);
   fireEvent.click(screen.getByRole("button", { name: labels.recordStop }));
   await waitFor(() => expect(capture.data.stop).toHaveBeenCalledTimes(1));
@@ -59,9 +57,10 @@ it("keeps the current screen and shows microphone instructions if local capture 
     detail: async () => { throw new Error("no meetings"); },
     import: async () => "", retry: async () => "", automatic: async () => false, setAutomatic: async () => false,
   };
+  startOnAgent();
   render(<App data={fixtureData({ localMeetings })} recording={capture.data} />);
   fireEvent.click(within(screen.getByRole("complementary")).getByRole("button", { name: labels.record }));
   expect(await screen.findByText(labels.recordErrorMicrophoneDenied)).toBeTruthy();
-  expect(screen.queryByRole("heading", { name: labels.library })).toBeNull();
+  expect(screen.queryByRole("heading", { name: labels.notetaker })).toBeNull();
   expect(localMeetings.list).not.toHaveBeenCalled();
 });

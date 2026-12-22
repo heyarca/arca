@@ -5,7 +5,7 @@ import { modelLabel } from "../components/ModelPicker";
 import type { ChatProvider, ChatThread, DesktopData } from "../data/contract";
 import { catalogs } from "../strings/catalog";
 import { LanguageProvider } from "../strings/language";
-import { fixtureData } from "./fixtures";
+import { fixtureData, startOnAgent } from "./fixtures";
 import { newChatInProject } from "./sidebar";
 
 const labels = catalogs.en;
@@ -41,6 +41,8 @@ function selectText(text: string) {
   selection.addRange(range);
   fireEvent.mouseUp(document);
 }
+
+beforeEach(startOnAgent);
 
 describe("composer controls", () => {
   it("shows an honest empty state when no providers are signed in", async () => {

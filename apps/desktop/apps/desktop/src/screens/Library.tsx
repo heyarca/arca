@@ -55,19 +55,17 @@ function SourceGlyph({ source, seconds }: { source: string; seconds: number | nu
   return <DocGlyph />;
 }
 
-export function Library({ data, relay, openProfile, onRecord, recording, recordingControl, focus = null, startSearching = false, startWiki = false, promiseId, noteId, onOpenChat, newNote = 0, onNewNoteTaken }: {
+export function Library({ data, relay, openProfile, onRecord, recording, recordingControl, focus = null, startWiki = false, onWiki, promiseId, noteId, onOpenChat, newNote = 0, onNewNoteTaken }: {
   data: DesktopData; relay: ReturnType<typeof useRelay> | null; openProfile: () => void;
   onRecord?: () => void; recording?: RecordingStatus;
   /** The shell's capture controller, for the live entry's own stop, pause and resume. */
   recordingControl?: RecordingController;
-  /** Open on the Wiki side of the Recordings | Wiki toggle (the nav's Memory, a promise link). */
-  startWiki?: boolean; promiseId?: string; onOpenChat?: (threadId: string) => void;
-  /** The nav's Memory opening one My Notes note (a chat reply saved with Save). */
-  noteId?: string;
-  /** A local recording to open first (Memory's recent recordings). */
+  /** Open on the Wiki side of the Recordings | Wiki toggle, on one promise, or on one My Notes note. */
+  startWiki?: boolean; promiseId?: string; noteId?: string; onOpenChat?: (threadId: string) => void;
+  /** Hears which side is on view as the person switches. */
+  onWiki?: (wiki: boolean) => void;
+  /** A local recording to open first (a link, an alert, the notch). */
   focus?: string | null;
-  /** Open with the search field ready (Memory's "See all"). */
-  startSearching?: boolean;
   /** ⌘I: open the Wiki side on a new blank note. */
   newNote?: number; onNewNoteTaken?: () => void;
 }) {
@@ -76,7 +74,7 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
   const [wiki, setWiki] = useState(startWiki);
   const [personId, setPersonId] = useState<string>();
   const [opened, setOpened] = useState(focus);
-  const [searching, setSearching] = useState(startSearching);
+  const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
   const relayState = relay?.state;
   const connected = relayState?.status === "attached" ? relayState.connection : null;
@@ -84,6 +82,7 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
     relay && !relay.configured ? "relayNotConfigured" : "noRepo");
   const loading = relay?.configured && !relayState && (relay.busy || (!relay.stale && relay.issue === null));
   useEffect(() => { if (newNote) setWiki(true); }, [newNote]);
+  useEffect(() => { onWiki?.(wiki); }, [onWiki, wiki]);
   function closeSearch() {
     setSearching(false);
     setQuery("");
@@ -98,7 +97,7 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
             onKeyDown={(event) => { if (event.key === "Escape") closeSearch(); }}
             trailing={<button type="button" className="icon-button subtle" aria-label={t("libraryUiCloseSearch")} onClick={closeSearch}><Icon name="close" /></button>} />
         ) : <>
-          <h1 className="swiftLib-listTitle">{t("library")}</h1>
+          <h1 className="swiftLib-listTitle">{t("notetaker")}</h1>
           {!wiki && <button type="button" className="swiftLib-glass swiftLib-round" aria-label={t("libraryUiSearch")}
             onClick={() => setSearching(true)}><Icon name="search" /></button>}
         </>}

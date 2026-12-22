@@ -1,7 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { App } from "../App";
-import { fixtureData } from "./fixtures";
 import { Day } from "../screens/local/Day";
 import type { DayViewData } from "../screens/local/Day";
 import { Memory } from "../screens/local/Memory";
@@ -162,14 +160,6 @@ describe("Memory (Swift Mac memory graph page)", () => {
     const forget = screen.getByRole("menuitem", { name: ui("memoryForget") }) as HTMLButtonElement;
     expect(forget.disabled).toBe(true);
     expect(forget.getAttribute("aria-description")).toBe(ui("gapForget"));
-  });
-});
-
-describe("Memory screen without a local Brain", () => {
-  it("says the memory cannot be read instead of inventing pages", async () => {
-    render(<App data={fixtureData()} />);
-    fireEvent.click(await screen.findByRole("button", { name: catalogs.en.memory }));
-    expect(await screen.findByText(catalogs.en.memoryUnavailable)).toBeTruthy();
   });
 });
 

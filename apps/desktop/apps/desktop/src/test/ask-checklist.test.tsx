@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import type { AskAction, ChatAsk, ChatThread } from "../data/contract";
 import labels from "../strings/en.json";
-import { fixtureData } from "./fixtures";
+import { fixtureData, startOnAgent } from "./fixtures";
 
 const thread: ChatThread = { id: "t".repeat(64), title: "Files", createdAt: "", updatedAt: "",
   messages: [{ id: "u", role: "user", markdown: "Please create a.txt and b.txt", createdAt: "2026-12-04T12:00:00Z" }] };
@@ -12,6 +12,7 @@ const ask = (id: string, action: string, extra: Partial<ChatAsk> = {}): ChatAsk 
   evidence: null, reason: null, missing: null, dueLocalDate: null, createdAt: 1, overdue: false, ...extra,
 });
 
+beforeEach(startOnAgent);
 afterEach(() => { vi.useRealTimers(); });
 
 async function open(asks: ChatAsk[]) {

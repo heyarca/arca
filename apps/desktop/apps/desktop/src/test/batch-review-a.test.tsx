@@ -7,7 +7,7 @@ import { Chat } from "../screens/Chat";
 import type { ChatMessage, ChatProvider, ChatThread, ComposerScope, DesktopData } from "../data/contract";
 import { catalogs } from "../strings/catalog";
 import { LanguageProvider } from "../strings/language";
-import { fixtureData } from "./fixtures";
+import { fixtureData, startOnAgent } from "./fixtures";
 
 // Fix-before-beta review findings (desktop batch review A, 12/01).
 const labels = catalogs.en;
@@ -20,6 +20,7 @@ const thread = (id: string, extra: Partial<ChatThread> = {}): ChatThread => ({ i
   messages: [{ id: `${id}-hello`, role: "assistant", markdown: `Hello from ${id}`, createdAt: at }], ...extra });
 
 beforeEach(() => {
+  startOnAgent();
   vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: (file: File) => "blob:" + file.name, revokeObjectURL: () => {} }));
 });
 

@@ -14,24 +14,13 @@ const attached: Partial<DesktopData> = {
 };
 
 // Profile and Settings live in the account sheet behind the bottom-left account row.
-async function open(place: "chat" | "library" | "profile") {
-  if (place === "profile") fireEvent.click(screen.getByRole("button", { name: labels.account }));
-  else if (place === "library") await openLibrary();
-  else fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels[place] }));
+function openProfile() {
+  fireEvent.click(screen.getByRole("button", { name: labels.account }));
 }
 
-// Library is no longer in the nav: it opens from "See all" under Memory's recent recordings.
-// The workspace remounts once sign-in resolves, so the click is retried until Library opens
-// (Memory stays mounted but hidden while the Library chunk loads).
-async function openLibrary() {
-  fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.memory }));
-  let clicked = false;
-  await waitFor(() => {
-    const strip = document.querySelector<HTMLElement>(".memory-recent");
-    const seeAll = strip ? within(strip).queryByRole("button", { name: labels.memorySeeAll }) : null;
-    if (seeAll && document.querySelector<HTMLElement>(".memory")?.style.display !== "none") { fireEvent.click(seeAll); clicked = true; }
-    expect(clicked && document.querySelector(".memory") === null).toBe(true);
-  }, { timeout: 3000 });
+// Recordings are the Notetaker's first side.
+function openRecordings() {
+  fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.notetaker }));
 }
 
 // GitHub attach lives in the Devices & phone section of the settings sheet.
@@ -48,7 +37,7 @@ async function button(name: string) {
 describe("Arca account", () => {
   it("waits for the browser and shows only the checked identity", async () => {
     render(<App data={fixtureData()} />);
-    open("profile");
+    openProfile();
     fireEvent.click(await button(labels.signIn));
     expect(await screen.findByText(labels.signInWaiting)).toBeTruthy();
     expect(screen.queryByText(identity.email, inAccountCard)).toBeNull();
@@ -59,7 +48,7 @@ describe("Arca account", () => {
   it("cancels without showing the identity from a late check", async () => {
     let finish!: (state: SignInState) => void;
     render(<App data={fixtureData({ checkSignIn: () => new Promise((resolve) => { finish = resolve; }) })} />);
-    open("profile");
+    openProfile();
     fireEvent.click(await button(labels.signIn));
     fireEvent.click(await button(labels.checkAgain));
     fireEvent.click(await button(labels.cancel));
@@ -73,7 +62,7 @@ describe("Arca account", () => {
     [async () => { throw new Error("synthetic"); }, labels.signInError],
   ])("reports expired and failed sign-in checks", async (checkSignIn, copy) => {
     render(<App data={fixtureData({ checkSignIn })} />);
-    open("profile");
+    openProfile();
     fireEvent.click(await button(labels.signIn));
     fireEvent.click(await button(labels.checkAgain));
     expect(await screen.findByText(copy)).toBeTruthy();
@@ -82,7 +71,7 @@ describe("Arca account", () => {
 
   it("shows the non-cancelable credential saving state", async () => {
     render(<App data={fixtureData({ checkSignIn: async () => ({ status: "saving" }) })} />);
-    open("profile");
+    openProfile();
     fireEvent.click(await button(labels.signIn));
     fireEvent.click(await button(labels.checkAgain));
     expect(await screen.findByText(labels.connecting)).toBeTruthy();
@@ -94,7 +83,7 @@ describe("Arca account", () => {
     render(<App data={fixtureData({ signInState: async () => snapshot({ status: "idle" }, {
       error: { kind: "arca", error: { kind: "accountChanged" } },
     }), restoreRelay })} />);
-    open("profile");
+    openProfile();
     expect(await screen.findByText(labels.accountChanged)).toBeTruthy();
     expect(restoreRelay).not.toHaveBeenCalled();
     fireEvent.click(await button(labels.signOut));
@@ -105,7 +94,7 @@ describe("Arca account", () => {
 describe("GitHub attach and library", () => {
   async function confirmRepo(overrides: Partial<DesktopData> = {}) {
     render(<App data={fixtureData({ signInState: linkedSnapshot, ...overrides })} />);
-    open("profile");
+    openProfile();
     await screen.findByText(identity.email, inAccountCard);
     openSettings();
     fireEvent.click(await button(labels.continueWithGithub));
@@ -121,7 +110,7 @@ describe("GitHub attach and library", () => {
     render(<App data={fixtureData({ signInState: linkedSnapshot, openMarkdownLink, startRelayAuthorization: async () => ({
       generation: 2, value: { userCode: "TEST-ONLY", verificationUrl: "https://fixture.invalid/authorize", intervalSeconds: 30, expiresInSeconds: 600 },
     }) })} />);
-    open("profile");
+    openProfile();
     await screen.findByText(identity.email, inAccountCard);
     openSettings();
     fireEvent.click(await button(labels.continueWithGithub));
@@ -139,7 +128,7 @@ describe("GitHub attach and library", () => {
     await confirmRepo({ confirmRepository });
     expect(await screen.findByText(labels.syncOn)).toBeTruthy();
     expect(confirmRepository).toHaveBeenCalledWith(2, relayConnection.account.login, relayConnection.repository.fullName);
-    await open("library");
+    openRecordings();
     expect(await screen.findByText(labels.libraryUiEmptyList)).toBeTruthy();
   });
 
@@ -148,8 +137,9 @@ describe("GitHub attach and library", () => {
   ])("refuses %s before requesting any meetings", async (kind, copy) => {
     const listMeetings = vi.fn(fixtureData().listMeetings);
     await confirmRepo({ listMeetings, confirmRepository: async () => { throw { kind }; } });
-    expect(await screen.findByText(copy)).toBeTruthy();
-    await open("library");
+    // The Notetaker behind the sheet shows the same notice.
+    expect(await within(screen.getByRole("dialog", { name: labels.account })).findByText(copy)).toBeTruthy();
+    openRecordings();
     expect(await button(labels.setUpSync)).toBeTruthy();
     expect(listMeetings).not.toHaveBeenCalled();
   });
@@ -167,16 +157,16 @@ describe("GitHub attach and library", () => {
         .mockResolvedValue({ generation: 3, value: { kind: "empty" } }),
     });
     render(<App data={data} />);
-    await open("library");
+    openRecordings();
     await waitFor(() => expect(data.listMeetings).toHaveBeenCalledTimes(1));
-    open("profile");
+    openProfile();
     fireEvent.click(await button(labels.signOut));
     fireEvent.click(await button(labels.signIn));
     fireEvent.click(await button(labels.checkAgain));
     await screen.findByText(identity.email, inAccountCard);
     openSettings();
     await screen.findByText(labels.syncOn);
-    await open("library");
+    openRecordings();
     await screen.findByText(labels.libraryUiEmptyList);
     await act(async () => { finish({ generation: 3, value: { kind: "ready", meetings: [meeting.summary] } }); });
     expect(screen.queryByText(meeting.summary.title)).toBeNull();
@@ -186,7 +176,7 @@ describe("GitHub attach and library", () => {
   it("distinguishes an offline empty cache from an empty repository", async () => {
     const listMeetings = vi.fn<DesktopData["listMeetings"]>(async () => ({ generation: 3, value: { kind: "offline", meetings: null } }));
     render(<App data={fixtureData({ ...attached, listMeetings })} />);
-    await open("library");
+    openRecordings();
     expect(await screen.findByText(labels.offlineNoCache)).toBeTruthy();
     expect(screen.queryByText(labels.emptyMeetings)).toBeNull();
     expect(listMeetings).toHaveBeenCalledTimes(1);
@@ -195,7 +185,7 @@ describe("GitHub attach and library", () => {
   it("marks the cached list offline and shows speaker labels and notes without polling", async () => {
     const listMeetings = vi.fn<DesktopData["listMeetings"]>(async () => ({ generation: 3, value: { kind: "offline", meetings: [meeting.summary] } }));
     render(<App data={fixtureData({ ...attached, listMeetings, readMeeting: async () => ({ generation: 3, value: { kind: "ready", meeting } }) })} />);
-    await open("library");
+    openRecordings();
     expect(await screen.findByText(labels.offline)).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(meeting.summary.title) }));
     expect(await screen.findByText(/Example notes/)).toBeTruthy();

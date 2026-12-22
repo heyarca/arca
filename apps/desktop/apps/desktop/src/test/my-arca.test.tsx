@@ -1,10 +1,10 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "../App";
 import { SEASONAL_KEY } from "../data/season";
 import { CHARACTER_NAME_KEY, cleanName } from "../design/characterPrefs";
 import { catalogs } from "../strings/catalog";
-import { fixtureData } from "./fixtures";
+import { fixtureData, startOnAgent } from "./fixtures";
 import { selectTrigger } from "./select";
 
 const labels = catalogs.en;
@@ -16,6 +16,8 @@ async function openSheet() {
 }
 
 describe("My Arca sheet", () => {
+  beforeEach(startOnAgent);
+
   it("trims the name to 24 characters and treats empty as the default", () => {
     expect(cleanName("  Pixel  ")).toBe("Pixel");
     expect(cleanName("x".repeat(40))).toHaveLength(24);

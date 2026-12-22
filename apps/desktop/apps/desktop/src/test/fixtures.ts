@@ -1,5 +1,6 @@
 import { vi } from "vitest";
 import type { AccountIdentity, DesktopData, Meeting, RelayConnection, SignInSnapshot, SignInState } from "../data/contract";
+import { saveSpot } from "../data/places";
 
 export const identity: AccountIdentity = {
   userId: "synthetic-user", organizationId: "synthetic-organization",
@@ -21,6 +22,11 @@ export const meeting: Meeting = {
   }],
   roughMarkdown: null, enhancedMarkdown: null, summaryMarkdown: "**Example notes**", decisions: null, actionItems: null, omittedNoteSections: [],
 };
+
+/** The next <App> opens on the agent, as if the person had left it there; a first launch opens the Notetaker. */
+export function startOnAgent() {
+  saveSpot({ place: "agent", wiki: false, thread: null });
+}
 
 export function snapshot(state: SignInState = { status: "idle" }, fields: Partial<Omit<SignInSnapshot, "state">> = {}): SignInSnapshot {
   return { state, error: null, relayConfigured: true, relayGeneration: 0, revision: 0, ownerGeneration: 0, ...fields };

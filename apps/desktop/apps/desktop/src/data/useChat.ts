@@ -23,7 +23,8 @@ export type PendingReply = {
 /// The Chat screen's thread state: the history list, the open thread's stored
 /// messages, and one turn in flight. A turn streams keyed replies or legacy
 /// text deltas. On failure, the saved user message stays in the thread.
-export function useChat(data: DesktopData) {
+/// `showing`: the chat screen is the one on view. The open thread is only read, and marked seen, while it is.
+export function useChat(data: DesktopData, showing = true) {
   const [threads, setThreads] = useState<ChatThreadList>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatThreadMessages>(null);
@@ -422,12 +423,12 @@ export function useChat(data: DesktopData) {
   const seenResult = useRef("");
   useEffect(() => {
     const open = selectedId && Array.isArray(threads) ? threads.find((row) => row.id === selectedId) : undefined;
-    if (!open || !(hasUnseenCompletion(open) || hasUnseenFailure(open)) || !document.hasFocus()) return;
+    if (!showing || !open || !(hasUnseenCompletion(open) || hasUnseenFailure(open)) || !document.hasFocus()) return;
     const key = `${open.id}:${open.latestRun?.completedAt}`;
     if (seenResult.current === key) return;
     seenResult.current = key;
     void visit(open.id, false);
-  }, [threads, selectedId, visit]);
+  }, [threads, selectedId, visit, showing]);
 
   // Chat-event pipe: a committed message (a question, or a published briefing)
   // refreshes the open thread's stored messages in place and the thread list,
@@ -520,9 +521,12 @@ export function useChat(data: DesktopData) {
     target,
     /** "Main chat" before there is one: a plain new chat whose first message becomes the main chat. */
     startMain: () => {
-      newChat();
-      targetRef.current = { projectId: null, workspace: "folder", baseRef: null };
-      setTarget(targetRef.current);
+      // A blank plain chat already on view becomes it as it is, with what is being typed or sent.
+      if (selectedRef.current || targetRef.current.projectId) {
+        newChat();
+        targetRef.current = { projectId: null, workspace: "folder", baseRef: null };
+        setTarget(targetRef.current);
+      }
       startingMain.current = true;
     },
     /// Opens a new chat in this project (null: Scratch).

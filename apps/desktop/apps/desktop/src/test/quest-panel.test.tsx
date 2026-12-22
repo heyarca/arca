@@ -1,10 +1,10 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import type { ChatProvider, ChatThread, DesktopData } from "../data/contract";
 import type { MemoryIndex, MemoryPromise } from "../data/memory";
 import labels from "../strings/en.json";
-import { fixtureData } from "./fixtures";
+import { fixtureData, startOnAgent } from "./fixtures";
 
 const at = "2026-12-01T08:00:00Z";
 const empty: MemoryIndex = { ownerId: "me", entries: [], decisions: [], promises: [] };
@@ -31,6 +31,8 @@ function show(index: MemoryIndex, extra: Partial<DesktopData> = {}) {
 
 const titles = (panel: ReturnType<typeof show>) =>
   panel.getAllByRole("listitem").map(row => row.querySelector(".quest-item-title")?.textContent);
+
+beforeEach(startOnAgent);
 
 describe("Quests", () => {
   it("sorts open owner promises by deadline, shows the rest on request, and opens a promise in the Wiki", async () => {

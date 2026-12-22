@@ -57,7 +57,7 @@ function renderLibrary(props: {
 it("keeps the list column and the empty stage with setup status before sync", () => {
   const openProfile = vi.fn();
   render(<Library data={fixtureData()} relay={null} openProfile={openProfile} />);
-  expect(screen.getByRole("heading", { name: labels.library })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: labels.notetaker })).toBeTruthy();
   expect(screen.getByRole("heading", { name: labels.noRepo })).toBeTruthy();
   expect(screen.getByRole("button", { name: labels.setUpSync })).toBeTruthy();
   expect(screen.getByRole("heading", { name: labels.libraryUiPickRecording })).toBeTruthy();

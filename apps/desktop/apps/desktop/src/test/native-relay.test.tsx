@@ -11,24 +11,16 @@ const labels = catalogs.en;
 const linked = (generation = 0, fields: Partial<SignInSnapshot> = {}) => snapshot({ status: "linked", identity }, { relayGeneration: generation, revision: generation, ...fields });
 
 // Profile and Settings live in the account sheet behind the bottom-left account row.
-async function open(place: "library" | "profile") {
-  if (place === "profile") fireEvent.click(screen.getByRole("button", { name: labels.account }));
-  else if (place === "library") await openLibrary();
-  else fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels[place] }));
+function openProfile() {
+  fireEvent.click(screen.getByRole("button", { name: labels.account }));
 }
 
-// Library is no longer in the nav: it opens from "See all" under Memory's recent recordings.
-// The workspace remounts once sign-in resolves, so the click is retried until Library opens
-// (Memory stays mounted but hidden while the Library chunk loads).
-async function openLibrary() {
-  fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.memory }));
-  let clicked = false;
-  await waitFor(() => {
-    const strip = document.querySelector<HTMLElement>(".memory-recent");
-    const seeAll = strip ? within(strip).queryByRole("button", { name: labels.memorySeeAll }) : null;
-    if (seeAll && document.querySelector<HTMLElement>(".memory")?.style.display !== "none") { fireEvent.click(seeAll); clicked = true; }
-    expect(clicked && document.querySelector(".memory") === null).toBe(true);
-  }, { timeout: 3000 });
+/** The sheet; the Notetaker behind it can show the same notice. */
+const sheet = () => within(screen.getByRole("dialog", { name: labels.account }));
+
+// Recordings are the Notetaker's first side.
+function openRecordings() {
+  fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.notetaker }));
 }
 
 // GitHub attach lives in the Devices & phone section of the settings sheet.
@@ -49,7 +41,7 @@ it("forwards the authoritative relay generation and repository to generated comm
 it("does not call the relay when this build is not configured for GitHub", async () => {
   const restoreRelay = vi.fn(fixtureData().restoreRelay);
   render(<App data={fixtureData({ signInState: async () => linked(3, { relayConfigured: false }), restoreRelay })} />);
-  open("profile");
+  openProfile();
   await screen.findByText(identity.email, inAccountCard);
   openSettings();
   expect(await screen.findByText(labels.relayNotConfigured)).toBeTruthy();
@@ -67,7 +59,7 @@ it("drops a list response when a native generation event invalidates its attache
     restoreRelay: async (generation) => { current = linked(generation + 1); return { generation: generation + 1, value: relayConnection }; },
     listMeetings,
   })} />);
-  await open("library");
+  openRecordings();
   await waitFor(() => expect(listMeetings).toHaveBeenCalledTimes(1));
   await act(async () => {
     current = linked(3);
@@ -85,10 +77,10 @@ it("shows retry-after seconds and keeps the attachment when a list is rate-limit
     restoreRelay: async () => ({ generation: 3, value: relayConnection }),
     listMeetings,
   })} />);
-  await open("library");
+  openRecordings();
   expect(await screen.findByText(labels.relayRetryAfter.replace("{seconds}", "15"))).toBeTruthy();
   expect(listMeetings).toHaveBeenCalledTimes(1);
-  open("profile");
+  openProfile();
   await screen.findByText(identity.email, inAccountCard);
   openSettings();
   expect(await screen.findByText(labels.syncOn)).toBeTruthy();
@@ -109,7 +101,7 @@ it("can retry local sign-out even when GitHub is offline", async () => {
     })
     .mockResolvedValue({ status: "idle" });
   render(<App data={fixtureData({ signInState: async () => current, signOut, restoreRelay })} />);
-  open("profile");
+  openProfile();
   await screen.findByText(identity.email, inAccountCard);
   openSettings();
   await screen.findByText(labels.syncOn);
@@ -132,7 +124,7 @@ it("reports unreadable notes and shows the available transcript", async () => {
       ...meeting, summaryMarkdown: null, omittedNoteSections: ["actionItems", "decisions"],
     } } }),
   })} />);
-  await open("library");
+  openRecordings();
   fireEvent.click(await screen.findByRole("button", { name: new RegExp(meeting.summary.title) }));
   expect(await screen.findByText(labels.omittedActionItems)).toBeTruthy();
   expect(screen.getByText(labels.omittedDecisions)).toBeTruthy();
@@ -145,11 +137,11 @@ it("retries the repository list after authorization without polling the consumed
   const pollRelayAuthorization = vi.fn(fixtureData().pollRelayAuthorization);
   const listRepositories = vi.fn(fixtureData().listRepositories).mockRejectedValueOnce({ kind: "offline" });
   render(<App data={fixtureData({ signInState: async () => linked(), pollRelayAuthorization, listRepositories })} />);
-  open("profile");
+  openProfile();
   await screen.findByText(identity.email, inAccountCard);
   openSettings();
   fireEvent.click(await screen.findByRole("button", { name: labels.continueWithGithub }));
-  expect(await screen.findByText(labels.offline)).toBeTruthy();
+  expect(await sheet().findByText(labels.offline)).toBeTruthy();
   expect(screen.getByText(relayConnection.account.login)).toBeTruthy();
   expect(screen.queryByRole("button", { name: labels.checkAgain })).toBeNull();
   expect(screen.queryByRole("button", { name: labels.openGithub })).toBeNull();
@@ -164,11 +156,11 @@ it.each([
 ])("retains the %s reason without offering dead-code actions", async (kind, message) => {
   const pollRelayAuthorization = vi.fn(fixtureData().pollRelayAuthorization).mockRejectedValue({ kind });
   render(<App data={fixtureData({ signInState: async () => linked(), pollRelayAuthorization })} />);
-  open("profile");
+  openProfile();
   await screen.findByText(identity.email, inAccountCard);
   openSettings();
   fireEvent.click(await screen.findByRole("button", { name: labels.continueWithGithub }));
-  expect(await screen.findByText(message)).toBeTruthy();
+  expect(await sheet().findByText(message)).toBeTruthy();
   expect(screen.getByRole("button", { name: labels.reconnect })).toBeTruthy();
   expect(screen.queryByRole("button", { name: labels.openGithub })).toBeNull();
   expect(screen.queryByRole("button", { name: labels.checkAgain })).toBeNull();
