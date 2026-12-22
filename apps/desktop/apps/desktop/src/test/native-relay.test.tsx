@@ -38,13 +38,15 @@ it("forwards the authoritative relay generation and repository to generated comm
   expect(disconnect).toHaveBeenCalledExactlyOnceWith(8);
 });
 
-it("does not call the relay when this build is not configured for GitHub", async () => {
+it("offers no GitHub sync, only what the phone needs, when this build is not configured for it", async () => {
   const restoreRelay = vi.fn(fixtureData().restoreRelay);
   render(<App data={fixtureData({ signInState: async () => linked(3, { relayConfigured: false }), restoreRelay })} />);
   openProfile();
   await screen.findByText(identity.email, inAccountCard);
   openSettings();
-  expect(await screen.findByText(labels.relayNotConfigured)).toBeTruthy();
+  expect(await sheet().findByText(labels.phoneLinkedHint.replace("{email}", identity.email))).toBeTruthy();
+  expect(sheet().queryByText(labels.sync)).toBeNull();
+  expect(sheet().queryByText(labels.relayNotConfigured)).toBeNull();
   expect(restoreRelay).not.toHaveBeenCalled();
 });
 

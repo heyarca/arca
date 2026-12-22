@@ -207,17 +207,21 @@ function SettingsRow({ label, action, onClick }: { label: string; action: string
   );
 }
 
-// This Mac is always here; GitHub sync needs a signed-in account, so before that the
-// one real step is linking with Google (the same offer the chat shows).
+// This Mac is always here, and GitHub sync only where the host can do it. Everywhere else the
+// next real step is the phone: link with Google (the same offer the chat shows), then sign in there.
 function Devices({ relay, signIn }: { relay: ReturnType<typeof useRelay> | null; signIn: ReturnType<typeof useSignIn> }) {
   const { t } = useLanguage();
-  const status = signIn.state.status;
+  const { state } = signIn;
+  const { status } = state;
   return <>
     <section className="swift-profile-section">
       <div className="settings-device"><Icon name="display" /><span>{t("profileUi.thisMac")}</span></div>
     </section>
-    {relay ? <RelayAttach relay={relay} />
-      : status !== "linked" && status !== "loading" && <section className="swift-profile-section">
+    {relay?.configured ? <RelayAttach relay={relay} />
+      : state.status === "linked" ? <section className="swift-profile-section">
+        <p className="settings-note">{t("phoneLinkedHint").replace("{email}", state.identity.email)}</p>
+      </section>
+      : status !== "loading" && <section className="swift-profile-section">
         <p className="settings-note">{t(status === "waiting" || status === "starting" || status === "saving" ? "phoneOfferWaiting" : "phoneOfferTitle")}</p>
         {status !== "waiting" && status !== "starting" && status !== "saving" &&
           <div><button type="button" className="button" onClick={() => void signIn.start()}>{t("phoneOfferLink")}</button></div>}

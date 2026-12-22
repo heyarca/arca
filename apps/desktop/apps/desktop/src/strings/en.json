@@ -1319,6 +1319,7 @@
   "phoneOfferLater": "Not now",
   "phoneOfferLink": "Link with Google",
   "phoneOfferWaiting": "Finish in your browser. Your iPhone links once you’re signed in.",
+  "phoneLinkedHint": "Sign in to Arca on your iPhone as {email} to continue these chats there.",
   "firstRunRowChecking": "Checking…",
   "firstRunRowAttention": "Needs attention in Settings",
   "firstRunListError": "Couldn’t check the AI accounts on this Mac.",

@@ -1319,6 +1319,7 @@
   "phoneOfferLater": "나중에",
   "phoneOfferLink": "Google로 연결",
   "phoneOfferWaiting": "브라우저에서 마무리하면 아이폰이 연결돼요.",
+  "phoneLinkedHint": "아이폰 Arca에 {email} 계정으로 로그인하면 이 대화를 이어서 할 수 있어요.",
   "firstRunRowChecking": "확인하는 중…",
   "firstRunRowAttention": "설정에서 확인이 필요해요",
   "firstRunListError": "이 Mac의 AI 계정을 확인하지 못했어요.",
