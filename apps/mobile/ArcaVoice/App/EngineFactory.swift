@@ -52,6 +52,9 @@ enum EngineFactory {
             || [ApiKeyKind.elevenLabs, .openAI].contains { KeychainStore.get($0)?.isEmpty == false })
     }
 
+    /// The cloud has already said no for this month.
+    static var minutesAreUsedUp: Bool { hasFinalPassKey && !cloudIsUsable }
+
     static var hasSummarizerKey: Bool {
         ArcaCloud.anthropicKey?.isEmpty == false || KeychainStore.get(.openAI)?.isEmpty == false
     }
@@ -186,6 +189,14 @@ enum EngineFactory {
                                                     log: { DebugTrace.log($0) })
     }
 
+    /// The best installed model, to read a recording the cloud can't. Nil
+    /// without one: most people never install a model.
+    static func cloudStandIn(in directory: URL, cloud: CloudStandIn.Cloud) -> CloudStandIn? {
+        cohereFileTranscriber(.full).flatMap {
+            CloudStandIn(device: $0, cloud: cloud, directory: directory, log: { DebugTrace.log($0) })
+        }
+    }
+
     private static func localFileTranscriber(_ choice: CohereSelection) -> any FinalTranscriber {
         guard let cohere = cohereFileTranscriber(choice) else { return onDeviceTranscriber() }
         return FallbackTranscriber.recoveringCohere(primary: cohere, fallback: onDeviceTranscriber(),
@@ -209,6 +220,7 @@ enum EngineFactory {
     ///   recognition over audio that was already recognized in real time is pure
     ///   duplicated work; promoting the stored segments is free. See
     ///   `FinalPassRunner`, which makes that call per session.
+    /// - Parameter standIn: covers the cloud engines while they can't be used.
     /// - Parameter onDeviceTakeover: called when the cloud fails and the
     ///   on-device engine answers in its place.
     /// - Parameter writesNotes: pass `false` when the recording keeps the notes
@@ -216,6 +228,7 @@ enum EngineFactory {
     static func processingPipeline(engine: TranscriptionEngine? = nil,
                                    localSelection recordedWith: CohereSelection? = nil,
                                    includeOnDeviceFallback: Bool = true,
+                                   standIn: CloudStandIn? = nil,
                                    onDeviceTakeover: (@Sendable () -> Void)? = nil,
                                    writesNotes: Bool = true,
                                    accountId: String) -> ProcessingPipeline? {
@@ -238,6 +251,7 @@ enum EngineFactory {
             let cacheAccountId = "\(ArcaEdition.dataFolderName):\(accountId)"
             let cloud = cloudTranscriber(loopFallback: includeFallback ? onDeviceTranscriber() : nil,
                                          cacheAccountId: cacheAccountId)
+                .map { standIn?.covering($0) ?? $0 }
             switch (cloud, includeFallback) {
             case let (cloud?, true):
                 finalTranscriber = FallbackTranscriber(primary: cloud,
@@ -249,7 +263,7 @@ enum EngineFactory {
             // No access to the cloud, and nothing was heard while recording (a
             // Watch memo): this device can still write down the words.
             case (nil, true):
-                finalTranscriber = onDeviceTranscriber()
+                finalTranscriber = localFileTranscriber(.full)
             case (nil, false):
                 return nil
             }

@@ -1133,7 +1133,7 @@ private struct ProfileVoiceSettingsView: View {
                 Text(engine.detail).font(.caption).foregroundStyle(.secondary)
             }
             .listRowBackground(ArcaTheme.surface)
-            if engine == .localFree { CohereModelSection().listRowBackground(ArcaTheme.surface) }
+            CohereModelSection(engine: engine).listRowBackground(ArcaTheme.surface)
         }
         .formStyle(.grouped).navigationTitle(L("내 목소리", "Your voice"))
         .scrollContentBackground(.hidden)

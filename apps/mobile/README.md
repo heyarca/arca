@@ -25,10 +25,14 @@ See the [mobile agent guide](AGENTS.md) before changing generated project files.
 
 ## Transcription models on the iPhone
 
-Recordings use the cloud by default. Someone who picks "On this device" can
-also download Cohere Nano (485 MB) or Cohere 2B (2.19 GB) in Settings and use
-it instead of Apple Speech. Nothing downloads until they tap **Get**, and only
-over Wi-Fi.
+Recordings use the cloud by default. Cohere Nano (485 MB) and Cohere 2B
+(2.19 GB) can be downloaded in Settings. Nothing downloads until someone taps
+**Get**, and only over Wi-Fi.
+
+- With "On this device", an installed model can replace Apple Speech.
+- With the cloud, an installed model stands in while the cloud is out of reach
+  or the month's minutes are used up. It reads each recording once, and the
+  recording still gets its cloud transcript later.
 
 The files come from two third-party Hugging Face repositories,
 `mmimazin/cohere-transcribe-2.0-nano-ios` and

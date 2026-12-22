@@ -29,6 +29,9 @@ final class PassRetryScheduler {
     /// Starts pessimistic so the first satisfied path counts as "came back" and
     /// sweeps whatever the last offline stretch left behind.
     private var isOnline = false
+    /// The phone itself says there is no network. Not the opposite of
+    /// `isOnline`, which starts out false before anyone has looked.
+    private(set) var isOffline = false
     private var lastRetrySweep: Date = .distantPast
     private var lastRecoverySweep: Date = .distantPast
 
@@ -51,10 +54,12 @@ final class PassRetryScheduler {
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             let satisfied = path.status == .satisfied
+            let unsatisfied = path.status == .unsatisfied
             Task { @MainActor in
                 guard let self else { return }
                 let cameBack = satisfied && !self.isOnline
                 self.isOnline = satisfied
+                self.isOffline = unsatisfied
                 guard cameBack else { return }
                 self.sweep(trigger: .recoveryEvent)
             }
