@@ -25,8 +25,7 @@ const PACKET_FRAMES: usize = 1_600;
 const ID_1: &str = "10000000-0000-4000-8000-000000000001";
 const ID_2: &str = "20000000-0000-4000-8000-000000000002";
 
-/// A packet run of 0.1 second packets. Each worker poll admits up to 32
-/// packets, so a 96 packet run keeps elapsed time growing across three polls.
+/// A run of 0.1 second packets, all of them ready at once.
 fn packets(count: usize) -> Vec<SourceEvent> {
     (0..count)
         .map(|_| {
@@ -126,12 +125,16 @@ impl AudioSource for CountingFixture {
 impl MicrophoneSource for CountingFixture {}
 impl SystemAudioSource for CountingFixture {}
 
-/// The tap prepares but refuses to start, so the first attempt fails after
-/// the session directory was created.
-struct FailingStartSystemAudio;
+/// The microphone prepares but refuses to start, so the first attempt fails
+/// after the session directory was created. System audio cannot fail a start.
+#[derive(Default, Clone)]
+struct FailingStartMicrophone {
+    opens: Arc<AtomicUsize>,
+}
 
-impl AudioSource for FailingStartSystemAudio {
+impl AudioSource for FailingStartMicrophone {
     fn prepare(&mut self, _: CaptureGate) -> io::Result<()> {
+        self.opens.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
     fn start(&mut self) -> io::Result<()> {
@@ -143,7 +146,51 @@ impl AudioSource for FailingStartSystemAudio {
     fn stop(&mut self) {}
 }
 
-impl SystemAudioSource for FailingStartSystemAudio {}
+impl MicrophoneSource for FailingStartMicrophone {}
+
+/// Three polls of 32 packets each. One poll takes everything that is ready.
+struct PacedSpeech {
+    ready: Vec<SourceEvent>,
+    polls: usize,
+}
+
+impl AudioSource for PacedSpeech {
+    fn prepare(&mut self, _: CaptureGate) -> io::Result<()> {
+        Ok(())
+    }
+    fn start(&mut self) -> io::Result<()> {
+        self.ready = packets(32);
+        self.polls = 2;
+        Ok(())
+    }
+    fn try_read(&mut self) -> io::Result<Option<SourceEvent>> {
+        let event = self.ready.pop();
+        if event.is_none() && self.polls > 0 {
+            self.polls -= 1;
+            self.ready = packets(32);
+        }
+        Ok(event)
+    }
+    fn stop(&mut self) {}
+}
+
+impl MicrophoneSource for PacedSpeech {}
+
+fn paced_clock_and_factories() -> (ManualClock, SourceFactories) {
+    let clock = ManualClock::default();
+    let factories = factories(
+        || {
+            Box::new(PacedSpeech {
+                ready: Vec::new(),
+                polls: 0,
+            })
+        },
+        || Box::new(FixtureSource::new([] as [Vec<SourceEvent>; 0])),
+        &clock,
+        fixed_permission(true),
+    );
+    (clock, factories)
+}
 
 /// The tap flips the account during its prepare (so the flip lands inside
 /// whatever device-open is running at that moment) and serves one packet run
@@ -506,7 +553,7 @@ async fn until_starting(service: &RecordingService) {
 #[tokio::test]
 async fn start_publishes_events_with_increasing_elapsed() {
     let root = tempdir().unwrap();
-    let (clock, factories) = speech_clock_and_factories(true, vec![packets(96)]);
+    let (clock, factories) = paced_clock_and_factories();
     let gate = GateCell::default();
     gate.link(OWNER);
     let (service, mut events) = service(root.path(), factories, &gate);
@@ -671,10 +718,8 @@ async fn system_audio_failure_keeps_the_microphone_recording() {
     let gate = GateCell::default();
     gate.link(OWNER);
     let (service, _events) = service(root.path(), factories, &gate);
-    let attempted = service.start(true).await.unwrap_err();
-    assert!(attempted == RecordingError::SystemAudioUnavailable);
-
-    // The microphone session survived the failed tap and keeps recording.
+    // System audio joins on its own, so a broken tap no longer fails the start.
+    service.start(true).await.unwrap();
     clock.advance(Duration::from_millis(100));
     service.poll_tick().await;
     let status = service.status();
@@ -1313,7 +1358,7 @@ async fn an_account_change_during_the_fallback_refuses_the_retry() {
 #[tokio::test]
 async fn an_account_change_during_event_delivery_drops_stale_events() {
     let root = tempdir().unwrap();
-    let (clock, factories) = speech_clock_and_factories(true, vec![packets(96)]);
+    let (clock, factories) = paced_clock_and_factories();
     let gate = flipping_gate(lease(OWNER, 11), lease(OTHER_OWNER, 12), 8);
     let (service, mut events) = service_with_gate(root.path(), factories, gate);
     let started = service.start(false).await.unwrap();
@@ -1486,11 +1531,11 @@ async fn a_fallback_reuses_one_session_under_one_lease() {
     // the pre-fix code re-authorizes by taking a new lease at the second
     // reservation and captures under the new account.
     let gate = flipping_gate(lease(OWNER, 11), lease(OTHER_OWNER, 12), 6);
-    let mic = CountingFixture::default();
+    let mic = FailingStartMicrophone::default();
     let opens = Arc::clone(&mic.opens);
     let factories = factories(
         move || Box::new(mic.clone()),
-        || Box::new(FailingStartSystemAudio),
+        || Box::new(BrokenSystemAudio),
         &clock,
         fixed_permission(true),
     );
