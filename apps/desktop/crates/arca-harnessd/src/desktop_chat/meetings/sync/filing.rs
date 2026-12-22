@@ -1,6 +1,7 @@
 //! The owner's action items of a recording made on the iPhone, in this Mac's promise ledger.
 //! The phone's list decides: each item is filed once, follows the phone's later edits, and
-//! leaves the open promises when the phone removes it or gives it to someone else.
+//! leaves the open promises when the phone removes it or gives it to someone else. The phone
+//! does not say what is done, so an old recording files only what is still ahead.
 use super::*;
 use arca_brain::{
     DueSpec, EventChannel, EventTrust, NewEvent, NewPromise, PromiseStatus, SourceSpan,
@@ -210,15 +211,17 @@ pub(super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
         rows.into_iter().map(|(p, _)| (p.id.clone(), p)).collect();
     let open =
         |p: &arca_brain::Promise| matches!(p.status, PromiseStatus::Open | PromiseStatus::Snoozed);
+    let recent = is_recent(m);
     let mut filed = Filed::new();
     for item in &items {
         let text = item["text"].as_str().unwrap_or_default().trim();
         let assignee = item["assigneeName"].as_str();
         let Some(id) = actions_wire::id(item).filter(|id| {
-            let kept = before
-                .get(id)
-                .is_some_and(|item| item.assignee.as_deref() == assignee);
-            !text.is_empty() && (kept || is_mine(assignee, &owners))
+            let mine = match before.get(id) {
+                Some(filed) => filed.assignee.as_deref() == assignee || is_mine(assignee, &owners),
+                None => (recent || is_ahead(m, item)) && is_mine(assignee, &owners),
+            };
+            !text.is_empty() && mine
         }) else {
             continue;
         };
@@ -272,6 +275,19 @@ pub(in super::super) fn library(s: &MeetingsApp, all: bool) {
             }
         }
     });
+}
+
+/// Due today or later.
+fn is_ahead(m: &Meeting, item: &Value) -> bool {
+    match actions_wire::deadline(item) {
+        Some(actions_wire::Deadline::Day(day)) => {
+            let zone = jiff::tz::TimeZone::get(&actions_wire::timezone(m));
+            let today = jiff::Timestamp::now().to_zoned(zone.unwrap_or(jiff::tz::TimeZone::UTC));
+            day >= today.date().to_string().as_str()
+        }
+        Some(actions_wire::Deadline::LegacyInstant(at)) => actions_wire::instant(at) > now(),
+        Some(actions_wire::Deadline::Clear) | None => false,
+    }
 }
 
 fn due(m: &Meeting, item: &Value) -> Option<DueSpec> {

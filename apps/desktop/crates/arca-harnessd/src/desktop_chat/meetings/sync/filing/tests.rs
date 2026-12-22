@@ -248,19 +248,33 @@ async fn a_phone_that_never_sends_notes_is_announced_as_a_transcript_after_the_w
 }
 
 #[tokio::test]
-async fn an_old_library_is_filed_but_not_announced() {
+async fn an_old_library_is_not_announced_and_files_only_what_is_still_ahead() {
     const DAY: i64 = 24 * 60 * 60 * 1000;
     let dir = tempdir().unwrap();
     let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
     let _ = set_settings(State(s.clone()), Json(json!({"ownerName":"박민성"})))
         .await
         .unwrap();
+    // The phone never says which items are done, so last month's come only with a later date.
+    let dated = |day: &str| {
+        let mut list = items();
+        list[0]["dueDay"] = json!(day);
+        list[0]["dueText"] = json!(day);
+        list
+    };
+    put(&s, &recording(40 * DAY, &dated("2020-01-02"))).await;
+    assert!(ledger_rows(&s).is_empty());
+    put(&s, &recording(40 * DAY, &dated("2099-01-02"))).await;
+    assert_eq!(
+        ledger_rows(&s),
+        [row("견적서 보내기", "open", Some("2099-01-02"))]
+    );
     // The first contact brings everything the phone already had, however recent.
-    for age in [40 * DAY, 2 * DAY, 1000] {
-        put(&s, &recording(age, &items())).await;
+    for age in [2 * DAY, 1000] {
+        put(&s, &recording(age, &dated("2020-01-02"))).await;
     }
     assert!(outcomes(&s).is_empty());
-    assert_eq!(ledger_rows(&s).len(), 6);
+    assert_eq!(ledger_rows(&s).len(), 5);
     // Later, another phone with its own old recordings joins. Friday's meeting is still news
     // on Monday, last month's is not.
     write(&s.dir.join("phone-library.json"), &(now() - 90 * DAY)).unwrap();
@@ -268,6 +282,31 @@ async fn an_old_library_is_filed_but_not_announced() {
     assert!(outcomes(&s).is_empty());
     put(&s, &recording(3 * DAY, &items())).await;
     assert_eq!(outcomes(&s), ["notes"]);
+}
+
+#[tokio::test]
+async fn an_item_in_the_ledger_is_followed_after_its_recording_has_become_old() {
+    let (s, _dir) = mac().await;
+    let shown = put(&s, &recording(0, &items())).await;
+    let id = Uuid::parse_str(shown["uid"].as_str().unwrap()).unwrap();
+    let mut m = s.get(id).unwrap();
+    m.created_at -= 40 * 24 * 60 * 60 * 1000;
+    s.save(&m).unwrap();
+    // Named another way it is still the owner's, reworded it stays the same promise.
+    let mut edited = items();
+    edited[0]["assigneeName"] = json!("나");
+    edited[2]["text"] = json!("큰 회의실 예약");
+    let shown = put(&s, &with(shown, &edited)).await;
+    assert_eq!(
+        ledger_rows(&s),
+        [
+            row("견적서 보내기", "open", Some("2026-12-28")),
+            row("큰 회의실 예약", "open", None),
+        ]
+    );
+    edited.pop();
+    put(&s, &with(shown, &edited)).await;
+    assert_eq!(ledger_rows(&s)[1].1, "discarded");
 }
 
 #[tokio::test]

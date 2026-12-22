@@ -595,8 +595,16 @@ fn apply(
 
 /// How long the phone gets to add the notes before its recording is announced without them.
 const NOTES_WAIT_MS: i64 = 10 * 60 * 1000;
-/// A recording that arrives later than this is history.
+/// A recording that ended longer ago than this is history.
 const NEWS_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+fn ended(m: &Meeting) -> i64 {
+    m.created_at.saturating_add(m.duration_ms as i64)
+}
+
+fn is_recent(m: &Meeting) -> bool {
+    ended(m) >= now() - NEWS_MS
+}
 
 /// When a phone first reached this Mac. What it recorded before that is its old library.
 fn first_contact(s: &Meetings) -> Result<i64> {
@@ -610,8 +618,7 @@ fn first_contact(s: &Meetings) -> Result<i64> {
 }
 
 fn is_news(s: &Meetings, m: &Meeting) -> Result<bool> {
-    let ended = m.created_at.saturating_add(m.duration_ms as i64);
-    Ok(ended >= first_contact(s)? && ended >= now() - NEWS_MS)
+    Ok(ended(m) >= first_contact(s)? && is_recent(m))
 }
 
 /// Sends the finished signal of a phone recording once: with its notes when they are here,
