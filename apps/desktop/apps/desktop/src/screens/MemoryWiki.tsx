@@ -6,7 +6,7 @@ import { Icon } from "../components/Icon";
 import { SearchField } from "../components/SearchField";
 import { PREDICATE_LABELS } from "../data/brain";
 import type { DesktopData } from "../data/contract";
-import type { LocalMeetings, MeetingRow } from "../data/localMeetings";
+import type { LocalMeetings, MeetingPhase, MeetingRow } from "../data/localMeetings";
 import {
   buildSection, decisionHistory, entityName, hasMemory, isOverdue, liveBrain, searchIndex, sortedDecisions, timezoneOffset,
 } from "../data/memory";
@@ -204,6 +204,9 @@ function MemoryControls({ query, setQuery, segment, searching, onSegment, mine }
   </>;
 }
 
+/** Where a recording stops; one without notes stays at its transcript. Every other phase is still being worked on. */
+const RESTING_PHASES: Partial<Record<MeetingPhase, StringKey>> = { transcriptReady: "meetingTranscriptReady", complete: "memoryReady", failed: "meetingFailed" };
+
 /** The latest three recordings, newest first; "See all" opens the recording search. */
 export function RecentRecordings({ api, onOpen }: { api: LocalMeetings; onOpen: (meetingId: string | null) => void }) {
   const { t, lang } = useLanguage();
@@ -226,7 +229,7 @@ export function RecentRecordings({ api, onOpen }: { api: LocalMeetings; onOpen: 
         <button type="button" className="memory-recording" onClick={() => onOpen(row.id)}>
           <span className="memory-row-title">{row.title || t("meetingUntitled")}</span>
           <span className="memory-row-detail">{[day(row.createdAt, lang), row.durationMs ? length(row.durationMs, lang) : null].filter(Boolean).join(" · ")}</span>
-          <span className="memory-recording-state" data-ready={row.phase === "complete" || undefined}>{t(row.phase === "complete" ? "memoryReady" : row.phase === "failed" ? "meetingFailed" : "memoryProcessing")}</span>
+          <span className="memory-recording-state" data-ready={row.phase === "complete" || undefined}>{t(RESTING_PHASES[row.phase] ?? "memoryProcessing")}</span>
         </button>
       </li>)}</ul>}
   </section>;
