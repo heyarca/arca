@@ -100,8 +100,8 @@ export function useChat(data: DesktopData, showing = true) {
   // The daemon can also start the main chat itself, when it has something to say first.
   const main = Array.isArray(threads) ? threads.find((row) => row.isMain && !row.archived)?.id : undefined;
   useEffect(() => { if (main && main !== mainThreadId()) setSidebarPrefs({ mainThread: main }); }, [main]);
-  // The sidebar follows the engine: status, unread and the order change while a run works elsewhere.
-  useEffect(() => pollWhileVisible(() => { void loadThreads(); }, LIST_POLL_MS, false), [loadThreads]);
+  /// The projects have been read: a request that ran out of time while the engine was still starting is repeated.
+  const projectsRead = useRef(false);
   const projectRequest = useRef<{ controller: AbortController; done: Promise<void> } | null>(null);
   const loadProjects = useCallback(() => {
     if (!data.listProjects) return Promise.resolve();
@@ -115,6 +115,7 @@ export function useChat(data: DesktopData, showing = true) {
         try {
           const value = await list(signal);
           if (!signal.aborted) {
+            projectsRead.current = true;
             setProjects(value);
             setTarget((current) => current.workspace === "worktree" &&
               !value.some((project) => project.id === current.projectId && project.canWorktree)
@@ -141,6 +142,11 @@ export function useChat(data: DesktopData, showing = true) {
     void loadProjects();
     return () => { projectRequest.current?.controller.abort(); projectRequest.current = null; };
   }, [loadProjects]);
+  // The sidebar follows the engine: status, unread and the order change while a run works elsewhere.
+  useEffect(() => pollWhileVisible(() => {
+    void loadThreads();
+    if (!projectsRead.current) void loadProjects();
+  }, LIST_POLL_MS, false), [loadThreads, loadProjects]);
   const addProject = useCallback(async () => {
     const added = await data.addProject?.();
     if (!added) return null;
@@ -192,6 +198,7 @@ export function useChat(data: DesktopData, showing = true) {
     setThreads(null);
     projectRequest.current?.controller.abort();
     projectRequest.current = null;
+    projectsRead.current = false;
     setProjects([]);
     setTarget({ projectId: null, workspace: "folder", baseRef: null });
     void loadProjects();

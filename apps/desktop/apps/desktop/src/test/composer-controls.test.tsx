@@ -270,7 +270,7 @@ describe("projects", () => {
     expect(field.disabled).toBe(false);
   });
 
-  it.each(["timeout", "unmount"])("aborts a single project fetch on %s", async (reason) => {
+  it.each(["timeout", "unmount"])("ends a project fetch that hangs on %s, and asks again only while the app is open", async (reason) => {
     vi.useFakeTimers();
     const signals: AbortSignal[] = [];
     const { unmount } = render(<App data={fixtureData({
@@ -280,12 +280,11 @@ describe("projects", () => {
         signal.addEventListener("abort", () => reject(new Error("cancelled")));
       }),
     })} />);
-    await act(async () => {});
-    expect(signals).toHaveLength(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(signals.map((signal) => signal.aborted)).toEqual([false]);
     if (reason === "unmount") unmount();
-    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
-    expect(signals[0]?.aborted).toBe(true);
-    expect(signals).toHaveLength(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+    expect(signals.map((signal) => signal.aborted)).toEqual(reason === "unmount" ? [true] : [true, false]);
   });
 
   it("shows changed files with counts, the diff on demand, and editor actions", async () => {
