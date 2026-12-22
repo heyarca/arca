@@ -441,6 +441,7 @@ fn apply(
         transcription: None,
         notes_ms: 0,
         duration_ms: 0,
+        next_step: None,
         error: None,
     });
     if !matches!(m.phase, Phase::Complete | Phase::TranscriptReady) {

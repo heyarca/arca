@@ -146,6 +146,7 @@ fn save(s: &Meetings, input: Import) -> Result<Imported> {
         transcription_ms: 0,
         transcription: None,
         notes_ms: 0,
+        next_step: None,
         duration_ms: input.duration_ms,
         error: None,
     };

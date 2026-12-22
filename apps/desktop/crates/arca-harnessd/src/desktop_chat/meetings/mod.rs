@@ -44,7 +44,7 @@ struct Preferences {
     #[serde(default)]
     audio_retention_days: u32,
 }
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct NoteModel {
     provider: String,
@@ -56,6 +56,8 @@ const DEFAULT_NOTE_MODEL: &str = "claude-opus-5-5";
 const NOTE_MODEL_CHANGED: &str = "The meeting model changed. Review it before trying again.";
 const NOTE_MODEL_NOT_READY: &str =
     "The selected meeting model is not ready. Check its account in Settings and try again.";
+const NOTES_NEED_AI: &str = "Connect an AI subscription to write notes from this transcript.";
+const NOTES_NOT_WRITTEN: &str = "The notes could not be written. Try again.";
 const RECORDING_CHANGED: &str = "The recording changed. Reopen it before trying again.";
 const METERED_NOTES_MANUAL: &str =
     "Transcript saved. Generate notes manually to use the selected model. Usage may be billed.";
@@ -109,6 +111,16 @@ struct Notes {
     decisions: Vec<String>,
     promises: Vec<Promise>,
 }
+/// What the person can do about a transcript without notes.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum NextStep {
+    /// No AI subscription is signed in.
+    ConnectAi,
+    /// The saved meeting model cannot be used, and Arca never replaces it by itself.
+    ChooseModel,
+    TryAgain,
+}
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Phase {
@@ -155,9 +167,26 @@ struct Meeting {
     transcription: Option<scribe::Processing>,
     notes_ms: u64,
     duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    next_step: Option<NextStep>,
     error: Option<String>,
 }
 impl Meeting {
+    /// Older versions marked the whole recording failed when only its notes were missing.
+    /// Reading one shows its transcript as ready; the file changes with the next real edit.
+    fn with_transcript_ready(mut self) -> Self {
+        if self.phase == Phase::Failed && self.notes.is_none() && !self.segments.is_empty() {
+            self.phase = Phase::TranscriptReady;
+            self.next_step.get_or_insert(NextStep::TryAgain);
+        }
+        self
+    }
+    /// The transcript is saved and only the notes are missing.
+    fn wait_for_notes(&mut self, step: NextStep, reason: &str) {
+        self.phase = Phase::TranscriptReady;
+        self.next_step = Some(step);
+        self.error = Some(reason.to_owned());
+    }
     fn is_swift_import(&self) -> bool {
         matches!(self.origin, Some(Origin::SwiftArchive { .. }))
     }
@@ -189,6 +218,9 @@ struct Meetings {
     model_call: std::sync::OnceLock<ModelCall>,
     /// Tests replace the capture sources with fixtures.
     capture_recorder: std::sync::OnceLock<capture::RecorderFactory>,
+    /// Tests replace the engine's list of signed-in providers.
+    #[cfg(test)]
+    note_catalog: std::sync::Mutex<Option<Value>>,
     #[cfg(test)]
     meeting_events: std::sync::Mutex<Vec<String>>,
     /// The optional access token of the configured AI Gateway, keyed by owner.
@@ -317,7 +349,7 @@ impl Meetings {
         Ok(())
     }
     fn get(&self, id: Uuid) -> Result<Meeting> {
-        read(&self.folder(id).join("meeting.json"))
+        read::<Meeting>(&self.folder(id).join("meeting.json")).map(Meeting::with_transcript_ready)
     }
     fn prefs(&self) -> Result<Preferences> {
         let path = self.dir.join("preferences.json");
@@ -386,6 +418,7 @@ impl Meetings {
             transcription: None,
             notes_ms: 0,
             duration_ms: 0,
+            next_step: None,
             error: None,
         })?;
         let once = scribe::queue(self, id, approval)?;
@@ -442,6 +475,8 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         model_call: Default::default(),
         capture_recorder: Default::default(),
         #[cfg(test)]
+        note_catalog: Default::default(),
+        #[cfg(test)]
         meeting_events: Default::default(),
         gateway_tokens: gateway::token_store(),
         #[cfg(test)]
@@ -467,21 +502,21 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
                     continue;
                 }
                 if m.phase == Phase::Writing {
-                    m.phase = Phase::Failed;
-                    m.error = Some(if m.thread.is_some() {
-                        "Notes interrupted. Check the saved AI thread before requesting another run.".into()
+                    let reason = if m.thread.is_some() {
+                        "Notes interrupted. Check the saved AI thread before requesting another run."
                     } else {
-                        "Notes interrupted. Try again to use the saved transcript.".into()
-                    });
+                        "Notes interrupted. Try again to use the saved transcript."
+                    };
+                    m.wait_for_notes(NextStep::TryAgain, reason);
                     app.save(&m)
                         .map_err(|_| Error::Config("could not recover meeting".into()))?;
-                } else {
-                    if matches!(
-                        m.phase,
-                        Phase::Queued | Phase::Downloading | Phase::Transcribing | Phase::Saving
-                    ) {
-                        app.queue(id, None);
-                    }
+                    eprintln!("Arca meetings: {id} was interrupted while writing notes");
+                    app.report(id, "transcript");
+                } else if matches!(
+                    m.phase,
+                    Phase::Queued | Phase::Downloading | Phase::Transcribing | Phase::Saving
+                ) {
+                    app.queue(id, None);
                 }
             } else {
                 app.unreadable
@@ -892,7 +927,8 @@ async fn retry(
         true
     } else {
         // Only the old Failed -> Retry flow lacked a revision and model echo.
-        if m.phase != Phase::Failed || input.expected_note_model.is_some() {
+        let failed = m.phase == Phase::Failed || m.next_step.is_some();
+        if !failed || input.expected_note_model.is_some() {
             return Err(Failure(RECORDING_CHANGED));
         }
         false
@@ -908,10 +944,11 @@ async fn retry(
     } else if m.segments.is_empty() {
         Phase::Queued
     } else {
-        // A restart cannot resume a manual provider run. It recovers Writing as Failed.
+        // A restart cannot resume a manual provider run. It recovers Writing as TranscriptReady.
         Phase::Writing
     };
     m.error = None;
+    m.next_step = None;
     if retain_action {
         // A paid retry is stateless; a previously failed chat is not its provenance.
         m.thread = None;
@@ -951,8 +988,15 @@ async fn run_job(s: &MeetingsApp, m: &mut Meeting, run: NotesRun) {
         return;
     }
     if let Err(e) = process_notes(s, m, run).await {
-        m.phase = Phase::Failed;
-        m.error = Some(e.0.into());
+        if m.notes.is_none() && !m.segments.is_empty() {
+            // The recording is finished: its transcript is saved and notes can come later.
+            eprintln!("Arca meetings: {} has no notes yet ({})", m.id, e.log);
+            m.wait_for_notes(e.step, e.reason);
+        } else {
+            eprintln!("Arca meetings: {} did not finish ({})", m.id, e.log);
+            m.phase = Phase::Failed;
+            m.error = Some(e.reason.into());
+        }
         if s.save(m).is_err() {
             eprintln!("Could not persist meeting failure");
         }
@@ -965,7 +1009,12 @@ async fn run_job(s: &MeetingsApp, m: &mut Meeting, run: NotesRun) {
     }
 }
 
-async fn process_notes(s: &MeetingsApp, m: &mut Meeting, run: NotesRun) -> Result<()> {
+async fn process_notes(
+    s: &MeetingsApp,
+    m: &mut Meeting,
+    run: NotesRun,
+) -> std::result::Result<(), notes::Unfinished> {
+    m.next_step = None;
     let saved_transcript = !m.segments.is_empty();
     if !saved_transcript {
         let approval = match &run {
@@ -990,17 +1039,20 @@ async fn process_notes(s: &MeetingsApp, m: &mut Meeting, run: NotesRun) -> Resul
             notes::link_participants(s, m)?;
             m.phase = Phase::TranscriptReady;
             m.error = None;
-            return s.save(m);
+            return Ok(s.save(m)?);
         }
         let model = match run {
-            NotesRun::Automatic | NotesRun::AutomaticWithScribe(_) => s.note_model()?,
+            // An unreadable choice is not the same as none: the person has to choose again.
+            NotesRun::Automatic | NotesRun::AutomaticWithScribe(_) => {
+                s.note_model().map_err(|_| Failure(NOTE_MODEL_NOT_READY))?
+            }
             NotesRun::Retry { model, .. } => model,
         };
         if !manual_notes && model.as_ref().is_some_and(|m| m.allow_metered) {
             notes::link_participants(s, m)?;
             m.phase = Phase::TranscriptReady;
             m.error = Some(METERED_NOTES_MANUAL.into());
-            return s.save(m);
+            return Ok(s.save(m)?);
         }
         m.phase = Phase::Writing;
         s.save(m)?;
@@ -1012,7 +1064,8 @@ async fn process_notes(s: &MeetingsApp, m: &mut Meeting, run: NotesRun) -> Resul
     }
     notes::persist(s, m)?;
     m.phase = Phase::Complete;
-    s.save(m)
+    m.error = None;
+    Ok(s.save(m)?)
 }
 
 #[cfg(test)]
@@ -1073,6 +1126,7 @@ mod tests {
             drawing: Default::default(),
             model_call: Default::default(),
             capture_recorder: Default::default(),
+            note_catalog: Default::default(),
             meeting_events: Default::default(),
             gateway_tokens: Arc::new(gateway::MemoryTokens::default()),
             gateway_call: Default::default(),
@@ -1117,6 +1171,7 @@ mod tests {
             transcription: None,
             notes_ms: 30,
             duration_ms: 5000,
+            next_step: None,
             error: None,
         }
     }
@@ -1233,7 +1288,8 @@ mod tests {
         m.phase = Phase::Queued;
         s.save(&m).unwrap();
         run_job(&s, &mut m, NotesRun::Automatic).await;
-        assert!(m.phase == Phase::Failed);
+        assert!(m.phase == Phase::TranscriptReady);
+        assert_eq!(m.next_step, Some(NextStep::TryAgain));
         let paid = gateway_preference();
         save_preference(&s, &paid);
         let calls = AtomicUsize::new(0);
@@ -1267,7 +1323,7 @@ mod tests {
                 .iter()
                 .map(|event| event["outcome"].as_str().unwrap())
                 .collect::<Vec<_>>(),
-            ["failed", "failed", "notes"]
+            ["transcript", "transcript", "notes"]
         );
         assert!(
             events
@@ -1295,7 +1351,7 @@ mod tests {
             &s.dir.join("preferences.json"),
             &Preferences {
                 disabled: true,
-                audio_retention_days: 0,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -1397,7 +1453,8 @@ mod tests {
         reopened.save(&m).unwrap();
         let _router = router(reopened.chat.clone()).unwrap();
         let restored = reopened.get(m.id).unwrap();
-        assert!(restored.phase == Phase::Failed);
+        assert!(restored.phase == Phase::TranscriptReady);
+        assert_eq!(restored.next_step, Some(NextStep::TryAgain));
         assert_eq!(
             restored.error.as_deref(),
             Some("Notes interrupted. Try again to use the saved transcript.")
@@ -1416,7 +1473,7 @@ mod tests {
         m.notes = None;
         m.phase = Phase::Failed;
         s.save(&m).unwrap();
-        let revision = actions::revision(&m).unwrap();
+        let revision = actions::revision(&s.get(m.id).unwrap()).unwrap();
         for body in [
             json!({"expectedRevision":revision}),
             json!({"expectedRevision":revision,"expectedNoteModel":null}),
@@ -1430,7 +1487,7 @@ mod tests {
                 .unwrap_err();
             assert_eq!(error.0, NOTE_MODEL_CHANGED);
         }
-        let mut stale = retry_request(&m, Some(paid)).0;
+        let mut stale = retry_request(&s.get(m.id).unwrap(), Some(paid)).0;
         stale.expected_revision = Some("out of date".into());
         assert_eq!(
             retry(State(s.clone()), Path(m.id), None, Json(stale))
@@ -1573,7 +1630,7 @@ mod tests {
             State(s.clone()),
             Path(m.id),
             None,
-            retry_request(&m, Some(paid.clone())),
+            retry_request(&s.get(m.id).unwrap(), Some(paid.clone())),
         )
         .await
         .unwrap();
@@ -1615,14 +1672,15 @@ mod tests {
             State(s.clone()),
             Path(m.id),
             None,
-            retry_request(&m, Some(paid)),
+            retry_request(&s.get(m.id).unwrap(), Some(paid)),
         )
         .await
         .unwrap();
         assert_eq!(accepted.0, m.id);
         let _finished = s.worker.lock().await;
         let saved = s.get(m.id).unwrap();
-        assert!(saved.phase == Phase::Failed);
+        assert!(saved.phase == Phase::TranscriptReady);
+        assert_eq!(saved.next_step, Some(NextStep::ChooseModel));
         assert_eq!(saved.error.as_deref(), Some(NOTE_MODEL_CHANGED));
         assert!(saved.notes.is_none());
     }
@@ -1661,14 +1719,15 @@ mod tests {
                 State(s.clone()),
                 Path(m.id),
                 None,
-                retry_request(&m, Some(paid)),
+                retry_request(&s.get(m.id).unwrap(), Some(paid)),
             )
             .await
             .unwrap();
             assert_eq!(accepted.0, m.id);
             let _finished = s.worker.lock().await;
             let saved = s.get(m.id).unwrap();
-            assert!(saved.phase == Phase::Failed);
+            assert!(saved.phase == Phase::TranscriptReady);
+            assert_eq!(saved.next_step, Some(NextStep::TryAgain));
             assert_eq!(saved.error.as_deref(), Some(expected));
             assert!(saved.notes.is_none());
         }
@@ -2308,14 +2367,15 @@ mod tests {
             State(s.clone()),
             Path(m.id),
             None,
-            retry_request(&m, Some(paid)),
+            retry_request(&s.get(m.id).unwrap(), Some(paid)),
         )
         .await
         .unwrap();
         assert_eq!(accepted.0, m.id);
         let _finished = s.worker.lock().await;
         let saved = s.get(m.id).unwrap();
-        assert!(saved.phase == Phase::Failed);
+        assert!(saved.phase == Phase::TranscriptReady);
+        assert_eq!(saved.next_step, Some(NextStep::ChooseModel));
         assert_eq!(
             saved.error.as_deref(),
             Some("could not read the AI Gateway setting")

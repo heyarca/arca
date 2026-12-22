@@ -469,6 +469,7 @@ pub(super) async fn resummarize(
         current.notes_ms = started.elapsed().as_millis() as u64;
         current.phase = Phase::Saving;
         current.error = None;
+        current.next_step = None;
         // The failed attempt did not write these notes. The toolless turn has no thread.
         current.thread = None;
         current.provider = paid_model.map(|model| model.provider.clone());
@@ -1107,7 +1108,10 @@ mod tests {
             "Someone committed to sending the report."
         );
         assert_eq!(count.load(Ordering::SeqCst), 1);
-        assert!(s.get(meeting.id).unwrap().phase == Phase::Failed);
+        // The transcript is there, so it opens as ready. Reading leaves the file alone.
+        assert!(s.get(meeting.id).unwrap().phase == Phase::TranscriptReady);
+        let file = s.folder(meeting.id).join("meeting.json");
+        assert!(read::<Meeting>(&file).unwrap().phase == Phase::Failed);
         meeting.segments[0].text.clear();
         s.save(&meeting).unwrap();
         assert!(
@@ -1127,7 +1131,7 @@ mod tests {
                 &s.dir.join("preferences.json"),
                 &Preferences {
                     disabled: true,
-                    audio_retention_days: 0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1148,7 +1152,7 @@ mod tests {
                 Ok(json!({"title":"Report handoff","tldr":"The report will go out.","topics":[],"decisions":[],
                     "promises":[{"who":"Mina","beneficiary":"Alex","what":"Send report","due":null,"segment":0,"receipt":"invented"}]}).to_string())
             });
-            let rev = revision(&m).unwrap();
+            let rev = revision(&s.get(m.id).unwrap()).unwrap();
             assert!(can_resummarize(&m));
             assert!(
                 resummarize(
@@ -1193,7 +1197,7 @@ mod tests {
             );
             let mut after = s.get(m.id).unwrap();
             assert!(after.phase == Phase::Complete);
-            assert!(after.error.is_none());
+            assert!(after.error.is_none() && after.next_step.is_none());
             assert_eq!(after.transcription_ms, m.transcription_ms);
             assert_eq!(
                 serde_json::to_value(&after.segments).unwrap(),
