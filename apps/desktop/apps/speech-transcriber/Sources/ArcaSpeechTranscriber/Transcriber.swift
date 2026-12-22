@@ -8,20 +8,32 @@ import TranscriberCore
 struct Transcriber {
     private struct Reply: Encodable {
         let words: [TimedWord]
+        var language: String?
     }
 
     static func main() {
         let arguments = Array(CommandLine.arguments.dropFirst())
         if arguments == ["--supported"] { exit(supported() ? 0 : 1) }
-        guard arguments.count == 2 else { stop("Usage: arca-speech-transcriber --supported | MODEL WAV", code: 2) }
+        guard arguments.count == 2 else { stop("Usage: arca-speech-transcriber --supported | MODEL WAV | MODEL --live", code: 2) }
         do {
             let engine = try Engine(folder: URL(fileURLWithPath: arguments[0], isDirectory: true))
-            let words = try transcribe(AudioLoader.load16kMono(path: arguments[1]), engine)
-            try FileHandle.standardOutput.write(contentsOf: JSONEncoder().encode(Reply(words: words)))
+            guard arguments[1] == "--live" else {
+                let words = try transcribe(AudioLoader.load16kMono(path: arguments[1]), engine)
+                return try answer(Reply(words: words))
+            }
+            try FileHandle.standardOutput.write(contentsOf: Data("ready\n".utf8))
+            for window in SpeechWindows(input: STDIN_FILENO) {
+                let words = try transcribe(window, engine)
+                try answer(Reply(words: words, language: ModelLanguages.spoken(in: words.map(\.text).joined())))
+            }
         } catch {
             // An error that leaves main would end in a trap and a crash report.
             stop(error.localizedDescription, code: 1)
         }
+    }
+
+    private static func answer(_ reply: Reply) throws {
+        try FileHandle.standardOutput.write(contentsOf: JSONEncoder().encode(reply) + Data("\n".utf8))
     }
 
     private static func stop(_ message: String, code: Int32) -> Never {

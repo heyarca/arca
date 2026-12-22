@@ -1067,26 +1067,34 @@ impl TalkDecoder {
     }
 
     async fn open(s: &MeetingsApp, cached: Option<Self>, allow_download: bool) -> Result<Self> {
-        use tokio::io::AsyncBufReadExt;
         if let Some(mut worker) = cached
             && worker.child.try_wait()?.is_none()
         {
             return Ok(worker);
         }
-        let exe = s
-            .chat
-            .binary
-            .parent()
-            .and_then(FsPath::parent)
-            .ok_or(Failure("missing speech engine"))?
-            .join("whisper/talk-decoder");
-        let weights = if allow_download {
-            model(&s.model_dir).await?
-        } else {
-            installed_model(s).ok_or(Failure("no local speech model"))?
+        let engine = match Engine::installed(s).await {
+            Some(engine) => engine,
+            None if allow_download => Engine::choose(s).await?,
+            None => return Err(Failure("no local speech model")),
         };
-        let mut child = Command::new(exe)
-            .arg(weights)
+        if let Engine::Nano(nano) = &engine {
+            match Self::start(&mut nano.live()).await {
+                Ok(worker) => return Ok(worker),
+                Err(e) => eprintln!("Arca speech: trying Whisper ({})", e.0),
+            }
+        }
+        let exe = decoder(s).ok_or(Failure("missing speech engine"))?;
+        let weights = match engine {
+            Engine::Whisper(model) => model,
+            Engine::Nano(_) if allow_download => model(&s.model_dir).await?,
+            Engine::Nano(_) => installed_model(s).ok_or(Failure("no local speech model"))?,
+        };
+        Self::start(Command::new(exe).arg(weights)).await
+    }
+
+    async fn start(command: &mut Command) -> Result<Self> {
+        use tokio::io::AsyncBufReadExt;
+        let mut child = command
             .kill_on_drop(true)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -1118,32 +1126,45 @@ impl TalkDecoder {
             .next_line()
             .await?
             .ok_or(Failure("local speech engine stopped"))?;
-        serde_json::from_str(&reply).map_err(|_| Failure("invalid speech result"))
+        let reply = serde_json::from_str(&reply).map_err(|_| Failure("invalid speech result"))?;
+        nano::phrases(reply)
     }
 }
 
-fn decoder_present(s: &MeetingsApp) -> bool {
-    s.chat
+/// Whisper's persistent decoder.
+fn decoder(s: &MeetingsApp) -> Option<PathBuf> {
+    let exe = s
+        .chat
         .binary
-        .parent()
-        .and_then(FsPath::parent)
-        .is_some_and(|dir| dir.join("whisper/talk-decoder").is_file())
+        .parent()?
+        .parent()?
+        .join("whisper/talk-decoder");
+    exe.is_file().then_some(exe)
 }
 
 /// Checking availability never downloads or warms a second decoder.
-pub(super) fn local_ready(s: &MeetingsApp) -> bool {
-    decoder_present(s) && installed_model(s).is_some()
+pub(super) async fn local_ready(s: &MeetingsApp) -> bool {
+    Engine::installed(s).await.is_some()
 }
 
-pub(super) fn live_download(s: &MeetingsApp) -> Option<u64> {
-    (decoder_present(s) && installed_model(s).is_none()).then_some(MODEL_BYTES)
+/// What the first captions on this Mac would download.
+pub(super) async fn live_download(s: &MeetingsApp) -> Option<u64> {
+    if local_ready(s).await {
+        None
+    } else if nano::helper(s).await.is_some() {
+        Some(nano::BYTES)
+    } else {
+        decoder(s).map(|_| MODEL_BYTES)
+    }
 }
 
 pub(super) async fn prepare_live(s: &MeetingsApp) -> Result<()> {
-    if !decoder_present(s) {
+    if live_download(s).await.is_some() {
+        Engine::choose(s).await?;
+    }
+    if !local_ready(s).await {
         return Err(Failure("no local speech engine"));
     }
-    model(&s.model_dir).await?;
     Ok(())
 }
 

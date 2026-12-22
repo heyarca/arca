@@ -38,7 +38,7 @@ const FILES: [File; 4] = [
         sha256: "611d35c61de34ddea2b4671a5b60ee4dd01d93dd563df1a953e6f509bd55629e",
     },
 ];
-const BYTES: u64 = FILES[0].bytes + FILES[1].bytes + FILES[2].bytes + FILES[3].bytes;
+pub(super) const BYTES: u64 = FILES[0].bytes + FILES[1].bytes + FILES[2].bytes + FILES[3].bytes;
 
 /// The on-device engine of one recording.
 pub(super) enum Engine {
@@ -51,19 +51,23 @@ impl Engine {
     pub(super) async fn choose(s: &MeetingsApp) -> Result<Self> {
         if let Some(helper) = helper(s).await {
             match install(&s.model_dir, &FILES).await {
-                Ok(model) => {
-                    return Ok(Self::Nano(Nano {
-                        helper,
-                        model,
-                        // Five minutes of speech take about a second. The first
-                        // run on a Mac also compiles the shaders.
-                        limit: Duration::from_secs(120),
-                    }));
-                }
+                Ok(model) => return Ok(Self::Nano(Nano::new(helper, model))),
                 Err(e) => eprintln!("Arca meetings: using Whisper ({})", e.0),
             }
         }
         Ok(Self::Whisper(model(&s.model_dir).await?))
+    }
+
+    /// What dictation and captions can use right away.
+    pub(super) async fn installed(s: &MeetingsApp) -> Option<Self> {
+        let model = s.model_dir.join(FOLDER);
+        if let Some(helper) = helper(s).await
+            && complete(&model, &FILES)
+        {
+            return Some(Self::Nano(Nano::new(helper, model)));
+        }
+        decoder(s)?;
+        installed_model(s).map(Self::Whisper)
     }
 }
 
@@ -74,6 +78,23 @@ pub(super) struct Nano {
 }
 
 impl Nano {
+    fn new(helper: PathBuf, model: PathBuf) -> Self {
+        Self {
+            helper,
+            model,
+            // Five minutes of speech take about a second. The first run on a
+            // Mac also compiles the shaders.
+            limit: Duration::from_secs(120),
+        }
+    }
+
+    /// Stays running and answers one speech window after another.
+    pub(super) fn live(&self) -> Command {
+        let mut command = Command::new(&self.helper);
+        command.arg(&self.model).arg("--live");
+        command
+    }
+
     pub(super) async fn recognize(&self, audio: &FsPath) -> Result<ScribeResponse> {
         let run = Command::new(&self.helper)
             .arg(&self.model)
@@ -96,6 +117,23 @@ impl Nano {
             serde_json::from_slice(&output.stdout).map_err(|_| Failure("invalid speech result"))?;
         Ok(ScribeResponse { words: reply.words })
     }
+}
+
+/// Turns the helper's timed words into the phrases Whisper's decoder answers with.
+pub(super) fn phrases(mut reply: Value) -> Result<Value> {
+    let Some(words) = reply.get_mut("words").map(Value::take) else {
+        return Ok(reply);
+    };
+    let words = serde_json::from_value(words).map_err(|_| Failure("invalid speech result"))?;
+    let rows = scribe_segments(ScribeResponse { words }, None, 0);
+    let text: Vec<_> = rows.iter().map(|row| row.text.as_str()).collect();
+    let phrase =
+        |row: &Segment| json!({"text": row.text, "startMs": row.start_ms, "endMs": row.end_ms});
+    Ok(json!({
+        "text": text.join(" "),
+        "segments": rows.iter().map(phrase).collect::<Vec<_>>(),
+        "language": reply["language"],
+    }))
 }
 
 /// The helper, when this build ships it and it says that this Mac can run the model.

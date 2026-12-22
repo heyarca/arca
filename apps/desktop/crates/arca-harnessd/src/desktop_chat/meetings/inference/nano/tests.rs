@@ -70,6 +70,11 @@ printf '{"transcription":[{"offsets":{"from":0,"to":900},"text":" from whisper"}
     }
 }
 
+/// A live helper that answers one window of 1000 samples.
+fn live(ready: &str, reply: &str) -> String {
+    format!("echo {ready}\nhead -c 2004 > /dev/null\n{reply}\ncat > /dev/null")
+}
+
 /// The right size without the content: an installed model is recognised by size.
 fn sparse(path: &FsPath, bytes: u64) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -243,4 +248,58 @@ fn the_total_belongs_to_the_model_that_is_downloading() {
     sparse(&dir.join(STAGING).join("index.json"), FILES[0].bytes);
     sparse(&dir.join(STAGING).join("weights.bin"), 1000);
     assert_eq!(progress(dir), (94_690, 485_747_865));
+}
+
+#[tokio::test]
+async fn captions_and_dictation_use_the_model_of_saved_recordings() {
+    let reply = WORDS.replace("]}'", "],\"language\":\"ko\"}\\n'");
+    let mac = Mac::new(Some(&helper(&live("ready", &reply)))).with_nano();
+    let s = &mac.s;
+    assert!(local_ready(s).await);
+    assert!(live_download(s).await.is_none());
+    let mut decoder = TalkDecoder::installed(s, None).await.unwrap();
+    assert_eq!(
+        decoder.transcribe(&[5; 2000]).await.unwrap(),
+        json!({"text": "네, 좋아요. 다음 안건은요?", "language": "ko", "segments": [
+            {"text": "네, 좋아요.", "startMs": 200, "endMs": 1100},
+            {"text": "다음 안건은요?", "startMs": 1200, "endMs": 2400},
+        ]})
+    );
+    let wav = encode_wav(&[5; 1000]).unwrap();
+    let Json(said) = talk(State(s.clone()), wav.into()).await.unwrap();
+    assert_eq!(
+        said,
+        json!({"text": "네, 좋아요. 다음 안건은요?", "language": "ko"})
+    );
+}
+
+#[tokio::test]
+async fn a_supported_mac_is_offered_the_smaller_download_once() {
+    let mac = Mac::new(Some(&helper("exit 1")));
+    assert!(!local_ready(&mac.s).await);
+    assert_eq!(live_download(&mac.s).await, Some(485_747_865));
+    assert!(TalkDecoder::installed(&mac.s, None).await.is_err());
+    // Asking for captions does not download.
+    assert!(!mac.s.model_dir.join("model.lock").exists());
+    // A Whisper that is already here is enough.
+    let mac = mac.with_whisper();
+    mac.script("whisper/talk-decoder", "echo ready");
+    assert!(local_ready(&mac.s).await);
+    assert!(live_download(&mac.s).await.is_none());
+}
+
+#[tokio::test]
+async fn an_installed_whisper_takes_over_when_the_live_helper_does_not_start() {
+    let heard = json!({"text": "from whisper", "segments": [], "language": "en"});
+    for failure in ["exit 1", "kill -9 $$", "echo no"] {
+        let mac = Mac::new(Some(&helper(failure))).with_nano();
+        assert!(TalkDecoder::installed(&mac.s, None).await.is_err());
+        let mac = mac.with_whisper();
+        mac.script(
+            "whisper/talk-decoder",
+            &live("ready", &format!("echo '{heard}'")),
+        );
+        let mut decoder = TalkDecoder::installed(&mac.s, None).await.unwrap();
+        assert_eq!(decoder.transcribe(&[5; 2000]).await.unwrap(), heard);
+    }
 }
