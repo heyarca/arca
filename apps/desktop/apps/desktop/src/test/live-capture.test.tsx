@@ -129,6 +129,25 @@ it("leaves no live text behind once the recording stops", async () => {
   expect(screen.queryByText("Still hearing this")).toBeNull();
 });
 
+it("keeps the live page while the microphone is opened again and while the recording is being saved", async () => {
+  const api = apiWith([]);
+  const { props, view } = library({ api, recording: liveStatus() });
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(labels.libraryUiRecordingNow) }));
+  const show = (phase: LiveRecordingStatus["phase"]) => {
+    const recording = liveStatus({ phase });
+    view.rerender(<LocalLibrary {...props} recording={recording} recordingControl={controlFake(recording)} />);
+    return within(screen.getByRole("article"));
+  };
+  let stage = show("recovering");
+  expect(stage.getByText(new RegExp(labels.recordBadgeRecovering))).toBeTruthy();
+  expect(stage.getByRole("button", { name: labels.recordResume })).toBeTruthy();
+  stage = show("stopping");
+  expect(stage.getByText(new RegExp(labels.recordBadgeStopping))).toBeTruthy();
+  expect((stage.getByRole("button", { name: labels.recordStop }) as HTMLButtonElement).disabled).toBe(true);
+  // The meeting does not exist before it is saved, so nothing may ask for it yet.
+  expect(api.detail).not.toHaveBeenCalled();
+});
+
 it("opens the stopped meeting where its live page was", async () => {
   const row: MeetingRow = { id: "earlier-meeting", title: "Earlier meeting", tldr: "", phase: "complete", createdAt: 0, provider: null, model: null };
   const stopped: MeetingRow = { ...row, id: "capture-1", title: null, phase: "transcribing" };

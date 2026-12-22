@@ -6,15 +6,19 @@ import type { Translate } from "../strings/catalog";
 import { transcriptTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
 import { MeetingDraftEditor, type DraftFlush } from "../components/MeetingDraft";
+import { recordingBadges } from "../components/RecordControl";
 import "../styles/live-capture.css";
 
 const stamp = (ms: number) =>
   Math.floor(ms / 60000) + ":" + String(Math.floor(ms / 1000) % 60).padStart(2, "0");
 
-/** The status the local capture service keeps while a recording runs, or null while idle. */
+/**
+ * The recording in progress, or null. It stays until its meeting is saved: also while a lost microphone is
+ * opened again and while it is finishing. A start is not one yet, since nothing remains when it is taken back.
+ */
 export function activeCapture(recording: LiveRecordingStatus | null | undefined): LiveRecordingStatus | null {
   if (!recording?.sessionId) return null;
-  return recording.phase === "recording" || recording.phase === "paused" ? recording : null;
+  return ["recording", "paused", "recovering", "stopping"].includes(recording.phase) ? recording : null;
 }
 
 function channelLabel(line: LiveLine, t: Translate): string {
@@ -34,7 +38,8 @@ export function LiveCaptureCard({ recording, current, onOpen }: {
         <span className="swiftLib-rowMain">
           <span className="swiftLib-liveTitle"><span className="swiftLib-liveDot" />{t("libraryUiRecordingNow")}</span>
           <span className="swiftLib-rowMeta">
-            <span>{recording.phase === "paused" ? t("libraryUiPaused") : transcriptTime(recording.elapsedMs / 1000, lang)}</span>
+            <span>{recording.phase === "recording" ? transcriptTime(recording.elapsedMs / 1000, lang)
+              : t(recording.phase === "paused" ? "libraryUiPaused" : recordingBadges[recording.phase])}</span>
             <span>{t("libraryUiThisMac")}</span>
           </span>
         </span>
@@ -53,9 +58,8 @@ export function LiveCaptureStage({ api, recording, control }: {
 }) {
   const { t, lang } = useLanguage();
   const live = recording.live ?? null;
-  const paused = recording.phase === "paused";
   const [stopping, setStopping] = useState(false);
-  const busy = (control?.busy ?? false) || stopping;
+  const busy = (control?.busy ?? false) || stopping || recording.phase === "stopping";
   const flushDraft = useRef<DraftFlush>({ current: null });
   const stop = async (keepLocal = false) => {
     setStopping(true);
@@ -74,7 +78,7 @@ export function LiveCaptureStage({ api, recording, control }: {
         <h2 className="swiftLib-noteTitle">{t("libraryUiRecordingNow")}</h2>
         <p className="swiftLib-noteDate">
           <span className="recording-dot" aria-hidden="true" />
-          {t(paused ? "recordBadgePaused" : "recordBadgeRecording")}{t("actionsUi.separator")}
+          {t(recordingBadges[recording.phase])}{t("actionsUi.separator")}
           <span role="timer" aria-label={t("recordElapsed")}>{transcriptTime(recording.elapsedMs / 1000, lang)}</span>
         </p>
       </header>
@@ -82,7 +86,7 @@ export function LiveCaptureStage({ api, recording, control }: {
         <p className="meeting-live-warning" role="status">{t("recordErrorSystemAudio")}</p>}
       {control && (
         <div className="record-control meeting-live-controls" role="group" aria-label={t("recordingControls")}>
-          {paused
+          {recording.phase === "paused" || recording.phase === "recovering"
             ? <button type="button" className="button" disabled={busy} onClick={() => void control.resume()}>{t("recordResume")}</button>
             : <button type="button" className="button" disabled={busy} onClick={() => void control.pause()}>{t("recordPause")}</button>}
           <button type="button" className="button" disabled={busy} onClick={() => void stop()}>

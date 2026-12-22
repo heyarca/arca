@@ -44,6 +44,8 @@ export type ArcaBridge = {
   pickFolder(): Promise<string | null>;
   // Whether the microphone is allowed; asks macOS the first time. Recording starts only after this is true.
   microphoneAccess(): Promise<boolean>;
+  // A recording started, paused or ended, wherever that was asked for; the returned function unsubscribes.
+  onRecordingChanged(listener: () => void): () => void;
   // Local notes for Memory: an Obsidian vault read in the main process (read-only, never uploaded).
   notes: import("../../desktop/src/data/notes").NotesData & {
     saveHighlight?(id: string, quote: string): Promise<void>;

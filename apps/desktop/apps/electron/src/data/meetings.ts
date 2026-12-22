@@ -1,5 +1,6 @@
 import type { LiveRecordingStatus, RecordingData } from "../../../desktop/src/data/recording";
 import type { LocalMeetingAudio, LocalMeetings, RecordingTranscription, ScribeSettings } from "../../../desktop/src/data/localMeetings";
+import { recordingRefusal, type RecordingRefusal } from "../recordingRefusal";
 import type { DaemonClient } from "./daemon";
 
 function choice() {
@@ -115,62 +116,121 @@ export function meetingContext(client: DaemonClient, root = globalThis.document?
   }
   return { ownerName: (name?: string | null) => send("ownerName", name), dispose: () => watch?.disconnect() };
 }
-export function localCapture(client: DaemonClient, generation: () => number, microphoneAccess?: () => Promise<boolean>): RecordingData {
-  const call = <T>(action: string, transcription?: RecordingTranscription) => client.json<T>("POST", "/v3/meetings/capture/" + action, action === "status" ? {} : { ...choice(), ...transcription });
+/**
+ * Recording on this Mac, done by the daemon. `changes` fires when a recording changed anywhere, for
+ * example in the notch, so the window does not learn of it only at its next poll.
+ */
+export function localCapture(client: DaemonClient, generation: () => number, microphoneAccess?: () => Promise<boolean>,
+  changes?: (listener: () => void) => () => void): RecordingData {
+  type Status = Omit<LiveRecordingStatus, "generation">;
+  const nothing: Status = { phase: "idle", elapsedMs: 0, sessionId: null, recoverable: false };
+  const call = <T>(action: string, transcription?: RecordingTranscription, signal?: AbortSignal) =>
+    client.json<T>("POST", "/v3/meetings/capture/" + action, action === "status" ? {} : { ...choice(), ...transcription }, signal);
   const listeners = new Set<(state: LiveRecordingStatus) => void>();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let idle = true;
-  function schedule(immediate = false) {
+  /** What the window shows now. */
+  let shown = nothing;
+  /** Something changed after the status was last asked for. */
+  let stale = false;
+  /** A start this window asked for and the daemon did not answer yet. */
+  let starting: AbortController | null = null;
+  let unhook: (() => void) | undefined;
+  function schedule() {
     clearTimeout(timer);
     if (!listeners.size || globalThis.document?.hidden) return;
     timer = setTimeout(() => {
-      void state("status").catch(() => schedule());
-    }, immediate ? 0 : idle ? 4000 : 800);
+      void state("status").catch(schedule);
+    }, stale ? 0 : shown.phase === "idle" ? 4000 : 800);
   }
-  const onVisibility = () => schedule(true);
-  async function state(action: string, transcription?: RecordingTranscription) {
-    const epoch = generation();
-    const value = { ...(await call<Omit<LiveRecordingStatus, "generation">>(action, transcription)), generation: epoch };
+  const refresh = () => { stale = true; schedule(); };
+  function tell(status: Status, epoch = generation()): LiveRecordingStatus {
+    const value = { ...status, generation: epoch };
     if (epoch === generation()) {
-      idle = value.phase === "idle";
+      shown = status;
       for (const listen of listeners) listen(value);
     }
+    return value;
+  }
+  async function state(action: string, transcription?: RecordingTranscription, signal?: AbortSignal) {
+    const epoch = generation();
+    stale = false;
+    const status = await call<Status>(action, transcription, signal);
+    // "Idle" can be older than the start this window just asked for.
+    const outdated = starting !== null && action === "status" && status.phase === "idle";
+    const value = outdated ? { ...status, generation: epoch } : tell(status, epoch);
     schedule();
     return value;
   }
-  const finish = async (action: string, transcription?: RecordingTranscription) => {
-    const id = await call<string>(action, transcription);
-    await state("status");
+  /** Shows what the daemon has now. Without an answer a start is over, and anything else may still run. */
+  const settle = () => state("status").catch(() => {
+    const value = tell(shown.phase === "starting" ? nothing : shown);
+    schedule();
+    return value;
+  });
+  const explain = (otherwise: RecordingRefusal) => async (error: unknown): Promise<never> => {
+    await settle();
+    throw { kind: recordingRefusal(error, otherwise) };
+  };
+  const finish = async <T>(action: string, transcription?: RecordingTranscription) => {
+    const id = await call<T>(action, transcription);
+    await settle();
     return id;
   };
   return {
     status: () => state("status"),
     start: async (_includeSystemAudio, transcription) => {
-      // macOS only shows the permission prompt to this app, not to the daemon that records.
-      if (microphoneAccess && !(await microphoneAccess())) throw { kind: "microphoneDenied" };
-      try { return await state("start", transcription); }
-      catch (error) {
-        if (error && typeof error === "object" && "message" in error && error.message === "microphone could not start") {
-          throw { kind: "microphoneDenied" };
+      const attempt = new AbortController();
+      starting = attempt;
+      tell({ ...nothing, phase: "starting" });
+      schedule();
+      let refusal: RecordingRefusal = "microphoneDenied";
+      try {
+        // macOS only shows the permission prompt to this app, not to the daemon that records.
+        if (!microphoneAccess || await microphoneAccess()) {
+          attempt.signal.throwIfAborted();
+          return await state("start", transcription, attempt.signal);
         }
-        throw error;
+      } catch (error) {
+        refusal = recordingRefusal(error);
+      } finally {
+        if (starting === attempt) starting = null;
+      }
+      const now = await settle();
+      // Whoever presses Record while something records gets to see it. Only options chosen for a new
+      // recording, such as keeping it on this Mac, cannot be promised for the one that runs.
+      if (attempt.signal.aborted || refusal === "cancelled" || (refusal === "alreadyRecording" && !transcription)) return now;
+      throw { kind: refusal };
+    },
+    pause: () => state("pause").catch(explain("operationFailed")),
+    resume: () => state("resume").catch(explain("startFailed")),
+    stop: async (transcription) => {
+      // Cancels this window's own start wherever it is. The daemon takes back a start nobody waits for.
+      const attempt = starting;
+      starting = null;
+      attempt?.abort();
+      if (shown.phase !== "idle") tell({ ...shown, phase: "stopping" });
+      try { return await finish<string | null>("stop", transcription); }
+      catch (error) {
+        await settle();
+        const kind = recordingRefusal(error, "operationFailed");
+        if (attempt && kind === "noRecording") return null;
+        throw { kind };
       }
     },
-    pause: () => state("pause"),
-    resume: () => state("resume"),
-    stop: (transcription) => finish("stop", transcription),
-    recover: () => finish("recover"),
+    recover: () => finish<string>("recover").catch(explain("operationFailed")),
     subscribe: async (listener) => {
       listeners.add(listener);
       if (listeners.size === 1) {
-        globalThis.document?.addEventListener("visibilitychange", onVisibility);
+        globalThis.document?.addEventListener("visibilitychange", refresh);
+        unhook = changes?.(refresh);
         schedule();
       }
       return () => {
         listeners.delete(listener);
         if (!listeners.size) {
           clearTimeout(timer);
-          globalThis.document?.removeEventListener("visibilitychange", onVisibility);
+          globalThis.document?.removeEventListener("visibilitychange", refresh);
+          unhook?.();
         }
       };
     },
