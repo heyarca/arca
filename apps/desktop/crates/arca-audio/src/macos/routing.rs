@@ -9,6 +9,9 @@ use std::ptr::{self, NonNull};
 pub(super) struct OutputRoute {
     default: AudioObjectID,
     pub anchor: AudioObjectID,
+    /// A headset whose microphone starts drops its output to a lower rate, and a tap opened before
+    /// that would go on under the old one.
+    rate: u64,
 }
 
 impl OutputRoute {
@@ -42,7 +45,13 @@ impl OutputRoute {
                 "No output-only clock device for the system tap",
             )
         })?;
-        Ok(Self { default, anchor })
+        let mut rate = 0f64;
+        property(anchor, kAudioDevicePropertyNominalSampleRate, &mut rate)?;
+        Ok(Self {
+            default,
+            anchor,
+            rate: rate.to_bits(),
+        })
     }
 }
 
