@@ -246,6 +246,27 @@ impl Fixture {
             .map(str::to_owned)
             .collect()
     }
+    /// Waits until the engine has a run going for the message with this text. Its log of requests
+    /// names the message a moment earlier, when a restart would still lose it.
+    pub async fn begun(&self, text: &str) {
+        let rows = |entry: &Value, key: &str| entry[key].as_array().cloned().unwrap_or_default();
+        until("the engine to begin with it", || {
+            let state = std::fs::read(self.dir.path().join("engine-state.json"));
+            let state: Value =
+                serde_json::from_slice(&state.unwrap_or_default()).unwrap_or_default();
+            let mut threads = state["threads"].as_object().into_iter().flatten();
+            threads.any(|(_, entry)| {
+                let runs = rows(entry, "runs");
+                rows(entry, "messages").iter().any(|m| {
+                    m["text"].as_str().is_some_and(|said| said.contains(text))
+                        && runs
+                            .iter()
+                            .any(|r| r["userMessageId"] == m["id"] && r["status"] == "running")
+                })
+            })
+        })
+        .await;
+    }
     pub fn touch(&self, name: &str) {
         std::fs::write(self.dir.path().join(name), "").unwrap();
     }

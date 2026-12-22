@@ -294,10 +294,7 @@ async fn a_restart_while_work_runs_ends_in_one_report() {
         ]));
         f.say(&main, "요금제 비교해 줘", false).await;
         f.idle().await;
-        until("the worker to have it", || {
-            f.commands("message.dispatch").len() == 2
-        })
-        .await;
+        f.begun("Compare plans A and B").await;
         let f = f.restart().await;
         f.touch("go");
         all_ended(&f, 1).await;
@@ -376,10 +373,7 @@ async fn stopped_work_is_not_reported_and_failed_work_says_why() {
     ]));
     f.say(&main, "둘 다 해 줘", false).await;
     f.idle().await;
-    until("both to have begun", || {
-        f.commands("message.dispatch").len() == 3
-    })
-    .await;
+    f.begun("Do one").await;
     let thread = runs(&f)[0].tasks[0].thread_id.clone().unwrap();
     let stopped = turns::stop(State(f.s.clone()), Path(thread)).await;
     assert!(stopped.is_ok());
