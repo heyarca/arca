@@ -117,12 +117,6 @@
 }
 .dossier-empty h2 { font: 700 20px/26px var(--font); letter-spacing: -.3px; }
 .dossier-empty p { margin: 0; color: var(--mute); font: 400 14px/20px var(--font); max-width: 340px; }
-.dossier-cta {
-  display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 8px 18px;
-  border: 0; border-radius: 999px; background: var(--primaryButton); color: var(--primaryGlyph);
-  font: 500 14px/20px var(--font);
-}
-.dossier-cta:disabled { opacity: .55; }
 
 .dossier-status-note { color: var(--mute); font: 400 14px/20px var(--font); padding: 12px 20px; display: grid; gap: 12px; }
 .dossier-retry {

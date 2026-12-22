@@ -48,17 +48,16 @@ type DossierSnapshot =
 // Every fact carries an openable source citation, both time axes (effectivity
 // vs. when Arca learned it), and inline editing that writes new claim versions
 // through the brain commands.
-export function Dossier({ brain, personId, onBack, onOpenEntity, onAddFromMeeting, onOpenThread, onOpenMeeting }: {
+export function Dossier({ brain, personId, onBack, onOpenEntity, onOpenThread, onOpenMeeting }: {
   brain: BrainData;
   personId: string | null;
   onBack: () => void;
   onOpenEntity?: (entityId: string) => void;
-  onAddFromMeeting?: () => void;
   onOpenThread?: (threadId: string) => void;
   onOpenMeeting?: (meetingId: string) => void;
 }) {
   const editable = !brain.readOnly;
-  const { lang, t } = useLanguage();
+  const { lang } = useLanguage();
   const [snapshot, setSnapshot] = useState<DossierSnapshot>({ status: "loading" });
   const [people, setPeople] = useState<PersonSummary[]>([]);
   const [version, setVersion] = useState(0);
@@ -127,17 +126,8 @@ export function Dossier({ brain, personId, onBack, onOpenEntity, onAddFromMeetin
         <div className="dossier-scroll">
           <div className="dossier-empty">
             <ArcaPet size="empty" />
-            <h2>{brainLabel("emptyTitle", lang)}</h2>
+            <h2>{dossier?.person.displayName ?? brainLabel("emptyTitle", lang)}</h2>
             <p>{brainLabel("emptyHint", lang)}</p>
-            <button
-              type="button"
-              className="dossier-cta"
-              onClick={onAddFromMeeting}
-              disabled={!onAddFromMeeting}
-              title={onAddFromMeeting ? undefined : t("desktopLocalUnavailable")}
-            >
-              {brainLabel("addFromMeeting", lang)}
-            </button>
           </div>
         </div>
       </div>

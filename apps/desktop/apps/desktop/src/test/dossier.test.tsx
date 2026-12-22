@@ -79,18 +79,15 @@ describe("Dossier", () => {
     expect(popover.textContent).toContain(en("evidenceContradicts"));
   });
 
-  it("renders the empty state with the add-from-meeting CTA", async () => {
-    const onAdd = vi.fn();
-    render(<Dossier brain={createSyntheticBrain()} personId="person-sora" onBack={() => {}} onAddFromMeeting={onAdd} />);
-    expect(await screen.findByRole("heading", { name: en("emptyTitle") })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: en("addFromMeeting") }));
-    expect(onAdd).toHaveBeenCalledOnce();
-  });
-
-  it("keeps the add-from-meeting CTA disabled without a handler", async () => {
+  it("says what fills a page nothing is known for yet, under the person's name when there is one", async () => {
+    const view = render(<Dossier brain={createSyntheticBrain()} personId="person-sora" onBack={() => {}} />);
+    expect(await screen.findByText(en("emptyHint"))).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: en("emptyTitle") })).toBeNull();
+    expect(screen.getByRole("heading").textContent).toBeTruthy();
+    view.unmount();
     render(<Dossier brain={createSyntheticBrain()} personId="person-ghost" onBack={() => {}} />);
-    const cta = await screen.findByRole("button", { name: en("addFromMeeting") });
-    expect(cta).toHaveProperty("disabled", true);
+    expect(await screen.findByRole("heading", { name: en("emptyTitle") })).toBeTruthy();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
   });
 
   it("goes back to the person list", async () => {

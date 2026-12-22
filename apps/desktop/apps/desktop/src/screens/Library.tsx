@@ -147,7 +147,7 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
   const split = <LibrarySplit>{panes}</LibrarySplit>;
   if (!wiki || !data.localMeetings) return split;
   return <div className="memory">
-    <header className="memory-top"><RecentRecordings data={data} real onOpenLibrary={openRecording} /></header>
+    <header className="memory-top"><RecentRecordings api={data.localMeetings} onOpen={openRecording} /></header>
     {split}
   </div>;
 }

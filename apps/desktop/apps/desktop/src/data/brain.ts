@@ -291,7 +291,6 @@ export const BRAIN_LABELS = {
   evidenceContradicts: { ko: "충돌", en: "Contradicts" },
   emptyTitle: { ko: "아직 사람 문서가 없어요", en: "No dossier yet" },
   emptyHint: { ko: "회의와 대화를 모으면 ARCA가 사람 문서를 한 장으로 만듭니다.", en: "Arca assembles a one-page dossier from meetings and chats." },
-  addFromMeeting: { ko: "회의에서 만들기", en: "Add from a meeting" },
   highlightBar: { ko: "선택한 문장으로 할 일", en: "Selection actions" },
   highlightRemember: { ko: "기억", en: "Remember" },
   highlightTaste: { ko: "취향", en: "Taste" },

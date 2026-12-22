@@ -48,21 +48,19 @@ function data(api: NotesData | undefined, index: MemoryIndex = emptyIndex): Desk
 
 const detectedOnly: NotesSnapshot = { vault: null, detected: [vault], notes: [], truncated: false };
 const connected: NotesSnapshot = { vault, detected: [vault], notes: NOTES, truncated: false };
-const samples = () => document.querySelectorAll("[data-sample]");
 
 describe("Memory with an Obsidian vault", () => {
-  it("offers the detected vault by name and fills Memory with its notes on one click, replacing every sample", async () => {
+  it("offers the detected vault by name and fills the empty wiki with its notes on one click", async () => {
     const api = notesApi(detectedOnly);
     await act(async () => { render(<MemoryWiki data={data(api)} />); });
     expect(await screen.findByRole("region", { name: labels.memoryObsidianTitle })).toBeTruthy();
-    expect(samples().length).toBeGreaterThan(0);
+    expect(screen.getByText(labels.memoryEmptyPeople)).toBeTruthy();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: labels.memoryObsidianConnect.replace("{name}", "Synthetic Vault") })); });
     expect(api.connect).toHaveBeenCalledWith("v1");
     const people = await screen.findByRole("navigation", { name: labels.memoryPeople });
     expect(within(people).getByText("Ada Example")).toBeTruthy();
     expect(within(people).getByText("Designer · Lumen")).toBeTruthy();
-    expect(samples()).toHaveLength(0);
-    expect(screen.queryByText("Hana Kim")).toBeNull();
+    expect(screen.queryByText(labels.memoryEmptyPeople)).toBeNull();
     expect(screen.queryByRole("region", { name: labels.memoryObsidianTitle })).toBeNull();
     for (const [tab, title] of [[labels.memoryProjects, "Pilot Plan"], [labels.memoryWritings, "One screen only"]] as const) {
       await act(async () => { fireEvent.click(screen.getByRole("tab", { name: tab })); });
@@ -70,12 +68,13 @@ describe("Memory with an Obsidian vault", () => {
     }
   });
 
-  it("shows daily notes on the Biography timeline", async () => {
+  it("lists daily notes in Biography, also on days Arca knows nothing about, and opens them", async () => {
     await act(async () => { render(<MemoryWiki data={data(notesApi(connected))} />); });
     await act(async () => { fireEvent.click(screen.getByRole("tab", { name: labels.memoryBiography })); });
+    fireEvent.click(await screen.findByRole("button", { name: /November 24, 2026/ }));
     expect(await screen.findByRole("heading", { name: /November 24, 2026/ })).toBeTruthy();
-    expect(screen.getByText(labels.memoryDailyNote)).toBeTruthy();
-    expect(samples()).toHaveLength(0);
+    await act(async () => { fireEvent.click(within(screen.getByRole("article")).getByRole("button", { name: new RegExp(labels.memoryDailyNote) })); });
+    expect(await screen.findByRole("heading", { name: "Daily/2026-11-24.md" })).toBeTruthy();
   });
 
   it("opens a note in the Markdown viewer, rendered by default with a raw toggle", async () => {
@@ -97,16 +96,16 @@ describe("Memory with an Obsidian vault", () => {
     expect(within(list).getByRole("heading", { name: labels.memoryNotes })).toBeTruthy();
   });
 
-  it("keeps showing samples, and no connect offer, when there is no vault and Memory already has data", async () => {
+  it("makes no connect offer when there is no vault and the wiki already has data", async () => {
     const real: MemoryIndex = { ...emptyIndex, entries: [{ id: "p1", kind: "person", name: "Real Person", lastAt: Date.now(), role: null, org: null }] };
     await act(async () => { render(<MemoryWiki data={data(notesApi({ vault: null, detected: [], notes: [], truncated: false }), real)} />); });
     expect(await screen.findByText("Real Person")).toBeTruthy();
     expect(screen.queryByRole("region", { name: labels.memoryObsidianTitle })).toBeNull();
   });
 
-  it("leaves Memory as it was in a build without local notes", async () => {
+  it("makes no connect offer in a build without local notes", async () => {
     await act(async () => { render(<MemoryWiki data={data(undefined)} />); });
-    expect(await screen.findByText("Hana Kim")).toBeTruthy();
+    expect(await screen.findByText(labels.memoryEmptyPeople)).toBeTruthy();
     expect(screen.queryByRole("region", { name: labels.memoryObsidianTitle })).toBeNull();
   });
 });

@@ -461,7 +461,6 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
       if (before) query.set("before", before);
       return daemon().json("GET", "/v3/memory/days?" + query);
     },
-    summarizeDay: (day, offset, lang) => daemon().json("POST", `/v3/memory/days/${day}/summary`, { offset, lang, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
     cloudProfile: options.profileCloud && options.cloudOrigin
       ? async () => parseCloudProfileReply(await options.profileCloud!("read", options.cloudOrigin!))
       : notConfigured,

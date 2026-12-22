@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { Library } from "../screens/Library";
 import { buildSection, dossierOf, promiseGroups, searchIndex, sortedDecisions } from "../data/memory";
-import type { MemoryDecision, MemoryIndex, MemoryPage, MemoryPromise } from "../data/memory";
+import type { MemoryDay, MemoryDecision, MemoryIndex, MemoryPage, MemoryPromise } from "../data/memory";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
 
@@ -234,23 +234,30 @@ describe("Memory spec 2026-12-01", () => {
     expect((await within(screen.getByRole("article")).findByText("My plan for the week")).className).toBe("memory-writing");
   });
 
-  it("lists Biography by day and opens one day as a page", async () => {
-    const days = [
-      { day: "2026-11-30", key: "k2", summary: "I met Late and promised the estimate.", episodes: [{ eventId: "e1", channel: "t3" as const, occurredAt: at(-1), threadId: "thread-1", title: "Pilot planning" }],
-        people: [{ id: "late", name: "Late Lee" }], promises: [promise("p-late", "late", "me", at(-1))], decisions: [decision("d-new", "We decided to launch on Friday.", at(-2))] },
-      { day: "2026-11-29", key: "k1", summary: null, episodes: [], people: [], promises: [], decisions: [] },
-    ];
-    render(<App data={{ ...memoryData({ index: index() }), memoryDays: async () => ({ days }) }} />);
+  it("lists Biography by day, a page at a time, and opens one day", async () => {
+    const turn = (eventId: string) => ({ eventId, channel: "t3" as const, occurredAt: at(-1), threadId: "thread-1", title: "Pilot planning" });
+    const day = (key: string, extra: Partial<MemoryDay> = {}): MemoryDay => ({ day: key, key, summary: null, episodes: [turn(key)], people: [], promises: [], decisions: [], ...extra });
+    const pages: Record<string, MemoryDay[]> = {
+      "": [day("2026-11-30", { episodes: [turn("e1"), turn("e2"), { ...turn("e3"), title: "Tax filing" }], people: [{ id: "late", name: "Late Lee" }],
+        promises: [promise("p-late", "late", "me", at(-1))], decisions: [decision("d-new", "We decided to launch on Friday.", at(-2))] }), day("2026-11-29", { summary: "Quiet day." })],
+      "2026-11-29": [day("2026-10-02")],
+    };
+    render(<App data={{ ...memoryData({ index: index() }), memoryDays: async (before) => ({ days: pages[before ?? ""] ?? [] }) }} />);
     await openWiki();
     fireEvent.click(await screen.findByRole("tab", { name: labels.memoryBiography }));
     const list = within(await screen.findByRole("navigation", { name: labels.memoryBiography }));
-    const rows = await list.findAllByRole("button");
-    expect(rows.map((row) => row.querySelector(".memory-row-title")?.textContent)).toEqual(["I met Late and promised the estimate.", "2026-11-29"]);
-    fireEvent.click(rows[0]!);
+    const rows = () => list.getAllByRole("button").map((row) => [...row.querySelectorAll(".memory-row-text > span")].map((part) => part.textContent));
+    fireEvent.click(await list.findByRole("button", { name: labels.memoryEarlier }));
+    // The last page is in, so nothing earlier is offered.
+    await waitFor(() => expect(rows()).toEqual([
+      ["Monday, November 30, 2026", "Pilot planning · Tax filing"], ["Sunday, November 29, 2026", "Quiet day."], ["Friday, October 2, 2026", "Pilot planning"],
+    ]));
+    fireEvent.click(list.getByRole("button", { name: /November 30/ }));
     const page = within(screen.getByRole("article"));
-    expect(await page.findByText("Late Lee")).toBeTruthy();
     expect(page.getByText("We decided to launch on Friday.").className).toContain("memory-declaration");
-    expect(page.getByRole("button", { name: /Pilot planning/ })).toBeTruthy();
+    expect(page.getByRole("button", { name: /Tax filing/ })).toBeTruthy();
+    fireEvent.click(page.getByRole("button", { name: "Late Lee" }));
+    expect(await page.findByRole("heading", { name: "Late Lee" })).toBeTruthy();
   });
 
   it("lists a person's episodes newest first and opens the meeting in Recordings", async () => {
