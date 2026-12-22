@@ -122,8 +122,17 @@ public final class UploadResultCache: Sendable {
 public enum TranscriptionProgress {
     /// `(audio file, chunks done, chunks total)`, from any thread.
     nonisolated(unsafe) public static var sink: (@Sendable (URL, Int, Int) -> Void)?
+    /// The recording being transcribed, for the stages that only see a piece
+    /// of it: a chunk's file, or the text.
+    @TaskLocal public static var recording: URL?
 
     public static func report(file: URL, done: Int, total: Int) {
         sink?(file, done, total)
+    }
+
+    /// "Still working", from a stage with nothing to count. Without it a slow
+    /// stage looks the same as one that hangs.
+    public static func alive() {
+        if let recording { sink?(recording, 0, 0) }
     }
 }

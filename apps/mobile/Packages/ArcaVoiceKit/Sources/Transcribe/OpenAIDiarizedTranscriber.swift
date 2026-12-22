@@ -734,6 +734,11 @@ public enum OpenAITranscriptionError: Error, CustomStringConvertible, LocalizedE
 
     public var errorDescription: String? { description }
 
+    /// ARCA Cloud's "this month's minutes are used up".
+    public var isMonthlyLimit: Bool {
+        if case .api(status: 402, _) = self { true } else { false }
+    }
+
     public var isTransient: Bool {
         switch self {
         case .transport(let error): return isTransientTransportError(error)

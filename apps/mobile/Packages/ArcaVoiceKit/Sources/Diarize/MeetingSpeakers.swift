@@ -97,6 +97,8 @@ actor AsyncGate {
             busy = false
             if !waiters.isEmpty { waiters.removeFirst().resume() }
         }
+        // Its caller may have given up while it stood in line.
+        try Task.checkCancellation()
         return try await work()
     }
 }
@@ -232,10 +234,15 @@ public struct MeetingSpeakerPass: Sendable {
     public var diarizer: (any VoiceDiarizer)?
     /// The owner's enrolled voice print; nil until they enroll.
     public var ownerPrint: [Float]?
+    /// Seconds before the notes are written without it. A three-hour
+    /// recording took a Mac a minute and a half; its clustering step doesn't
+    /// notice being cancelled, so a time limit has to walk away from it.
+    public var timeLimit: Int
 
-    public init(diarizer: (any VoiceDiarizer)?, ownerPrint: [Float]?) {
+    public init(diarizer: (any VoiceDiarizer)?, ownerPrint: [Float]?, timeLimit: Int = 300) {
         self.diarizer = diarizer
         self.ownerPrint = ownerPrint
+        self.timeLimit = timeLimit
     }
 
     public func run(_ turns: [SpeakerTurn], micFile: URL?, ownerName: String) async -> Result {
@@ -261,7 +268,9 @@ public struct MeetingSpeakerPass: Sendable {
         guard let diarizer, let micFile, !micIndices.isEmpty else { return result }
         let diarization: VoiceDiarization
         do {
-            diarization = try await diarizer.diarize(fileURL: micFile)
+            diarization = try await withDeadline(seconds: timeLimit) {
+                try await diarizer.diarize(fileURL: micFile)
+            }
         } catch {
             result.diarizationError = error.localizedDescription
             return result

@@ -273,11 +273,7 @@ struct SessionListView: View {
                     Text(app)
                 }
                 if !silent { LibraryAudioChip(session: session).padding(.leading, 2) }
-                if session.state == .processing {
-                    Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6).padding(.leading, 4)
-                    ShimmerText(text: L("정리하는 중이에요", "Writing it up"), font: ArcaFont.font(12, weight: .medium),
-                                base: ArcaTheme.o1, highlight: ArcaTheme.ink)
-                }
+                if !silent { LibraryPassLabel(session: session) }
             }
             .font(ArcaFont.font(12, weight: .medium))
             .monospacedDigit()
@@ -306,6 +302,21 @@ struct SessionListView: View {
         }
     }
 
+}
+
+/// Where a recording without notes stands. Its own view, so a chunk that
+/// finishes redraws one label and not the whole list.
+private struct LibraryPassLabel: View {
+    let session: RecordingSession
+
+    var body: some View {
+        if let label = FinalPassStatus.libraryLabel(for: session) {
+            Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6).padding(.leading, 4)
+            ShimmerText(text: label, font: ArcaFont.font(12, weight: .medium),
+                        base: ArcaTheme.o1, highlight: ArcaTheme.ink)
+                .accessibilityIdentifier("library-pass-status")
+        }
+    }
 }
 
 struct LibraryRecordingWarnings: View, Equatable {

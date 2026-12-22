@@ -449,13 +449,25 @@ final class MicCapture: @unchecked Sendable {
         }
     }
 
+    /// Only used on `queue`.
+    private lazy var routeCheck = RouteChangeCheck(
+        after: { [queue] delay, work in queue.asyncAfter(deadline: .now() + delay, execute: work) },
+        framesWritten: { [weak self] in self?.writer?.writtenFrames ?? 0 },
+        engineRunning: { [weak self] in self?.engine.isRunning == true },
+        rebuild: { [weak self] in
+            self?.scheduleRecovery(
+                reason: "오디오 출력이 바뀌어서 녹음을 다시 연결하고 있어요",
+                resetEngine: false)
+        })
+
     private func handleRouteChange(_ reason: AVAudioSession.RouteChangeReason) {
         switch reason {
         case .oldDeviceUnavailable, .newDeviceAvailable, .override,
              .categoryChange, .routeConfigurationChange:
-            scheduleRecovery(
-                reason: "오디오 출력이 바뀌어서 녹음을 다시 연결하고 있어요",
-                resetEngine: false)
+            queue.async { [self] in
+                guard isRunning else { return }
+                routeCheck.routeChanged()
+            }
         default:
             break
         }

@@ -52,7 +52,10 @@ public struct ClaudeTranscriptCorrector: TranscriptCorrector {
                         return try await send(prompt)
                     }
                 }
-                for try await reply in tasks { replies.merge(reply) { $1 } }
+                for try await reply in tasks {
+                    replies.merge(reply) { $1 }
+                    TranscriptionProgress.alive()
+                }
             }
         }
 

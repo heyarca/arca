@@ -67,6 +67,7 @@ final class PassRetryScheduler {
     /// key" are now fixable, and making the user wait for a relaunch to find
     /// that out is the kind of thing that makes a key feel like it didn't work.
     func keysChanged() {
+        CloudMonthlyLimit.isReached = false
         sweep(trigger: .recoveryEvent, force: true)
     }
 

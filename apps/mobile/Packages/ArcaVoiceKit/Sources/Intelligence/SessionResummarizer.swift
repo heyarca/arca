@@ -61,22 +61,7 @@ public enum SessionResummarizer {
         notes.actionItems = ActionEvidence.check(notes.actionItems, transcript: rebuilt, ownerName: "")
 
         let note = record.note ?? SessionNote(roughMarkdown: rough)
-        // Action items are rewritten wholesale, so anything the user had already
-        // pushed to their todo list or calendar would come back unlinked and get
-        // pushed a second time. Carry the links across by task text.
-        let previousLinks = decodeActionItems(note.actionItemsJSON)
-            .reduce(into: [String: MeetingNotes.ActionItem]()) { links, item in
-                guard item.isLinked else { return }
-                links[item.text] = item
-            }
-        let relinked = notes.actionItems.map { item -> MeetingNotes.ActionItem in
-            guard let previous = previousLinks[item.text] else { return item }
-            var carried = item
-            carried.id = previous.id
-            carried.todoTaskUID = previous.todoTaskUID
-            carried.calendarEventID = previous.calendarEventID
-            return carried
-        }
+        let relinked = relinked(notes.actionItems, to: note.actionItemsJSON)
 
         note.summaryMarkdown = notes.summaryMarkdown
         note.enhancedMarkdown = notes.enhancedNotesMarkdown ?? note.enhancedMarkdown
@@ -88,6 +73,24 @@ public enum SessionResummarizer {
         record.touch()
         try record.modelContext?.save()
         return notes
+    }
+
+    /// Action items are rewritten wholesale, so anything the user had already
+    /// pushed to their todo list or calendar would come back unlinked and get
+    /// pushed a second time. Carries the links across by task text.
+    public static func relinked(_ items: [MeetingNotes.ActionItem], to previous: Data?) -> [MeetingNotes.ActionItem] {
+        let links = decodeActionItems(previous).reduce(into: [String: MeetingNotes.ActionItem]()) { links, item in
+            guard item.isLinked else { return }
+            links[item.text] = item
+        }
+        return items.map { item in
+            guard let previous = links[item.text] else { return item }
+            var carried = item
+            carried.id = previous.id
+            carried.todoTaskUID = previous.todoTaskUID
+            carried.calendarEventID = previous.calendarEventID
+            return carried
+        }
     }
 
     // MARK: - One-time bulk backfill

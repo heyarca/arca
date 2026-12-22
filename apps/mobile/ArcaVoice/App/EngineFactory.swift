@@ -166,14 +166,22 @@ enum EngineFactory {
             // on-device engine it fails the pass and the live transcript stays.
             // ARCA, ARCA Beta and ARCA-Test do not share the launch store.
             let cacheAccountId = "\(ArcaEdition.dataFolderName):\(accountId)"
-            guard let cloud = cloudTranscriber(loopFallback: includeFallback ? onDeviceTranscriber() : nil,
-                                               cacheAccountId: cacheAccountId)
-            else { return nil }
-            finalTranscriber = includeFallback
-                ? FallbackTranscriber(primary: cloud,
-                                      fallback: onDeviceTranscriber(),
-                                      log: { DebugTrace.log($0) })
-                : cloud
+            let cloud = cloudTranscriber(loopFallback: includeFallback ? onDeviceTranscriber() : nil,
+                                         cacheAccountId: cacheAccountId)
+            switch (cloud, includeFallback) {
+            case let (cloud?, true):
+                finalTranscriber = FallbackTranscriber(primary: cloud,
+                                                       fallback: onDeviceTranscriber(),
+                                                       log: { DebugTrace.log($0) })
+            case let (cloud?, false):
+                finalTranscriber = cloud
+            // No access to the cloud, and nothing was heard while recording (a
+            // Watch memo): this device can still write down the words.
+            case (nil, true):
+                finalTranscriber = onDeviceTranscriber()
+            case (nil, false):
+                return nil
+            }
         }
         return ProcessingPipeline(finalTranscriber: finalTranscriber, summarizer: summarizer(),
                                   speakerAttributor: speakerAttributor(),

@@ -75,6 +75,14 @@ public enum AudioFinalizer {
         return Double(file.length) / file.processingFormat.sampleRate
     }
 
+    /// Whether `url` opens and holds no samples: a capture that started and
+    /// never heard anything. Its size says nothing — an empty CAF is 4 KB, the
+    /// m4a made from it 12 KB. False for a file that won't open; that one is
+    /// damaged, not empty.
+    public static func isEmpty(_ url: URL) -> Bool {
+        (try? AVAudioFile(forReading: url))?.length == 0
+    }
+
     /// Encodes `caf` to an m4a next to it and returns the m4a's URL. Throws —
     /// leaving any existing m4a and the CAF untouched — if the result can't be
     /// verified.

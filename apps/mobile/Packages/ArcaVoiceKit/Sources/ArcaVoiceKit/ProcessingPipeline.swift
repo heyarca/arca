@@ -45,6 +45,9 @@ public struct ProcessingPipeline: Sendable {
         public let droppedChannelCopies: Int
         /// Voices the microphone was split into; 0 when it was not split.
         public let micVoices: Int
+        /// The cloud refused because this month's minutes are used up. Asking
+        /// again uploads the audio again for the same answer.
+        public let monthlyLimitReached: Bool
 
         public init(transcript: AttributedTranscript,
                     notes: MeetingNotes?,
@@ -55,7 +58,8 @@ public struct ProcessingPipeline: Sendable {
                     summaryError: String? = nil,
                     attributionError: String? = nil,
                     droppedChannelCopies: Int = 0,
-                    micVoices: Int = 0) {
+                    micVoices: Int = 0,
+                    monthlyLimitReached: Bool = false) {
             self.transcript = transcript
             self.notes = notes
             self.emptyReason = emptyReason
@@ -66,12 +70,13 @@ public struct ProcessingPipeline: Sendable {
             self.attributionError = attributionError
             self.droppedChannelCopies = droppedChannelCopies
             self.micVoices = micVoices
+            self.monthlyLimitReached = monthlyLimitReached
         }
     }
 
     /// Why a successful pass came back with nothing.
     public enum EmptyReason: Sendable, Equatable {
-        /// Every file was too small to hold audio — the capture itself is empty.
+        /// No file holds any audio — the capture itself is empty.
         case noAudioCaptured
         /// Transcription ran over real audio and found no speech.
         case noSpeechFound
@@ -82,7 +87,7 @@ public struct ProcessingPipeline: Sendable {
     private enum ChannelOutcome: Sendable {
         case turns(CaptureChannel, [SpeakerTurn])
         case noAudio(CaptureChannel)
-        case failed(String)
+        case failed(String, monthlyLimit: Bool)
     }
 
     private let finalTranscriber: any FinalTranscriber
@@ -108,6 +113,11 @@ public struct ProcessingPipeline: Sendable {
     ///   session's stored live segments, if it has any. Used only when nothing
     ///   could transcribe the audio — a cloud outage then costs the user note
     ///   quality, not the whole meeting.
+    /// - Parameter liveFallbackHasNotes: an earlier attempt already wrote the
+    ///   notes from that same live transcript. Every retry used to pay for
+    ///   them again, for as long as the cloud stayed out of reach.
+    /// - Parameter onTranscribed: called with the words as soon as they exist,
+    ///   before anyone works out who said them.
     public func process(
         files: [CaptureChannel: URL],
         ownerName: String,
@@ -115,6 +125,7 @@ public struct ProcessingPipeline: Sendable {
         speakerParticipants: [String]? = nil,
         userNotes: String? = nil,
         liveFallback: AttributedTranscript? = nil,
+        liveFallbackHasNotes: Bool = false,
         onTranscribed: (@Sendable (AttributedTranscript) async -> Void)? = nil
     ) async throws -> Output {
         // One dead channel (empty mic file, corrupt tap) must not sink the
@@ -128,16 +139,19 @@ public struct ProcessingPipeline: Sendable {
             for (channel, url) in files {
                 let transcriber = finalTranscriber
                 group.addTask {
-                    // A header-only file means the channel never captured.
+                    // A header-only file means the channel never captured, and
+                    // so does a bigger one that opens to zero samples.
                     do {
                         let size = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int ?? 0
-                        guard size > 4096 else { return .noAudio(channel) }
-                        let transcript = try await transcriber.transcribe(
-                            fileURL: url, channel: channel, hints: hints)
+                        guard size > 4096, !AudioFinalizer.isEmpty(url) else { return .noAudio(channel) }
+                        let transcript = try await TranscriptionProgress.$recording.withValue(url) {
+                            try await transcriber.transcribe(fileURL: url, channel: channel, hints: hints)
+                        }
                         return .turns(channel, Self.turns(from: transcript, channel: channel,
                                                           grouped: groupSegments))
                     } catch {
-                        return .failed(error.localizedDescription)
+                        return .failed(error.localizedDescription,
+                                       monthlyLimit: (error as? OpenAITranscriptionError)?.isMonthlyLimit == true)
                     }
                 }
             }
@@ -151,6 +165,7 @@ public struct ProcessingPipeline: Sendable {
         // swallowed a genuine mic failure behind a dead-quiet system tap.
         var channelTurns: [CaptureChannel: [SpeakerTurn]] = [:]
         var channelErrors: [String] = []
+        var monthlyLimitReached = false
         var transcribedChannels = 0
         for outcome in outcomes {
             switch outcome {
@@ -159,8 +174,9 @@ public struct ProcessingPipeline: Sendable {
                 channelTurns[channel] = turns
             case .noAudio:
                 break
-            case .failed(let message):
+            case .failed(let message, let monthlyLimit):
                 channelErrors.append(message)
+                if monthlyLimit { monthlyLimitReached = true }
             }
         }
 
@@ -178,23 +194,15 @@ public struct ProcessingPipeline: Sendable {
         // continues and summarizes it.
         var source = TranscriptSource.finalPass
         var merged: AttributedTranscript
-        var droppedCopies = 0
-        var micVoices = 0
-        if producedTurns, let speakerPass {
-            let all = channelTurns.values.flatMap { $0 }.sorted { $0.start < $1.start }
-            let result = await speakerPass.run(all, micFile: files[.microphone], ownerName: ownerName)
-            droppedCopies = result.droppedCopies
-            micVoices = result.micVoices
-            var kept: [CaptureChannel: [SpeakerTurn]] = [:]
-            for turn in result.kept { kept[turn.channel, default: []].append(turn) }
-            merged = micVoices >= 2
-                ? Self.mergeVoiced(kept, voiced: result.voicedChannels, ownerName: ownerName)
-                : TranscriptMerger.merge(ownerName: ownerName, channelTurns: kept)
-        } else if producedTurns {
+        if producedTurns {
             merged = TranscriptMerger.merge(ownerName: ownerName, channelTurns: channelTurns)
         } else if let liveFallback, !liveFallback.turns.isEmpty {
             merged = liveFallback
             source = .liveSegments
+            if liveFallbackHasNotes {
+                return Output(transcript: merged, notes: nil, channelErrors: channelErrors,
+                              transcriptSource: source, monthlyLimitReached: monthlyLimitReached)
+            }
         } else if let firstError = channelErrors.first {
             throw PipelineError.allChannelsFailed(firstError)
         } else {
@@ -217,8 +225,27 @@ public struct ProcessingPipeline: Sendable {
             await onTranscribed(early)
         }
 
-        var attributed = false
+        // Only now the voices. Telling them apart takes minutes on a long
+        // recording, and the words used to wait for it: nothing to read until
+        // it ended, and nothing kept if the app was closed before that.
+        var droppedCopies = 0
+        var micVoices = 0
         var attributionError: String?
+        if source == .finalPass, let speakerPass {
+            let all = channelTurns.values.flatMap { $0 }.sorted { $0.start < $1.start }
+            let result = await speakerPass.run(all, micFile: files[.microphone], ownerName: ownerName)
+            try Task.checkCancellation()
+            droppedCopies = result.droppedCopies
+            micVoices = result.micVoices
+            attributionError = result.diarizationError
+            var kept: [CaptureChannel: [SpeakerTurn]] = [:]
+            for turn in result.kept { kept[turn.channel, default: []].append(turn) }
+            merged = micVoices >= 2
+                ? Self.mergeVoiced(kept, voiced: result.voicedChannels, ownerName: ownerName)
+                : TranscriptMerger.merge(ownerName: ownerName, channelTurns: kept)
+        }
+
+        var attributed = false
         if let speakerAttributor, micVoices < 2, Self.needsAttribution(merged) {
             do {
                 let names = try await speakerAttributor.speakers(
@@ -269,7 +296,8 @@ public struct ProcessingPipeline: Sendable {
                       channelErrors: channelErrors, transcriptSource: source,
                       speakersAttributed: attributed, summaryError: summaryError,
                       attributionError: attributionError,
-                      droppedChannelCopies: droppedCopies, micVoices: micVoices)
+                      droppedChannelCopies: droppedCopies, micVoices: micVoices,
+                      monthlyLimitReached: monthlyLimitReached)
     }
 
     /// Like `TranscriptMerger.merge`, for channels already split by voice:

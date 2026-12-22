@@ -1,0 +1,139 @@
+import Foundation
+import Testing
+import ArcaVoiceKit
+
+/// The order of a pass and what each stage may cost: the words are safe before
+/// anything slow runs, nothing slow can hold the notes, and a retry doesn't
+/// pay for what it already has.
+@Suite struct FinalPassOrderTests {
+    private final class Events: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: [String] = []
+        func add(_ event: String) { lock.withLock { stored.append(event) } }
+        var all: [String] { lock.withLock { stored } }
+    }
+
+    private struct Words: FinalTranscriber {
+        var error: OpenAITranscriptionError?
+        func transcribe(fileURL: URL, channel: CaptureChannel, hints: TranscriptHints) async throws -> Transcript {
+            if let error { throw error }
+            return Transcript(channel: channel, segments: [
+                .init(text: "first person", start: 0, end: 4), .init(text: "second person", start: 5, end: 9),
+            ])
+        }
+    }
+
+    private struct Notes: Summarizer {
+        let events: Events
+        func summarize(_ transcript: AttributedTranscript, userNotes: String?, style: NoteStyle) async throws -> MeetingNotes {
+            events.add("notes for " + Set(transcript.turns.map(\.speakerKey)).sorted().joined(separator: ", "))
+            return MeetingNotes(title: "A title", summaryMarkdown: "A summary")
+        }
+    }
+
+    private struct TwoVoices: VoiceDiarizer {
+        let events: Events
+        func diarize(fileURL: URL) async throws -> VoiceDiarization {
+            events.add("voices")
+            return VoiceDiarization(segments: [.init(voice: "S1", start: 0, end: 4), .init(voice: "S2", start: 5, end: 9)],
+                                    prints: [:])
+        }
+        func voicePrint(fileURL: URL, spans: [Range<TimeInterval>]) async throws -> [Float] { [] }
+    }
+
+    /// Never answers and never notices that it was cancelled.
+    private struct StuckVoices: VoiceDiarizer {
+        func diarize(fileURL: URL) async throws -> VoiceDiarization {
+            await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+            throw CancellationError()
+        }
+        func voicePrint(fileURL: URL, spans: [Range<TimeInterval>]) async throws -> [Float] { [] }
+    }
+
+    private func audio() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("arca-order-\(UUID().uuidString).m4a")
+        try Data(repeating: 0x41, count: 8192).write(to: url)
+        return url
+    }
+
+    private let draft = AttributedTranscript(turns: [
+        SpeakerTurn(speakerKey: "Me", text: "the live draft", start: 0, end: 9, channel: .microphone),
+    ])
+
+    @Test func theWordsAreStoredBeforeVoicesAreToldApart() async throws {
+        let url = try audio()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let events = Events()
+        let pipeline = ProcessingPipeline(
+            finalTranscriber: Words(), summarizer: Notes(events: events),
+            speakerPass: MeetingSpeakerPass(diarizer: TwoVoices(events: events), ownerPrint: nil))
+        let output = try await pipeline.process(files: [.microphone: url], ownerName: "Me", onTranscribed: { early in
+            events.add("stored " + early.turns.map(\.text).joined(separator: " "))
+        })
+        #expect(events.all == ["stored first person second person", "voices", "notes for Speaker 1, Speaker 2"])
+        #expect(output.micVoices == 2)
+        #expect(output.transcript.turns.map(\.speakerKey) == ["Speaker 1", "Speaker 2"])
+    }
+
+    @Test func voiceSeparationThatHangsCostsTheNamesNotTheNotes() async throws {
+        let url = try audio()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let events = Events()
+        let pipeline = ProcessingPipeline(
+            finalTranscriber: Words(), summarizer: Notes(events: events),
+            speakerPass: MeetingSpeakerPass(diarizer: StuckVoices(), ownerPrint: nil, timeLimit: 1))
+        let started = ContinuousClock.now
+        let output = try await pipeline.process(files: [.microphone: url], ownerName: "Me")
+        #expect(ContinuousClock.now - started < .seconds(20))
+        #expect(output.notes?.title == "A title")
+        #expect(output.transcript.turns.map(\.text) == ["first person second person"])
+        #expect(output.attributionError != nil, "the trace log has to say why nobody was named")
+    }
+
+    /// Every retry with the cloud out of reach used to buy the same notes again.
+    @Test func aRetryDoesNotPayAgainForNotesOfTheSameDraft() async throws {
+        let url = try audio()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let events = Events()
+        let pipeline = ProcessingPipeline(finalTranscriber: Words(error: .api(status: 503, message: "down")),
+                                          summarizer: Notes(events: events))
+        let first = try await pipeline.process(files: [.microphone: url], ownerName: "Me", liveFallback: draft)
+        #expect(first.notes != nil)
+        let retry = try await pipeline.process(files: [.microphone: url], ownerName: "Me", liveFallback: draft,
+                                               liveFallbackHasNotes: true)
+        #expect(retry.notes == nil)
+        #expect(retry.transcriptSource == .liveSegments)
+        #expect(retry.summaryError == nil)
+        #expect(!retry.monthlyLimitReached)
+        #expect(events.all.count == 1)
+    }
+
+    @Test func theMonthlyLimitIsToldApartFromAnOutage() async throws {
+        let url = try audio()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let limit = Words(error: .api(status: 402, message: "used up"))
+        let pipeline = ProcessingPipeline(
+            finalTranscriber: FallbackTranscriber(primary: limit, fallback: limit), summarizer: nil)
+        let output = try await pipeline.process(files: [.microphone: url], ownerName: "Me", liveFallback: draft)
+        #expect(output.monthlyLimitReached)
+    }
+
+    @Test func aDeadlineWalksAwayFromWorkThatIgnoresIt() async throws {
+        let started = ContinuousClock.now
+        await #expect(throws: DeadlineExceeded.self) {
+            try await withDeadline(seconds: 1) {
+                await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+            }
+        }
+        #expect(ContinuousClock.now - started < .seconds(20))
+        #expect(try await withDeadline(seconds: 60) { 7 } == 7)
+
+        let waiting = Task {
+            try await withDeadline(seconds: 600) {
+                await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+            }
+        }
+        waiting.cancel()
+        await #expect(throws: CancellationError.self) { try await waiting.value }
+    }
+}

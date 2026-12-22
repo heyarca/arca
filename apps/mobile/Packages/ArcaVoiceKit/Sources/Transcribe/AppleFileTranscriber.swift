@@ -27,6 +27,10 @@ public struct AppleFileTranscriber: FinalTranscriber {
 
     public func transcribe(fileURL: URL, channel: CaptureChannel,
                            hints: TranscriptHints) async throws -> Transcript {
+        let file = try AVAudioFile(forReading: fileURL)
+        // Given nothing to analyze, the engine never ends its result stream:
+        // the wait below would last forever, and so would the pass.
+        guard file.length > 0 else { return Transcript(channel: channel, segments: []) }
         let resolved = try await Self.resolveLocale(preferred: locale, hints: hints)
 
         let transcriber = SpeechTranscriber(
@@ -47,13 +51,13 @@ public struct AppleFileTranscriber: FinalTranscriber {
         // them — which is most of what makes an on-device Korean transcript
         // read badly.
         try await Self.applyVocabulary(hints.vocabulary, to: analyzer)
-        let file = try AVAudioFile(forReading: fileURL)
 
         // Started before the analyzer runs: results stream out as the file is
         // consumed, and attaching afterwards would miss the early ones.
         let collector = Task { () -> [Transcript.Segment] in
             var segments: [Transcript.Segment] = []
             for try await result in transcriber.results where result.isFinal {
+                TranscriptionProgress.alive()
                 let text = String(result.text.characters)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else { continue }
@@ -68,15 +72,22 @@ public struct AppleFileTranscriber: FinalTranscriber {
             return segments
         }
 
-        do {
-            _ = try await analyzer.analyzeSequence(from: file)
-            try await analyzer.finalizeAndFinishThroughEndOfInput()
-        } catch {
+        // Neither the engine nor the wait for its results notices a cancelled
+        // task by itself.
+        let segments = try await withTaskCancellationHandler {
+            do {
+                _ = try await analyzer.analyzeSequence(from: file)
+                try await analyzer.finalizeAndFinishThroughEndOfInput()
+            } catch {
+                collector.cancel()
+                throw error
+            }
+            return try await collector.value
+        } onCancel: {
             collector.cancel()
-            throw error
+            Task { await analyzer.cancelAndFinishNow() }
         }
-
-        let segments = try await collector.value
+        try Task.checkCancellation()
         return Transcript(channel: channel,
                           segments: segments.sorted { $0.start < $1.start },
                           languageCode: resolved.identifier)
