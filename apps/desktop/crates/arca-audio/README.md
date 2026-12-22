@@ -71,13 +71,15 @@ and replay, without dropping distinct concurrent speech.
 `AudioHardwareCreateProcessTap` is available from macOS 14.2; Arca's platform
 floor is macOS 15.0. The shipping Swift order is: create a private, unmuted
 stereo-global tap without changing exclusivity; read the tap format; use a
-physical output UID as the aggregate main subdevice; set tap drift compensation
-and auto-start; register a direct IOProc on a dispatch queue; start the device.
-Teardown stops the device, destroys the IOProc, destroys the aggregate, then
-destroys the tap. Unlike the Swift implementation, this adapter requires an
-output-only clock anchor, using built-in output if necessary. It rejects extra
-input buffers rather than risk recording a duplex device's microphone as
-system audio.
+physical output UID as the aggregate main subdevice; set tap drift compensation;
+register a direct IOProc on a dispatch queue; start the device. Unlike Swift, the
+aggregate does not set `kAudioAggregateDeviceTapAutoStartKey`. With it, a quiet
+Mac delivered no frames, and every microphone start on the Mac, in any process,
+waited until something played (measured on macOS 26.2). Teardown stops the
+device, destroys the IOProc, destroys the aggregate, then destroys the tap. This
+adapter also requires an output-only clock anchor, using built-in output if
+necessary. It rejects extra input buffers rather than risk recording a duplex
+device's microphone as system audio.
 
 The focused Rust tests use only synthetic PCM. P3a needs a Developer ID signed,
 notarized, and stapled build verified on a second Mac. On that build, check

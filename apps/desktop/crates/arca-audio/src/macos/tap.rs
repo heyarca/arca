@@ -206,7 +206,8 @@ fn aggregate_description(
         (kAudioAggregateDeviceMainSubDeviceKey, anchor),
         (kAudioAggregateDeviceIsPrivateKey, &yes),
         (kAudioAggregateDeviceIsStackedKey, &no),
-        (kAudioAggregateDeviceTapAutoStartKey, &yes),
+        // Never kAudioAggregateDeviceTapAutoStartKey. A tap that waits for the first sound delivers
+        // nothing on a quiet Mac, and until then microphones cannot start in any app.
         (kAudioAggregateDeviceSubDeviceListKey, &subdevices),
         (kAudioAggregateDeviceTapListKey, &taps),
     ])
@@ -282,4 +283,19 @@ unsafe fn float_buffer(buffer: &AudioBuffer) -> Result<&[f32], ()> {
     }
     // The tap format was checked before registering the callback.
     Ok(unsafe { slice::from_raw_parts(ptr, size / size_of::<f32>()) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_aggregate_never_waits_for_another_app_to_play() {
+        let id = NSString::from_str("synthetic");
+        let description = aggregate_description(&id, &id);
+        let value =
+            |key: &CStr| description.objectForKey(&NSString::from_str(key.to_str().unwrap()));
+        assert!(value(kAudioAggregateDeviceTapListKey).is_some());
+        assert!(value(kAudioAggregateDeviceTapAutoStartKey).is_none());
+    }
 }
