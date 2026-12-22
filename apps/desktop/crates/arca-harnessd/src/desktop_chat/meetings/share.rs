@@ -278,6 +278,16 @@ impl Share {
         tools.refresh().await;
         tools
     }
+    pub(super) fn has_google_calendar(&self, s: &Meetings) -> bool {
+        self.tools(s).connected("GOOGLECALENDAR")
+    }
+    /// Calendar events running at `start` or beginning shortly after it.
+    pub(super) async fn events_at(&self, s: &Meetings, start: i64) -> Vec<arca_connectors::Item> {
+        self.fresh(s)
+            .await
+            .calendar(start, start + super::live_event::NEAR)
+            .await
+    }
     /// The Gmail account's own address; cached once known.
     pub(super) async fn owner(&self, s: &Meetings) -> Option<String> {
         let cached = self.owner.lock().ok().and_then(|o| o.clone());
@@ -917,16 +927,19 @@ fn attendees(
 }
 
 /// The calendar event this recording belongs to, for the notes prompt: its title and who was
-/// invited, so the notes can name people instead of "an advisor". Only the event the share card
-/// would pre-select, so a nearby meeting never lends its names.
+/// invited, so the notes can name people instead of "an advisor". The event the share card would
+/// pre-select, or else the one the recording screen showed, so a meeting that ends early keeps the
+/// names it was recorded under. Recipients are never chosen here.
 pub(super) async fn invited(s: &Meetings, m: &Meeting) -> Option<Value> {
     let window = m.recording_window?;
     let (start, end) = (window.started_at_ms, window.ended_at_ms);
-    let items = s.share.fresh(s).await.calendar(start, end).await;
+    let until = end.max(start + super::live_event::NEAR);
+    let items = s.share.fresh(s).await.calendar(start, until).await;
     let (matched, _) = matching_events(&items, start, end);
-    let event = matched?;
+    let event = matched.or_else(|| super::live_event::pick(&items, start))?;
+    let invited = super::live_event::with_known_names(s, &event.participants);
     Some(
-        json!({"title": event.body, "invited": event.participants, "recorder":event.reference.get("recorder")}),
+        json!({"title": event.body, "invited": invited, "recorder":event.reference.get("recorder")}),
     )
 }
 
@@ -2205,6 +2218,44 @@ mod tests {
                 assert_eq!(page["events"][0]["meetingId"], json!(m.id));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_meeting_that_ends_early_keeps_its_guests_in_the_notes_but_not_as_recipients() {
+        let start = 1_800_000_000_000;
+        let temp = tempdir().unwrap();
+        let s = service_with(
+            temp.path(),
+            Share::new(Arc::new(Fake {
+                events: vec![event(start, start + 3_600_000, &["guest@example.com"])],
+                ..Default::default()
+            })),
+        );
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        m.created_at = start;
+        m.duration_ms = 1_200_000;
+        m.recording_window = Some(arca_audio::RecordingWindow {
+            started_at_ms: start,
+            ended_at_ms: start + 1_200_000,
+        });
+        s.save(&m).unwrap();
+        let _ = super::super::live_event::name(
+            State(s.clone()),
+            None,
+            Json(
+                serde_json::from_value(json!({"email":"guest@example.com","name":"Rowan"}))
+                    .unwrap(),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            invited(&s, &m).await.unwrap()["invited"],
+            json!([{"name":"Rowan","email":"guest@example.com"}])
+        );
+        let read = state(State(s), Path(m.id)).await.unwrap().0;
+        assert_eq!(read["recipients"], json!(["owner@example.com"]));
     }
 
     #[tokio::test]
