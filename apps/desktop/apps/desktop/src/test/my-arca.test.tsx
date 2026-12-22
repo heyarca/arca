@@ -39,11 +39,12 @@ describe("My Arca sheet", () => {
   it("flips the same seasonal preference Settings uses", async () => {
     const sheet = await openSheet();
     const toggle = sheet.getByRole("switch", { name: "Seasonal effects" });
-    expect((toggle as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(toggle);
-    expect(JSON.parse(localStorage.getItem(SEASONAL_KEY)!).on).toBe(false);
+    expect((toggle as HTMLInputElement).checked).toBe(false);
     expect(selectTrigger("Season", sheet).disabled).toBe(true);
     fireEvent.click(toggle);
     expect(JSON.parse(localStorage.getItem(SEASONAL_KEY)!).on).toBe(true);
+    expect(selectTrigger("Season", sheet).disabled).toBe(false);
+    fireEvent.click(toggle);
+    expect(JSON.parse(localStorage.getItem(SEASONAL_KEY)!).on).toBe(false);
   });
 });

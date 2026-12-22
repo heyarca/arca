@@ -6,7 +6,8 @@ import { hemisphereOf, MAX_PARTICLES, particlesFor, readSeasonal, resolveSeason,
 import { LanguageProvider } from "../strings/language";
 import { pickOption, selectOptions, selectTrigger, selectValue } from "./select";
 
-const on = { on: true, choice: "auto" } as const;
+const off = { on: false, choice: "auto" } as const;
+const turnOn = (choice = "auto") => localStorage.setItem(SEASONAL_KEY, JSON.stringify({ on: true, choice }));
 
 describe("season by date and hemisphere", () => {
   it("maps months to seasons in the north and flips them in the south", () => {
@@ -32,7 +33,7 @@ describe("season by date and hemisphere", () => {
 
   it("lets the override win over the date", () => {
     const july = new Date(2026, 6, 4);
-    expect(resolveSeason(on, july, "north")).toBe("summer");
+    expect(resolveSeason({ on: true, choice: "auto" }, july, "north")).toBe("summer");
     expect(resolveSeason({ on: true, choice: "winter" }, july, "north")).toBe("winter");
   });
 
@@ -40,11 +41,11 @@ describe("season by date and hemisphere", () => {
     for (const season of SEASONS) expect(particlesFor(season).length).toBeLessThanOrEqual(MAX_PARTICLES);
   });
 
-  it("falls back to on + automatic for anything unreadable", () => {
-    expect(readSeasonal(null)).toEqual(on);
-    expect(readSeasonal("{nope")).toEqual(on);
-    expect(readSeasonal('{"on":false,"choice":"autumn"}')).toEqual({ on: false, choice: "autumn" });
-    expect(readSeasonal('{"choice":"monsoon"}')).toEqual(on);
+  it("falls back to off + automatic for anything unreadable", () => {
+    expect(readSeasonal(null)).toEqual(off);
+    expect(readSeasonal("{nope")).toEqual(off);
+    expect(readSeasonal('{"on":true,"choice":"autumn"}')).toEqual({ on: true, choice: "autumn" });
+    expect(readSeasonal('{"choice":"monsoon"}')).toEqual(off);
   });
 });
 
@@ -54,7 +55,8 @@ function composer() {
 const edge = (c: HTMLElement) => c.querySelector(".composer > .seasonal");
 
 describe("the seasonal edge on the composer", () => {
-  it("draws the edge and particles by default, as decoration that cannot take a click", () => {
+  it("draws the edge and particles once turned on, as decoration that cannot take a click", () => {
+    turnOn();
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 4) });
     vi.spyOn(Intl, "DateTimeFormat").mockImplementation(() => ({ resolvedOptions: () => ({ timeZone: "Asia/Seoul" }) }) as Intl.DateTimeFormat);
     const { container } = composer();
@@ -67,19 +69,19 @@ describe("the seasonal edge on the composer", () => {
   });
 
   it("follows the override", () => {
-    localStorage.setItem(SEASONAL_KEY, JSON.stringify({ on: true, choice: "autumn" }));
+    turnOn("autumn");
     const { container } = composer();
     expect(edge(container)!.getAttribute("data-season")).toBe("autumn");
     expect(edge(container)!.querySelectorAll(".sx-leaf").length).toBeGreaterThan(0);
   });
 
-  it("draws nothing when switched off", () => {
-    localStorage.setItem(SEASONAL_KEY, JSON.stringify({ on: false, choice: "auto" }));
+  it("draws nothing until it is turned on", () => {
     const { container } = composer();
     expect(edge(container)).toBeNull();
   });
 
   it("keeps only the still edge, no particles, under Reduce motion", () => {
+    turnOn();
     document.documentElement.dataset.motion = "reduced";
     try {
       const { container } = composer();
@@ -91,6 +93,7 @@ describe("the seasonal edge on the composer", () => {
   });
 
   it("pauses its animation while the window is hidden", () => {
+    turnOn();
     const { container } = composer();
     const el = edge(container)!;
     expect(el.getAttribute("data-paused")).toBe("false");
@@ -106,7 +109,8 @@ describe("Settings: seasonal effects", () => {
   it("saves the switch and the season, and the composer follows at once", () => {
     const { container } = render(<LanguageProvider><SeasonalSection /><Composer onSend={() => {}} /></LanguageProvider>);
     const toggle = screen.getByRole("switch", { name: "Seasonal effects" });
-    expect((toggle as HTMLInputElement).checked).toBe(true);
+    expect((toggle as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(toggle);
     pickOption("Season", "Spring");
     expect(edge(container)!.getAttribute("data-season")).toBe("spring");
     expect(JSON.parse(localStorage.getItem(SEASONAL_KEY)!)).toEqual({ on: true, choice: "spring" });
