@@ -513,6 +513,8 @@ export function useChat(data: DesktopData) {
     removeProject: data.editProject ? (id: string) => changeProject(id, () => data.editProject!(id, { remove: true }), true) : undefined,
     moveProject: data.moveProject ? (id: string) => changeProject(id, () => data.moveProject!(id)) : undefined,
     revealProject: data.revealProject,
+    /** "Copy as text" and "Share as text…" in a chat's menu: the whole chat, then the clipboard or the Mac's share menu. */
+    readThread: data.readChatThread, copyText: data.copyMarkdownCode, shareText: data.shareText,
     /** A logo image found in the project folder (favicon, app icon, logo), as a loadable URL; null when there is none. */
     projectLogo: data.listFiles && data.markdownImageUrl ? (project: ChatProject) => projectLogo(data, project) : undefined,
     target,
