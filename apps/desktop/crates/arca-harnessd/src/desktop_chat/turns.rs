@@ -191,20 +191,21 @@ pub(super) async fn attachment(
     )
         .into_response())
 }
-/// The client's stream of one turn.
+/// Who hears about one turn of a chat.
 pub(super) struct Frames {
-    tx: mpsc::Sender<std::result::Result<Event, Infallible>>,
+    /// The client's stream. A follow-up has none: the turn that was running keeps its own.
+    tx: Option<mpsc::Sender<std::result::Result<Event, Infallible>>>,
     /// The main chat has no choice cards, so its replies stream with choices as text.
     main: bool,
 }
 async fn emit(frames: &Frames, kind: &str, mut data: Value) {
+    let Some(tx) = &frames.tx else { return };
     if frames.main
         && let Some(text) = data["markdown"].as_str()
     {
         data["markdown"] = json!(agent_loop::choices_as_text(text));
     }
-    let _ = frames
-        .tx
+    let _ = tx
         .send(Ok(Event::default().event(kind).data(data.to_string())))
         .await;
 }
@@ -254,12 +255,13 @@ pub(super) async fn send(
     // Every ask in the message is tracked outside the model (asks.rs). Runs started from the phone
     // have nobody at the Mac to see a follow-up, so their messages are never checked.
     let (tx, rx) = mpsc::channel(64);
-    let frames = (!follow_up).then_some(Frames { tx, main });
+    let frames = Frames {
+        tx: (!follow_up).then_some(tx),
+        main,
+    };
     // Put a frame on the wire now. The renderer can dispatch follow-ups as
     // soon as the first message is stored, even before any provider output.
-    if let Some(tx) = &frames {
-        emit(tx, "accepted", json!(null)).await;
-    }
+    emit(&frames, "accepted", json!(null)).await;
     tokio::spawn(async move {
         let _turn = turn;
         let followed = follow(
@@ -267,7 +269,7 @@ pub(super) async fn send(
             &mut stream,
             &id,
             &mid,
-            frames.as_ref(),
+            Some(&frames),
             true,
             desktop_alert,
             decline_approvals,
@@ -291,9 +293,7 @@ pub(super) async fn send(
             Ok(reply) if reply.is_null() => {} // Steers belong to the already-running turn.
             Ok(reply) => {
                 let answer = reply["markdown"].as_str().unwrap_or("").to_owned();
-                if let Some(tx) = &frames {
-                    emit(tx, "done", reply.clone()).await;
-                }
+                emit(&frames, "done", reply.clone()).await;
                 // A queued message can be edited before it starts.
                 let text = if follow_up {
                     s.detail(&id).await.ok().and_then(|p| {
@@ -326,11 +326,7 @@ pub(super) async fn send(
                     tokio::spawn(super::asks::after_run(s, id, captured, reply));
                 }
             }
-            Err(e) => {
-                if let Some(tx) = &frames {
-                    emit(tx, "failure", json!(e.0)).await;
-                }
-            }
+            Err(e) => emit(&frames, "failure", json!(e.0)).await,
         }
     });
     if follow_up {
@@ -1492,6 +1488,7 @@ async fn watch_turn(
         decline_approvals,
         only_writes,
     } = watch;
+    let main = tx.is_some_and(|frames| frames.main);
     let mut run = String::new();
     let mut last = Value::Null;
     let mut first = true;
@@ -1546,7 +1543,7 @@ async fn watch_turn(
             }
             if notify_phone {
                 if tells_end {
-                    arca_relay_link::observe("run.updated", id, active);
+                    phone_end(main, id, active, &last);
                 }
                 if super::questions::pending(projection).any(|q| q["runId"] == run) {
                     arca_relay_link::questions_changed(id);
@@ -1554,7 +1551,7 @@ async fn watch_turn(
             }
             if desktop_alert {
                 if tells_end {
-                    report_event("run.updated", id, active);
+                    report_end(main, id, active);
                 }
                 for question in super::questions::pending(projection).filter(|q| q["runId"] == run)
                 {
@@ -1594,10 +1591,10 @@ async fn watch_turn(
                     .ok_or(Failure("invalid run identity"))?
                     .to_string();
                 if notify_phone && tells_end {
-                    arca_relay_link::observe(&event.event_type, id, &p);
+                    phone_end(main, id, &p, &last);
                 }
                 if desktop_alert && tells_end {
-                    report_event("run.updated", id, &p);
+                    report_end(main, id, &p);
                 }
                 match p["status"].as_str() {
                     Some("completed") => {
@@ -1729,6 +1726,34 @@ fn report_event(kind: &str, thread: &str, p: &Value) {
     if let Some(signal) = event_signal(kind, p) {
         desktop_event(signal, thread, &p["id"]);
     }
+}
+
+/// The alert for the end of a run. In the main chat a reply is a message from Arca: work it hands off
+/// only starts then, so nothing may say that it has finished.
+fn end_signal(main: bool, run: &Value) -> Option<&'static str> {
+    match event_signal("run.updated", run) {
+        Some("finished") if main && run["status"] == "completed" => Some("arca"),
+        signal => signal,
+    }
+}
+fn report_end(main: bool, thread: &str, run: &Value) {
+    if let Some(signal) = end_signal(main, run) {
+        desktop_event(signal, thread, &run["id"]);
+    }
+}
+
+/// The phone hears of the end of a run as finished work. A reply that hands work off is not that: an
+/// open view reads the chat again, and the push comes with the result.
+fn phone_end(main: bool, thread: &str, run: &Value, reply: &Value) {
+    if main && hands_off(run, reply) {
+        arca_relay_link::questions_changed(thread);
+    } else {
+        arca_relay_link::observe("run.updated", thread, run);
+    }
+}
+fn hands_off(run: &Value, reply: &Value) -> bool {
+    let text = reply["text"].as_str().unwrap_or_default();
+    run["status"] == "completed" && !agent_loop::task_blocks(text).is_empty()
 }
 
 async fn decline_request(rpc: &T3Client, id: &str, p: &Value) -> Result<()> {
@@ -2265,6 +2290,29 @@ mod alert_tests {
             assert_eq!(event_signal("run.updated", &run(ended)), Some("finished"));
         }
         assert_eq!(event_signal("run.updated", &run("running")), None);
+    }
+
+    #[test]
+    fn a_reply_in_the_main_chat_alerts_as_a_message_and_not_as_finished_work() {
+        let run = |status: &str| json!({"id":"r","status":status});
+        assert_eq!(end_signal(true, &run("completed")), Some("arca"));
+        assert_eq!(end_signal(false, &run("completed")), Some("finished"));
+        assert_eq!(end_signal(true, &run("failed")), Some("failed"));
+        assert_eq!(end_signal(true, &run("running")), None);
+    }
+
+    #[test]
+    fn a_reply_that_hands_work_off_is_not_pushed_as_finished_work() {
+        let run = |status: &str| json!({"id":"r","status":status});
+        let block = "```arca-task\n{\"title\":\"Plans\",\"task\":\"Compare\"}\n```";
+        let reply = json!({"text":format!("On it.\n\n{block}")});
+        assert!(hands_off(&run("completed"), &reply));
+        assert!(!hands_off(&run("failed"), &reply));
+        assert!(!hands_off(
+            &run("completed"),
+            &json!({"text":"B is cheaper."})
+        ));
+        assert!(!hands_off(&run("completed"), &Value::Null));
     }
 
     #[test]
