@@ -6,4 +6,4 @@
 .auto-yes li + li { border-block-start: 1px solid var(--line); }
 .auto-yes li small { color: var(--dim); font: 400 13px/18px var(--font); }
 .auto-yes [role=alert], .auto-exclusion [role=alert] { color: var(--rec); }
-.auto-exclusion { margin-block: 12px; }
+.auto-exclusion { margin-bottom: 14px; }

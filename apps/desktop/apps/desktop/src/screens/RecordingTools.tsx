@@ -98,7 +98,7 @@ export function RecordingDetailTools({ api, data, meeting, title, ask, summarize
   const noteCopy = hasRecordingNotes(meeting);
   const transcript = hasRecordingTranscript(meeting);
   const trigger = (kind: "notes" | "transcript", label: StringKey) =>
-    <button type="button" className="swiftLib-round swiftLib-glass recording-tools-round" aria-label={t(label)}
+    <button type="button" className="swiftLib-round" aria-label={t(label)}
       title={t(kind === "transcript" ? "recordingToolsShareTranscript" : label)} aria-haspopup="menu" aria-expanded={menu?.kind === kind}
       onClick={event => setMenu(menu?.kind === kind ? undefined : { kind, anchor: below(event.currentTarget, true) })}>
       {kind === "notes" ? <Icon name="more" /> : <ShareGlyph />}
@@ -113,11 +113,10 @@ export function RecordingDetailTools({ api, data, meeting, title, ask, summarize
     void data.copyMarkdownCode(text).then(() => setFeedback({ key: "copied" }), () => setFeedback({ key: "clipboardUnavailable", error: true }));
   };
   return <>
-    <header className="swiftLib-noteHeader recording-tools-header">
-      <span className="swiftLib-titlePill swiftLib-glass" aria-hidden="true" title={title}><span>{title}</span></span>
+    <header className="swiftLib-noteHeader">
       <div className="recording-tools-header-actions">
         {ask}
-        {noteCopy && data.shareText && <button type="button" className="swiftLib-round swiftLib-glass recording-tools-round"
+        {noteCopy && data.shareText && <button type="button" className="swiftLib-round"
           aria-label={t("recordingToolsShare")} title={t("recordingToolsShare")} onClick={() => {
             setFeedback(undefined);
             void data.shareText!(copyRecordingNotes(meeting, labels, lang, "plain"))

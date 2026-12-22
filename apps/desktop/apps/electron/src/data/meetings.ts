@@ -30,7 +30,6 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
     setGateway: (update) => client.json("POST", base + "/gateway", update),
     list: () => client.json("GET", base),
     library: (query) => client.json("GET", base + "/library" + (query ? "?" + new URLSearchParams({ q: query }) : "")),
-    recent: () => client.json("GET", base + "/recent"),
     detail: (id) => client.json("GET", base + "/" + encodeURIComponent(id)),
     ...(baseUrl ? { getAudio: async (id: string, signal?: AbortSignal): Promise<LocalMeetingAudio | null> => {
       const path = `${base}/${encodeURIComponent(id)}/audio`;

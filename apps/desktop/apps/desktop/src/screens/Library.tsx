@@ -1,4 +1,4 @@
-import { LocalLibrary } from "./LocalMeetings";
+import { ImportRecording, LocalLibrary } from "./LocalMeetings";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { ArcaPet } from "../components/ArcaPet";
@@ -15,7 +15,7 @@ import { recordingDays } from "../data/recordingDays";
 import { duration, transcriptTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
 import { MeetingDetail, meetingSource } from "./MeetingDetail";
-import { MemoryWiki, RecentRecordings } from "./MemoryWiki";
+import { MemoryWiki } from "./MemoryWiki";
 import { useRelayNotice } from "./RelayNotice";
 import "../styles/swift-library.css";
 
@@ -26,34 +26,6 @@ import "../styles/swift-library.css";
 // change retires them synchronously — the previous scope's UID is never
 // re-read under the replacement scope.
 const livePhases = new Set<RecordingPhase>(["starting", "recording", "paused", "stopping", "recovering"]);
-
-function glyph(children: ReactNode) {
-  return (
-    <svg aria-hidden="true" className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">{children}</svg>
-  );
-}
-
-function VideoGlyph() {
-  return glyph(<><rect x="2.5" y="6.5" width="13" height="11" rx="3" /><path d="m15.5 10.5 6-3v9l-6-3" /></>);
-}
-function MicGlyph() {
-  return glyph(<><rect x="9" y="2.5" width="6" height="12" rx="3" /><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5" /></>);
-}
-function DayGlyph() {
-  return glyph(<><path d="M4 16.5a8 8 0 0 1 16 0" /><path d="M2.5 16.5h19M6 20h12" /></>);
-}
-function DocGlyph() {
-  return glyph(<path d="M5 3h10l4 4v14H5zm3 7h8m-8 4h8m-8 4h5" />);
-}
-
-function SourceGlyph({ source, seconds }: { source: string; seconds: number | null }) {
-  if (seconds !== null && seconds <= 0) return <DocGlyph />;
-  if (source === "macMeeting") return <VideoGlyph />;
-  if (source === "voiceMemo") return <MicGlyph />;
-  if (source === "dayLog") return <DayGlyph />;
-  return <DocGlyph />;
-}
 
 export function Library({ data, relay, openProfile, onRecord, recording, recordingControl, focus = null, startWiki = false, onWiki, promiseId, noteId, onOpenChat, newNote = 0, onNewNoteTaken }: {
   data: DesktopData; relay: ReturnType<typeof useRelay> | null; openProfile: () => void;
@@ -76,6 +48,7 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
   const [opened, setOpened] = useState(focus);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
+  const [importFailed, setImportFailed] = useState(false);
   const relayState = relay?.state;
   const connected = relayState?.status === "attached" ? relayState.connection : null;
   const unattached = useRelayNotice(relay?.issue ?? (relay?.stale ? { kind: "stale" } : null),
@@ -98,14 +71,16 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
             trailing={<button type="button" className="icon-button subtle" aria-label={t("libraryUiCloseSearch")} onClick={closeSearch}><Icon name="close" /></button>} />
         ) : <>
           <h1 className="swiftLib-listTitle">{t("notetaker")}</h1>
-          {!wiki && <button type="button" className="swiftLib-glass swiftLib-round" aria-label={t("libraryUiSearch")}
+          {!wiki && data.localMeetings && <ImportRecording api={data.localMeetings} onImported={openRecording} onFailed={setImportFailed} />}
+          {!wiki && <button type="button" className="swiftLib-round" aria-label={t("libraryUiSearch")} title={t("libraryUiSearch")}
             onClick={() => setSearching(true)}><Icon name="search" /></button>}
         </>}
       </header>
-      <div className="swiftLib-segments swiftLib-glass">
+      <div className="swiftLib-segments">
         <button type="button" className="swiftLib-segment" aria-current={!wiki || undefined} onClick={() => setWiki(false)}>{t("recordings")}</button>
         <button type="button" className="swiftLib-segment" aria-current={wiki || undefined} onClick={() => { closeSearch(); setPersonId(undefined); setWiki(true); }}>{t("libraryUiWiki")}</button>
       </div>
+      {importFailed && !wiki && <p className="swiftLib-noMatch" role="alert">{t("meetingImportError")}</p>}
     </>
   );
   function openRecording(id: string | null) {
@@ -144,12 +119,7 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
       </section>
     </div>;
   }
-  const split = <LibrarySplit>{panes}</LibrarySplit>;
-  if (!wiki || !data.localMeetings) return split;
-  return <div className="memory">
-    <header className="memory-top"><RecentRecordings api={data.localMeetings} onOpen={openRecording} /></header>
-    {split}
-  </div>;
+  return <LibrarySplit>{panes}</LibrarySplit>;
 }
 
 function ScopedLibrary({ data, relay, query, onRecord, recording, chrome }: {
@@ -266,10 +236,7 @@ function LibraryList({ data, relay, query, selected, onSelect, onRecord, recordi
           {filtered.length === 0 && !live && <p className="swiftLib-noMatch">{t("libraryUiNoMatch")}</p>}
           {groups.map((group) => (
             <section className="swiftLib-day" key={group.key}>
-              <h3 className="swiftLib-dayHeading">
-                <span>{group.label}</span>
-                <span>{group.meetings.length + (group.today && live ? 1 : 0)}</span>
-              </h3>
+              <h3 className="swiftLib-dayHeading">{group.label}</h3>
               <ul className="swiftLib-cards">
                 {group.today && live && recording && <LiveRow key="live" status={recording} />}
                 {group.meetings.map((meeting) => (
@@ -292,10 +259,7 @@ function LiveRow({ status }: { status: RecordingStatus }) {
       <div className="swiftLib-row swiftLib-live">
         <span className="swiftLib-rowMain">
           <span className="swiftLib-liveTitle"><span className="swiftLib-liveDot" />{t("libraryUiRecordingNow")}</span>
-          <span className="swiftLib-rowMeta">
-            <span>{status.phase === "paused" ? t("libraryUiPaused") : transcriptTime(status.elapsedMs / 1000, lang)}</span>
-            <span>{t("libraryUiThisMac")}</span>
-          </span>
+          <span className="swiftLib-rowMeta">{status.phase === "paused" ? t("libraryUiPaused") : transcriptTime(status.elapsedMs / 1000, lang)}</span>
         </span>
       </div>
     </li>
@@ -314,13 +278,9 @@ function MeetingRow({ meeting, active, select }: { meeting: MeetingSummary; acti
   return (
     <li>
       <button type="button" className="swiftLib-row" aria-current={active ? "true" : undefined} onClick={select}>
-        <span className="swiftLib-tile"><SourceGlyph source={meeting.sourceRaw} seconds={meeting.duration} /></span>
         <span className="swiftLib-rowMain">
           <span className="swiftLib-rowTitle">{meeting.title}</span>
-          <span className="swiftLib-rowMeta">
-            <SourceGlyph source={meeting.sourceRaw} seconds={meeting.duration} />
-            <span>{parts.filter((part): part is string => part !== null).join(" · ")}</span>
-          </span>
+          <span className="swiftLib-rowMeta">{parts.filter((part): part is string => part !== null).join(" · ")}</span>
           {meeting.stateRaw === "processing" && (
             <span className="swiftLib-processing"><span className="swiftLib-processingDot" />{t("libraryUiWritingItUp")}</span>
           )}
@@ -362,14 +322,10 @@ function SelectedMeeting({ uid, data, relay, onBack }: {
     });
     return () => { current = false; };
   }, [data, uid, accept, readFailure, generation, retry]);
-  const title = read?.kind === "ready" ? read.meeting.summary.title : "";
   return (
     <article className="swiftLib-note">
       <header className="swiftLib-noteHeader">
-        <button type="button" className="swiftLib-glass swiftLib-round swiftLib-back" onClick={onBack}
-          aria-label={t("back")}><Icon name="back" /></button>
-        <span className="swiftLib-glass swiftLib-titlePill">{title}</span>
-        <span className="swiftLib-noteWing" aria-hidden="true" />
+        <button type="button" className="swiftLib-round" onClick={onBack} aria-label={t("back")} title={t("back")}><Icon name="back" /></button>
       </header>
       {issue !== null ? <div className="swiftLib-status">
         <StatusPanel title={notice} icon="note">

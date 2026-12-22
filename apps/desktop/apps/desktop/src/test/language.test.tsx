@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { catalogs, resolveLanguage } from "../strings/catalog";
-import { dateAndTime, duration, relativeDay, transcriptTime } from "../strings/format";
+import { dateAndTime, dayLabel, duration, relativeDay, transcriptTime } from "../strings/format";
 import { fixtureData } from "./fixtures";
 import { pickOption } from "./select";
 
@@ -36,6 +36,12 @@ describe("meeting formats", () => {
     const after = new Date("2026-03-08T08:05:00Z");
     expect(relativeDay(before, after, "America/Los_Angeles")).toBe("yesterday");
     expect(relativeDay(before, after, "Asia/Seoul")).toBe("today");
+  });
+
+  it("shortens a calendar day, names another year, and leaves other words alone", () => {
+    const now = new Date(2026, 11, 22);
+    expect([dayLabel("2026-12-18", "en", now), dayLabel("2027-01-05", "en", now), dayLabel("2026-12-18", "ko", now), dayLabel("next week", "en", now)])
+      .toEqual(["Dec 18", "Jan 5, 2027", "12월 18일", "next week"]);
   });
 
   it("uses the chosen language for the hour cycle and duration units", () => {

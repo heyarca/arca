@@ -84,13 +84,13 @@ export function MeetingPeople({ api, detail, onSaved, settling, people, onOpenPe
           {twin && person.email && <small className="meeting-person-email">{person.email}</small>}
           {editable && <button type="button" className="meeting-person-edit" aria-haspopup="dialog" disabled={settling}
             aria-label={t("meetingPeopleEdit").replace("{name}", who)}
-            title={t("meetingPeopleEdit").replace("{name}", who)}
+            title={[t("meetingPeopleEdit").replace("{name}", who), label].filter(Boolean).join("\n")}
             onClick={() => { setName(person.name); setEmail(person.email ?? ""); setNotice(null); setEditing(person); }}>
             <svg aria-hidden="true" className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
               <path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
             </svg>
           </button>}
-          {label && <small data-confirmed={person.confirmed || undefined}>{label}</small>}
+          {label && (person.confirmed || twin) && <small data-confirmed={person.confirmed || undefined}>{label}</small>}
         </li>;
       })}
     </ul>

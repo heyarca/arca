@@ -11,7 +11,7 @@ import { fixtureData } from "./fixtures";
 const labels = catalogs.en;
 const emptyIndex: MemoryIndex = { ownerId: "me", entries: [], promises: [], decisions: [] };
 const noMeetings = {
-  list: async () => ({ meetings: [], promises: [] }), recent: async () => [], detail: async () => { throw new Error("unused"); },
+  list: async () => ({ meetings: [], promises: [] }), detail: async () => { throw new Error("unused"); },
   import: async () => "", retry: async () => "", automatic: async () => false, setAutomatic: async (v: boolean) => v,
 };
 const row = (id: string, section: NoteRow["section"], title: string, extra: Partial<NoteRow> = {}): NoteRow =>

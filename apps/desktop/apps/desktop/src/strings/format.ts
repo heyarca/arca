@@ -7,6 +7,14 @@ export function dateAndTime(timestamp: string, lang: Language, timeZone?: string
   }).format(new Date(timestamp));
 }
 
+/** "Dec 18" for a calendar day like 2026-12-18, with the year when it is not this one; other words stay as they are. */
+export function dayLabel(day: string, lang: Language, now = new Date()): string {
+  const [, year, month, date] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day) ?? [];
+  if (!year) return day;
+  return new Intl.DateTimeFormat(locale[lang], { month: "short", day: "numeric", ...(Number(year) === now.getFullYear() ? {} : { year: "numeric" }) })
+    .format(new Date(Number(year), Number(month) - 1, Number(date)));
+}
+
 export function duration(seconds: number, lang: Language): string {
   const wholeSeconds = Math.floor(seconds);
   const inMinutes = wholeSeconds >= 60;

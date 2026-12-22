@@ -43,14 +43,12 @@ function hasSavedTranscript(meeting: LocalMeeting) {
     && meeting.segments.some((segment) => segment.text.trim());
 }
 
-export function MeetingChatButton({ api, meeting, data, className = "swiftLib-round swiftLib-glass" }: {
-  api: LocalMeetings; meeting: LocalMeeting; data: MarkdownData; className?: string;
-}) {
+export function MeetingChatButton({ api, meeting, data }: { api: LocalMeetings; meeting: LocalMeeting; data: MarkdownData }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   if (!api.conversation || !hasSavedTranscript(meeting)) return null;
   return <>
-    <button type="button" className={`${className} meeting-actions-round`} aria-haspopup="dialog"
+    <button type="button" className="swiftLib-round" aria-haspopup="dialog"
       aria-label={t("meetingActionsAsk")} title={t("meetingActionsAsk")} onClick={() => setOpen(true)}>
       <svg aria-hidden="true" className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65"
         strokeLinecap="round" strokeLinejoin="round"><path d="M8 18.5a8 8 0 1 1 4 1l-5.5 2 .8-3.5Z" /></svg>
@@ -127,7 +125,7 @@ function MeetingChatSheet({ api, id, title, data, onClose }: {
     <header className="meeting-chat-header">
       <ArcaPet size="nav" />
       <div className="meeting-chat-title"><h2 id={headingId}>{t("meetingActionsChatTitle")}</h2><p>{title}</p></div>
-      <button type="button" className="meeting-actions-round swiftLib-round swiftLib-glass"
+      <button type="button" className="swiftLib-round"
         aria-label={t("closeSheet")} title={t("closeSheet")} onClick={() => dialog.current?.close()}><Icon name="close" /></button>
     </header>
     <div className="meeting-chat-log" ref={log} role="log" aria-labelledby={headingId}>
@@ -149,7 +147,7 @@ function MeetingChatSheet({ api, id, title, data, onClose }: {
       <p id={disclosureId}>{t("meetingActionsChatPrivacy")}</p>
       {sendError && <p role="alert">{t(sendError)}</p>}
       {tooLong && <p role="alert">{t("meetingActionsChatLong")}</p>}
-      <div className="meeting-chat-field swiftLib-glass">
+      <div className="meeting-chat-field">
         <textarea ref={input} rows={1} value={draft} aria-label={t("meetingActionsChatTitle")} aria-describedby={disclosureId}
           placeholder={t("meetingActionsChatTitle")} readOnly={pending !== undefined} onChange={(event) => setDraft(event.currentTarget.value)}
           onKeyDown={(event) => {

@@ -6,7 +6,6 @@ import { Icon } from "../components/Icon";
 import { SearchField } from "../components/SearchField";
 import { PREDICATE_LABELS } from "../data/brain";
 import type { DesktopData } from "../data/contract";
-import type { LocalMeetings, MeetingPhase, MeetingRow } from "../data/localMeetings";
 import { MeetingHandoffContext } from "../data/meetingHandoff";
 import {
   buildSection, decisionHistory, entityName, hasMemory, isOverdue, isOwnersPromise, liveBrain, searchIndex, sortedDecisions, timezoneOffset,
@@ -203,42 +202,6 @@ function MemoryControls({ query, setQuery, segment, searching, onSegment, mine }
         onClick={() => onSegment(id)}>{t(label)}</button>)}
     </div>
   </>;
-}
-
-/** Where a recording stops; one without notes stays at its transcript. Every other phase is still being worked on. */
-const RESTING_PHASES: Partial<Record<MeetingPhase, StringKey>> = { transcriptReady: "meetingTranscriptReady", complete: "memoryReady", failed: "meetingFailed" };
-
-/** The latest three recordings, newest first; "See all" opens the recording search. */
-export function RecentRecordings({ api, onOpen }: { api: LocalMeetings; onOpen: (meetingId: string | null) => void }) {
-  const { t, lang } = useLanguage();
-  const [rows, setRows] = useState<MeetingRow[] | "error" | null>(null);
-  useEffect(() => {
-    let current = true;
-    const read = () => (api.recent ? api.recent() : api.list().then(({ meetings }) => meetings.slice(0, 3))).then((recent) => { if (current) setRows(recent); }, () => { if (current) setRows((prev) => prev ?? "error"); });
-    const stop = pollWhileVisible(read, 5000);
-    return () => { current = false; stop(); };
-  }, [api]);
-  return <section className="memory-recent" aria-label={t("memoryRecentRecordings")}>
-    <div className="memory-recent-head">
-      <h2>{t("memoryRecentRecordings")}</h2>
-      {Array.isArray(rows) && rows.length > 0 && <button type="button" className="memory-inline-link" onClick={() => onOpen(null)}>{t("memorySeeAll")}</button>}
-    </div>
-    {rows === null ? null
-      : rows === "error" ? <p role="alert">{t("meetingLoadError")}</p>
-      : rows.length === 0 ? <p className="memory-recent-note">{t("memoryNoRecordings")}</p>
-      : <ul>{rows.map((row) => <li key={row.id}>
-        <button type="button" className="memory-recording" onClick={() => onOpen(row.id)}>
-          <span className="memory-row-title">{row.title || t("meetingUntitled")}</span>
-          <span className="memory-row-detail">{[day(row.createdAt, lang), row.durationMs ? length(row.durationMs, lang) : null].filter(Boolean).join(" · ")}</span>
-          <span className="memory-recording-state" data-ready={row.phase === "complete" || undefined}>{t(RESTING_PHASES[row.phase] ?? "memoryProcessing")}</span>
-        </button>
-      </li>)}</ul>}
-  </section>;
-}
-
-function length(ms: number, lang: Language) {
-  const minutes = Math.max(1, Math.round(ms / 60000));
-  return new Intl.NumberFormat(locale[lang], { style: "unit", unit: "minute", unitDisplay: "short" }).format(minutes);
 }
 
 function Empty({ text }: { text: string }) {

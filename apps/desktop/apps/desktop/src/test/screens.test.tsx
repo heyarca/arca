@@ -190,7 +190,7 @@ describe("GitHub attach and library", () => {
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(meeting.summary.title) }));
     expect(await screen.findByText(/Example notes/)).toBeTruthy();
     fireEvent.click(await screen.findByRole("tab", { name: labels.transcript }));
-    expect(await screen.findByRole("heading", { name: labels.transcript })).toBeTruthy();
+    expect(await screen.findByRole("tabpanel", { name: labels.transcript })).toBeTruthy();
     expect(screen.getByText(meeting.segments[0]!.speakerName!)).toBeTruthy();
     expect(screen.getByText(meeting.segments[0]!.text)).toBeTruthy();
     expect(listMeetings).toHaveBeenCalledTimes(1);

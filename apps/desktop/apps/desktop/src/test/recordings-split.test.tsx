@@ -1,6 +1,6 @@
 // Library's list | reading split (shared by Recordings and Wiki), the meeting-note text colors,
 // the per-meeting diagram and the meeting PDF attachment.
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -193,8 +193,8 @@ it("keeps a stale diagram visible in the note but omits it from the PDF", async 
   const local = { ...api({ diagram: spec, diagramStale: true }), share: sharing(vi.fn()) };
   render(<LocalLibrary data={fixtureData({ printPdf })} api={local} chrome={null} query="" />);
   expect(await screen.findByRole("group", { name: "Release" })).toBeTruthy();
-  await screen.findByRole("button", { name: "Open Juniper review.pdf" });
-  expect(printPdf).toHaveBeenCalledOnce();
+  await waitFor(() => expect(printPdf).toHaveBeenCalledOnce());
+  expect(await screen.findByRole("button", { name: "Open Juniper review.pdf" })).toBeTruthy();
   const [html] = printPdf.mock.calls[0]!;
   expect(html).toContain("Ship on Friday.");
   expect(html).not.toContain("<svg");

@@ -43,7 +43,9 @@ async function proof(theme) {
     await wait('document.querySelectorAll(".recording-audio-wave rect").length > 10');
     await js("document.fonts.ready.then(() => true)");
     assert.equal(await js('document.querySelector(".swiftLib-noteTitle").textContent'), "Synthetic recording with failed notes");
-    assert.equal(await js('document.querySelector(".meeting-document").textContent.includes("Synthetic note generation error")'), true);
+    assert.equal(await js('document.querySelector(".meeting-progress h3").textContent'), "Could not finish");
+    // The model's own error is never shown.
+    assert.equal(await js('document.querySelector(".meeting-document").textContent.includes("Synthetic note generation error")'), false);
     const dimensions = await js(`(() => {
       const wave = document.querySelector(".recording-audio-wave");
       const firstBar = wave.querySelector("rect");
@@ -57,8 +59,8 @@ async function proof(theme) {
     })()`);
     assert.ok(dimensions.distinctBarHeights > 10);
     assert.equal(dimensions.unplayedFill, theme === "light" ? "rgb(195, 198, 206)" : "rgb(74, 77, 85)");
-    assert.equal(dimensions.playerHeight, 52);
-    assert.equal(dimensions.playButton, 36);
+    assert.equal(dimensions.playerHeight, 48);
+    assert.equal(dimensions.playButton, 32);
     const decoded = await js(`(async () => {
       const media = document.querySelector("audio");
       const wav = await fetch(media.currentSrc).then((response) => response.arrayBuffer());
@@ -105,6 +107,8 @@ async function proof(theme) {
     await wait('!document.querySelector("audio").paused');
     await js('window.oldFixtureAudio = document.querySelector("audio"); true');
     await click(".meeting-list li:nth-child(2) button");
+    await wait('document.querySelector(".swiftLib-noteTitle")?.textContent.includes("without audio")');
+    await click('[role="tab"]:last-child');
     await wait('document.querySelector(".recording-audio-status")?.textContent.includes("not available")');
     assert.equal(await js('window.oldFixtureAudio.paused && !window.oldFixtureAudio.hasAttribute("src") && !document.querySelector("audio")'), true);
     await screenshot("recording-audio-missing");

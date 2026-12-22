@@ -352,8 +352,6 @@ describe("desktop shell navigation", () => {
     expect(screen.queryByRole("tablist", { name: labels.memorySegments })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: labels.libraryUiWiki }));
     expect(await screen.findByRole("tablist", { name: labels.memorySegments })).toBeTruthy();
-    const recent = within(await screen.findByRole("region", { name: labels.memoryRecentRecordings }));
-    expect(await recent.findByRole("button", { name: /Design sync/ })).toBeTruthy();
     expect(entry(labels.notetaker).getAttribute("aria-current")).toBe("page");
     // The sidebar entry comes back to the recordings.
     fireEvent.click(entry(labels.notetaker));

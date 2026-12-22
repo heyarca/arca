@@ -132,7 +132,7 @@ it("reports unreadable notes and shows the available transcript", async () => {
   expect(screen.getByText(labels.omittedDecisions)).toBeTruthy();
   expect(screen.queryByText(labels.noNotes)).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: labels.transcript }));
-  expect(screen.getByRole("heading", { name: labels.transcript })).toBeTruthy();
+  expect(screen.getByRole("tabpanel", { name: labels.transcript })).toBeTruthy();
 });
 
 it("retries the repository list after authorization without polling the consumed device flow", async () => {

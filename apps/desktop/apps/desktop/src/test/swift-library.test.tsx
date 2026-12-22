@@ -139,13 +139,12 @@ it("shows notes first and the transcript behind its tab", async () => {
   expect(screen.getByRole("heading", { name: labels.summary })).toBeTruthy();
   expect(screen.queryByRole("heading", { name: labels.transcript })).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: labels.transcript }));
-  expect(screen.getByRole("heading", { name: labels.transcript })).toBeTruthy();
+  expect(screen.getByRole("tabpanel", { name: labels.transcript })).toBeTruthy();
   expect(screen.getByText("Example colleague")).toBeTruthy();
   expect(screen.getByText("0:11")).toBeTruthy();
   expect(screen.getByText("speaker_2")).toBeTruthy();
   expect(screen.getByText("0:20")).toBeTruthy();
   expect(screen.getByText(labels.libraryUiLive)).toBeTruthy();
-  expect(screen.getByText("2 speakers")).toBeTruthy();
 });
 
 it("shows the localized missing-transcript state", async () => {
@@ -164,7 +163,6 @@ it("marks the running capture from the shell inside the first day group", async 
   const live: RecordingStatus = { phase: "recording", elapsedMs: 3200, sessionId: "s", recoverable: false, generation: 7 };
   const view = renderLibrary({ data: listData(withList([designReview, standup])), recording: live });
   expect(await screen.findByText(labels.libraryUiRecordingNow)).toBeTruthy();
-  expect(screen.getByText(labels.libraryUiThisMac)).toBeTruthy();
   const paused: RecordingStatus = { ...live, phase: "paused" };
   view.rerender(<Library data={listData(withList([designReview, standup]))} relay={relayStub()}
     openProfile={() => {}} recording={paused} />);
@@ -213,19 +211,17 @@ it("renders the note sections in the Swift card grid with real actions only", as
   expect(screen.getByRole("heading", { name: labels.libraryUiDiscussion })).toBeTruthy();
   expect(screen.getByText("Draft deck is attached.")).toBeTruthy();
   expect(screen.getByRole("heading", { name: labels.decisions })).toBeTruthy();
-  expect(screen.getByText("2 decisions")).toBeTruthy();
-  expect(screen.getByText("Decision 1")).toBeTruthy();
-  expect(screen.getByText("Decision 2")).toBeTruthy();
+  expect(screen.getByText("Rowan reviews the draft by Friday.")).toBeTruthy();
+  expect(screen.getByText("Juniper sends the recap.")).toBeTruthy();
   expect(screen.getByRole("heading", { name: labels.libraryUiActionItems })).toBeTruthy();
   expect(screen.getByText("Send the recap")).toBeTruthy();
-  expect(screen.getByText("Juniper · Nov 28")).toBeTruthy();
+  expect(screen.getByText(`Juniper · Nov 28 · ${labels.libraryUiInActions}`)).toBeTruthy();
   expect(screen.getByText(labels.libraryUiOwnerToConfirm)).toBeTruthy();
-  expect(screen.getByText(labels.libraryUiInActions)).toBeTruthy();
   expect(screen.getByRole("heading", { name: labels.myNotes })).toBeTruthy();
   expect(screen.getByText("Ask about the handoff.")).toBeTruthy();
   expect(screen.queryByText(labels.noNotes)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: labels.libraryUiReadTranscript }));
-  expect(screen.getByRole("heading", { name: labels.transcript })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: labels.transcript }).getAttribute("aria-selected")).toBe("true");
 });
 
 it("moves the selection with the arrow keys and clamps at the ends", async () => {

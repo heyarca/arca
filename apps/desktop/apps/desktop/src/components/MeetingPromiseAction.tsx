@@ -28,14 +28,14 @@ export function MeetingPromiseAction({ promise, meetingId, index, title, summary
     return [promise.what, `${t("meetingTaskDue")} ${currentDue ?? t("meetingNoDue")}`, `${t("meetingTaskSource")} ${title}`,
       short.length > 600 ? short.slice(0, 599) + "…" : short].join("\n");
   }
-  const arcaIt = canHandOff(promise, handoff.ownerName) && <button type="button" className="button meeting-promise-action"
+  const arcaIt = canHandOff(promise, handoff.ownerName) && <button type="button" className="meeting-promise-action"
     onClick={() => handoff.draft(draft())}>{t("meetingArcaIt")}</button>;
   // A calendar follow-up is the owner's own, whatever the work is; once an event
   // exists its reference stays with the promise, without completing it.
   const calendarUi = calendarEvent
     ? <small className="meeting-calendar-link">{t("meetingCalendarAdded")}</small>
     : handoff.openCalendar && canCalendar(promise, handoff.ownerName)
-      ? <button type="button" className="button meeting-promise-action"
+      ? <button type="button" className="meeting-promise-action"
         onClick={() => handoff.openCalendar!({ draft: draftFromPromise({ ...promise, due: currentDue }), receiptKey: receiptKey ?? undefined })}>{t("meetingAddCalendar")}</button>
       : null;
   if (!arcaIt && !calendarUi) return null;

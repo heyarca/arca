@@ -113,7 +113,6 @@ export interface LocalMeetings {
   setGateway?(update: MeetingGatewayUpdate): Promise<MeetingGateway>;
   list(): Promise<LocalIndex>;
   library?(query?: string): Promise<MeetingRow[]>;
-  recent?(): Promise<MeetingRow[]>;
   detail(id: string): Promise<LocalDetail>;
   /** Null if no local recording is playable. Independent of transcript and note status. */
   getAudio?(id: string, signal?: AbortSignal): Promise<LocalMeetingAudio | null>;

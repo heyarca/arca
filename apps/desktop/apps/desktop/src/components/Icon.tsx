@@ -10,6 +10,7 @@ const icons = {
   settings: <g><circle cx="12" cy="12" r="3.5" /><path d="m12 2 2 3 3-.2.8 3.2L21 10l-1.8 2 1.8 2-3.2 2-.8 3.2-3-.2-2 3-2-3-3 .2L6.2 16 3 14l1.8-2L3 10l3.2-2L7 4.8l3 .2Z" /></g>,
   chevron: <path d="m9 5 7 7-7 7" />,
   back: <path d="m15 5-7 7 7 7" />,
+  import: <path d="M12 4v11m-5-5 5 5 5-5M5 20h14" />,
   arrow: <path d="M12 19V5m-6 6 6-6 6 6" />,
   sync: <path d="M3 11a9 9 0 0 1 16-5l2 2m0-5v5h-5M21 13a9 9 0 0 1-16 5l-2-2m0 5v-5h5" />,
   note: <path d="M5 3h10l4 4v14H5zm3 7h8m-8 4h8m-8 4h5" />,

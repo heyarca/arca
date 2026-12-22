@@ -108,11 +108,13 @@ export function MeetingDraftEditor({ draft, meetingId, flushRef }: {
         </small>
       )}
       {failed && <small className="meeting-draft-issue" role="alert">{t("meetingDraftError")}</small>}
-      <label className="meeting-draft-optin">
-        <input type="checkbox" checked={include} disabled={!ready} onChange={(event) => optIn(event.currentTarget.checked)} />
-        {" "}{t("meetingDraftInclude")}
-      </label>
-      <small className="meeting-draft-privacy">{t("meetingDraftPrivacy")}</small>
+      {(text.trim() || include) && <>
+        <label className="meeting-draft-optin">
+          <input type="checkbox" checked={include} disabled={!ready} onChange={(event) => optIn(event.currentTarget.checked)} />
+          {" "}{t("meetingDraftInclude")}
+        </label>
+        <small className="meeting-draft-privacy">{t("meetingDraftPrivacy")}</small>
+      </>}
     </div>
   );
 }

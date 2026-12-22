@@ -40,11 +40,10 @@ function mount() {
 
 it("tracks the corrected ledger date and marks it apart from the note's extraction", async () => {
   mount();
-  await screen.findByText(en.meetingDueEdit);
-  const row = document.querySelector<HTMLElement>('[data-note-ref="promise:0"]')!;
+  const row = (await screen.findByText(en.meetingDueCorrected, { exact: false })).closest<HTMLElement>('[data-note-ref="promise:0"]')!;
   // The ledger date is effective; the note keeps the originally extracted one.
-  expect(row.textContent).toContain("2026-12-18");
-  expect(row.textContent).not.toContain("2026-12-04");
+  expect(row.textContent).toContain("Dec 18");
+  expect(row.textContent).not.toContain("Dec 4");
   const marker = row.querySelector<HTMLElement>(".meeting-due-corrected")!;
   expect(marker.textContent).toContain(en.meetingDueCorrected);
   expect(marker.getAttribute("title")).toBe(en.meetingDueOriginal.replace("{date}", "2026-12-04"));
@@ -69,9 +68,9 @@ it("saves a corrected date against the seen ledger head and clears it against th
     import: vi.fn(), retry: vi.fn(), automatic: vi.fn().mockResolvedValue(true), setAutomatic: vi.fn(), editPromiseDue,
   };
   render(<LocalLibrary data={fixtureData()} api={api} chrome={null} query="" />);
-  await screen.findByText(en.meetingDueEdit);
+  await screen.findByRole("button", { name: `${en.meetingDueEdit}: Dec 18` });
   const row = () => document.querySelector<HTMLElement>('[data-note-ref="promise:0"]')!;
-  fireEvent.click(within(row()).getByRole("button", { name: en.meetingDueEdit }));
+  fireEvent.click(within(row()).getByRole("button", { name: new RegExp(en.meetingDueEdit) }));
   const dialog = screen.getByRole("dialog", { name: en.meetingDueEditTitle });
   const date = within(dialog).getByLabelText(en.todoDueLabel) as HTMLInputElement;
   expect(date.value).toBe("2026-12-18");
@@ -79,8 +78,8 @@ it("saves a corrected date against the seen ledger head and clears it against th
   fireEvent.click(within(dialog).getByRole("button", { name: en.meetingSpeakerSave }));
   // The sheet closes once the ledger accepted the edit; the next one opens on the saved head, well before the 1.5 s poll.
   await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: en.meetingDueEditTitle })).toBeNull());
-  await vi.waitFor(() => expect(within(row()).getByRole<HTMLButtonElement>("button", { name: en.meetingDueEdit }).disabled).toBe(false), { timeout: 1000 });
-  fireEvent.click(within(row()).getByRole("button", { name: en.meetingDueEdit }));
+  await vi.waitFor(() => expect(within(row()).getByRole<HTMLButtonElement>("button", { name: new RegExp(en.meetingDueEdit) }).disabled).toBe(false), { timeout: 1000 });
+  fireEvent.click(within(row()).getByRole("button", { name: new RegExp(en.meetingDueEdit) }));
   const second = screen.getByRole("dialog", { name: en.meetingDueEditTitle });
   expect((within(second).getByLabelText(en.todoDueLabel) as HTMLInputElement).value).toBe("2026-12-22");
   fireEvent.click(within(second).getByRole("button", { name: en.meetingDueRemove }));
@@ -128,7 +127,7 @@ it("corrects the due date of a snoozed promise the meeting still lists", async (
     editPromiseDue: vi.fn(async (_id, input) => ({ ...snoozed.promiseStates!["p-1"]!, seq: input.expectedSeq + 1, dueLocalDate: input.due })),
   };
   render(<LocalLibrary data={fixtureData()} api={api} chrome={null} query="" />);
-  fireEvent.click(await screen.findByRole("button", { name: en.meetingDueEdit }));
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(en.meetingDueEdit) }));
   const row = document.querySelector<HTMLElement>('[data-note-ref="promise:0"]')!;
   expect(row.querySelector(".meeting-due-corrected")).not.toBeNull();
   const dialog = screen.getByRole("dialog", { name: en.meetingDueEditTitle });

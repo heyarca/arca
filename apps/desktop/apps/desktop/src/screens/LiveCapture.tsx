@@ -37,11 +37,8 @@ export function LiveCaptureCard({ recording, current, onOpen }: {
       <button type="button" className="swiftLib-row meeting-live-card" aria-current={current || undefined} onClick={onOpen}>
         <span className="swiftLib-rowMain">
           <span className="swiftLib-liveTitle"><span className="swiftLib-liveDot" />{t("libraryUiRecordingNow")}</span>
-          <span className="swiftLib-rowMeta">
-            <span>{recording.phase === "recording" ? transcriptTime(recording.elapsedMs / 1000, lang)
-              : t(recording.phase === "paused" ? "libraryUiPaused" : recordingBadges[recording.phase])}</span>
-            <span>{t("libraryUiThisMac")}</span>
-          </span>
+          <span className="swiftLib-rowMeta">{recording.phase === "recording" ? transcriptTime(recording.elapsedMs / 1000, lang)
+            : t(recording.phase === "paused" ? "libraryUiPaused" : recordingBadges[recording.phase])}</span>
         </span>
       </button>
       <RecordingHints recording={recording} className="meeting-live-warning" micOnly="libraryUiMicOnly" />
@@ -76,7 +73,6 @@ export function LiveCaptureStage({ api, recording, control }: {
       <header className="swiftLib-noteHeading">
         <h2 className="swiftLib-noteTitle">{t("libraryUiRecordingNow")}</h2>
         <p className="swiftLib-noteDate">
-          <span className="recording-dot" aria-hidden="true" />
           {t(recordingBadges[recording.phase])}{t("actionsUi.separator")}
           <span role="timer" aria-label={t("recordElapsed")}>{transcriptTime(recording.elapsedMs / 1000, lang)}</span>
         </p>

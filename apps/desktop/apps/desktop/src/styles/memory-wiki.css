@@ -1,20 +1,18 @@
 /* The Wiki side of the Notetaker, in Library's two columns: same list column, same detail pane.
    One accent, Arca orange, only on the "Needs you" count and overdue. */
-.memory { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .memory-lib { --memory-accent: var(--o1); }
-.memory-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 18px 24px 14px; border-bottom: 1px solid var(--line); }
-/* Balance whole tabs across rows only when the labels cannot fit on one line. */
-.memory-segments { display: flex; flex: none; flex-wrap: wrap balance; padding: 3px; gap: 2px; border-radius: 10px; background: var(--surface); }
+.memory-segments { display: flex; flex: none; flex-wrap: wrap; gap: 2px; }
 .memory-segments[data-hidden] { opacity: .45; }
-.memory-segments button { flex: 1 0 0; min-height: 30px; padding: 5px 6px; border: 0; border-radius: 8px; background: transparent; font: 500 14px/20px var(--font); color: var(--dim); white-space: nowrap; }
+.memory-segments button { flex: none; min-height: 28px; padding: 4px 9px; border: 0; border-radius: 8px; background: transparent; font: 500 13px/20px var(--font); color: var(--mute); white-space: nowrap; }
+.memory-segments button:hover { color: var(--ink); }
 .memory-segments button:focus-visible { outline-offset: 0; }
-.memory-segments button[aria-selected="true"] { background: var(--surface2); color: var(--ink); box-shadow: var(--panel-shadow); }
+.memory-segments button[aria-selected="true"] { background: var(--surface3); color: var(--ink); }
 
 .memory-list { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 24px; display: grid; align-content: start; gap: 20px; }
-.memory-group h2 { padding: 0 10px 6px; font: 600 12px/16px var(--font); letter-spacing: .02em; color: var(--mute); }
+.memory-group h2 { padding: 0 10px 4px; font: 500 12px/16px var(--font); letter-spacing: 0; color: var(--mute); }
 .memory-group[data-accent] h2 { color: var(--memory-accent); }
 .memory-group ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
-.memory-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--ink); text-align: start; }
+.memory-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); text-align: start; }
 .memory-row:hover { background: var(--surface); }
 .memory-row[aria-current] { background: var(--surface3); }
 .memory-row-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
@@ -67,15 +65,6 @@
 .memory-empty { display: grid; justify-items: center; gap: 10px; padding: 40px 16px; text-align: center; }
 .memory-empty p { color: var(--mute); font: 400 15px/21px var(--font); max-width: 30ch; }
 
-/* Recent recordings: three quiet rows above the segments. */
-.memory-recent { display: grid; gap: 6px; }
-.memory-recent-head { display: flex; align-items: baseline; justify-content: space-between; max-width: 960px; }
-.memory-recent h2 { font: 600 12px/16px var(--font); letter-spacing: .02em; color: var(--mute); }
-.memory-recent ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-width: 960px; }
-.memory-recording { display: grid; gap: 2px; width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: transparent; color: var(--ink); text-align: start; }
-.memory-recording:hover { background: var(--surface); }
-.memory-recent-note { color: var(--mute); font: 400 14px/20px var(--font); }
-.memory-recording-state { font: 500 12px/16px var(--font); color: var(--mute); }
 .memory-writing { font: 400 18px/29px var(--font); color: var(--ink); white-space: pre-wrap; }
 
 /* Forgetting one saved quote: a quiet entry point, then a confirm with what will be forgotten. */
@@ -93,11 +82,9 @@
 
 /* Narrow: list, then detail with a back button. */
 @media (max-width: 760px) {
-  .memory-top { padding: 14px 16px 12px; }
   .memory-lib[data-detail] .swiftLib-list, .memory-lib:not([data-detail]) .memory-detail { display: none; }
   .memory-back { display: inline-flex; align-items: center; gap: 4px; margin: 12px 0 0 12px; padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: var(--link); font: 500 15px/20px var(--font); }
   .memory-page { padding: 16px 16px 40px; }
-  .memory-recent ul { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Notes from the connected Obsidian vault: an offer, then a one-line status. */
@@ -107,5 +94,5 @@
 .memory-notes-text p { margin: 0; font: 400 13px/18px var(--font); color: var(--mute); }
 .memory-notes-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .memory-notes-actions .button { max-width: 100%; overflow-wrap: anywhere; }
-.memory-notes-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 8px 24px; border-bottom: 1px solid var(--line); font: 500 13px/18px var(--font); color: var(--dim); }
+.memory-notes-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 10px 12px 0 24px; font: 400 13px/18px var(--font); color: var(--mute); }
 .memory-more { margin: 8px 10px 0; }

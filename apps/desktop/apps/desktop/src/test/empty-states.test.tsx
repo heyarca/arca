@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { App } from "../App";
 import type { DesktopData } from "../data/contract";
@@ -8,7 +8,7 @@ import { fixtureData } from "./fixtures";
 
 const emptyIndex: MemoryIndex = { ownerId: "me", entries: [], promises: [], decisions: [] };
 const noMeetings = {
-  list: async () => ({ meetings: [], promises: [] }), recent: async () => [], library: async () => [], detail: async () => { throw new Error("unused"); },
+  list: async () => ({ meetings: [], promises: [] }), library: async () => [], detail: async () => { throw new Error("unused"); },
   import: async () => "", retry: async () => "", automatic: async () => false, setAutomatic: async (v: boolean) => v,
 };
 /** A Mac Arca was just installed on: nothing recorded, no chats, nothing in the wiki. */
@@ -31,9 +31,6 @@ describe.each(["en", "ko"] as const)("a new Mac in %s", (lang) => {
     localStorage.setItem("appLanguage", lang);
     render(<App data={newMac()} />);
     fireEvent.click(await screen.findByRole("button", { name: labels.libraryUiWiki }));
-    const recent = within(await screen.findByRole("region", { name: labels.memoryRecentRecordings }));
-    expect(await recent.findByText(labels.memoryNoRecordings)).toBeTruthy();
-    expect(recent.queryByRole("button")).toBeNull();
     for (const [tab, text] of [[labels.memoryPeople, labels.memoryEmptyPeople], [labels.memoryProjects, labels.memoryEmptyProjects],
       [labels.memoryWritings, labels.memoryEmptyWritings], [labels.memoryBiography, labels.memoryEmptyBiography]] as const) {
       fireEvent.click(screen.getByRole("tab", { name: tab }));
@@ -48,13 +45,10 @@ it("shows the first real recording and person instead of the empty lines", async
   const row = { id: "m1", createdAt: Date.parse("2026-12-04T09:00:00Z"), phase: "complete" as const, title: "Design sync", tldr: null, provider: null, model: null };
   render(<App data={newMac({
     memoryIndex: async () => ({ ...emptyIndex, entries: [{ id: "p1", kind: "person", name: "Riley Example", lastAt: row.createdAt, role: null, org: null }] }),
-    localMeetings: { ...noMeetings, recent: async () => [row], library: async () => [row] },
+    localMeetings: { ...noMeetings, library: async () => [row] },
   })} />);
   expect(await screen.findByRole("button", { name: /Design sync/ })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: labels.libraryUiWiki }));
   expect(await screen.findByRole("button", { name: "Riley Example" })).toBeTruthy();
   expect(screen.queryByText(labels.memoryEmptyPeople)).toBeNull();
-  const recent = within(screen.getByRole("region", { name: labels.memoryRecentRecordings }));
-  expect(await recent.findByRole("button", { name: /Design sync/ })).toBeTruthy();
-  expect(recent.queryByText(labels.memoryNoRecordings)).toBeNull();
 });

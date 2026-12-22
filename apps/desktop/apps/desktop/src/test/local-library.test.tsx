@@ -36,6 +36,11 @@ it("keeps one Auto Yes exclusion and one transfer control across idle refreshes 
   const view = render(<LocalLibrary data={wikiData} api={api} chrome={null} query="" />);
   try {
     await act(async () => {});
+    // What leaves this Mac is folded at the end of the recording.
+    const options = () => screen.getByText(labels.meetingOptions).closest("details")!;
+    expect(options().open).toBe(false);
+    fireEvent.click(screen.getByText(labels.meetingOptions));
+    expect(options().open).toBe(true);
     const checkbox = () => screen.getByRole<HTMLInputElement>("checkbox", { name: new RegExp(labels["autoYes.exclude"]) });
     const original = checkbox();
     await act(async () => { fireEvent.click(original); });
@@ -141,4 +146,32 @@ it("opens the Brain dossier by participant ID even before the list refreshes", a
   fireEvent.click(await screen.findByRole("button", { name: "Guest" }));
   expect(await screen.findByText("Guest dossier")).toBeTruthy();
   expect(memoryEntity).toHaveBeenCalledWith("guest-id");
+});
+
+it("starts a finished recording with its to-dos and summary, and names what wrote it only in the options", async () => {
+  const row = { id: "r", title: "Planning", tldr: "Ship on Friday.", phase: "complete" as const, createdAt: 0, durationMs: 18 * 60_000, provider: "codex", model: "gpt-6.2-sol" };
+  const api = apiWith(async () => ({ meetings: [row], promises: [] }));
+  api.draft = { read: vi.fn(async () => ({ text: "", includeInNotes: false, updatedAt: null })), save: vi.fn() };
+  api.getAudio = async () => null;
+  api.detail = async () => ({ downloaded: 0, total: 0, meeting: { ...row, transcriptionMs: 0, notesMs: 0, error: null, transcription: "local" as const,
+    segments: [{ startMs: 1000, endMs: 2000, text: "I will write the plan.", channel: "mic" }],
+    notes: { title: "Planning", tldr: "Ship on Friday.", decisions: ["Ship it"], topics: [{ title: "Context", body: "The client agreed." }],
+      promises: [{ receipt: null, who: "Alex", what: "Write the plan", due: null, segment: 0, beneficiary: null }] } } });
+  render(<LocalLibrary data={wikiData} api={api} chrome={null} query="" />);
+  const page = within(await screen.findByRole("article"));
+  expect(page.getAllByRole("heading").map((heading) => heading.textContent)).toEqual(
+    ["Planning", labels.todosTitle, labels.summary, labels.decisions, "Context", labels.meetingDraftTitle]);
+  // The list says when it was and how long, without a picture or the start of the notes.
+  const listed = screen.getByRole("button", { name: /Planning/ });
+  expect(listed.querySelector("svg, img")).toBeNull();
+  expect(listed.textContent).toMatch(/^Planning\d{1,2}:\d{2} [AP]M · 18 min$/);
+  // Notes of one's own ask nothing until there is a word in them.
+  expect(page.queryByRole("checkbox")).toBeNull();
+  // A missing sound file matters where it would be played from.
+  expect(page.queryByText(labels.meetingAudioMissing)).toBeNull();
+  fireEvent.click(page.getByRole("tab", { name: labels.transcript }));
+  expect(page.getByText(labels.meetingAudioMissing)).toBeTruthy();
+  const options = page.getByText(labels.meetingOptions).closest("details")!;
+  expect(options.textContent).toContain(labels.meetingScribeStatusLocal);
+  expect(options.textContent).toContain("GPT-6.2 Sol");
 });

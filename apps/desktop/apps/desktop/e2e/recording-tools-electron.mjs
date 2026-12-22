@@ -51,8 +51,8 @@ async function proof(theme) {
     await win.loadURL(`${url}&theme=${theme}`);
     await wait('document.querySelectorAll(".recording-tools-header-actions button").length === 3 && document.querySelector(".recording-audio-wave rect")');
     await js("document.fonts.ready.then(() => true)");
-    assert.deepEqual(await js('[...document.querySelectorAll(".recording-tools-header-actions button")].map(x => x.getBoundingClientRect().width)'), [43, 43, 43]);
-    assert.equal(await js('document.querySelector(".swiftLib-titlePill").textContent'), "Synthetic release handoff");
+    assert.deepEqual(await js('[...document.querySelectorAll(".recording-tools-header-actions button")].map(x => x.getBoundingClientRect().width)'), [32, 32, 32]);
+    assert.equal(await js('document.querySelector(".swiftLib-noteTitle").textContent'), "Synthetic release handoff");
     await shot("header");
     await click('[aria-label="Share notes"]');
     assert.match((await measure("shares"))[0], /Original synthetic summary\./);
@@ -132,7 +132,7 @@ async function proof(theme) {
     assert.equal(await js(`document.querySelector('[aria-label="Share notes"]')`), null);
     await click(selectTab);
     await click(actions);
-    await enabled("Summarize again");
+    await enabled("Generate notes");
     await key("Escape", 27);
     await click(transcript);
     await enabled("Copy transcript");
@@ -146,9 +146,8 @@ async function proof(theme) {
     await click(transcript);
     await enabled("Copy transcript");
     assert.equal(await js(`(() => {
-      const title = document.querySelector('.swiftLib-titlePill').getBoundingClientRect();
       const menu = document.querySelector('[role=menu]').getBoundingClientRect();
-      return title.width > 75 && menu.left >= 8 && menu.right <= innerWidth - 8;
+      return menu.left >= 8 && menu.right <= innerWidth - 8;
     })()`), true);
     await shot("narrow-transcript");
     return { reads: await measure("reads"), asks: await measure("asks"), summaries: await measure("summaries"), renames: await measure("renames"), saves: saves.map(x => x.format), removed: await measure("removes") };

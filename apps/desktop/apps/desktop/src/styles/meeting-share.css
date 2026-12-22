@@ -1,4 +1,4 @@
-.meeting-share { gap: 14px; }
+.meeting-share { gap: 12px; }
 .meeting-share .button { align-self: flex-start; min-height: 36px; padding: 0 16px; border-radius: 18px; }
 .meeting-share-field { display: grid; gap: 6px; color: var(--dim); font: 500 13px/18px var(--font); }
 .meeting-share-field textarea,
@@ -9,7 +9,7 @@
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: var(--surface2);
+  background: transparent;
   color: var(--ink);
   font: 400 14px/20px var(--font);
 }
@@ -23,7 +23,7 @@
   max-width: 100%;
   padding: 4px 4px 4px 10px;
   border-radius: 999px;
-  background: var(--surface2);
+  background: var(--surface);
   color: var(--ink);
   font: 400 13px/18px var(--font);
   overflow-wrap: anywhere;
@@ -55,11 +55,11 @@ button.meeting-share-chip { min-height: 30px; padding-inline-end: 10px; border: 
 .meeting-pdf { display: grid; gap: 6px; }
 .meeting-pdf-chip {
   display: inline-flex; align-items: center; gap: 12px; justify-self: start; max-width: 100%;
-  padding: 10px 16px 10px 12px; border: 1px solid var(--line2); border-radius: 14px;
-  background: var(--surface2); color: var(--ink); text-align: start; cursor: pointer;
+  padding: 8px 14px 8px 10px; border: 1px solid var(--line2); border-radius: 12px;
+  background: transparent; color: var(--ink); text-align: start; cursor: pointer;
   transition: background-color .12s, transform .12s;
 }
-.meeting-pdf-chip:hover:not(:disabled) { background: var(--surface3); }
+.meeting-pdf-chip:hover:not(:disabled) { background: var(--surface); }
 .meeting-pdf-chip:active:not(:disabled) { transform: scale(.98); }
 .meeting-pdf-chip:disabled { cursor: progress; opacity: 1; }
 .meeting-pdf-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

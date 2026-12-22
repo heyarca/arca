@@ -261,13 +261,17 @@ it("keeps typed notes local unless this recording opts into note generation", as
     library({ api, recording: liveStatus() });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     fireEvent.click(screen.getByRole("button", { name: new RegExp(labels.libraryUiRecordingNow) }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    // The question comes with the first word.
+    expect(screen.queryByText(labels.meetingDraftPrivacy)).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: labels.meetingDraftTitle }), { target: { value: "note" } });
     expect(screen.getByText(labels.meetingDraftPrivacy)).toBeTruthy();
     const optin = screen.getByRole("checkbox", { name: labels.meetingDraftInclude }) as HTMLInputElement;
     expect(optin.checked).toBe(false);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     fireEvent.click(optin);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(draft.save).toHaveBeenCalledWith("capture-1", "", true);
+    expect(draft.save).toHaveBeenCalledWith("capture-1", "note", true);
   } finally { vi.useRealTimers(); }
 });
 
@@ -297,7 +301,7 @@ it("keeps the saved draft read-only until a failed read succeeds on retry", asyn
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     const box = screen.getByRole("textbox", { name: labels.meetingDraftTitle }) as HTMLTextAreaElement;
     expect(box.disabled).toBe(true);
-    expect((screen.getByRole("checkbox", { name: labels.meetingDraftInclude }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByRole("checkbox", { name: labels.meetingDraftInclude })).toBeNull();
     expect(screen.getByRole("alert").textContent).toContain(labels.meetingDraftLoadError);
     draft.read.mockImplementation(async () => stored);
     fireEvent.click(screen.getByRole("button", { name: labels.meetingRetry }));

@@ -46,7 +46,7 @@ it("renames one identity without changing the text or conflating the other track
   const api = makeApi({ turns, revision: "v1", editable: true, resplit: "noAudio" });
   mount(api);
   fireEvent.click(await screen.findByRole("tab", { name: en.transcript }));
-  expect((screen.getByRole("button", { name: en.meetingSpeakerRedo }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.queryByRole("button", { name: en.meetingSpeakerRedo })).toBeNull();
   expect(screen.getByText(en.meetingSpeakerNoAudio)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Edit speaker: Microphone" }));
   const dialog = await screen.findByRole("dialog", { name: en.meetingSpeakerEditTitle });

@@ -120,6 +120,7 @@ it("reports only actual copy and write results and treats save-dialog cancellati
   copy.mockRejectedValueOnce(new Error("denied"));
   await select("Copy as Markdown", "Note actions");
   expect(await screen.findByText("The clipboard is unavailable.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "Transcript" }));
   save.mockResolvedValueOnce("cancelled");
   await select("Export as Markdown (.md)");
   await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ format: "md", title: "Project Cedar" })));

@@ -1,8 +1,8 @@
 /* Notes (내 메모): the block editor, the slash menu, the sort chips, quick capture and the note chat.
    Same tokens as Memory, so light and dark follow the app. One accent: the ✦ and new-row glow. */
-.memory-new-note { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; padding: 4px 12px; border: 1px solid var(--line2);
-  border-radius: 999px; background: var(--surface2); color: var(--ink); font: 600 13px/18px var(--font); cursor: pointer; }
-.memory-new-note:hover { background: var(--surface); }
+.memory-new-note { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: auto; padding: 6px 10px; border: 0;
+  border-radius: 8px; background: transparent; color: var(--dim); font: 500 13px/20px var(--font); cursor: pointer; }
+.memory-new-note:hover { background: var(--surface); color: var(--ink); }
 .memory-new-note .icon { width: 15px; height: 15px; }
 .memory-notes-bar { align-items: center; }
 

@@ -1,9 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "../App";
-import { Library } from "../screens/Library";
-import { RecentRecordings } from "../screens/MemoryWiki";
-import type { MeetingPhase } from "../data/localMeetings";
 import { buildSection, dossierOf, promiseGroups, searchIndex, sortedDecisions } from "../data/memory";
 import type { MemoryDay, MemoryDecision, MemoryIndex, MemoryPage, MemoryPromise } from "../data/memory";
 import { catalogs } from "../strings/catalog";
@@ -195,41 +192,12 @@ describe("Memory spec 2026-12-01", () => {
     import: async () => "", retry: async () => "", automatic: async () => true, setAutomatic: async (v: boolean) => v,
   };
 
-  it("opens a recent recording directly and See all focuses the full library search", async () => {
-    const detail = vi.fn(meetings.detail);
-    render(<Library data={{ ...memoryData({ index: index() }), localMeetings: { ...meetings, detail } }} relay={null} openProfile={() => {}} startWiki />);
-    const recent = within(await screen.findByRole("region", { name: labels.memoryRecentRecordings }));
-    expect(await recent.findByRole("button", { name: /Pilot planning.*32.*Ready/i })).toBeTruthy();
-    expect(recent.queryByText("Old one")).toBeNull();
-    fireEvent.click(recent.getByRole("button", { name: /Weekly sync/ }));
-    await waitFor(() => expect(detail).toHaveBeenCalledWith("m1"));
-    fireEvent.click(screen.getByRole("button", { name: labels.libraryUiWiki }));
-    fireEvent.click(await screen.findByRole("button", { name: labels.memorySeeAll }));
-    expect(document.activeElement).toBe(screen.getByPlaceholderText(labels.libraryUiSearchLibrary));
-    expect(await screen.findByRole("button", { name: /Old one/ })).toBeTruthy();
-  });
-
   it("lists recordings with their current states", async () => {
     render(<App data={{ ...memoryData({ index: index() }), localMeetings: meetings }} />);
-    expect((await screen.findByRole("button", { name: /Pilot planning/ })).textContent).toContain(labels.meetingComplete);
+    // A finished recording says when it was and how long; only one that is not finished says where it stands.
+    expect((await screen.findByRole("button", { name: /Pilot planning/ })).textContent).toMatch(/^Pilot planning\d{1,2}:\d{2} [AP]M · 32 min$/);
     expect(screen.getByRole("button", { name: new RegExp(labels.meetingUntitled) }).textContent).toContain(labels.meetingTranscribing);
     expect(screen.getByRole("button", { name: /Old one/ })).toBeTruthy();
-  });
-
-  it("calls a recent recording Processing only while it is being worked on", async () => {
-    const states: Record<MeetingPhase, string> = {
-      queued: labels.memoryProcessing, downloading: labels.memoryProcessing, transcribing: labels.memoryProcessing,
-      writing: labels.memoryProcessing, saving: labels.memoryProcessing,
-      // Where a recording without notes ends.
-      transcriptReady: labels.meetingTranscriptReady,
-      complete: labels.memoryReady, failed: labels.meetingFailed,
-    };
-    const row = (await meetings.list()).meetings[0]!;
-    const recent = (Object.keys(states) as MeetingPhase[]).map((phase) => ({ ...row, id: phase, title: phase, phase }));
-    render(<RecentRecordings api={{ ...meetings, recent: async () => recent }} onOpen={() => {}} />);
-    await screen.findByText("queued");
-    expect(Object.fromEntries(recent.map(({ title }) =>
-      [title, screen.getByText(title).closest("button")!.querySelector(".memory-recording-state")?.textContent]))).toEqual(states);
   });
 
   it("reports a failed recordings list and distinguishes failed recordings", async () => {
