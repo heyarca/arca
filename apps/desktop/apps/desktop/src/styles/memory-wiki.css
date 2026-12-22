@@ -1,7 +1,7 @@
 /* The Wiki side of the Notetaker, in Library's two columns: same list column, same detail pane.
    One accent, Arca orange, only on the "Needs you" count and overdue. */
 .memory-lib { --memory-accent: var(--o1); }
-.memory-segments { display: flex; flex: none; flex-wrap: wrap; gap: 2px; }
+.memory-segments { display: flex; flex: none; flex-wrap: wrap balance; gap: 2px; }
 .memory-segments[data-hidden] { opacity: .45; }
 .memory-segments button { flex: none; min-height: 28px; padding: 4px 9px; border: 0; border-radius: 8px; background: transparent; font: 500 13px/20px var(--font); color: var(--mute); white-space: nowrap; }
 .memory-segments button:hover { color: var(--ink); }
