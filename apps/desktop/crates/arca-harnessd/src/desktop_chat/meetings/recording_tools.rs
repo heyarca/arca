@@ -23,8 +23,9 @@ pub(super) async fn text(
     phone: Option<Extension<super::super::idle::FromPhone>>,
 ) -> Result<Json<Value>> {
     let m = s.get(id)?;
+    let (turns, segments) = speakers::export(&s, &m, phone.is_none())?;
     Ok(Json(
-        json!({"createdAt":m.created_at,"notes":promises::effective_notes(&s, &m)?,"segments":speakers::export_segments(&s, &m, phone.is_none())?}),
+        json!({"createdAt":m.created_at,"notes":promises::effective_notes(&s, &m)?,"turns":turns,"segments":segments}),
     ))
 }
 

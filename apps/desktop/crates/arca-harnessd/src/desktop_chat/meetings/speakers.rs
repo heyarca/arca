@@ -121,15 +121,16 @@ impl View {
     }
 }
 
-/// Plain-text row menu reads do not load audio or check model resources.
-pub(super) fn export_segments(s: &Meetings, m: &Meeting, local: bool) -> Result<Value> {
+/// The turns and the labelled transcript for the row menu's plain text.
+/// These reads do not load audio or check model resources.
+pub(super) fn export(s: &Meetings, m: &Meeting, local: bool) -> Result<(Value, Value)> {
     let annotations = load(s, m.id)?;
     let keys = keys(m);
     let mut turns = resolved(m, &keys, &annotations);
     if local {
         correct_labels(&mut turns, &keys, &annotations);
     }
-    Ok(annotate_segments(m, &turns))
+    Ok((json!(turns), annotate_segments(m, &turns)))
 }
 
 /// Keep the UI's meeting-local ordinals, never names, recording keys or
@@ -2225,10 +2226,14 @@ echo '{"transcription":[{"offsets":{"from":0,"to":1000},"text":"One"},{"offsets"
             .await
             .unwrap();
         assert!(!remote.to_string().contains("Private alias"));
+        assert_eq!(remote["turns"], json!(before.turns));
         let Json(export) = recording_tools::text(State(s.clone()), Path(m.id), None)
             .await
             .unwrap();
         assert_eq!(export["segments"][1]["speaker"], "Private alias");
+        // Copied notes name a task's owner from the line it was taken on.
+        assert_eq!(export["turns"], json!(local.turns));
+        assert_eq!(export["turns"][1]["correctedFrom"]["number"], 1);
         assert!(
             serde_json::from_value::<TurnEdit>(json!({
                 "revision":local.revision, "speakerId":local.turns[1].id, "segment":1

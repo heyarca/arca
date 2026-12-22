@@ -50,7 +50,8 @@ fn effective(s: &Meetings, id: Uuid) -> (NoteDraft, bool) {
         mut note,
         confirmed_after_stop,
     } = super::read::<Stored>(&path(s, id)).unwrap_or_default();
-    let omitted = !confirmed_after_stop
+    let omitted = note.include_in_notes
+        && !confirmed_after_stop
         && match s.folder(id).join("meeting.json").try_exists() {
             Ok(false) => false,
             Ok(true) => s.get(id).map(|m| m.choice.omit_draft).unwrap_or(true),
@@ -247,6 +248,27 @@ mod tests {
         assert_eq!(for_notes(&s, m.id), "saved words");
         let _ = route(false).await.unwrap();
         assert_eq!(for_notes(&s, m.id), "");
+    }
+
+    #[tokio::test]
+    async fn only_notes_meant_for_the_summary_are_reported_as_left_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = service(tmp.path());
+        let mut m = fixture(&s);
+        m.choice = serde_json::from_value(json!({"omitDraft":true})).unwrap();
+        s.save(&m).unwrap();
+        for wanted in [false, true] {
+            let note = Json(SaveDraft {
+                text: "saved words".into(),
+                include_in_notes: wanted,
+            });
+            let Json(saved) = save(State(s.clone()), None, Path(m.id), note)
+                .await
+                .unwrap();
+            assert_eq!(saved["omittedAtStop"] == json!(true), wanted);
+            assert_eq!(saved["includeInNotes"], false);
+            assert_eq!(for_notes(&s, m.id), "");
+        }
     }
 
     #[tokio::test]
