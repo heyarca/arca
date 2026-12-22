@@ -1,4 +1,4 @@
-// Dev server for the Memory → Notes fixture: the shared fixtures import vitest, so alias it to a stub.
+// Dev server for the My notes fixture: the shared fixtures import vitest, so alias it to a stub.
 import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";

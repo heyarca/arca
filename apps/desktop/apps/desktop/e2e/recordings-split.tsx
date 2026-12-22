@@ -1,4 +1,4 @@
-// Visual proof for Memory → Library → Recordings: the shared resizable split, a meeting note with
+// Visual proof for Notetaker → Recordings: the shared resizable split, a meeting note with
 // a table (theme ink, no fade) and its diagram, and the PDF attachment chip and preview. Synthetic
 // data only. Params: theme=light|dark, wiki, lang=en|ko, bullets (3–5 bullet TL;DR), share=ready|connect, audio (synthetic PCM playback). The page prints the PDF
 // through window.arcaPrintPdf when the capture script exposes it (Chromium's printToPDF, as Electron).
