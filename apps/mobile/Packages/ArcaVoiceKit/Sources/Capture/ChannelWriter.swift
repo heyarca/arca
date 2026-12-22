@@ -52,9 +52,6 @@ final class ChannelWriter: @unchecked Sendable {
         }
     }
 
-    /// For the recovery queue, while the audio thread keeps writing.
-    var writtenFrames: Int64 { lock.withLock { framesWritten } }
-
     var elapsed: TimeInterval {
         Double(framesWritten) / Self.fileSampleRate
     }
