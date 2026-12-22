@@ -1940,6 +1940,7 @@
   "taskUntitled": "Work",
   "taskWaiting": "Starting",
   "taskRunning": "Working",
+  "needsYou": "Needs you",
   "taskDone": "Done",
   "taskFailed": "Failed",
   "taskStopped": "Stopped",
