@@ -494,10 +494,32 @@ fn capture_audio(s: &Meetings, m: &Meeting, channels: &[Channel]) -> Option<Audi
     Some(Audio::Capture { artifacts, channel })
 }
 
-fn separating(s: &Meetings, id: Uuid) -> bool {
+pub(super) fn separating(s: &Meetings, id: Uuid) -> bool {
     s.separating
         .lock()
         .is_ok_and(|pending| pending.contains(&id))
+}
+
+/// Marks a meeting whose speaker numbers are still being worked out, until the
+/// new ones are saved or the attempt ends in any other way.
+struct Separating(MeetingsApp, Uuid);
+
+impl Separating {
+    fn mark(s: &MeetingsApp, id: Uuid) -> Result<Self> {
+        s.separating
+            .lock()
+            .map_err(|_| Failure("speaker state unavailable"))?
+            .insert(id);
+        Ok(Self(s.clone(), id))
+    }
+}
+
+impl Drop for Separating {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = self.0.separating.lock() {
+            pending.remove(&self.1);
+        }
+    }
 }
 
 fn view(s: &Meetings, m: &Meeting, annotations: &Annotations, pending: bool) -> View {
@@ -595,10 +617,10 @@ pub(super) async fn correct_turn(
     Json(request): Json<TurnEdit>,
 ) -> Result<Json<()>> {
     require_local(phone)?;
-    let _guard = s
-        .worker
-        .try_lock()
-        .map_err(|_| Failure("speaker edit busy"))?;
+    let busy = || Failure("speaker edit busy");
+    // A summary or an answer in progress was given the current numbers.
+    let _action = s.recording_action.try_lock().map_err(|_| busy())?;
+    let _guard = s.worker.try_lock().map_err(|_| busy())?;
     let m = s.get(id)?;
     let mut annotations = load(&s, id)?;
     let mut before = view(&s, &m, &annotations, separating(&s, id));
@@ -715,6 +737,19 @@ pub(super) fn is_work_file(name: &str) -> bool {
         })
 }
 
+/// Drop the audio copies of an analysis that was cut off with the app. Nothing
+/// reads them again, and audio retention only knows the recording itself.
+pub(super) fn remove_work_files(folder: &FsPath) {
+    for file in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if file.file_name().to_str().is_some_and(is_work_file)
+            && file.file_type().is_ok_and(|kind| kind.is_file())
+            && fs::remove_file(file.path()).is_err()
+        {
+            eprintln!("Could not remove an unfinished speaker analysis");
+        }
+    }
+}
+
 pub(super) fn save(s: &Meetings, id: Uuid, annotations: &Annotations) -> Result<()> {
     let mut output = work_file(&s.folder(id), ".tmp")?;
     serde_json::to_writer(output.as_file_mut(), annotations)
@@ -744,16 +779,20 @@ pub(super) async fn resplit(
     Path(id): Path<Uuid>,
     Json(request): Json<Resplit>,
 ) -> Result<Json<Outcome>> {
-    let split = s
-        .speaker_worker
-        .try_lock()
-        .map_err(|_| Failure("speaker separation is busy"))?;
+    let busy = || Failure("speaker separation is busy");
+    let split = s.speaker_worker.try_lock().map_err(|_| busy())?;
     let m = s.get(id)?;
     let mut annotations = load(&s, id)?;
     let before = view(&s, &m, &annotations, separating(&s, id));
     if before.revision != request.revision || before.resplit != Availability::Ready {
         return Err(Failure("speaker separation is unavailable"));
     }
+    // A summary or an answer in progress was given the current numbers, and one
+    // that starts later waits for the mark. Holding the lock itself for the whole
+    // analysis would also block questions about other meetings.
+    let action = s.recording_action.try_lock().map_err(|_| busy())?;
+    let _mark = Separating::mark(&s, id)?;
+    drop(action);
     let result = analyze(&s, &m, &before.turns, &mut annotations).await?;
     // Automatic analysis already holds the meetings worker. Never wait on
     // that worker with the diarizer locked.
@@ -844,12 +883,10 @@ async fn separate_with_budget(
             save(s, id, &annotations)
         }
         Err(_) => {
-            s.separating
-                .lock()
-                .map_err(|_| Failure("speaker state unavailable"))?
-                .insert(id);
+            let mark = Separating::mark(s, id)?;
             let app = s.clone();
             tokio::spawn(async move {
+                let _mark = mark;
                 // Never wait for the global writer while holding speaker_worker.
                 let result = match pass.await {
                     Ok(Ok((original, annotations))) => {
@@ -860,9 +897,6 @@ async fn separate_with_budget(
                 };
                 if result.is_err() {
                     eprintln!("Local speaker analysis unavailable, keeping channel labels");
-                }
-                if let Ok(mut pending) = app.separating.lock() {
-                    pending.remove(&id);
                 }
             });
             Ok(())
@@ -1578,6 +1612,95 @@ mod tests {
         let reply = actions::resummarize(State(s.clone()), Path(id), None, Json(input)).await;
         assert!(matches!(reply,Err(Failure(message)) if message.contains("changed")));
         assert!(s.get(id).unwrap().notes.is_none());
+    }
+
+    #[tokio::test]
+    async fn speaker_numbers_stay_put_while_a_summary_or_answer_uses_them() {
+        let folder = tempdir().unwrap();
+        let (s, mut m, calls) = pending_transcript(folder.path());
+        process_notes(&s, &mut m, NotesRun::Automatic)
+            .await
+            .unwrap();
+        let before = display(&s, &m, true).unwrap();
+        let edit = || {
+            correct_turn(
+                State(s.clone()),
+                Path(m.id),
+                None,
+                Json(TurnEdit {
+                    revision: before.revision.clone(),
+                    segment: 0,
+                    speaker_id: before.turns[0].id.clone(),
+                    choice: Some(Correction::Voice(before.turns[1].id.clone())),
+                }),
+            )
+        };
+        let running = s.recording_action.lock().await;
+        assert!(matches!(edit().await, Err(Failure("speaker edit busy"))));
+        let redo = Json(Resplit {
+            revision: before.revision.clone(),
+        });
+        assert!(resplit(State(s.clone()), Path(m.id), redo).await.is_err());
+        assert_eq!(fs::read(&calls).unwrap(), b"x", "the helper ran again");
+        assert_eq!(ordinals(&s, &m), [Some(1), Some(2)]);
+        drop(running);
+        assert!(edit().await.is_ok());
+        assert_eq!(ordinals(&s, &m), [Some(2), Some(2)]);
+    }
+
+    #[tokio::test]
+    async fn redoing_the_speakers_stops_a_new_summary_before_it_is_paid_for() {
+        let folder = tempdir().unwrap();
+        let (s, mut m, calls) = pending_transcript(folder.path());
+        process_notes(&s, &mut m, NotesRun::Automatic)
+            .await
+            .unwrap();
+        let helper = calls.with_extension("");
+        fs::write(
+            &helper,
+            r#"#!/bin/sh
+while [ ! -e "$0.go" ]; do sleep 0.02; done
+echo '[{"voice":"a","startMs":0,"endMs":1000},{"voice":"b","startMs":1000,"endMs":2000}]'
+"#,
+        )
+        .unwrap();
+        let paid = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = paid.clone();
+        s.set_model_call(move |_| {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(json!({"title":"Brief","tldr":"Nothing due","topics":[],"decisions":[],"promises":[]}).to_string())
+        });
+        let summarize = || {
+            let request =
+                json!({"expectedRevision":actions::revision(&m).unwrap(),"expectedNoteModel":null});
+            actions::resummarize(
+                State(s.clone()),
+                Path(m.id),
+                None,
+                Json(serde_json::from_value(request).unwrap()),
+            )
+        };
+        let revision = detail(&s, &m).unwrap().revision;
+        let redo = tokio::spawn(resplit(
+            State(s.clone()),
+            Path(m.id),
+            Json(Resplit { revision }),
+        ));
+        tokio::time::timeout(Duration::from_secs(4), async {
+            while detail(&s, &m).unwrap().resplit != Availability::Processing {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("a redo is visible while it runs");
+        assert!(summarize().await.is_err());
+        assert_eq!(paid.load(std::sync::atomic::Ordering::SeqCst), 0);
+        fs::write(helper.with_extension("go"), b"").unwrap();
+        let Json(outcome) = redo.await.unwrap().unwrap();
+        assert!(matches!(outcome, Outcome::Split { count: 2 }));
+        assert!(detail(&s, &m).unwrap().resplit == Availability::Ready);
+        assert!(summarize().await.is_ok());
+        assert_eq!(paid.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

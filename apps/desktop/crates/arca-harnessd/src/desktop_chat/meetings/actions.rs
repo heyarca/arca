@@ -440,6 +440,11 @@ pub(super) async fn resummarize(
             "the recording changed; try again with its latest notes",
         ));
     }
+    // Numbers that arrive while the model works make its result stale after it
+    // has been paid for, so wait for them first.
+    if speakers::separating(&s, id) {
+        return Err(Failure("a meeting is processing"));
+    }
     let selection = s.manual_note_model(input.expected_note_model)?;
     let speakers = speakers::ordinals(&s, &m);
     let paid_model = selection.as_ref().filter(|model| model.allow_metered);
@@ -562,6 +567,7 @@ pub(super) async fn resummarize(
     if !same_notes {
         diagram::before_resummarize(&s, id, notes)?;
     }
+    let replaced = notes.clone();
     notes.tldr = summary;
     notes.decisions = decisions;
     for (index, body) in topics {
@@ -589,6 +595,9 @@ pub(super) async fn resummarize(
         current.thread = None;
         current.provider = Some(model.provider.clone());
         current.model = Some(model.model.clone());
+    }
+    if !same_notes {
+        corrections::remember(&s, &replaced, &current)?;
     }
     s.save(&current)?;
     Ok(Json(true))
@@ -1067,6 +1076,80 @@ mod tests {
             .is_err()
         );
         assert_eq!(count.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn pending_speaker_labels_stop_a_summary_before_the_model_is_called() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        s.save(&m).unwrap();
+        let notes = m.notes.as_ref().unwrap();
+        let reply = repeated_summary(&arca_hashline::tag(1, &notes.tldr), &notes.decisions[0]);
+        let count = Arc::new(AtomicUsize::new(0));
+        let calls = count.clone();
+        s.set_model_call(move |_| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(reply.clone())
+        });
+        let summarize = || {
+            resummarize(
+                State(s.clone()),
+                Path(m.id),
+                None,
+                Json(Resummarize {
+                    expected_note_model: None,
+                    expected_revision: revision(&m).unwrap(),
+                }),
+            )
+        };
+        s.separating.lock().unwrap().insert(m.id);
+        assert!(summarize().await.is_err());
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        s.separating.lock().unwrap().remove(&m.id);
+        assert!(summarize().await.unwrap().0);
+    }
+
+    #[tokio::test]
+    async fn one_undo_brings_back_the_note_a_new_summary_replaced() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        let notes = m.notes.as_mut().unwrap();
+        notes.tldr = "The budget is 30, as the owner corrected.".into();
+        let (tldr, decisions) = (notes.tldr.clone(), notes.decisions.clone());
+        s.save(&m).unwrap();
+        let reply = repeated_summary(&arca_hashline::tag(1, &tldr), &decisions[0]);
+        s.set_model_call(move |_| Ok(reply.clone()));
+        let summary = resummarize(
+            State(s.clone()),
+            Path(m.id),
+            None,
+            Json(Resummarize {
+                expected_note_model: None,
+                expected_revision: revision(&m).unwrap(),
+            }),
+        );
+        assert!(summary.await.unwrap().0);
+        let latest = s.get(m.id).unwrap();
+        assert_ne!(latest.notes.as_ref().unwrap().tldr, tldr);
+        assert!(corrections::undoable(&s, &latest).unwrap());
+        let request = json!({"expectedRevision":revision(&latest).unwrap()});
+        assert!(
+            corrections::undo(
+                State(s.clone()),
+                Path(m.id),
+                None,
+                Json(serde_json::from_value(request).unwrap()),
+            )
+            .await
+            .is_ok()
+        );
+        let restored = s.get(m.id).unwrap().notes.unwrap();
+        assert_eq!(restored.tldr, tldr);
+        assert_eq!(restored.decisions, decisions);
     }
 
     #[tokio::test]

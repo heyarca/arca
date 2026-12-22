@@ -473,6 +473,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
     }
     if let Ok(ids) = app.ids() {
         for id in ids {
+            speakers::remove_work_files(&app.folder(id));
             if !app.folder(id).join("meeting.json").is_file() {
                 continue;
             }
@@ -1175,6 +1176,24 @@ mod tests {
             duration_ms: 5000,
             error: None,
         }
+    }
+
+    #[tokio::test]
+    async fn a_restart_removes_the_audio_an_interrupted_speaker_analysis_left() {
+        let dir = tempdir().unwrap();
+        let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        s.save(&m).unwrap();
+        let folder = s.folder(m.id);
+        let copy = folder.join("speaker-work-abcdefghijklmnopqrstuvwx.wav");
+        let recording = folder.join("import.wav");
+        for file in [&copy, &recording] {
+            fs::write(file, b"audio").unwrap();
+        }
+        let _router = router(s.chat.clone()).unwrap();
+        assert!(!copy.exists());
+        assert!(recording.exists());
     }
 
     #[tokio::test]

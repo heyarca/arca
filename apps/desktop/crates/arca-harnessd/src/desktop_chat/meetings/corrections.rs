@@ -205,6 +205,24 @@ fn undo_path(s: &Meetings, id: Uuid) -> PathBuf {
     s.folder(id).join("note-correction.json")
 }
 
+/// Keep the sections a change replaces, for one undo. The record lands before the
+/// changed meeting is saved: if that save is interrupted, the stale record is
+/// refused because its revision never became current.
+pub(super) fn remember(s: &Meetings, before: &Notes, after: &Meeting) -> Result<()> {
+    let record = UndoRecord {
+        after_revision: revision(after)?,
+        summary: before.tldr.clone(),
+        decisions: before.decisions.clone(),
+        topics: (0..before.topics.len()).collect(),
+        bodies: before
+            .topics
+            .iter()
+            .map(|topic| topic.body.clone())
+            .collect(),
+    };
+    write(&undo_path(s, after.id), &record)
+}
+
 fn load_undo(s: &Meetings, id: Uuid) -> Result<Option<UndoRecord>> {
     let path = undo_path(s, id);
     if path.try_exists()? {
@@ -281,34 +299,15 @@ pub(super) async fn apply(
     }
     // Old diagram links must not silently point at different decisions by index.
     diagram::before_resummarize(&s, id, notes)?;
-    let record = UndoRecord {
-        after_revision: String::new(),
-        summary: notes.tldr.clone(),
-        decisions: notes.decisions.clone(),
-        topics: (0..notes.topics.len()).collect(),
-        bodies: notes
-            .topics
-            .iter()
-            .map(|topic| topic.body.clone())
-            .collect(),
-    };
+    let before = notes.clone();
     notes.tldr = corrected.tldr;
     notes.decisions = corrected.decisions;
     notes.topics = corrected.topics;
-    let after_revision = revision(&current)?;
-    // The record lands first: if the save is interrupted the stale record is
-    // refused because its revision never became current.
-    write(
-        &undo_path(&s, id),
-        &UndoRecord {
-            after_revision: after_revision.clone(),
-            ..record
-        },
-    )?;
+    remember(&s, &before, &current)?;
     s.save(&current)?;
     Ok(Json(Outcome {
         changed: true,
-        revision: after_revision,
+        revision: revision(&current)?,
     }))
 }
 
