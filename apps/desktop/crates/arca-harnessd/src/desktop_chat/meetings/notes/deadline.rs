@@ -30,6 +30,7 @@ static ENGLISH: LazyLock<Regex> = LazyLock::new(|| {
     ))
     .unwrap()
 });
+static NAMED: [&LazyLock<Regex>; 4] = [&ISO, &WEEKDAY, &KOREAN, &ENGLISH];
 static UNCERTAIN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
     r"아니|취소|보류|연기|\b안\s*(?:돼|됩|되|해|할)|불가|못\s*(?:해|하|할|드|보내|보낼|올리|올릴)|미정|미루|어때|어려[워울]|다다음|또는|말고|(?:일|오늘|모레)인?가요|(?:일|모레)\s*(?:이후|전까지|일\s*수도|쯤|이나)|\b(?:maybe|not|either|or|cancelled|canceled|postponed|tentative|instead)\b|[?？]"
@@ -46,10 +47,43 @@ static DEADLINE_CUE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?:일|모레|오늘|오전|오후|시|분|주|중|밤|말)\s*까지|마감|기한|로\s*(?:바|변|하|잡)|할게|할께|겠습니다|정정|중에|\b(?:by|due|deadline|actually|make it|move|change|will|i['’]ll|we['’]ll)\b").unwrap()
 });
 
+/// Whether the day at `at` is itself the deadline: "내일 오전까지", "by Friday".
+fn is_due(text: &str, at: std::ops::Range<usize>) -> bool {
+    static UNTIL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:\s*(?:오전|오후|아침|점심|저녁|밤|[0-9]{1,2}\s*시))*\s*까지").unwrap()
+    });
+    static BY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bby\s+(?:the\s+)?$").unwrap());
+    UNTIL.is_match(&text[at.end..]) || BY.is_match(&text[..at.start])
+}
+
+/// "내일까지 보낼게요", "오늘로 바꿀게요", "by tomorrow". The day ends the clause
+/// and nothing else in it names a time, so the word outranks the model's arithmetic.
+fn relative_deadline(text: &str) -> bool {
+    static CLOSES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?:오늘|내일|모레)(?:\s*(?:오전|오후|아침|점심|저녁|밤|[0-9]{1,2}\s*시))*\s*",
+            // A past form after it ("수고하셨습니다") reports, it does not promise.
+            r"(?:까지\S{0,3}(?:\s+[^\s했셨었았됐]+){0,2}|로\s*(?:바|변|하|할|잡|정정)\S*(?:\s+\S+)?)[,\s]*$",
+            r"|\b(?:by|make it)\s+(?:the\s+)?(?:day after tomorrow|tomorrow|today)",
+            r"(?:\s+(?:morning|noon|afternoon|evening|night))?[,\s]*$",
+        ))
+        .unwrap()
+    });
+    // Another period, or an English refusal such as "can't make it tomorrow".
+    static UNCLEAR: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?:이번|다음|다다음)\s*(?:주|달)|주말|[월연][초말]|[초중하]순|분기|내년",
+            r"|\b(?:week|weekend|month|quarter|year|cannot)\b|n['’]t\b",
+        ))
+        .unwrap()
+    });
+    CLOSES.is_match(text)
+        && !UNCLEAR.is_match(text)
+        && !NAMED.iter().any(|named| named.is_match(text))
+}
+
 fn mentions_date(text: &str) -> bool {
-    [&*ISO, &*RELATIVE, &*WEEKDAY, &*KOREAN, &*ENGLISH]
-        .iter()
-        .any(|pattern| pattern.is_match(text))
+    RELATIVE.is_match(text) || NAMED.iter().any(|named| named.is_match(text))
 }
 
 fn calendar(base: Date, year: Option<&str>, month: Month, day: &str) -> Option<Date> {
@@ -244,7 +278,20 @@ fn resolve(
             candidates.push(date);
         }
     };
+    let named_deadlines: Vec<_> = NAMED
+        .iter()
+        .flat_map(|named| named.find_iter(text))
+        .filter(|day| is_due(text, day.range()))
+        .collect();
     for item in RELATIVE.find_iter(text) {
+        // "오늘 회의록은 금요일까지": the first day only says which minutes.
+        let subject = named_deadlines.iter().any(|day| {
+            text.get(item.end()..day.start())
+                .is_some_and(|gap| gap.contains(char::is_alphanumeric))
+        });
+        if subject && !is_due(text, item.range()) {
+            continue;
+        }
         add(match item.as_str() {
             "오늘" | "today" => 0,
             "내일" | "tomorrow" => 1,
@@ -308,13 +355,9 @@ fn resolve(
     if *date < base {
         return None;
     }
-    let relative = RELATIVE.is_match(text)
-        && !KOREAN.is_match(text)
-        && !WEEKDAY.is_match(text)
-        && !ENGLISH.is_match(text)
-        && !ISO.is_match(text);
-    // Repair only unambiguous relative arithmetic, never an explicit date.
-    (*date == target || relative).then(|| date.to_string())
+    // Correct only a day that is the deadline. On any other mismatch the word
+    // may belong to something else in the sentence, so no date is safer.
+    (*date == target || relative_deadline(text)).then(|| date.to_string())
 }
 
 #[cfg(test)]
@@ -514,6 +557,95 @@ mod tests {
             assert_ne!(
                 ground(base, line, "2025-11-07").as_deref(),
                 Some("2025-11-07"),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_day_mentioned_in_passing_cannot_replace_the_deadline() {
+        let base = "2025-11-05";
+        for (line, proposed) in [
+            (
+                "오늘 논의한 내용은 이번 주 안에 정리해서 보내드리겠습니다.",
+                "2025-11-07",
+            ),
+            (
+                "오늘 나온 의견은 다음 주 중에 반영하겠습니다.",
+                "2025-11-14",
+            ),
+            ("오늘까지 나온 의견은 다음 주에 반영할게요.", "2025-11-14"),
+            ("오늘까지 정리된 내용으로 초안을 보낼게요.", "2025-11-12"),
+            ("내일까지 들어온 의견은 다음 주에 반영할게요.", "2025-11-14"),
+            ("나머지는 다음 주, 초안은 내일까지 드릴게요.", "2025-11-14"),
+            ("월말까지 드릴게요. 내일 뵙겠습니다.", "2025-11-30"),
+            (
+                "네, 그때까지 보내드릴게요. 오늘 수고하셨습니다.",
+                "2025-11-07",
+            ),
+            (
+                "그때까지 보내드릴게요. 오늘까지 고생하셨습니다.",
+                "2025-11-14",
+            ),
+            (
+                "I'll send it on time. Sorry, I can't make it tomorrow.",
+                "2025-11-14",
+            ),
+            (
+                "I'll send it by the end of the month. Thanks for today!",
+                "2025-11-30",
+            ),
+            (
+                "I'll write up today's decisions by the end of the week.",
+                "2025-11-07",
+            ),
+            ("I'll send it over. See you tomorrow.", "2025-11-14"),
+            (
+                "I'll send the rest next week, the draft by tomorrow.",
+                "2025-11-14",
+            ),
+            // Friday is the meeting, not the deadline.
+            ("금요일 회의 자료는 오늘 보낼게요.", "2025-11-07"),
+        ] {
+            assert_eq!(ground(base, line, proposed), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_day_mentioned_first_does_not_hide_the_marked_deadline() {
+        let base = "2025-11-05";
+        for (line, date) in [
+            ("오늘 회의록은 금요일까지 정리할게요.", "2025-11-07"),
+            (
+                "오늘 논의한 내용은 10일까지 보내드리겠습니다.",
+                "2025-11-10",
+            ),
+            ("I'll write up today's decisions by Friday.", "2025-11-07"),
+            (
+                "Thanks for today, I'll send it by next Monday.",
+                "2025-11-10",
+            ),
+        ] {
+            assert_eq!(ground(base, line, date).as_deref(), Some(date), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_relative_deadline_still_corrects_a_miscounted_date() {
+        for (line, date) in [
+            ("네, 내일까지 초안 보낼게요.", "2025-11-06"),
+            ("내일까지요.", "2025-11-06"),
+            ("내일모레까지 확인하겠습니다.", "2025-11-07"),
+            ("내일 오전 10시까지 보낼게요.", "2025-11-06"),
+            ("금요일입니다. 오늘로 바꿉니다.", "2025-11-05"),
+            ("12일이 아니라 내일로 할게요.", "2025-11-06"),
+            ("I'll send it by tomorrow.", "2025-11-06"),
+            ("I'll send it by tomorrow morning.", "2025-11-06"),
+            ("Actually, make it the day after tomorrow.", "2025-11-07"),
+        ] {
+            assert_eq!(
+                ground("2025-11-05", line, "2025-11-12").as_deref(),
+                Some(date),
                 "{line}"
             );
         }

@@ -1065,3 +1065,284 @@ fn direct_requests_with_a_topic_marker_or_polite_imperative_need_the_actual_acce
         assert_eq!(draft.notes.promises[0].who, expected, "{request} / {reply}");
     }
 }
+
+#[test]
+fn a_request_by_name_cannot_overrule_how_a_voice_introduced_itself() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let template = m.segments[0].clone();
+    let ask = "지훈 씨, 견적 부탁해요.";
+    let yes = "네, 제가 할게요.";
+    let jin = "Jin, could you send the notes?";
+    let can = "I can do that.";
+    for (intro, request, reply, voices, owner, listed, expected) in [
+        (
+            "저는 박민호입니다.",
+            ask,
+            yes,
+            [3, 1, 3],
+            "지훈",
+            None,
+            false,
+        ),
+        (
+            "I'm Daniel.",
+            jin,
+            can,
+            [3, 1, 3],
+            "Jin",
+            Some(("Daniel", 0)),
+            false,
+        ),
+        // Someone else answers under the number of the person introduced.
+        (
+            "저는 김하윤입니다.",
+            ask,
+            yes,
+            [1, 2, 1],
+            "김하윤",
+            None,
+            false,
+        ),
+        (
+            "I'm Mina.",
+            jin,
+            can,
+            [1, 2, 1],
+            "Mina",
+            Some(("Jin", 1)),
+            false,
+        ),
+        // The same person by a part of the name, by title, or stepping in.
+        (
+            "I'm Daniel Choi.",
+            "Daniel, could you send the notes?",
+            can,
+            [3, 1, 3],
+            "Daniel",
+            Some(("Daniel Choi", 0)),
+            true,
+        ),
+        (
+            "I'm Daniel Choi.",
+            "Daniel, could you send the notes?",
+            can,
+            [1, 2, 1],
+            "Daniel Choi",
+            Some(("Daniel", 1)),
+            true,
+        ),
+        (
+            "저는 박지훈입니다.",
+            ask,
+            yes,
+            [3, 1, 3],
+            "지훈",
+            None,
+            true,
+        ),
+        (
+            "저는 박지훈입니다.",
+            ask,
+            yes,
+            [3, 1, 3],
+            "박지훈",
+            None,
+            true,
+        ),
+        (
+            "저는 김하윤입니다.",
+            "하윤 씨, 견적 부탁해요.",
+            yes,
+            [1, 2, 1],
+            "김하윤",
+            None,
+            true,
+        ),
+        (
+            "저는 김하윤입니다.",
+            "팀장님, 견적 부탁해요.",
+            yes,
+            [1, 2, 1],
+            "김하윤",
+            None,
+            true,
+        ),
+        (
+            "저는 김하윤입니다.",
+            ask,
+            "제가 대신 할게요.",
+            [1, 2, 1],
+            "김하윤",
+            None,
+            true,
+        ),
+    ] {
+        m.segments = [intro, request, reply]
+            .map(|line| Segment {
+                text: line.into(),
+                ..template.clone()
+            })
+            .into();
+        let people: Vec<Named> = listed
+            .into_iter()
+            .map(|(name, segment)| Named {
+                name: name.into(),
+                segment,
+            })
+            .collect();
+        assert_eq!(
+            identity::supported(&m, &voices.map(Some), 2, owner, &people),
+            expected,
+            "{intro} / {request} / {reply} / {owner}"
+        );
+    }
+}
+
+/// Two parts: the first turn is long enough that the second is sent alone.
+fn two_parts(m: &mut Meeting, first: &str, second: &str) -> usize {
+    let template = m.segments[0].clone();
+    m.segments = [
+        format!("{}{first}", "먼저 배경을 설명하겠습니다. ".repeat(250)),
+        second.to_owned(),
+    ]
+    .map(|text| Segment {
+        text,
+        ..template.clone()
+    })
+    .into();
+    prompt(&m.segments[..1], 0, &m.choice.date, "", "", &[]).len() + 1
+}
+
+#[tokio::test]
+async fn a_long_meeting_can_move_a_date_and_keep_the_turn_that_accepted_the_task() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    m.choice.date = "2025-11-05".into();
+    let limit = two_parts(
+        &mut m,
+        "견적서는 제가 금요일까지 보낼게요.",
+        "견적서는 다음 주 화요일까지 주시면 돼요.",
+    );
+    let moved =
+        json!({"who":"화자 1","what":"견적서 발송","due":"2025-11-11","segment":0,"dueSegment":1});
+    let unrelated =
+        json!({"who":"화자 1","what":"회의실 예약","due":"2025-11-11","segment":0,"dueSegment":1});
+    let repeated = json!({"who":"화자 1","what":"견적서 발송","due":"2025-11-07","segment":0});
+    let undated = json!({"who":"화자 1","what":"견적서 발송","due":null,"segment":0});
+    for (second, replaces, due, source) in [
+        (&moved, json!([0]), "2025-11-11", Some(1)),
+        (&moved, json!([]), "2025-11-11", Some(1)),
+        (&unrelated, json!([0]), "2025-11-07", None),
+        (&repeated, json!([]), "2025-11-07", None),
+        (&repeated, json!([0]), "2025-11-07", None),
+        (&undated, json!([]), "2025-11-07", None),
+    ] {
+        let replaces = &replaces;
+        let draft = collect(&s, &m, ("", ""), "", limit, |text, indices| async move {
+            let mut reply = json!({"title":"견적","tldr":"견적 일정","topics":[],"decisions":[],
+                "promises":[{"who":"화자 1","what":"견적서 발송","due":"2025-11-07","segment":0}]});
+            if indices.start > 0 {
+                assert!(text.contains("Earlier draft JSON"));
+                reply["promises"] = json!([second]);
+                reply["replaces"] = json!({"promises":replaces});
+            }
+            parse_note_text(&reply.to_string(), indices)
+        })
+        .await
+        .unwrap_or_else(|error| panic!("{second} {replaces}: {}", error.0));
+        let [task] = draft.notes.promises.as_slice() else {
+            panic!("{second} {replaces}: {}", draft.notes.promises.len());
+        };
+        assert_eq!(task.what, "견적서 발송");
+        assert_eq!(task.due.as_deref(), Some(due), "{second} {replaces}");
+        assert_eq!((task.segment, task.due_segment), (0, source), "{second}");
+    }
+    // A turn that no part covered is still not evidence.
+    let invented = collect(&s, &m, ("", ""), "", limit, |_, indices| async move {
+        let segment = if indices.start == 0 { 0 } else { 7 };
+        parse_note_text(
+            &json!({"title":"견적","tldr":"견적 일정","topics":[],"decisions":[],
+                "promises":[{"who":"화자 1","what":"견적서 발송","segment":segment}]})
+            .to_string(),
+            indices,
+        )
+    })
+    .await;
+    assert!(invented.is_err());
+}
+
+#[tokio::test]
+async fn a_number_alone_cannot_remove_a_decision_or_topic_from_an_earlier_part() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let limit = two_parts(
+        &mut m,
+        "15일에 출시하기로 했습니다.",
+        "다른 안건은 없습니다.",
+    );
+    let draft = collect(&s, &m, ("", ""), "", limit, |_, indices| async move {
+        let reply = if indices.start == 0 {
+            json!({"title":"출시","tldr":"15일 출시","decisions":["15일에 출시"],
+                "topics":[{"title":"출시","body":"15일에 출시"}],"promises":[]})
+        } else {
+            json!({"title":"출시","tldr":"다른 안건 없음","decisions":[],"topics":[],"promises":[],
+                "replaces":{"decisions":[0],"topics":[0]}})
+        };
+        parse_note_text(&reply.to_string(), indices)
+    })
+    .await
+    .unwrap();
+    assert_eq!(draft.notes.decisions, ["15일에 출시"]);
+    assert_eq!(draft.notes.topics.len(), 1);
+}
+
+#[test]
+fn a_stray_korean_word_does_not_turn_an_english_note_korean() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let template = m.segments[0].clone();
+    for (lines, owner, local) in [
+        (
+            [
+                "안녕하세요.",
+                "Hi all, let's start with the launch.",
+                "I will send the report.",
+            ],
+            "Speaker 1",
+            false,
+        ),
+        (
+            // English terms are long, so counting letters would misread this one.
+            [
+                "이번 sprint 에서 authentication module refactoring 하기로 했어요.",
+                "네.",
+                "제가 deploy 할게요.",
+            ],
+            "화자 1",
+            true,
+        ),
+    ] {
+        m.segments = lines
+            .map(|line| Segment {
+                text: line.into(),
+                ..template.clone()
+            })
+            .into();
+        let raw = json!({"title":"Launch","tldr":"Launch","topics":[],"decisions":[],
+            "promises":[{"who":"Unknown","what":"Report","segment":2}]});
+        let mut draft = parse_note_text(&raw.to_string(), 0..3).unwrap();
+        attribution(&mut draft, &m, &[Some(1); 3]);
+        assert_eq!(draft.notes.promises[0].who, owner);
+        assert_eq!(
+            prompt(&m.segments, 0, "", "", "", &[]).contains(KO_GUIDE),
+            local,
+            "{}",
+            lines[1]
+        );
+    }
+}

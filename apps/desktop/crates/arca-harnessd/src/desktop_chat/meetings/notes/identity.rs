@@ -124,7 +124,32 @@ fn same_given_name(line: &str, owner: &str) -> bool {
 }
 
 fn conflicting_intro(line: &str, owner: &str) -> bool {
-    spoken_intros(line).any(|name| name != owner) || same_given_name(line, owner)
+    spoken_intros(line).any(|name| !same_person(name, owner)) || same_given_name(line, owner)
+}
+
+/// People are asked for by a part of the name they introduced themselves with:
+/// "지훈" for "박지훈", "Daniel" for "Daniel Choi".
+fn same_person(a: &str, b: &str) -> bool {
+    let part = |full: &str, short: &str| {
+        let hangul = full.chars().all(|c| ('가'..='힣').contains(&c));
+        (hangul && full.chars().count() == 3 && short.chars().count() == 2 && full.ends_with(short))
+            || full
+                .strip_prefix(short)
+                .is_some_and(|rest| rest.starts_with(' '))
+    };
+    a == b || part(a, b) || part(b, a)
+}
+
+/// "팀장님" can be anyone in the room, including the person we have a name for.
+fn job_title(address: &str) -> bool {
+    static TITLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?:장|대표|이사|전무|상무|대리|책임|수석|선임|주임|사원|위원|의원|매니저|프로|담당자?",
+            r"|디자이너|개발자|기획자|선생|교수|박사|강사|기사|간사|변호사|작가|감독|코치|고객)$",
+        ))
+        .unwrap()
+    });
+    TITLE.is_match(address)
 }
 
 fn role_prefix(prefix: &str) -> bool {
@@ -207,6 +232,10 @@ fn reluctant(reply: &str) -> bool {
             .any(|word| said(reply, word))
 }
 
+// "언제 받을 수 있나요?", "언제쯤 볼 수 있을까요?": waiting for something to arrive.
+static ARRIVAL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"언제\S*\s*(?:받을|볼|받아\s*볼)\s*수").unwrap());
+
 // A request directed to another person can be evidence for that person's
 // immediately following acceptance. Merely discussing someone cannot.
 fn accepts(request: &str, answer: &str, name: &str) -> bool {
@@ -271,7 +300,7 @@ fn accepts(request: &str, answer: &str, name: &str) -> bool {
             if ["쪽 ", "팀 ", "부서 ", "측 ", "소속 "]
                 .iter()
                 .any(|p| words.starts_with(p))
-                || (words.contains("언제 받을 수") && !words.starts_with("언제 받을 수"))
+                || ARRIVAL.find(words).is_some_and(|m| m.start() > 0)
             {
                 return false;
             }
@@ -296,7 +325,6 @@ fn accepts(request: &str, answer: &str, name: &str) -> bool {
         "해주",
         "주실",
         "주시면",
-        "언제 받을 수",
         "하기로",
         "보기로",
         "부탁",
@@ -308,7 +336,8 @@ fn accepts(request: &str, answer: &str, name: &str) -> bool {
         "please",
     ]
     .iter()
-    .any(|cue| question.contains(cue));
+    .any(|cue| question.contains(cue))
+        || ARRIVAL.is_match(question);
     let agrees = ["알겠습니다", "i can ", "제가 받을", "제가 맡", "제가 준비"]
         .iter()
         .any(|cue| reply.contains(cue))
@@ -416,6 +445,29 @@ fn earlier_acceptance(
     found
 }
 
+/// Somebody else was asked by name just before, and this turn takes it on. One
+/// number then covers two people, and the introduction may be the other one's.
+fn answers_for_another(
+    m: &Meeting,
+    voices: &[Option<usize>],
+    index: usize,
+    name: &str,
+    people: &[super::Named],
+) -> bool {
+    let Some(before) = index.checked_sub(1) else {
+        return false;
+    };
+    let (request, reply) = (&m.segments[before], &m.segments[index]);
+    voices.get(before) != voices.get(index)
+        && adjacent(request, reply)
+        && ADDRESS
+            .captures_iter(&request.text)
+            .map(|address| address[1].to_owned())
+            .filter(|address| !job_title(address))
+            .chain(people.iter().map(|p| normalized(&p.name)))
+            .any(|other| !same_person(&other, name) && accepts(&request.text, &reply.text, &other))
+}
+
 pub(super) fn supported(
     m: &Meeting,
     voices: &[Option<usize>],
@@ -438,6 +490,27 @@ pub(super) fn supported(
     if introduces(&row.text, &name) {
         return true;
     }
+    // Some microphones carry multiple people. Conflicting spoken
+    // introductions invalidate the link across turns, even when the
+    // model elected to use one name for a later commitment or the turn
+    // before asked for that name.
+    if voice.is_some()
+        && (m
+            .segments
+            .iter()
+            .enumerate()
+            .any(|(i, segment)| number(i) == voice && conflicting_intro(&segment.text, &name))
+            || people.iter().any(|p| {
+                let other = normalized(&p.name);
+                number(p.segment) == voice
+                    && !same_person(&other, &name)
+                    && m.segments
+                        .get(p.segment)
+                        .is_some_and(|s| introduces(&s.text, &other))
+            }))
+    {
+        return false;
+    }
     // Distinguish a handoff to the next speaker from a person answering
     // their own question. Without speaker labels require direct adjacency.
     if index > 0
@@ -447,23 +520,8 @@ pub(super) fn supported(
     {
         return true;
     }
-    // Some microphones carry multiple people. Conflicting spoken
-    // introductions invalidate the link across turns, even when the
-    // model elected to use one name for a later commitment.
     voice.is_some()
-        && !m
-            .segments
-            .iter()
-            .enumerate()
-            .any(|(i, segment)| number(i) == voice && conflicting_intro(&segment.text, &name))
-        && !people.iter().any(|p| {
-            let other = normalized(&p.name);
-            number(p.segment) == voice
-                && other != name
-                && m.segments
-                    .get(p.segment)
-                    .is_some_and(|s| introduces(&s.text, &other))
-        })
+        && !answers_for_another(m, voices, index, &name, people)
         && (m
             .segments
             .iter()
@@ -563,9 +621,21 @@ mod tests {
             "지현 님 쪽 자료는 언제 받을 수 있을까요?",
             "지현 님 자료는 언제 받을 수 있나요?",
             "지현 씨 팀 자료를 대신 보내 주실 수 있을까요?",
+            "지현 님 시안은 언제쯤 볼 수 있을까요?",
+            "지현 님 최종본 언제 받아볼 수 있어요?",
         ] {
             assert!(
                 !accepts(question, "제가 정리해서 내일 보낼게요.", "지현"),
+                "{question}"
+            );
+        }
+        for question in [
+            "지현 님, 언제 받을 수 있을까요?",
+            "지현 님, 시안은 언제쯤 볼 수 있을까요?",
+            "지현 님 언제 받아볼 수 있어요?",
+        ] {
+            assert!(
+                accepts(question, "제가 정리해서 내일 보낼게요.", "지현"),
                 "{question}"
             );
         }

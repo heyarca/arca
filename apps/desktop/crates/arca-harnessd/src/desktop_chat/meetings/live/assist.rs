@@ -123,7 +123,7 @@ pub(in super::super) async fn assist(
             기한 미정인 일은 기한이 정해졌다고 쓰지 마세요. 일정 조율과 일정 확정은 다릅니다.\n\
             확인할 점 (최대 1개): 제안 직후의 답도 확인하고 아직 동의나 결정이 필요한 핵심 쟁점만 적으세요.\n\
             제목에는 괄호를 빼세요. 각 항목은 ‘- ’로 시작해 한 가지 사실만 50자 안팎으로 쓰고 근거 시각을 붙이세요. \
-            따로 나온 말을 엮어 조건이나 인과를 만들지 마세요. 할 일이 4개면 결과 1개, 할 일 4개, 확인할 점 1개로 쓰세요.".into()
+            따로 나온 말을 엮어 조건이나 인과를 만들지 마세요.".into()
         }
         (Kind::Summary, None) => "Summarize the meeting so far. Lead with one short sentence on the main outcome. \
             Use brief headings for confirmed decisions, next steps and open questions. At most six '- ' bullets, \
@@ -260,6 +260,7 @@ mod tests {
             assert!(prompt.contains("정정 전 값"));
             assert!(prompt.contains("조건"));
             assert!(prompt.contains("총 6개"));
+            assert!(prompt.contains("최대 3개") && !prompt.contains("할 일 4개"));
             assert!(prompt.contains("명시적으로 맡은 일만"));
             assert!(prompt.contains("한 가지") && prompt.contains("첫 줄"));
             assert!(prompt.contains("기한") && prompt.contains("기한 미정"));

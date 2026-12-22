@@ -74,10 +74,18 @@ fn placeholder(name: &str) -> bool {
         )
 }
 
+/// The language of the note follows most of the words. One greeting, a name or
+/// a phrase the recognizer made up in a silence must not switch all of it.
 fn korean(segments: &[Segment]) -> bool {
-    segments
-        .iter()
-        .any(|row| row.text.chars().any(|c| ('가'..='힣').contains(&c)))
+    let (mut hangul, mut other) = (0, 0);
+    for word in segments.iter().flat_map(|row| row.text.split_whitespace()) {
+        if word.contains(|c| ('가'..='힣').contains(&c)) {
+            hangul += 1;
+        } else if word.contains(char::is_alphabetic) {
+            other += 1;
+        }
+    }
+    hangul > 0 && hangul >= other
 }
 
 fn attribution(draft: &mut Draft, m: &Meeting, voices: &[Option<usize>]) {
@@ -400,6 +408,7 @@ pub(super) async fn collect<Fut: Future<Output = Result<Draft>> + Send>(
             );
         }
         attribution(&mut draft, m, &voices);
+        reschedule(&mut collected, &mut draft, offset);
         append(&mut collected, draft);
         offset = end;
     }
@@ -477,15 +486,50 @@ fn merge<T: PartialEq>(into: &mut Vec<T>, remove: &[usize], additions: Vec<T>) {
     }
 }
 
+/// A later part moves the date of an earlier task by repeating it with the turn
+/// that accepted it, which this part did not contain. Take over the date only.
+/// Owner, wording and source stay as the part that heard them wrote them.
+fn reschedule(collected: &mut Option<Draft>, part: &mut Draft, offset: usize) {
+    let listed = &part.replaces.promises;
+    part.notes.promises.retain(|new| {
+        if new.segment >= offset {
+            return true;
+        }
+        if new.due_segment.is_some_and(|turn| turn >= offset)
+            && let Some(draft) = collected
+            && let Some((_, task)) = draft
+                .notes
+                .promises
+                .iter_mut()
+                .enumerate()
+                .find(|(i, old)| {
+                    (old.segment == new.segment || listed.contains(i))
+                        && reconcile::related(&old.what, &new.what)
+                })
+        {
+            task.due = new.due.clone();
+            task.due_segment = new.due_segment;
+        }
+        false
+    });
+}
+
+/// Decisions and topics have no wording to compare, so an index alone never
+/// deletes one: something new in the same section has to take its place.
+fn supersede<T: PartialEq>(into: &mut Vec<T>, remove: &[usize], additions: Vec<T>) {
+    let new = additions.iter().any(|value| !into.contains(value));
+    merge(into, if new { remove } else { &[] }, additions);
+}
+
 fn append(collected: &mut Option<Draft>, mut part: Draft) {
     if let Some(draft) = collected {
         let n = &mut draft.notes;
         let old = part.replaces;
         let mut lines: Vec<_> = n.tldr.lines().collect();
-        merge(&mut lines, &old.summary, part.notes.tldr.lines().collect());
+        supersede(&mut lines, &old.summary, part.notes.tldr.lines().collect());
         n.tldr = lines.join("\n");
-        merge(&mut n.topics, &old.topics, part.notes.topics);
-        merge(&mut n.decisions, &old.decisions, part.notes.decisions);
+        supersede(&mut n.topics, &old.topics, part.notes.topics);
+        supersede(&mut n.decisions, &old.decisions, part.notes.decisions);
         let retired = old
             .promises
             .into_iter()
@@ -596,7 +640,8 @@ pub(super) fn parse_note_text(raw: &str, indices: std::ops::Range<usize>) -> Res
     if notes.title.trim().is_empty()
         || notes.tldr.trim().is_empty()
         || notes.promises.iter().any(|p| {
-            !indices.contains(&p.segment) || p.who.trim().is_empty() || p.what.trim().is_empty()
+            // An earlier turn is a task of an earlier part, see `reschedule`.
+            p.segment >= indices.end || p.who.trim().is_empty() || p.what.trim().is_empty()
         })
     {
         return Err(Failure(
