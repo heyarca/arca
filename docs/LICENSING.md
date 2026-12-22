@@ -37,5 +37,10 @@ a license grant. See the [signing procedure](cla-setup.md).
 - The desktop app removes speaker playback from the microphone with
   `sonora-fft` (BSD-3-Clause). Its [notice](../apps/desktop/apps/electron/resources/LICENSE-sonora)
   ships beside the daemon. Replace it when the pinned version changes.
+- On supported Macs the desktop app transcribes with
+  [cohere-metal](https://github.com/BradleyFarquharson/cohere-metal) (MIT) and
+  downloads the Cohere Transcribe 2.0 Nano weights (Apache-2.0). The app ships
+  both licenses and the [model notice](../apps/desktop/apps/speech-transcriber/cohere-transcribe-NOTICE).
+  Update the notice when the pinned model revision changes.
 - The standalone [CLA tooling](../.github/scripts/cla/NOTICE.md) retains
   AGPL-3.0-only. It is not part of the shipped app.

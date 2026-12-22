@@ -4,41 +4,50 @@ use arca_audio::{
     transcribe::{DecoderAudio, RecordingPcm, encode_wav},
 };
 use reqwest::multipart;
-#[cfg(not(test))]
 use sha2::{Digest, Sha256};
 use tokio::process::Command;
+mod nano;
+use nano::Engine;
 pub(super) const MODEL_BYTES: u64 = 574041195;
-#[cfg(not(test))]
 const URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin?download=true";
-#[cfg(not(test))]
 const HASH: &str = "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2";
 
-async fn model(dir: &FsPath) -> Result<PathBuf> {
+/// One lock for all speech models, so that two requests never write the same file.
+async fn lock(dir: &FsPath) -> Result<fs::File> {
     fs::create_dir_all(dir)?;
-    let path = dir.join("large-v3-turbo-q5_0.bin");
     let lock = fs::File::options()
         .write(true)
         .create(true)
         .truncate(false)
         .open(dir.join("model.lock"))?;
-    let _lock = tokio::task::spawn_blocking(move || {
+    Ok(tokio::task::spawn_blocking(move || {
         lock.lock()?;
         Ok::<_, std::io::Error>(lock)
     })
     .await
-    .map_err(|_| Failure("model lock failed"))??;
-    if fs::metadata(&path).is_ok_and(|m| m.len() == MODEL_BYTES) {
+    .map_err(|_| Failure("model lock failed"))??)
+}
+
+async fn model(dir: &FsPath) -> Result<PathBuf> {
+    let path = dir.join("large-v3-turbo-q5_0.bin");
+    let installed = || fs::metadata(&path).is_ok_and(|m| m.len() == MODEL_BYTES);
+    // An installed model never waits for the download of another one.
+    if installed() {
         return Ok(path);
     }
-    #[cfg(test)]
-    return Err(Failure("missing synthetic speech model"));
-    #[cfg(not(test))]
-    fetch_model(dir, path).await
+    let _lock = lock(dir).await?;
+    if installed() {
+        return Ok(path);
+    }
+    let tmp = dir.join("download.part");
+    fetch(URL, &tmp, MODEL_BYTES, &[]).await?;
+    verify(&tmp, MODEL_BYTES, HASH).await?;
+    fs::rename(tmp, &path)?;
+    Ok(path)
 }
 
 #[cfg(not(test))]
-async fn fetch_model(dir: &FsPath, path: PathBuf) -> Result<PathBuf> {
-    let tmp = dir.join("download.part");
+async fn fetch(url: &str, path: &FsPath, bytes: u64, limits: &[&str]) -> Result<()> {
     let output = Command::new("/usr/bin/curl")
         .kill_on_drop(true)
         .args([
@@ -56,31 +65,56 @@ async fn fetch_model(dir: &FsPath, path: PathBuf) -> Result<PathBuf> {
             "20",
             "--max-time",
             "1800",
-            "--max-filesize",
-            "574041195",
-            "--output",
         ])
-        .arg(&tmp)
-        .arg(URL)
+        .args(limits)
+        .arg("--max-filesize")
+        .arg(bytes.to_string())
+        .arg("--output")
+        .arg(path)
+        .arg(url)
         .status()
         .await?;
     if !output.success() {
         return Err(Failure("speech model download failed"));
     }
-    let check = tmp.clone();
+    Ok(())
+}
+
+/// Tests never use the network. They put what should arrive in a `served` folder beside the models.
+#[cfg(test)]
+async fn fetch(url: &str, path: &FsPath, _bytes: u64, _limits: &[&str]) -> Result<()> {
+    let name = url.rsplit('/').next().unwrap();
+    let served = path
+        .ancestors()
+        .map(|dir| dir.join("served").join(name))
+        .find(|file| file.is_file())
+        .ok_or(Failure("missing synthetic speech model"))?;
+    fs::copy(served, path)?;
+    Ok(())
+}
+
+async fn verify(path: &FsPath, bytes: u64, sha256: &'static str) -> Result<()> {
+    let path = path.to_owned();
     tokio::task::spawn_blocking(move || {
-        let mut file = fs::File::open(check)?;
+        let mut file = fs::File::open(path)?;
         let mut hash = Sha256::new();
-        std::io::copy(&mut file, &mut hash)?;
-        if format!("{:x}", hash.finalize()) != HASH {
+        if std::io::copy(&mut file, &mut hash)? != bytes
+            || format!("{:x}", hash.finalize()) != sha256
+        {
             return Err(Failure("speech model checksum mismatch"));
         }
         Ok(())
     })
     .await
-    .map_err(|_| Failure("speech model verification failed"))??;
-    fs::rename(tmp, &path)?;
-    Ok(path)
+    .map_err(|_| Failure("speech model verification failed"))?
+}
+
+/// Bytes so far and in total of the speech model that is being downloaded.
+pub(super) fn progress(dir: &FsPath) -> (u64, u64) {
+    nano::downloading(dir).unwrap_or_else(|| {
+        let done = fs::metadata(dir.join("download.part")).map_or(0, |m| m.len());
+        (done, MODEL_BYTES)
+    })
 }
 pub(super) fn wav_duration(bytes: &[u8]) -> Result<u64> {
     Ok(wav_pcm(bytes)?.len() as u64 / 32)
@@ -120,6 +154,12 @@ struct ScribeWord {
     speaker_id: Option<String>,
 }
 
+/// Without a voice on each word, a sentence end is the only hint that someone else may speak next.
+fn ends_sentence(text: &str) -> bool {
+    text.trim_end_matches(['"', '\'', '”', '’', '」', '』', ')', ']'])
+        .ends_with(['.', '!', '?', '。', '！', '？', '…'])
+}
+
 fn scribe_segments(r: ScribeResponse, channel: Option<&str>, offset: i64) -> Vec<Segment> {
     let mut out = Vec::<Segment>::new();
     let mut speaker = None;
@@ -140,6 +180,7 @@ fn scribe_segments(r: ScribeResponse, channel: Option<&str>, offset: i64) -> Vec
             && let Some(seg) = out.last_mut()
             && (0..1200).contains(&(start - seg.end_ms))
             && end - seg.start_ms <= 15_000
+            && (speaker.is_some() || !ends_sentence(&seg.text))
         {
             if space || w.text.starts_with(char::is_whitespace) {
                 seg.text.push(' ');
@@ -196,7 +237,7 @@ struct Chunk<'a> {
 /// Who reads the next chunk. The local engine gets audio without playback and
 /// long silences, cut at a pause. An upload is the recording as it is.
 enum Route<'a> {
-    Local(&'a mut Option<PathBuf>),
+    Local(&'a mut Option<Engine>),
     Cloud(&'a mut Option<Scribe>, &'a scribe::Approval),
 }
 
@@ -288,16 +329,28 @@ async fn upload(
 async fn run(
     s: &MeetingsApp,
     m: &mut Meeting,
-    local: &mut Option<PathBuf>,
+    local: &mut Option<Engine>,
     chunk: Chunk<'_>,
 ) -> Result<Vec<Segment>> {
     scribe::Processing::Local.record(m, s)?;
-    let model = match local {
-        Some(model) => model,
-        None => local.insert(model(&s.model_dir).await?),
+    let engine = match local {
+        Some(engine) => engine,
+        None => local.insert(Engine::choose(s).await?),
+    };
+    let model = match engine {
+        Engine::Whisper(model) => model.clone(),
+        Engine::Nano(nano) => match nano.recognize(chunk.audio).await {
+            Ok(words) => return Ok(scribe_segments(words, chunk.channel, chunk.offset)),
+            Err(e) => {
+                eprintln!("Arca meetings: Whisper finishes this recording ({})", e.0);
+                let model = take_over(s, m).await?;
+                *engine = Engine::Whisper(model.clone());
+                model
+            }
+        },
     };
     let prefix = s.folder(m.id).join("whisper");
-    let result = recognize(s, model, chunk.audio, &prefix).await?;
+    let result = recognize(s, &model, chunk.audio, &prefix).await?;
     Ok(collapse_repeated_segments(
         result
             .transcription
@@ -312,6 +365,20 @@ async fn run(
             .collect(),
     ))
 }
+
+/// Whisper for the rest of a recording. If it is not here yet, the recording shows its download.
+async fn take_over(s: &MeetingsApp, m: &mut Meeting) -> Result<PathBuf> {
+    if let Some(model) = installed_model(s) {
+        return Ok(model);
+    }
+    m.phase = Phase::Downloading;
+    s.save(m)?;
+    let model = model(&s.model_dir).await?;
+    m.phase = Phase::Transcribing;
+    s.save(m)?;
+    Ok(model)
+}
+
 const CHUNK_SAMPLES: usize = 16000 * 300;
 
 const FRAME: usize = 160; // 10 ms of mono PCM at 16 kHz.
@@ -821,11 +888,14 @@ async fn transcribe_with(
     approval: &scribe::Approval,
     mut client: Option<Scribe>,
 ) -> Result<()> {
+    // Asked before the phase changes. The answer can take a moment, and
+    // nobody should see a download that turns out not to be needed.
+    nano::helper(s).await;
     m.phase = Phase::Downloading;
     s.save(m)?;
     let mut local = if client.is_none() {
         scribe::Processing::Local.record(m, s)?;
-        Some(model(&s.model_dir).await?)
+        Some(Engine::choose(s).await?)
     } else {
         None
     };
@@ -1450,6 +1520,28 @@ mod tests {
         assert_eq!(rows[0].end_ms, 900);
         assert_eq!(rows[1].text, "다음");
         assert_eq!(rows[1].start_ms, 5000);
+    }
+
+    #[test]
+    fn words_without_a_voice_start_a_new_row_after_each_sentence() {
+        let rows = |voice: Option<&str>| -> Vec<String> {
+            let words = ["Is it", " ready?", " “Yes.”", " Version", " 2.0", " ships."]
+                .into_iter()
+                .enumerate()
+                .map(|(i, text)| ScribeWord {
+                    text: text.into(),
+                    start: i as f64,
+                    end: i as f64 + 0.9,
+                    speaker_id: voice.map(str::to_owned),
+                })
+                .collect();
+            scribe_segments(ScribeResponse { words }, None, 0)
+                .into_iter()
+                .map(|row| row.text)
+                .collect()
+        };
+        assert_eq!(rows(None), ["Is it ready?", "“Yes.”", "Version 2.0 ships."]);
+        assert_eq!(rows(Some("A")), ["Is it ready? “Yes.” Version 2.0 ships."]);
     }
 
     #[test]

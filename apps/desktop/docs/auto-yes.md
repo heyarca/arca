@@ -12,7 +12,7 @@ In **Settings > Auto Yes**, choose a Gmail filter, then select individual action
 | --- | --- | --- |
 | Gmail import | Settings > Memory > Gmail. Connect the account if needed, preview, select and import. | Read new messages matching the chosen Gmail mailbox and Inbox or All Mail filter. |
 | Gmail analysis | Select imported excerpts and allow the displayed model once. | Applies to newly auto-imported messages, only while both grants match. Each call is text-only and can use subscription quota or incur charges. |
-| Transcription | In **Settings > Recording & notes**, select local transcription or allow ElevenLabs once, then start the recording or import a WAV there. A private stop or local choice overrides automation. | Applies to new recordings/imports admitted under this exact key and profile. No key or no permission means local Whisper. A failed chunk can fall back locally. Live captions stay local. |
+| Transcription | In **Settings > Recording & notes**, select local transcription or allow ElevenLabs once, then start the recording or import a WAV there. A private stop or local choice overrides automation. | Applies to new recordings/imports admitted under this exact key and profile. No key or no permission means transcription on this Mac. A failed chunk can fall back locally. Live captions stay local. |
 | Audio transfer | On a finished recording, choose an enrolled iPhone, the audio, then allow once. | A separate copy of audio from newly admitted recordings. |
 | Draft transfer | On a finished recording, choose an enrolled iPhone, the draft, then allow once. | A separate copy of typed notes for newly admitted recordings. This never implies permission to include them in an AI prompt. |
 

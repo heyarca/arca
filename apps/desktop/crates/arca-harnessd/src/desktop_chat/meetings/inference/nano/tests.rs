@@ -1,0 +1,246 @@
+use super::super::super::{share, tests as meetings};
+use super::*;
+use std::os::unix::fs::PermissionsExt;
+
+const WHISPER: &str = "large-v3-turbo-q5_0.bin";
+
+/// A Mac with a fake helper, a fake Whisper and one imported recording.
+struct Mac {
+    root: tempfile::TempDir,
+    s: MeetingsApp,
+    m: Meeting,
+}
+
+impl Mac {
+    fn new(helper: Option<&str>) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("state");
+        fs::create_dir_all(&state).unwrap();
+        let offline = share::Share::new(Arc::new(share::Offline));
+        let s = meetings::service_with(&state, offline);
+        fs::create_dir_all(&s.model_dir).unwrap();
+        let m = meetings::fixture(&s);
+        let tone: Vec<_> = (0..16_000 * 4)
+            .map(|i| if i % 32 < 16 { 900 } else { -900 })
+            .collect();
+        fs::write(
+            s.folder(m.id).join("import.wav"),
+            encode_wav(&tone).unwrap(),
+        )
+        .unwrap();
+        let mac = Self { root, s, m };
+        if let Some(body) = helper {
+            mac.script("speech-transcriber/arca-speech-transcriber", body);
+        }
+        mac
+    }
+
+    fn script(&self, name: &str, body: &str) {
+        let path = self.root.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn with_whisper(self) -> Self {
+        self.script(
+            "whisper/whisper-cli",
+            r#"while [ $# -gt 0 ]; do [ "$1" = -of ] && out="$2"; shift; done
+printf '{"transcription":[{"offsets":{"from":0,"to":900},"text":" from whisper"}]}' > "$out.json""#,
+        );
+        sparse(&self.s.model_dir.join(WHISPER), MODEL_BYTES);
+        self
+    }
+
+    fn with_nano(self) -> Self {
+        for file in &FILES {
+            sparse(&self.s.model_dir.join(FOLDER).join(file.name), file.bytes);
+        }
+        self
+    }
+
+    fn nano_runs(&self) -> usize {
+        fs::read_to_string(self.root.path().join("runs")).map_or(0, |log| log.lines().count())
+    }
+
+    async fn transcribe(&mut self) -> Result<Vec<(i64, i64, String)>> {
+        transcribe(&self.s, &mut self.m, &scribe::Approval::Local).await?;
+        let row = |row: &Segment| (row.start_ms, row.end_ms, row.text.clone());
+        Ok(self.m.segments.iter().map(row).collect())
+    }
+}
+
+/// The right size without the content: an installed model is recognised by size.
+fn sparse(path: &FsPath, bytes: u64) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::File::create(path).unwrap().set_len(bytes).unwrap();
+}
+
+/// A helper on a supported Mac. It notes each run and then does what the test asks.
+fn helper(body: &str) -> String {
+    format!("[ \"$1\" = --supported ] && exit 0\necho run >> \"$(dirname \"$0\")/../runs\"\n{body}")
+}
+
+const WORDS: &str = r#"printf '{"words":[{"text":" 네,","start":0.2,"end":0.5},{"text":" 좋아요.","start":0.5,"end":1.1},{"text":" 다음","start":1.2,"end":1.6},{"text":" 안건은요?","start":1.6,"end":2.4}]}'"#;
+
+fn whisper_only() -> Vec<(i64, i64, String)> {
+    vec![(0, 900, "from whisper".into())]
+}
+
+#[tokio::test]
+async fn a_supported_mac_gets_one_row_per_sentence_from_nano() {
+    let mut mac = Mac::new(Some(&helper(WORDS))).with_nano();
+    assert_eq!(
+        mac.transcribe().await.unwrap(),
+        [
+            (200, 1100, "네, 좋아요.".into()),
+            (1200, 2400, "다음 안건은요?".into())
+        ]
+    );
+    assert!(mac.m.transcription == Some(scribe::Processing::Local));
+    assert!(!mac.s.model_dir.join(WHISPER).exists());
+}
+
+#[tokio::test]
+async fn an_unsupported_mac_keeps_whisper_and_downloads_nothing_else() {
+    for answer in [None, Some("exit 1"), Some("kill -9 $$")] {
+        let mut mac = Mac::new(answer).with_whisper();
+        assert_eq!(mac.transcribe().await.unwrap(), whisper_only());
+        assert!(!mac.s.model_dir.join(FOLDER).exists());
+    }
+}
+
+#[tokio::test]
+async fn an_installed_whisper_works_when_nano_cannot_be_downloaded() {
+    let mut mac = Mac::new(Some(&helper(WORDS))).with_whisper();
+    assert_eq!(mac.transcribe().await.unwrap(), whisper_only());
+    assert_eq!(mac.nano_runs(), 0);
+    assert!(downloading(&mac.s.model_dir).is_none());
+    // The next recording tries again.
+    let mut mac = mac.with_nano();
+    assert_eq!(mac.transcribe().await.unwrap().len(), 2);
+    assert!(mac.s.model_dir.join(WHISPER).exists());
+}
+
+#[tokio::test]
+async fn whisper_finishes_a_recording_that_nano_cannot() {
+    for failure in ["exit 1", "kill -9 $$", "echo oops", "echo '{}'"] {
+        // The second part fails. The first part's words stay.
+        let body = format!(
+            "[ $(wc -l < \"$(dirname \"$0\")/../runs\") -lt 2 ] && {{ {WORDS}; exit 0; }}\n{failure}"
+        );
+        let mut mac = Mac::new(Some(&helper(&body))).with_nano().with_whisper();
+        let audio = mac.s.folder(mac.m.id).join("import.wav");
+        let mut local = None;
+        let mut texts = Vec::new();
+        for part in 0..4 {
+            let chunk = Chunk {
+                audio: &audio,
+                channel: None,
+                offset: part * 300_000,
+            };
+            let rows = run(&mac.s, &mut mac.m, &mut local, chunk).await.unwrap();
+            texts.push(rows[0].text.clone());
+        }
+        assert_eq!(
+            texts,
+            [
+                "네, 좋아요.",
+                "from whisper",
+                "from whisper",
+                "from whisper"
+            ],
+            "{failure}"
+        );
+        // Nano is not asked again after it failed.
+        assert_eq!(mac.nano_runs(), 2, "{failure}");
+    }
+}
+
+#[tokio::test]
+async fn a_download_that_whisper_needs_to_take_over_is_visible() {
+    let mut mac = Mac::new(Some(&helper("exit 1"))).with_nano();
+    assert!(mac.transcribe().await.is_err());
+    assert!(mac.s.get(mac.m.id).unwrap().phase == Phase::Downloading);
+    assert_eq!(progress(&mac.s.model_dir), (0, MODEL_BYTES));
+}
+
+#[tokio::test]
+async fn a_helper_that_hangs_is_stopped() {
+    let mac = Mac::new(Some("sleep 60"));
+    let nano = Nano {
+        helper: mac
+            .root
+            .path()
+            .join("speech-transcriber/arca-speech-transcriber"),
+        model: mac.s.model_dir.join(FOLDER),
+        limit: Duration::from_millis(200),
+    };
+    let failure = nano.recognize(FsPath::new("part.wav")).await.err().unwrap();
+    assert_eq!(failure.0, "local speech engine timed out");
+}
+
+#[tokio::test]
+async fn a_model_gets_its_name_only_after_every_file_passed() {
+    // The digests of "hello" and "abc".
+    let files = [
+        File {
+            name: "index.json",
+            bytes: 5,
+            sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+        },
+        File {
+            name: "weights.bin",
+            bytes: 3,
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        },
+    ];
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let folder = dir.join(FOLDER);
+    fs::create_dir(dir.join("served")).unwrap();
+    fs::write(dir.join(WHISPER), "kept").unwrap();
+    fs::write(dir.join("served/index.json"), "hello").unwrap();
+    // Missing, altered, too short, too long.
+    for weights in [None, Some("abd"), Some("ab"), Some("abcd")] {
+        if let Some(weights) = weights {
+            fs::write(dir.join("served/weights.bin"), weights).unwrap();
+        }
+        assert!(install(dir, &files).await.is_err());
+        assert!(!folder.exists() && !dir.join(STAGING).exists());
+    }
+    // A folder that lost a file is fetched again, and so is an interrupted download.
+    fs::write(dir.join("served/weights.bin"), "abc").unwrap();
+    for left_over in [&folder, &dir.join(STAGING)] {
+        fs::create_dir(left_over).unwrap();
+        fs::write(left_over.join("index.json"), "hello").unwrap();
+        assert_eq!(install(dir, &files).await.unwrap(), folder);
+        assert!(complete(&folder, &files) && !dir.join(STAGING).exists());
+        fs::remove_dir_all(&folder).unwrap();
+    }
+    assert_eq!(fs::read(dir.join(WHISPER)).unwrap(), b"kept");
+}
+
+#[tokio::test]
+async fn an_installed_model_does_not_wait_for_the_download_of_the_other() {
+    let mac = Mac::new(None).with_whisper().with_nano();
+    let dir = &mac.s.model_dir;
+    let _downloading = lock(dir).await.unwrap();
+    let soon = Duration::from_secs(5);
+    let whisper = tokio::time::timeout(soon, model(dir)).await.unwrap();
+    assert_eq!(whisper.unwrap(), dir.join(WHISPER));
+    let nano = tokio::time::timeout(soon, install(dir, &FILES)).await;
+    assert_eq!(nano.unwrap().unwrap(), dir.join(FOLDER));
+}
+
+#[test]
+fn the_total_belongs_to_the_model_that_is_downloading() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    assert_eq!(progress(dir), (0, MODEL_BYTES));
+    sparse(&dir.join("download.part"), 70);
+    assert_eq!(progress(dir), (70, MODEL_BYTES));
+    sparse(&dir.join(STAGING).join("index.json"), FILES[0].bytes);
+    sparse(&dir.join(STAGING).join("weights.bin"), 1000);
+    assert_eq!(progress(dir), (94_690, 485_747_865));
+}
