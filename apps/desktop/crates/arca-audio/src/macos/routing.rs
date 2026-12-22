@@ -61,6 +61,21 @@ pub(super) fn taken(device: AudioObjectID) -> bool {
         && owner != std::process::id() as libc::pid_t
 }
 
+/// Whether another process has an output running. It may still be playing silence.
+pub(super) fn another_app_plays() -> bool {
+    let processes = device_list(
+        kAudioObjectSystemObject as AudioObjectID,
+        kAudioHardwarePropertyProcessObjectList,
+    );
+    processes.unwrap_or_default().into_iter().any(|process| {
+        let (mut running, mut pid) = (0u32, -1 as libc::pid_t);
+        property(process, kAudioProcessPropertyIsRunningOutput, &mut running).is_ok()
+            && running == 1
+            && property(process, kAudioProcessPropertyPID, &mut pid).is_ok()
+            && pid != std::process::id() as libc::pid_t
+    })
+}
+
 fn transport_of_builtin(device: AudioObjectID) -> bool {
     transport(device).is_ok_and(|t| t == kAudioDeviceTransportTypeBuiltIn)
 }
