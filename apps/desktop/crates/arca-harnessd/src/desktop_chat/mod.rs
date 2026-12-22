@@ -665,12 +665,19 @@ fn valid_thread_id(id: &str) -> bool {
     });
     imported || (id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
 }
+/// The engine's project behind chats that belong to none. It has an English name of its own, and each
+/// client says "no project" in the person's language when a row names none.
+fn is_scratch(project: &Value) -> bool {
+    let root = project["workspaceRoot"].as_str();
+    root.is_some_and(|root| root.ends_with("/engine/scratch"))
+}
 /// Sidebar rows from engine thread shells, without the hidden ones.
 fn shell_rows(shell: &Value, hidden: &[String]) -> Result<Vec<Value>> {
     let titles: std::collections::HashMap<_, _> = shell["projects"]
         .as_array()
         .into_iter()
         .flatten()
+        .filter(|p| !is_scratch(p))
         .filter_map(|p| Some((p["id"].as_str()?, p["title"].as_str()?)))
         .collect();
     Ok(shell["threads"]
@@ -1529,6 +1536,18 @@ mod work_tests {
             shell_rows(&shell, &[]).unwrap()[0]["lastLine"],
             "all done with the thing"
         );
+    }
+
+    #[test]
+    fn a_chat_without_a_project_does_not_get_the_engines_english_name_for_it() {
+        let shell = json!({"projects":[
+                {"id":"s","title":"No project","workspaceRoot":"/state/engine/scratch"},
+                {"id":"p","title":"Site","workspaceRoot":"/work/site"}],
+            "threads":[{"id":"a".repeat(64),"title":"Plans","projectId":"s"},
+                {"id":"b".repeat(64),"title":"Header","projectId":"p"}]});
+        let rows = shell_rows(&shell, &[]).unwrap();
+        assert!(rows[0]["projectTitle"].is_null());
+        assert_eq!(rows[1]["projectTitle"], "Site");
     }
 
     #[test]
