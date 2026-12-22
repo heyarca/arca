@@ -359,6 +359,16 @@ enum FinalPassRunner {
         try? record.modelContext?.save()
     }
 
+    /// The engine for a recording's pass. The choice it was recorded with wins
+    /// over today's setting, so audio recorded "on this device" is uploaded
+    /// only when the user asks for exactly that.
+    private static func plan(for record: RecordingSession, asked: TranscriptionEngine? = nil)
+        -> (engine: TranscriptionEngine, local: CohereSelection?) {
+        let local = CohereSelection.saved(in: SessionPaths.directory(for: record.directoryName),
+                                          recording: record.onDeviceTranscriptionRaw)
+        return (asked ?? (local == nil ? EngineFactory.transcriptionEngine : .localFree), local)
+    }
+
     /// The pass itself, once the audio is in its final format.
     private static func process(
         record: RecordingSession,
@@ -394,6 +404,7 @@ enum FinalPassRunner {
         // duplicated work — promote the stored segments instead. Sessions with no
         // live transcript at all (a Watch memo, an import, a session recovered
         // after a kill) are exactly the ones that need the on-device file pass.
+        let plan = Self.plan(for: record, asked: engine)
         let liveFallback = SessionResummarizer.transcript(from: record)
         let hasUsableLive = hasUsableLiveTranscript(record)
         // A pass that stays pending runs again; the user hears about the
@@ -405,14 +416,15 @@ enum FinalPassRunner {
         let deviceIsDone = owed.awaitsCloud == true
         // The cloud was chosen, but there is no access yet, or it fails now.
         // What this device writes down instead is for the meantime.
-        let cloudIsMissing = Atomic(usesCloud(engine) && !EngineFactory.hasFinalPassKey)
+        let cloudIsMissing = Atomic(plan.engine == .cloudDiarized && !EngineFactory.hasFinalPassKey)
 
         guard let pipeline = EngineFactory.processingPipeline(
-            engine: engine, includeOnDeviceFallback: !hasUsableLive && !deviceIsDone,
+            engine: plan.engine, localSelection: plan.local,
+            includeOnDeviceFallback: !hasUsableLive && !deviceIsDone,
             onDeviceTakeover: { cloudIsMissing.store(true, ordering: .relaxed) },
             writesNotes: !owed.wereEdited(record.note), accountId: accountId) else {
             audioIsDone(dir, token: token)
-            await summarizeLiveTranscriptOnly(record: record, ownerName: ownerName)
+            await summarizeLiveTranscriptOnly(record: record, ownerName: ownerName, engine: plan.engine)
             return
         }
 
@@ -1073,13 +1085,14 @@ enum FinalPassRunner {
         record.title = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func summarizeLiveTranscriptOnly(record: RecordingSession, ownerName: String) async {
+    private static func summarizeLiveTranscriptOnly(record: RecordingSession, ownerName: String,
+                                                    engine: TranscriptionEngine) async {
         // The free engine's normal path, not a fallback: the on-device live
         // pass already is the transcript, so summarizing it is the whole job.
         // It used to fall through to the "no OpenAI key" wording below — every
         // phone recording showed an orange key warning, never got a title, and
         // stayed pending so the sweep re-ran it forever.
-        if EngineFactory.transcriptionEngine == .localFree {
+        if engine == .localFree {
             record.state = .ready
             record.qualityPassPending = false
             // Without words, this device has listened already and heard nobody.
@@ -1231,9 +1244,10 @@ enum FinalPassRunner {
             return false
         }
         // The user may know that the month has minutes again, after a bigger
-        // plan for one. If it doesn't, the next refusal says so.
+        // plan for one. If it doesn't, the next refusal says so. A recording
+        // that stays on this device says nothing about them.
         if userInitiated {
-            CloudMonthlyLimit().lift()
+            if usesCloud(record, engine) { CloudMonthlyLimit().lift() }
         } else if !isWorthRetrying(record, engine: engine) {
             return false
         }
@@ -1256,8 +1270,8 @@ enum FinalPassRunner {
         return true
     }
 
-    private static func usesCloud(_ engine: TranscriptionEngine?) -> Bool {
-        (engine ?? EngineFactory.transcriptionEngine) == .cloudDiarized
+    private static func usesCloud(_ record: RecordingSession, _ asked: TranscriptionEngine?) -> Bool {
+        plan(for: record, asked: asked).engine == .cloudDiarized
     }
 
     /// Whether an automatic pass could make this recording any better now.
@@ -1268,7 +1282,7 @@ enum FinalPassRunner {
             && OwedPass.load(from: SessionPaths.directory(for: record.directoryName)).awaitsCloud == true
         return SessionRecovery.isWorthRetrying(
             hasNotes: hasNotes(record) || heardNothing, owesOnlyNotes: engine == nil && hasSummaryCheckpoint(record),
-            usesCloud: usesCloud(engine), cloudIsUsable: EngineFactory.cloudIsUsable)
+            usesCloud: usesCloud(record, engine), cloudIsUsable: EngineFactory.cloudIsUsable)
     }
 
     /// Whether the user can ask for the accurate transcript of a recording that
@@ -1277,7 +1291,7 @@ enum FinalPassRunner {
     static func canTranscribeAgain(_ record: RecordingSession) -> Bool {
         record.state == .ready && record.qualityPassPending && !record.segments.isEmpty
             && !hasSummaryCheckpoint(record) && inFlight[record.directoryName] == nil
-            && usesCloud(nil) && EngineFactory.hasFinalPassKey && hasRecoverableAudio(record)
+            && usesCloud(record, nil) && EngineFactory.hasFinalPassKey && hasRecoverableAudio(record)
     }
 
     // MARK: - Recovery
@@ -1421,15 +1435,18 @@ enum FinalPassRunner {
         }
     }
 
-    /// Rebuilds transcripts for every recoverable recording.
+    /// Rebuilds transcripts for every recoverable recording, each with the
+    /// engine it was recorded for unless `engine` names one. "All" is not a
+    /// decision to upload the ones made "on this device".
     /// Returns how many were started.
     @discardableResult
     static func recoverAll(context: ModelContext, ownerName: String,
                            languageHints: [String],
                            engine: TranscriptionEngine? = nil) -> Int {
         var started = 0
-        if usesCloud(engine) { CloudMonthlyLimit().lift() }
-        for record in recoverable(context: context) {
+        let records = recoverable(context: context)
+        if records.contains(where: { usesCloud($0, engine) }) { CloudMonthlyLimit().lift() }
+        for record in records {
             record.qualityPassPending = true
             // Asked for, so no waiting out a backoff. But thirty of them don't
             // go ahead of the meeting that ends in the meantime.

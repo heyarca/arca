@@ -242,6 +242,7 @@ final class PhoneWatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
                 directoryName: directoryName,
                 createdAt: startedAt)
             record.duration = duration
+            record.onDeviceTranscriptionRaw = EngineFactory.chosenLocalModel?.rawValue
             record.state = .processing
             record.audioAssets.append(AudioAsset(
                 channel: .microphone,

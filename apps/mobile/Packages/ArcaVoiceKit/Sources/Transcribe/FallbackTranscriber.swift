@@ -20,6 +20,7 @@ public struct FallbackTranscriber: FinalTranscriber {
     /// False when the primary's "no speech" is trustworthy (Scribe): running
     /// whisper over a silent channel only buys its filler hallucinations.
     private let fallbackOnEmpty: Bool
+    private let retryError: @Sendable (any Error) -> Bool
 
     /// - Parameter onTakeover: called when the primary failed and the answer is
     ///   the fallback's. Not when the primary listened and heard nothing.
@@ -27,12 +28,22 @@ public struct FallbackTranscriber: FinalTranscriber {
                 fallback: any FinalTranscriber,
                 fallbackOnEmpty: Bool = true,
                 onTakeover: (@Sendable () -> Void)? = nil,
+                retryError: @escaping @Sendable (any Error) -> Bool = { _ in true },
                 log: (@Sendable (String) -> Void)? = nil) {
         self.primary = primary
         self.fallback = fallback
         self.fallbackOnEmpty = fallbackOnEmpty
         self.onTakeover = onTakeover
+        self.retryError = retryError
         self.log = log
+    }
+
+    /// A local pass may switch engines for GPU availability only. Preserve
+    /// empty speech and surface file, model, and decoder failures unchanged.
+    public static func recoveringCohere(primary: any FinalTranscriber, fallback: any FinalTranscriber,
+                                        log: (@Sendable (String) -> Void)? = nil) -> Self {
+        Self(primary: primary, fallback: fallback, fallbackOnEmpty: false,
+             retryError: { $0 is CohereDecoder.Unavailable }, log: log)
     }
 
     public func transcribe(fileURL: URL, channel: CaptureChannel,
@@ -47,6 +58,7 @@ public struct FallbackTranscriber: FinalTranscriber {
             // A cancelled pass is being replaced; running the on-device engine
             // over the whole file now would only burn the battery.
             if error is CancellationError || Task.isCancelled { throw CancellationError() }
+            guard retryError(error) else { throw error }
             primaryFailure = error
             log?("transcribe: primary failed on \(channel.rawValue) — \(error.localizedDescription), trying fallback")
         }
@@ -58,6 +70,8 @@ public struct FallbackTranscriber: FinalTranscriber {
             if primaryFailure != nil { onTakeover?() }
             return transcript
         } catch let fallbackError {
+            if fallbackError is CancellationError || Task.isCancelled { throw CancellationError() }
+            if primaryFailure is CohereDecoder.Unavailable { throw fallbackError }
             // The primary error is the actionable one for the user (dead key,
             // rate limit, offline); the fallback's is a footnote on top of it.
             throw primaryFailure ?? fallbackError

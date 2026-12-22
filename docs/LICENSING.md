@@ -34,5 +34,8 @@ a license grant. See the [signing procedure](cla-setup.md).
   terms. The [engine staging script](../apps/desktop/apps/electron/scripts/build-engine.sh)
   copies the upstream T3 license. Keep the [desktop font notices](../apps/desktop/apps/desktop/src/assets/fonts/)
   and [Watch font notices](../apps/mobile/ArcaVoiceWatch/Fonts/) with their assets.
+  The iPhone app's optional speech models run on a modified copy of
+  [CohereMetal](../apps/mobile/Packages/ArcaVoiceKit/Vendor/README.md), which
+  is MIT-licensed. Neither the repository nor the app contains the model files.
 - The standalone [CLA tooling](../.github/scripts/cla/NOTICE.md) retains
   AGPL-3.0-only. It is not part of the shipped app.

@@ -1,9 +1,11 @@
 import Foundation
 import ArcaVoiceKit
+import UIKit
 
 /// Which engine runs the post-recording transcription pass.
 enum TranscriptionEngine: String, CaseIterable, Identifiable, Sendable {
-    /// Apple's on-device engine. Free, offline, no diarization.
+    /// Apple Speech or an installed Cohere model, on this device. Free,
+    /// offline, no diarization.
     case localFree
     /// ElevenLabs Scribe (the user's own key, else ARCA Cloud), whisper as the
     /// fallback, with speakers worked out from voices and the conversation.
@@ -142,6 +144,54 @@ enum EngineFactory {
         return LegacyFileTranscriber(locale: TranscriptionPrefs.liveLocale)
     }
 
+    // MARK: - Models on this device
+
+    /// Which model "on this device" uses. Apple's unless the user installs
+    /// another one and picks it.
+    static let localModelKey = "localTranscriptionModel"
+
+    static var localSelection: CohereSelection {
+        UserDefaults.standard.string(forKey: localModelKey).flatMap(CohereSelection.init(rawValue:)) ?? .apple
+    }
+
+    /// What a recording that starts now keeps beside its audio. Nil unless the
+    /// user picked "on this device" themselves: having no cloud access yet is
+    /// not a choice, and must not hold a recording back once there is some.
+    static var chosenLocalModel: CohereSelection? {
+        UserDefaults.standard.string(forKey: engineDefaultsKey) == TranscriptionEngine.localFree.rawValue
+            ? localSelection : nil
+    }
+
+    static func localModelPlan(_ choice: CohereSelection) -> (live: CohereModel?, final: CohereModel?) {
+        guard choice != .apple else { return (nil, nil) }
+        return choice.plan(installed: Set(CohereModel.allCases.filter { $0.installed && $0.supported }))
+    }
+
+    /// iOS lets an app use the GPU only while it is in front.
+    static func cohere(_ model: CohereModel, resumedOffset: Double = 0,
+                       previewPaused: @escaping @Sendable (Bool) -> Void = { _ in }) -> CohereTranscriber {
+        CohereTranscriber(model: model, folder: model.folder, language: TranscriptionPrefs.storedValue,
+                          resumedOffset: resumedOffset, previewPaused: previewPaused) {
+            UIApplication.shared.applicationState == .active
+        }
+    }
+
+    /// The installed model for this choice over a saved file. The small one
+    /// steps in when the phone has no memory left for the large one.
+    private static func cohereFileTranscriber(_ choice: CohereSelection) -> (any FinalTranscriber)? {
+        let plan = localModelPlan(choice)
+        guard let model = plan.final else { return nil }
+        guard model == .full, let small = plan.live else { return cohere(model) }
+        return FallbackTranscriber.recoveringCohere(primary: cohere(model), fallback: cohere(small),
+                                                    log: { DebugTrace.log($0) })
+    }
+
+    private static func localFileTranscriber(_ choice: CohereSelection) -> any FinalTranscriber {
+        guard let cohere = cohereFileTranscriber(choice) else { return onDeviceTranscriber() }
+        return FallbackTranscriber.recoveringCohere(primary: cohere, fallback: onDeviceTranscriber(),
+                                                    log: { DebugTrace.log($0) })
+    }
+
     /// The final-pass pipeline.
     ///
     /// On the paid engine transcription is a chain, not a single provider: the
@@ -152,6 +202,8 @@ enum EngineFactory {
     /// - Parameter engine: overrides the stored preference for one run, so a
     ///   single recording can be sent for paid diarization without changing the
     ///   default for everything else.
+    /// - Parameter localSelection: the on-device model this recording was made
+    ///   with; nil uses the current setting.
     /// - Parameter includeOnDeviceFallback: pass `false` when the caller already
     ///   holds a usable live transcript for this session. Re-running on-device
     ///   recognition over audio that was already recognized in real time is pure
@@ -162,19 +214,23 @@ enum EngineFactory {
     /// - Parameter writesNotes: pass `false` when the recording keeps the notes
     ///   it has.
     static func processingPipeline(engine: TranscriptionEngine? = nil,
+                                   localSelection recordedWith: CohereSelection? = nil,
                                    includeOnDeviceFallback: Bool = true,
                                    onDeviceTakeover: (@Sendable () -> Void)? = nil,
                                    writesNotes: Bool = true,
                                    accountId: String) -> ProcessingPipeline? {
         let finalTranscriber: any FinalTranscriber
+        let local = recordedWith ?? localSelection
         switch (engine ?? transcriptionEngine, includeOnDeviceFallback) {
-        case (.localFree, true):
-            finalTranscriber = onDeviceTranscriber()
-        case (.localFree, false):
+        case (.localFree, false) where local == .apple:
             // Nothing left to run: the on-device pass is the only engine here
             // and its output is already in the store. The caller summarizes the
             // live transcript instead of paying to redo it.
             return nil
+        case (.localFree, _):
+            // Cohere's captions pause while the screen is locked or the phone
+            // is hot, so it always gets a complete pass over the saved file.
+            finalTranscriber = localFileTranscriber(local)
         case let (.cloudDiarized, includeFallback):
             // A looped whisper chunk goes on-device on its own; without the
             // on-device engine it fails the pass and the live transcript stays.

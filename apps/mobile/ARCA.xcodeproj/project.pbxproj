@@ -207,6 +207,7 @@
 		B17C82E6283FC92C1E7F3FED /* SatoshiToday-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 0EE1DCD501AC1B01993599E7 /* SatoshiToday-Medium.ttf */; };
 		B21429B28BC93C8E843B1C5B /* BrainEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8A2E73A6DB6F112E58F3F5A /* BrainEntry.swift */; };
 		B2479709FAC18C7B2D89FBAF /* CallLabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6D1849B6D1ACFACBAB57240 /* CallLabView.swift */; };
+		B2BBBD1279B3C41CE389FBDE /* CohereModelSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5C5918B5416FD4E2EAD63DC /* CohereModelSection.swift */; };
 		B39038945742E00A8AC54CDF /* ObsidianImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D3579E1E01B619CAAF06566 /* ObsidianImporter.swift */; };
 		B411D228C6EB91621320182B /* ArcaEdition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0965856119018122EAA4BBDC /* ArcaEdition.swift */; };
 		B4862408CD8D517265C1DAE0 /* VoiceTalk.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B747507721FFF3DF877DF6C /* VoiceTalk.swift */; };
@@ -623,6 +624,7 @@
 		E3F1F1C68072E4D647589884 /* PrivateMeetingCopiesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateMeetingCopiesView.swift; sourceTree = "<group>"; };
 		E4872CC9A2D40B7961816552 /* PhoneReactionChip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneReactionChip.swift; sourceTree = "<group>"; };
 		E4B720239B93720F36C620CB /* MacMiniHandoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacMiniHandoff.swift; sourceTree = "<group>"; };
+		E5C5918B5416FD4E2EAD63DC /* CohereModelSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CohereModelSection.swift; sourceTree = "<group>"; };
 		E6677A092DC162B22DA48BA6 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		E6B4B3F94BCBC98EA2405CEB /* SessionPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionPlayback.swift; sourceTree = "<group>"; };
 		E73E085FACD8737E55E64D84 /* Analytics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Analytics.swift; sourceTree = "<group>"; };
@@ -1183,6 +1185,7 @@
 			children = (
 				E841908447784DC1D91F05B1 /* AIAccountView.swift */,
 				1A1D09BE388A76F083A1E795 /* ArcaCloudSection.swift */,
+				E5C5918B5416FD4E2EAD63DC /* CohereModelSection.swift */,
 				22414CF9E7B18F2E66FFE0F1 /* PrivateMeetingPairingView.swift */,
 				1EF72534D13FDB27BF262D84 /* ProfileView.swift */,
 				EE3D17BAB77EB7A2054C849E /* SettingsView.swift */,
@@ -2074,6 +2077,7 @@
 				3C7A1ADFB7F46059B29AB391 /* ChatTaskCard.swift in Sources */,
 				603CCDBAFFFACC2E366A4B2F /* ChatTaskPreviews.swift in Sources */,
 				AC0B00B87125A20CE97FEEA0 /* ChatToolbox.swift in Sources */,
+				B2BBBD1279B3C41CE389FBDE /* CohereModelSection.swift in Sources */,
 				619AEF1295DEC7DE4574355C /* CompanionGenesis.swift in Sources */,
 				45BE7B009A03D2F1C25F3F13 /* CompanionProgress.swift in Sources */,
 				D71825136177A177803AC0E2 /* ConnectCardEditor.swift in Sources */,

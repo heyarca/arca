@@ -409,8 +409,7 @@ private func recoveryBanner(count: Int, minutes: Int, engine: TranscriptionEngin
                 FinalPassRunner.recoverAll(
                     context: modelContext,
                     ownerName: AppServices.shared.ownerName,
-                    languageHints: TranscriptionPrefs.languageHints,
-                    engine: engine)
+                    languageHints: TranscriptionPrefs.languageHints)
             }
             .buttonStyle(.borderedProminent)
 

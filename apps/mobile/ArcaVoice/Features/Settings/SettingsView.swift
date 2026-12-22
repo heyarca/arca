@@ -412,6 +412,7 @@ struct SettingsView: View {
             }
 
             transcriptionEngineSection
+            if transcriptionEngine == .localFree { CohereModelSection() }
 
             VoiceEnrollmentSection()
 
