@@ -867,8 +867,7 @@ TURN>>>"#,
             projects.retain(|e| said.as_deref().is_some_and(|t| says(t, &e.display_name)));
         }
         let projects: Vec<String> = projects.into_iter().map(|e| e.id).collect();
-        // A to-do typed in Actions; the Actions screen offers discard and
-        // reopen only for these.
+        // A to-do the owner typed: only these can be discarded or reopened.
         let todo = self
             .store
             .get_event(&p.source_event_id)

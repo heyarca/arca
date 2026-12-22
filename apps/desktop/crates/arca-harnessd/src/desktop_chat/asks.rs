@@ -17,7 +17,7 @@ const MAX_ASKS: usize = 8;
 pub(super) const MAX_TEXT: usize = 300;
 const ASK_SEGMENT: &str = "ask";
 const OVERDUE_CHECK: Duration = Duration::from_secs(60);
-/// The evidence when the user closes an ask; the Actions recap (`recaps.rs`) reads this exact text.
+/// The evidence when the user closes an ask.
 const BY_USER: &str = "Marked done by you";
 const RETRY_WAITS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(15)];
 

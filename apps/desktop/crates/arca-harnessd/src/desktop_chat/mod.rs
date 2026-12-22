@@ -23,7 +23,6 @@ mod overlap;
 mod picker;
 mod projects;
 mod questions;
-mod recaps;
 mod runs;
 mod schedules;
 mod setup;
@@ -475,14 +474,6 @@ fn chat_router(app: App) -> Router {
         .route("/v3/brain/people", get(people))
         .route("/v3/brain/promises", get(promise_counts).post(todos::add))
         .route("/v3/brain/promises/{id}/state", post(todos::set_state))
-        .route("/v3/recaps", get(recaps::list))
-        .route(
-            "/v3/recaps/{id}",
-            axum::routing::put(recaps::put)
-                .layer(axum::extract::DefaultBodyLimit::max(recaps::BODY_LIMIT)),
-        )
-        .route("/v3/recaps/line", post(recaps::line))
-        .route("/v3/recaps/kept", get(recaps::kept))
         .route("/v3/chat/asks", get(open_asks))
         .route("/v3/skills", get(skills))
         .route("/v3/memory", get(brain::index))
