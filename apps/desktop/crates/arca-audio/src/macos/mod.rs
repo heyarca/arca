@@ -14,7 +14,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 
-const QUEUE_PACKETS: usize = 32;
+/// About five seconds at 48 kHz in the usual 512-frame buffers. The reader asks the audio server
+/// about the route between packets, and a loaded server has taken four seconds to answer.
+const QUEUE_PACKETS: usize = 512;
 const ROUTE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
 const LIVE: u8 = 0;
 const LOST: u8 = 1;

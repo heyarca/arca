@@ -99,12 +99,36 @@ where
                 });
             }
         },
-        move |error| match error.kind() {
-            ErrorKind::DeviceChanged
-            | ErrorKind::DeviceNotAvailable
-            | ErrorKind::StreamInvalidated => errors.interrupt(CHANGED),
-            _ => errors.interrupt(LOST),
+        move |error| {
+            if let Some(reason) = interruption(error.kind()) {
+                errors.interrupt(reason);
+            }
         },
         None,
     )
+}
+
+/// What an error on a running stream means for it, or nothing when the stream goes on.
+fn interruption(kind: ErrorKind) -> Option<u8> {
+    match kind {
+        // One late audio cycle on a busy Mac, or ordinary thread priority. The next buffer comes.
+        ErrorKind::Xrun | ErrorKind::RealtimeDenied => None,
+        ErrorKind::DeviceChanged | ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated => {
+            Some(CHANGED)
+        }
+        _ => Some(LOST),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_overloaded_mac_does_not_end_the_recording() {
+        assert_eq!(interruption(ErrorKind::Xrun), None);
+        assert_eq!(interruption(ErrorKind::RealtimeDenied), None);
+        assert_eq!(interruption(ErrorKind::DeviceNotAvailable), Some(CHANGED));
+        assert_eq!(interruption(ErrorKind::BackendError), Some(LOST));
+    }
 }
