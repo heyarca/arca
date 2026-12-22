@@ -70,10 +70,10 @@ reads:
 
 The filter is estimated again for every read, for delays between 1 and 384 ms,
 and only from the waveforms. It needs a clear match in consecutive 30 ms frames.
-Music, two overlapping voices or a missing system track leave the samples as
-they were. A reply spoken over the playback should survive, because only the
-part that follows the system track is subtracted. A filter learned from one
-block is used only if it also predicts the next block better.
+Where it finds none, or without a system track, the samples stay as they were.
+A reply spoken over the playback should survive, because only the part that
+follows the system track is subtracted. A filter learned from one block is used
+only if it also predicts the next block better.
 
 The unit tests use generated signals and the measurements in
 [meeting-quality.md](../../docs/meeting-quality.md) use simulated rooms. Neither
