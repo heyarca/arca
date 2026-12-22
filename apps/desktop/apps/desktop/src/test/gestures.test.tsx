@@ -2,19 +2,14 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { expect, it, vi } from "vitest";
 import { createRef } from "react";
 import type { RefObject } from "react";
-import { GestureBadge } from "../components/GestureBadge";
 import { HighlightBar } from "../components/HighlightBar";
 import {
-  ARCA_STATUS_EMOJI,
   BRAIN_LABELS,
-  STATUS_LABELS,
-  MockBrainData,
   buildHighlightRequestFor,
   buildReactionRequest,
-  createSyntheticBrain,
   highlightByteRange,
 } from "../data/brain";
-import type { ArcaStatus, HighlightAction, HighlightSelection, MessageRef } from "../data/brain";
+import type { HighlightAction, HighlightSelection, MessageRef } from "../data/brain";
 
 const en = (key: keyof typeof BRAIN_LABELS) => BRAIN_LABELS[key].en;
 
@@ -73,7 +68,6 @@ it("shows the highlight bar on a message selection and dispatches the action", a
   // The selection collapses and the bar leaves the DOM after dispatch.
   await waitFor(() => expect(screen.queryByRole("toolbar", { name: en("highlightBar") })).toBeNull());
 
-  const brain = createSyntheticBrain();
   const request = buildHighlightRequestFor(action, selection, { collectionId: "personal-01", commandId: "cmd-01" });
   expect(request).toMatchObject({
     kind: "highlight",
@@ -85,9 +79,6 @@ it("shows the highlight bar on a message selection and dispatches the action", a
       startByte: 7, endByte: 13, quote: "기억",
     },
   });
-  const receipt = await brain.dispatchGesture(request);
-  expect(receipt.status).toBe("accepted");
-  expect(receipt.memoryRef).toBe("memory-1");
 });
 
 it("hides the bar for selections outside a message and on Escape", () => {
@@ -113,57 +104,6 @@ it("hides the bar for selections outside a message and on Escape", () => {
   fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.queryByRole("toolbar", { name: en("highlightBar") })).toBeNull();
   expect(onGesture).not.toHaveBeenCalled();
-});
-
-it("renders the ARCA status emoji for every state", () => {
-  for (const status of Object.keys(ARCA_STATUS_EMOJI) as ArcaStatus[]) {
-    const { unmount } = render(<GestureBadge status={status} seq={7} />);
-    const badge = screen.getByRole("img", { name: STATUS_LABELS[status].en });
-    expect(badge.textContent).toBe(ARCA_STATUS_EMOJI[status]);
-    expect(badge.getAttribute("data-seq")).toBe("7");
-    unmount();
-  }
-});
-
-it("deduplicates the same command id and rejects a conflicting body", async () => {
-  const brain = new MockBrainData();
-  const message: MessageRef = { threadId: "thread-01", messageId: "msg-42", sourceRevision: "3" };
-  const request = buildReactionRequest(message, "🧠", "add", { collectionId: "personal-01", commandId: "cmd-1" });
-  const first = await brain.dispatchGesture(request);
-  expect(first.status).toBe("accepted");
-  expect(first.memoryRef).toBeTruthy();
-  const replay = await brain.dispatchGesture(request);
-  expect(replay).toEqual(first);
-  const conflict = await brain.dispatchGesture({ ...request, emoji: "⚡" });
-  expect(conflict.status).toBe("rejected");
-});
-
-it("attaches run references to execute gestures and memory refs to remember", async () => {
-  const brain = new MockBrainData();
-  const execute = await brain.dispatchGesture(
-    buildHighlightRequestFor("execute", selectionFixture, { collectionId: "personal-01", commandId: "cmd-x" }),
-  );
-  expect(execute.runId).toBeTruthy();
-  expect(execute.memoryRef).toBeUndefined();
-  const taste = await brain.dispatchGesture(
-    buildHighlightRequestFor("taste", selectionFixture, { collectionId: "personal-01", commandId: "cmd-t" }),
-  );
-  expect(taste.runId).toBeUndefined();
-  expect(taste.memoryRef).toBeUndefined();
-});
-
-it("replays gestures as thread annotations", async () => {
-  const brain = createSyntheticBrain();
-  const message: MessageRef = { threadId: "thread-01", messageId: "msg-42", sourceRevision: "3" };
-  await brain.dispatchGesture(buildHighlightRequestFor("remember", selectionFixture, { collectionId: "personal-01", commandId: "cmd-a" }));
-  await brain.dispatchGesture(buildReactionRequest(message, "🚀", "add", { collectionId: "personal-01", commandId: "cmd-b" }));
-  const annotations = await brain.threadAnnotations("thread-01");
-  expect(annotations.highlights).toHaveLength(1);
-  expect(annotations.highlights[0]).toMatchObject({ messageId: "msg-42", action: "remember", quote: "기억", startByte: 7, endByte: 13 });
-  expect(annotations.reactions).toHaveLength(1);
-  expect(annotations.reactions[0]).toMatchObject({ messageId: "msg-42", emoji: "🚀", operation: "add" });
-  expect(annotations.statuses.map((row) => row.status)).toEqual(["received", "remembered"]);
-  expect((await brain.threadAnnotations("thread-other")).highlights).toHaveLength(0);
 });
 
 it("still builds the reaction wire request the engine accepts", () => {

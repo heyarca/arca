@@ -48,7 +48,7 @@ body { overflow: hidden; }
 .recording-issue { font: 400 11px/16px var(--font); color: var(--dim); }
 .recording-mic-only { margin: 2px 0 0; font: 400 11px/16px var(--font); color: var(--ember); }
 .recover-recording { font-size: 12px; }
-.glass, .icon-button { border: 1px solid var(--line); box-shadow: var(--panel-shadow); background: var(--surface2); }
+.icon-button { border: 1px solid var(--line); box-shadow: var(--panel-shadow); background: var(--surface2); }
 .icon-button { display: inline-grid; place-items: center; width: 34px; height: 34px; flex: 0 0 34px; padding: 0; border-radius: 50%; color: var(--ink); }
 .icon-button > span { font: 400 26px/1 system-ui; }
 .icon-button.subtle { background: transparent; border: 0; box-shadow: none; width: 28px; height: 28px; flex-basis: 28px; }

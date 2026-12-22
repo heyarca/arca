@@ -34,12 +34,11 @@
 .transcript-segment[data-speaker="5"] { --speaker: var(--speaker-5); }
 .transcript-segment[data-speaker="6"] { --speaker: var(--speaker-6); }
 .transcript-segment[data-speaker="7"] { --speaker: var(--speaker-7); }
-.transcript-segment > div, .message-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-sm); }
-.transcript-segment > div > span, .message-heading time { color: var(--mute); font: var(--type-caption); font-variant-numeric: tabular-nums; }
+.transcript-segment > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-sm); }
+.transcript-segment > div > span { color: var(--mute); font: var(--type-caption); font-variant-numeric: tabular-nums; }
 .thread-messages > li { min-width: 0; border-radius: var(--radius-bubble); background: var(--surface); padding: var(--space-md); }
 .thread-messages > li[data-role="user"] { width: fit-content; max-width: 100%; justify-self: end; background: var(--userBubble); color: var(--userInk); }
 .thread-messages > li[data-role="user"] time { color: var(--userInk); }
-.message-heading { margin-bottom: var(--space-sm); }
 .arca-markdown {
   --arca-markdown-ink: var(--ink);
   --arca-markdown-dim: var(--dim);
