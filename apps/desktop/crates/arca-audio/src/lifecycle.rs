@@ -19,6 +19,8 @@ pub struct Snapshot {
     pub phase: Phase,
     /// Written PCM across all parts, without time spent waiting for devices or frames.
     pub elapsed: Duration,
+    /// Whether system audio is arriving. False means the microphone is all there is.
+    pub system_audio: bool,
 }
 
 #[derive(Clone, Copy, Debug)]

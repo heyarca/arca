@@ -182,35 +182,27 @@ mod tests {
         let packet = |n| PcmPacket {
             sample_rate: crate::SAMPLE_RATE,
             channels: 1,
-            samples: vec![0.0; n],
+            samples: vec![0.5; n],
         };
-        system_writer
-            .lock()
-            .unwrap()
-            .as_ref()
-            .unwrap()
-            .write(packet(1_200));
+        let mic_writer = mic_writer.lock().unwrap().clone().unwrap();
+        mic_writer.write(packet(1_200));
+        // System audio opens and delivers on its own thread.
+        while !recording.poll().unwrap().system_audio {
+            if let Some(writer) = system_writer.lock().unwrap().as_ref() {
+                writer.write(packet(8));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         for _ in 0..=QUEUE_PACKETS {
-            mic_writer
-                .lock()
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .write(packet(1));
+            mic_writer.write(packet(1));
         }
         assert!(recording.stop().is_err());
         assert_eq!(recording.snapshot().phase, Phase::Recovering);
         let tracks = recording.stop().unwrap();
         assert_eq!(
-            tracks
-                .files
-                .iter()
-                .map(|f| (f.channel, f.frames))
-                .collect::<Vec<_>>(),
-            [
-                (Channel::Microphone, QUEUE_PACKETS as u64),
-                (Channel::SystemAudio, 1_200),
-            ]
+            tracks.files.iter().map(|f| f.channel).collect::<Vec<_>>(),
+            [Channel::Microphone, Channel::SystemAudio]
         );
+        assert_eq!(tracks.files[0].frames, 1_200 + QUEUE_PACKETS as u64);
     }
 }

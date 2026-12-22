@@ -1,14 +1,15 @@
 use arca_audio::fake::{FixtureSource, ManualClock};
 use arca_audio::{
     AudioSource, CaptureGate, Channel, MicrophoneSource, OwnerSessions, PcmPacket, Phase,
-    Recording, RecordingArtifacts, SAMPLE_RATE, SessionDir, SourceEvent, SystemAudioSource,
+    Recording, RecordingArtifacts, SAMPLE_RATE, SessionDir, Snapshot, SourceEvent,
+    SystemAudioSource,
 };
 use std::collections::VecDeque;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tempfile::tempdir;
 
 /// Prepares a manifest-bearing session directory under `parent`.
@@ -25,6 +26,19 @@ fn pcm(value: f32, frames: usize) -> SourceEvent {
         channels: 1,
         samples: vec![value; frames],
     })
+}
+
+/// Polls until system audio, which opens on its own thread, has joined the part this track is in.
+fn poll_until_joined(recording: &mut Recording, track: &Path) -> Snapshot {
+    let limit = Instant::now() + Duration::from_secs(20);
+    loop {
+        let snapshot = recording.poll().unwrap();
+        if track.exists() {
+            return snapshot;
+        }
+        assert!(Instant::now() < limit, "system audio never joined");
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 #[test]
@@ -51,7 +65,7 @@ fn no_callback_and_empty_callbacks_never_start_the_clock_or_publish_a_recording(
 }
 
 #[test]
-fn silence_is_capture_but_a_stalled_required_track_interrupts() {
+fn silence_is_capture_and_a_stalled_microphone_interrupts_even_while_system_audio_goes_on() {
     let parent = tempdir().unwrap();
     let clock = ManualClock::default();
     struct UntilStopped(bool);
@@ -67,34 +81,38 @@ fn silence_is_capture_but_a_stalled_required_track_interrupts() {
             self.0 = false;
         }
         fn try_read(&mut self) -> io::Result<Option<SourceEvent>> {
-            Ok(self.0.then(|| pcm(0.0, 1)))
+            Ok(self.0.then(|| pcm(0.5, 1)))
         }
     }
-    impl MicrophoneSource for UntilStopped {}
-    let system = FixtureSource::new([vec![pcm(0.0, 16)]]);
+    impl SystemAudioSource for UntilStopped {}
+    let mic = FixtureSource::new([vec![pcm(0.0, 16)]]);
     let mut r = Recording::new(
-        Box::new(UntilStopped(false)),
-        Some(Box::new(system)),
+        Box::new(mic),
+        Some(Box::new(UntilStopped(false))),
         Box::new(clock.clone()),
     );
-    r.start(&prepared(parent.path(), 0)).unwrap();
-    assert_eq!(r.poll().unwrap().phase, Phase::Recording);
+    let session = prepared(parent.path(), 0);
+    r.start(&session).unwrap();
+    let joined = poll_until_joined(&mut r, &session.path().join("systemAudio.caf"));
+    assert_eq!(joined.phase, Phase::Recording);
     clock.advance(Duration::from_secs(10));
     assert_eq!(r.poll().unwrap_err().kind(), io::ErrorKind::TimedOut);
     assert_eq!(r.snapshot().phase, Phase::Recovering);
     let elapsed = r.snapshot().elapsed;
     let artifacts = r.stop().unwrap();
     assert_eq!(
-        artifacts.duration(Channel::SystemAudio),
+        artifacts.duration(Channel::Microphone),
         Duration::from_millis(1)
     );
-    assert_eq!(elapsed, Duration::from_millis(4));
+    assert!(artifacts.duration(Channel::SystemAudio) >= joined.elapsed);
     assert_eq!(elapsed, artifacts.elapsed());
 }
 
+#[derive(Default)]
 struct ScriptedMic {
     starts: usize,
-    events: VecDeque<io::Result<SourceEvent>>,
+    /// Shared, so a test decides when the next event arrives.
+    events: Arc<Mutex<VecDeque<io::Result<SourceEvent>>>>,
     fail_second_start: bool,
 }
 
@@ -112,7 +130,7 @@ impl AudioSource for ScriptedMic {
     }
     fn stop(&mut self) {}
     fn try_read(&mut self) -> io::Result<Option<SourceEvent>> {
-        self.events.pop_front().transpose()
+        self.events.lock().unwrap().pop_front().transpose()
     }
 }
 impl MicrophoneSource for ScriptedMic {}
@@ -122,10 +140,10 @@ fn manual_resume_failure_allows_stop_or_retry() {
     let parent = tempdir().unwrap();
     for retry in [false, true] {
         let mic = ScriptedMic {
-            starts: 0,
-            events: [Ok(pcm(0.0, 8))].into(),
             fail_second_start: true,
+            ..Default::default()
         };
+        mic.events.lock().unwrap().push_back(Ok(pcm(0.0, 8)));
         let mut r = Recording::new(Box::new(mic), None, Box::new(ManualClock::default()));
         r.start(&prepared(parent.path(), 20 + retry as u32))
             .unwrap();
@@ -144,23 +162,22 @@ fn manual_resume_failure_allows_stop_or_retry() {
 fn interrupting_the_mic_keeps_both_contiguous_prefixes_even_during_stop() {
     let parent = tempdir().unwrap();
     for stop in [false, true] {
-        let mic = ScriptedMic {
-            starts: 0,
-            events: [
-                Ok(pcm(0.5, 100)),
-                Err(io::Error::other("Synthetic discontinuity")),
-                Ok(pcm(-0.5, 4)),
-            ]
-            .into(),
-            fail_second_start: false,
-        };
+        let mic = ScriptedMic::default();
+        let events = mic.events.clone();
+        events.lock().unwrap().push_back(Ok(pcm(0.5, 100)));
         let system = FixtureSource::new([vec![pcm(0.5, 1_200)]]);
         let mut r = Recording::new(
             Box::new(mic),
             Some(Box::new(system)),
             Box::new(ManualClock::default()),
         );
-        r.start(&prepared(parent.path(), 30 + stop as u32)).unwrap();
+        let session = prepared(parent.path(), 30 + stop as u32);
+        r.start(&session).unwrap();
+        poll_until_joined(&mut r, &session.path().join("systemAudio.caf"));
+        events.lock().unwrap().extend([
+            Err(io::Error::other("Synthetic discontinuity")),
+            Ok(pcm(-0.5, 4)),
+        ]);
         if stop {
             r.stop().unwrap_err();
         } else {
@@ -197,7 +214,8 @@ impl AudioSource for OrderedSource {
         } else {
             "prepare mic"
         });
-        if self.system {
+        // Time spent opening the microphone is not time without its frames.
+        if !self.system {
             self.clock.advance(Duration::from_secs(60));
         }
         Ok(())
@@ -208,7 +226,7 @@ impl AudioSource for OrderedSource {
             .lock()
             .unwrap()
             .push(if self.system { "arm system" } else { "arm mic" });
-        if self.system {
+        if !self.system {
             self.clock.advance(Duration::from_secs(60));
         }
         self.delivered = false;
@@ -247,20 +265,22 @@ fn source_route_event_rebinds_on_poll_after_initial_pcm() {
         Some(Box::new(source(true))),
         Box::new(clock.clone()),
     );
-    r.start(&prepared(parent.path(), 1)).unwrap();
+    let session = prepared(parent.path(), 1);
+    r.start(&session).unwrap();
     assert_eq!(r.snapshot().elapsed, Duration::ZERO);
-    let initial = r.poll().unwrap();
+    let initial = poll_until_joined(&mut r, &session.path().join("systemAudio.caf"));
     assert_eq!(initial.phase, Phase::Recording);
 
-    let sequence = ["prepare mic", "prepare system", "arm system", "arm mic"];
+    // The microphone never waits for system audio, which opens after it.
+    let sequence = ["prepare mic", "arm mic", "prepare system", "arm system"];
     clock.advance(Duration::from_secs(1));
     route_changed.store(true, Ordering::Release);
     assert_eq!(*trace.lock().unwrap(), sequence);
     let rebinding = r.poll().unwrap();
     assert_eq!(rebinding.phase, Phase::Recovering);
-    assert_eq!(*trace.lock().unwrap(), sequence.repeat(2));
 
-    let rebound = r.poll().unwrap();
+    let rebound = poll_until_joined(&mut r, &session.path().join("part-1/systemAudio.caf"));
+    assert_eq!(*trace.lock().unwrap(), sequence.repeat(2));
     assert_eq!(rebound.phase, Phase::Recording);
     assert_eq!(initial.elapsed, Duration::from_micros(500));
     assert_eq!(rebinding.elapsed, initial.elapsed);

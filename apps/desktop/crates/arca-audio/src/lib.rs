@@ -1,6 +1,7 @@
 //! Device-local audio capture and processing.
 
 mod caf;
+mod joining;
 mod lifecycle;
 mod parts;
 mod pcm;

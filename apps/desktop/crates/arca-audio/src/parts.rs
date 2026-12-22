@@ -1,5 +1,6 @@
 use crate::{
     caf,
+    joining::Stretch,
     pcm::{Normalizer, SAMPLE_RATE},
     session_fs::{self, SessionDir},
     source::PcmPacket,
@@ -757,7 +758,7 @@ impl PartStore {
         Ok(last)
     }
 
-    pub(crate) fn new_part(&self, with_system_audio: bool) -> io::Result<Part> {
+    pub(crate) fn new_part(&self) -> io::Result<Part> {
         let root = &self.0.root;
         let parts = self.parts()?;
         let root_unused = parts.len() == 1
@@ -780,9 +781,8 @@ impl PartStore {
         };
         Ok(Part {
             microphone: Track::create(directory, Channel::Microphone)?,
-            system_audio: with_system_audio
-                .then(|| Track::create(directory, Channel::SystemAudio))
-                .transpose()?,
+            system_audio: None,
+            directory: directory.try_clone()?,
         })
     }
 
@@ -909,22 +909,57 @@ impl SyncHandle<'_> {
 }
 
 pub(crate) struct Part {
+    directory: Dir,
     microphone: Track,
+    /// Created with the first sound. A recording nobody else is heard in keeps one track.
     system_audio: Option<Track>,
 }
 
 impl Part {
-    pub(crate) fn write(&mut self, channel: Channel, packet: PcmPacket) -> io::Result<()> {
-        let track = match channel {
-            Channel::Microphone => &mut self.microphone,
-            Channel::SystemAudio => self
-                .system_audio
-                .as_mut()
-                .expect("No system source for this part"),
-        };
-        let samples = track.normalizer.convert(packet)?;
-        caf::write(&mut track.file, &samples)?;
-        track.frames += samples.len() as u64;
+    pub(crate) fn write(&mut self, packet: PcmPacket) -> io::Result<()> {
+        self.microphone.write(packet)
+    }
+
+    /// Adds system audio that ends now, at the microphone's last frame. After a gap it is lined up
+    /// with the microphone again, and silence fills the time in between.
+    pub(crate) fn join(&mut self, stretches: Vec<Stretch>) -> io::Result<()> {
+        // The part begins with the microphone's first frame. Anything earlier has no place in it.
+        if self.microphone.frames == 0 {
+            return Ok(());
+        }
+        let joined = self.write_system_audio(stretches);
+        if joined.is_err()
+            && let Some(track) = &mut self.system_audio
+        {
+            // Half a sample left by a failed write would make the whole recording unreadable.
+            caf::resize(&mut track.file, track.frames)?;
+        }
+        joined
+    }
+
+    fn write_system_audio(&mut self, stretches: Vec<Stretch>) -> io::Result<()> {
+        let mut left = stretches.iter().map(Stretch::frames).sum::<u64>();
+        for stretch in stretches {
+            let start = self.microphone.frames.saturating_sub(left);
+            left -= stretch.frames();
+            let track = match &mut self.system_audio {
+                Some(track) => {
+                    if stretch.gap {
+                        track.line_up(start)?;
+                    }
+                    track
+                }
+                None if stretch.is_silent() => continue,
+                None => {
+                    let mut track = Track::create(&self.directory, Channel::SystemAudio)?;
+                    track.line_up(start)?;
+                    self.system_audio.insert(track)
+                }
+            };
+            for packet in stretch.packets {
+                track.write(packet)?;
+            }
+        }
         Ok(())
     }
 
@@ -957,6 +992,23 @@ impl Track {
             frames: 0,
         })
     }
+
+    fn write(&mut self, packet: PcmPacket) -> io::Result<()> {
+        let samples = self.normalizer.convert(packet)?;
+        caf::write(&mut self.file, &samples)?;
+        self.frames += samples.len() as u64;
+        Ok(())
+    }
+
+    /// Continues at `start`. What follows may come from another device with its own sample rate.
+    fn line_up(&mut self, start: u64) -> io::Result<()> {
+        self.normalizer = Normalizer::default();
+        if start > self.frames {
+            caf::resize(&mut self.file, start)?;
+            self.frames = start;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -971,11 +1023,11 @@ mod tests {
         let directory = prepared(parent.path(), "00000000-0000-4000-8000-000000000001");
         directory.mark_capture_started(1).unwrap();
         let store = PartStore::create(&directory).unwrap();
-        let mut first = store.new_part(false).unwrap();
-        first.write(Channel::Microphone, packet(160)).unwrap();
+        let mut first = store.new_part().unwrap();
+        first.write(packet(160)).unwrap();
         first.close().unwrap();
         assert!(directory.recording_window(false).unwrap().is_some());
-        let second = store.new_part(false).unwrap();
+        let second = store.new_part().unwrap();
         second.close().unwrap();
         let damaged = directory.path().join("part-1/microphone.caf");
         fs::write(&damaged, b"damaged").unwrap();
@@ -996,16 +1048,8 @@ mod tests {
             let path = prepared(parent.path(), &session_id);
             let store = PartStore::create(&path).unwrap();
             for _ in 0..2 {
-                let mut part = store.new_part(false).unwrap();
-                part.write(
-                    Channel::Microphone,
-                    PcmPacket {
-                        sample_rate: SAMPLE_RATE,
-                        channels: 1,
-                        samples: vec![0.25],
-                    },
-                )
-                .unwrap();
+                let mut part = store.new_part().unwrap();
+                part.write(packet(1)).unwrap();
                 // Exercise completion after a crash without going through Part::close.
                 drop(part);
             }
@@ -1046,6 +1090,99 @@ mod tests {
             channels: 1,
             samples: vec![0.25; samples],
         }
+    }
+
+    fn stretch(gap: bool, packet: PcmPacket) -> Stretch {
+        Stretch {
+            gap,
+            packets: vec![packet],
+        }
+    }
+
+    /// The system track as (silent frames before the sound, frames of sound, silent frames after).
+    fn heard(path: &Path) -> (usize, usize, usize) {
+        let bytes = fs::read(path.join("systemAudio.caf")).unwrap();
+        let samples = bytes[68..].as_chunks::<2>().0;
+        let silent = |sample: &&[u8; 2]| **sample == [0, 0];
+        let before = samples.iter().take_while(silent).count();
+        let after = samples.iter().rev().take_while(silent).count();
+        (before, samples.len() - before - after, after)
+    }
+
+    #[test]
+    fn system_audio_that_joins_late_starts_where_the_microphone_is() {
+        let parent = tempdir().unwrap();
+        let path = prepared(parent.path(), "00000000-0000-4000-8000-000000000001");
+        let store = PartStore::create(&path).unwrap();
+        let mut part = store.new_part().unwrap();
+        // A second of microphone, then 100 ms of system audio at the device's own rate.
+        part.write(packet(16_000)).unwrap();
+        let native = PcmPacket {
+            sample_rate: 48_000,
+            channels: 2,
+            samples: vec![0.25; 9_600],
+        };
+        part.join(vec![stretch(true, native)]).unwrap();
+        assert_eq!(heard(path.path()), (14_400, 1_600, 0));
+        // What follows continues it, whatever the microphone did in the meantime.
+        part.write(packet(3_000)).unwrap();
+        let native = PcmPacket {
+            sample_rate: 48_000,
+            channels: 2,
+            samples: vec![0.25; 9_600],
+        };
+        part.join(vec![stretch(false, native)]).unwrap();
+        assert_eq!(heard(path.path()), (14_400, 3_200, 0));
+        part.close().unwrap();
+        let artifacts = store.finish().unwrap();
+        assert_eq!(artifacts.elapsed_frames(), 19_000);
+    }
+
+    #[test]
+    fn system_audio_lines_up_again_after_every_gap_even_from_another_device() {
+        let parent = tempdir().unwrap();
+        let path = prepared(parent.path(), "00000000-0000-4000-8000-000000000001");
+        let store = PartStore::create(&path).unwrap();
+        let mut part = store.new_part().unwrap();
+        part.write(packet(1_600)).unwrap();
+        part.join(vec![stretch(true, packet(1_600))]).unwrap();
+        part.write(packet(8_000)).unwrap();
+        // Two stretches were waiting: the first is older by the length of the second.
+        let headset = PcmPacket {
+            sample_rate: 24_000,
+            channels: 1,
+            samples: vec![0.25; 2_400],
+        };
+        part.join(vec![
+            stretch(true, headset.clone()),
+            stretch(false, headset),
+        ])
+        .unwrap();
+        let bytes = fs::read(path.path().join("systemAudio.caf")).unwrap();
+        let samples = bytes[68..].as_chunks::<2>().0;
+        assert_eq!(samples.len(), 9_600);
+        assert!(samples[..1_600].iter().all(|sample| *sample != [0, 0]));
+        assert!(samples[1_600..6_400].iter().all(|sample| *sample == [0, 0]));
+        assert!(samples[6_400..].iter().all(|sample| *sample != [0, 0]));
+        part.close().unwrap();
+        assert_eq!(store.finish().unwrap().files.len(), 2);
+    }
+
+    #[test]
+    fn silence_alone_and_audio_from_before_the_microphone_leave_no_system_track() {
+        let parent = tempdir().unwrap();
+        let path = prepared(parent.path(), "00000000-0000-4000-8000-000000000001");
+        let store = PartStore::create(&path).unwrap();
+        let mut part = store.new_part().unwrap();
+        part.join(vec![stretch(true, packet(1_600))]).unwrap();
+        part.write(packet(1_600)).unwrap();
+        let mut silence = packet(1_600);
+        silence.samples.fill(0.0);
+        part.join(vec![stretch(true, silence)]).unwrap();
+        part.close().unwrap();
+        let artifacts = store.finish().unwrap();
+        assert_eq!(artifacts.files.len(), 1);
+        assert!(!path.path().join("systemAudio.caf").exists());
     }
 
     fn manifest_for(owner: &str) -> String {
@@ -1155,9 +1292,9 @@ mod tests {
         let parent = tempdir().unwrap();
         let path = prepared(parent.path(), "00000000-0000-4000-8000-000000000001");
         let store = PartStore::create(&path).unwrap();
-        let mut part = store.new_part(true).unwrap();
-        part.write(Channel::Microphone, packet(2)).unwrap();
-        part.write(Channel::SystemAudio, packet(1)).unwrap();
+        let mut part = store.new_part().unwrap();
+        part.write(packet(2)).unwrap();
+        part.join(vec![stretch(true, packet(1))]).unwrap();
         part.close().unwrap();
         drop(store);
 

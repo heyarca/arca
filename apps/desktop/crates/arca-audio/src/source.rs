@@ -20,8 +20,8 @@ pub enum SourceEvent {
     DeviceChanged,
 }
 
-/// The worker opens this gate only after both devices are armed. Native sources
-/// drop callbacks before then rather than queueing samples that predate the epoch.
+/// Opened once the source's own device is armed. Native sources drop callbacks
+/// before then rather than queueing samples that predate the epoch.
 #[derive(Clone, Default)]
 pub struct CaptureGate(Arc<AtomicU8>);
 
@@ -40,7 +40,7 @@ impl CaptureGate {
             .compare_exchange(PENDING, OPEN, Ordering::AcqRel, Ordering::Acquire);
     }
 
-    /// Irreversibly stops admission to the current part, including the peer source.
+    /// Irreversibly stops admission to the current part.
     pub fn close(&self) {
         self.0.store(CLOSED, Ordering::Release);
     }
@@ -49,7 +49,7 @@ impl CaptureGate {
 pub trait AudioSource: Send {
     /// Configures the hardware without starting capture.
     fn prepare(&mut self, gate: CaptureGate) -> io::Result<()>;
-    /// Arms the prepared device. PCM from before the shared gate opens is ignored.
+    /// Arms the prepared device. PCM from before the gate opens is ignored.
     fn start(&mut self) -> io::Result<()>;
     fn try_read(&mut self) -> io::Result<Option<SourceEvent>>;
     /// Stops producing events. Already queued PCM must remain readable until drained.
@@ -57,7 +57,15 @@ pub trait AudioSource: Send {
 }
 
 pub trait MicrophoneSource: AudioSource {}
-pub trait SystemAudioSource: AudioSource {}
+
+/// Runs on its own thread, so any of its calls may block without holding up the recording.
+pub trait SystemAudioSource: AudioSource {
+    /// False while it delivers only silence although another app is playing. macOS answers a
+    /// source without permission that way instead of refusing it.
+    fn audible(&self) -> bool {
+        true
+    }
+}
 
 pub trait Clock: Send {
     /// Time since an arbitrary, stable origin. Must not move backward.

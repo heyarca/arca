@@ -2,21 +2,30 @@
 
 `Recording` owns one capture on a Rust worker. Construct it with a
 `MicrophoneSource`, optional `SystemAudioSource`, and `Clock`. The worker calls
-`start`, polls regularly, and handles `pause`, `resume`, and `stop`. It prepares
-both sources and the files before arming capture. The sources share a gate that
-admits PCM only after both are armed. Only the worker writes files. `Snapshot`
-contains phase and elapsed time, not audio. Keep the source traits, PCM packets,
-and file access in Rust; publish only status through IPC.
+`start`, polls regularly, and handles `pause`, `resume`, and `stop`. Those calls
+can wait for the audio server, so keep them off an async runtime. Only the worker
+writes files. `Snapshot` contains phase, elapsed time and whether system audio is
+arriving, not audio. Keep the source traits, PCM packets, and file access in Rust;
+publish only status through IPC.
 
-The phase becomes `Recording` only when each configured channel has sent frames.
-Silent samples count; empty packets do not. After two seconds without frames
-from a required source, `poll` reports a timeout and leaves prior audio
-recoverable. `Snapshot.elapsed` counts written PCM, not wall time, and does not
-rewind on a timeout.
-On callback overflow, admission stops for both tracks and the worker saves each
-queued prefix. An interrupted `poll` or `stop` can return a source error with
-phase `Recovering`; the caller can resume into a new part or call `stop` to save
-what remains. A capture without PCM returns an error and is not published.
+The microphone is the recording. The phase becomes `Recording` when it sent
+frames. Silent samples count; empty packets do not. When a microphone that was
+heard sends nothing for two seconds, or a new one for five, `poll` reports a
+timeout and leaves prior audio recoverable. `Snapshot.elapsed` counts written
+PCM, not wall time, and does not rewind on a timeout. On callback overflow the
+worker saves the queued prefix. An interrupted `poll` or `stop` can return a
+source error with phase `Recovering`; the caller can resume into a new part or
+call `stop` to save what remains. A capture without PCM returns an error and is
+not published.
+
+System audio opens after the microphone on its own thread and joins when it
+delivers. It is opened again when it fails, stalls or moves to another output.
+Nothing about it delays, blocks or ends a recording, and a source that is stuck
+in the system leaves only its thread behind. Its track begins with the first
+sound, lined up with the microphone, and silence fills every gap, so both tracks
+of a part share one timeline. `take_system_audio_issue` says why it is missing.
+macOS hands silence to a tap without permission. `Snapshot.system_audio` turns
+false when a tap stays silent for 15 seconds while another app plays.
 
 ## Recording parts
 
@@ -30,10 +39,10 @@ session metadata, `mixed.caf`, and compacted M4A assets are outside this contrac
 CAF data runs to EOF, so a process crash needs no container rewrite. Recovery
 retains complete frames, trims a torn sample, and discards a partial header
 that cannot contain PCM. A resumed or rebound capture writes new parts, leaving
-prior audio unchanged. When both channels are enabled, they rotate together but
-are never mixed. A route change seals the old part and tries the new route once.
-If opening the new route fails, the worker may retry `resume` or finalize with
-`stop`. Opening a crashed recording does not start either device.
+prior audio unchanged. Both channels rotate together but are never mixed. A
+microphone change seals the old part and tries the new microphone once. If
+opening it fails, the worker may retry `resume` or finalize with `stop`. Opening a
+crashed recording does not start either device.
 
 Desktop finalization differs from Swift consolidation: it syncs retained PCM
 and directories, writes and syncs a versioned marker, renames it to `finished`,

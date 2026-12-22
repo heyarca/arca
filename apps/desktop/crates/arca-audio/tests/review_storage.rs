@@ -6,7 +6,7 @@ use arca_audio::{
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tempfile::tempdir;
 
 /// Prepares a manifest-bearing session directory under `parent`.
@@ -37,25 +37,38 @@ fn samples(n: usize) -> SourceEvent {
 fn recover_sums_sequential_part_lengths_not_concurrent_track_totals() {
     let parent = tempdir().unwrap();
     let path = prepared(parent.path(), 1);
-    let mic = FixtureSource::new([vec![samples(16_000)], vec![], vec![samples(2_000)]]);
-    let system = FixtureSource::new([vec![], vec![samples(24_000)], vec![samples(4_000)]]);
+    // Two parts with more of the other side than of the microphone, then the microphone alone.
+    let mic = FixtureSource::new([
+        vec![samples(800)],
+        vec![samples(2_000)],
+        vec![samples(16_000)],
+    ]);
+    let system = FixtureSource::new([vec![samples(24_000)], vec![samples(4_000)], vec![]]);
     let mut r = Recording::new(
         Box::new(mic),
         Some(Box::new(system)),
         Box::new(ManualClock::default()),
     );
     r.start(&path).unwrap();
-    r.pause().unwrap();
-    r.resume().unwrap();
-    r.pause().unwrap();
-    r.resume().unwrap();
+    for part in ["", "part-1"] {
+        // System audio opens on its own thread and joins when it delivers.
+        let track = path.path().join(part).join("systemAudio.caf");
+        let limit = Instant::now() + Duration::from_secs(20);
+        while !track.exists() {
+            assert!(Instant::now() < limit, "system audio never joined");
+            r.poll().unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        r.pause().unwrap();
+        r.resume().unwrap();
+    }
     r.poll().unwrap();
     drop(r);
     let mut recovered = mic_only(vec![]);
     let artifacts = recovered.recover(&path).unwrap();
     assert_eq!(
         artifacts.duration(Channel::Microphone),
-        Duration::from_millis(1_125)
+        Duration::from_millis(1_175)
     );
     assert_eq!(
         artifacts.duration(Channel::SystemAudio),
