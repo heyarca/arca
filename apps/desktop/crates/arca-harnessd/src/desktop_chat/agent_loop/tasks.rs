@@ -520,6 +520,23 @@ pub(in crate::desktop_chat) struct Progress {
     pub step: Option<Value>,
 }
 
+/// A step in one short line. Codex runs every command through a shell, which says nothing on a card:
+/// `/bin/zsh -lc "cargo test"` is `cargo test`.
+fn short_step(detail: &str) -> String {
+    static SHELL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^(?:/\S*/)?(?:ba|z|da)?sh -[a-z]*c ").expect("valid shell pattern")
+    });
+    let line = detail.split_whitespace().collect::<Vec<_>>().join(" ");
+    let command = SHELL.find(&line).map_or(line.as_str(), |shell| {
+        let quoted = &line[shell.end()..];
+        let open = quoted.strip_prefix(['"', '\'']);
+        open.map_or(quoted, |rest| {
+            rest.strip_suffix(['"', '\'']).unwrap_or(rest)
+        })
+    });
+    command.chars().take(120).collect()
+}
+
 /// Reads the engine's own record, so a card that is polled never loads a whole thread.
 pub(in crate::desktop_chat) fn progress(
     state: &std::path::Path,
@@ -555,8 +572,7 @@ pub(in crate::desktop_chat) fn progress(
             .ok()
             .and_then(|raw| work_item(&serde_json::from_str(&raw).ok()?))
             .map(|row| {
-                let detail = row["detail"].as_str();
-                let detail = detail.map(|d| d.chars().take(120).collect::<String>());
+                let detail = row["detail"].as_str().map(short_step);
                 json!({"type":row["type"],"title":row["title"],"detail":detail})
             });
         out.insert(

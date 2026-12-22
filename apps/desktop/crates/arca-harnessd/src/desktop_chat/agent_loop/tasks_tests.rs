@@ -656,3 +656,20 @@ fn a_card_reads_the_step_and_a_waiting_question_from_the_engines_record() {
     assert!(found["u"].needs_you);
     assert!(found["u"].step.is_none());
 }
+
+#[test]
+fn a_step_names_the_command_and_not_the_shell_around_it() {
+    for (command, shown) in [
+        ("/bin/zsh -lc 'cargo test -p web'", "cargo test -p web"),
+        ("bash -c \"ls\n  src\"", "ls src"),
+        ("/bin/zsh -lc pwd", "pwd"),
+        ("sh build.sh", "sh build.sh"),
+        ("git status", "git status"),
+    ] {
+        assert_eq!(short_step(command), shown);
+    }
+    assert_eq!(
+        short_step(&format!("/bin/sh -c '{}", "가".repeat(200))),
+        "가".repeat(120)
+    );
+}
