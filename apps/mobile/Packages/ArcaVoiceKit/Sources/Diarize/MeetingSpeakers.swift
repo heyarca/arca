@@ -30,8 +30,18 @@ public struct VoiceDiarization: Sendable {
 /// Splits a channel into voices and embeds clips of speech.
 public protocol VoiceDiarizer: Sendable {
     func diarize(fileURL: URL) async throws -> VoiceDiarization
+    /// - Parameter started: called when the work begins. That can be a while
+    ///   after the call, because recordings take turns.
+    func diarize(fileURL: URL, started: @escaping @Sendable () -> Void) async throws -> VoiceDiarization
     /// One normalized voice print for all of `spans` together.
     func voicePrint(fileURL: URL, spans: [Range<TimeInterval>]) async throws -> [Float]
+}
+
+extension VoiceDiarizer {
+    public func diarize(fileURL: URL, started: @escaping @Sendable () -> Void) async throws -> VoiceDiarization {
+        started()
+        return try await diarize(fileURL: fileURL)
+    }
 }
 
 /// On-device diarization (FluidAudio's port of pyannote community-1, Core ML).
@@ -40,22 +50,38 @@ public protocol VoiceDiarizer: Sendable {
 @available(macOS 14.0, iOS 17.0, *)
 public final class LocalVoiceDiarizer: VoiceDiarizer, @unchecked Sendable {
     // The manager holds Core ML models that are only written while loading;
-    // calls are serialized through `gate`.
+    // whatever runs them goes through `gate`.
     private let manager = OfflineDiarizerManager(config: OfflineDiarizerConfig())
     private let gate = AsyncGate()
 
     public init() {}
 
     public func diarize(fileURL: URL) async throws -> VoiceDiarization {
-        try await gate.run {
-            let result = try await self.manager.process(fileURL)
-            let segments = result.segments.map {
-                VoiceSegment(voice: $0.speakerId, start: TimeInterval($0.startTimeSeconds),
-                             end: TimeInterval($0.endTimeSeconds))
-            }.sorted { $0.start < $1.start }
-            let prints = (result.speakerDatabase ?? [:]).mapValues(VoicePrint.normalized)
-            return VoiceDiarization(segments: segments, prints: prints)
+        try await diarize(fileURL: fileURL, started: {})
+    }
+
+    public func diarize(fileURL: URL, started: @escaping @Sendable () -> Void) async throws -> VoiceDiarization {
+        let (source, prepared) = try await gate.run {
+            started()
+            let (source, loading) = try AudioSourceFactory().makeDiskBackedSource(from: fileURL, targetSampleRate: 16_000)
+            do {
+                return (source, try await self.manager.prepare(audioSource: source, audioLoadingSeconds: loading))
+            } catch {
+                source.cleanup()
+                throw error
+            }
         }
+        defer { source.cleanup() }
+        // Outside the gate: this step runs no model, takes the longest on a
+        // long recording and doesn't notice being cancelled. Inside, one that
+        // its caller had given up on held up every recording after it.
+        let result = try manager.cluster(prepared)
+        let segments = result.segments.map {
+            VoiceSegment(voice: $0.speakerId, start: TimeInterval($0.startTimeSeconds),
+                         end: TimeInterval($0.endTimeSeconds))
+        }.sorted { $0.start < $1.start }
+        let prints = (result.speakerDatabase ?? [:]).mapValues(VoicePrint.normalized)
+        return VoiceDiarization(segments: segments, prints: prints)
     }
 
     public func voicePrint(fileURL: URL, spans: [Range<TimeInterval>]) async throws -> [Float] {
@@ -234,9 +260,10 @@ public struct MeetingSpeakerPass: Sendable {
     public var diarizer: (any VoiceDiarizer)?
     /// The owner's enrolled voice print; nil until they enroll.
     public var ownerPrint: [Float]?
-    /// Seconds before the notes are written without it. A three-hour
-    /// recording took a Mac a minute and a half; its clustering step doesn't
-    /// notice being cancelled, so a time limit has to walk away from it.
+    /// Seconds before the notes are written without it, counted anew once this
+    /// recording's turn has come. A three-hour recording took a Mac a minute
+    /// and a half; its clustering step doesn't notice being cancelled, so a
+    /// time limit has to walk away from it.
     public var timeLimit: Int
 
     public init(diarizer: (any VoiceDiarizer)?, ownerPrint: [Float]?, timeLimit: Int = 300) {
@@ -268,8 +295,8 @@ public struct MeetingSpeakerPass: Sendable {
         guard let diarizer, let micFile, !micIndices.isEmpty else { return result }
         let diarization: VoiceDiarization
         do {
-            diarization = try await withDeadline(seconds: timeLimit) {
-                try await diarizer.diarize(fileURL: micFile)
+            diarization = try await withDeadline(seconds: timeLimit) { restart in
+                try await diarizer.diarize(fileURL: micFile, started: restart)
             }
         } catch {
             result.diarizationError = error.localizedDescription

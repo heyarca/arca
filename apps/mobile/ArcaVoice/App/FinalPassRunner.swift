@@ -805,7 +805,7 @@ enum FinalPassRunner {
     /// other channel already had, change.
     static func resplitSpeakers(_ record: RecordingSession, ownerName: String) async throws -> ResplitOutcome {
         guard inFlight[record.directoryName] == nil else { throw ResplitError.busy }
-        let outcome = try await splitStoredVoices(record, ownerName: ownerName)
+        let outcome = try await splitStoredVoices(record, ownerName: ownerName, timeLimit: 3_600)
 
         // Who said what decides whose to-dos are whose: rewrite the notes.
         if let summarizer = EngineFactory.summarizer(), SessionResummarizer.canResummarize(record),
@@ -816,7 +816,8 @@ enum FinalPassRunner {
         return outcome
     }
 
-    private static func splitStoredVoices(_ record: RecordingSession, ownerName: String) async throws -> ResplitOutcome {
+    private static func splitStoredVoices(_ record: RecordingSession, ownerName: String,
+                                          timeLimit: Int = 300) async throws -> ResplitOutcome {
         let mic = record.audioAssets.first { $0.channel == .microphone }
             .map { SessionPaths.resolve(relativePath: $0.relativePath) }
         guard let mic, FileManager.default.fileExists(atPath: mic.path) else { throw ResplitError.noAudio }
@@ -827,7 +828,7 @@ enum FinalPassRunner {
                         start: segment.start, end: segment.end,
                         channel: CaptureChannel(rawValue: segment.channelRaw) ?? .microphone)
         })
-        let result = await EngineFactory.speakerPass().run(turns, micFile: mic, ownerName: ownerName)
+        let result = await EngineFactory.speakerPass(timeLimit: timeLimit).run(turns, micFile: mic, ownerName: ownerName)
         if let error = result.diarizationError { throw ResplitError.failed(error) }
         try Task.checkCancellation()
 

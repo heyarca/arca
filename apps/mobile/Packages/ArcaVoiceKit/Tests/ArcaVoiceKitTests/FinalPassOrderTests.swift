@@ -50,6 +50,19 @@ import ArcaVoiceKit
         func voicePrint(fileURL: URL, spans: [Range<TimeInterval>]) async throws -> [Float] { [] }
     }
 
+    /// Stands in line behind another recording, then works for as long again.
+    private struct VoicesAfterAWait: VoiceDiarizer {
+        func diarize(fileURL: URL) async throws -> VoiceDiarization { VoiceDiarization(segments: [], prints: [:]) }
+        func diarize(fileURL: URL, started: @escaping @Sendable () -> Void) async throws -> VoiceDiarization {
+            try await Task.sleep(for: .milliseconds(2_500))
+            started()
+            try await Task.sleep(for: .milliseconds(2_500))
+            return VoiceDiarization(segments: [.init(voice: "S1", start: 0, end: 4), .init(voice: "S2", start: 5, end: 9)],
+                                    prints: [:])
+        }
+        func voicePrint(fileURL: URL, spans: [Range<TimeInterval>]) async throws -> [Float] { [] }
+    }
+
     private func audio() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("arca-order-\(UUID().uuidString).m4a")
         try Data(repeating: 0x41, count: 8192).write(to: url)
@@ -90,6 +103,17 @@ import ArcaVoiceKit
         #expect(output.attributionError != nil, "the trace log has to say why nobody was named")
     }
 
+    /// The time limit is for the work. A recording that waited for another one
+    /// used to lose its voices without having started.
+    @Test func waitingForAnotherRecordingIsNotCountedAsWork() async {
+        let pass = MeetingSpeakerPass(diarizer: VoicesAfterAWait(), ownerPrint: nil, timeLimit: 4)
+        let turns = [SpeakerTurn(speakerKey: "a", text: "first person", start: 0, end: 4, channel: .microphone),
+                     SpeakerTurn(speakerKey: "a", text: "second person", start: 5, end: 9, channel: .microphone)]
+        let result = await pass.run(turns, micFile: URL(fileURLWithPath: "/dev/null"), ownerName: "Me")
+        #expect(result.diarizationError == nil)
+        #expect(result.kept.map(\.speakerKey) == ["Speaker 1", "Speaker 2"])
+    }
+
     /// Every retry with the cloud out of reach used to buy the same notes again.
     @Test func aRetryDoesNotPayAgainForNotesOfTheSameDraft() async throws {
         let url = try audio()
@@ -127,6 +151,14 @@ import ArcaVoiceKit
         }
         #expect(ContinuousClock.now - started < .seconds(20))
         #expect(try await withDeadline(seconds: 60) { 7 } == 7)
+        // Work that got its time back still has to end.
+        await #expect(throws: DeadlineExceeded.self) {
+            try await withDeadline(seconds: 1) { restart in
+                restart()
+                await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in }
+            }
+        }
+        #expect(ContinuousClock.now - started < .seconds(40))
 
         let waiting = Task {
             try await withDeadline(seconds: 600) {

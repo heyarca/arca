@@ -192,8 +192,10 @@ enum EngineFactory {
     /// on by default for every engine — a room of five people all arrives on
     /// the mic, and only voices can tell them apart. Free: diarization runs on
     /// this device, so it adds nothing to the transcription bill.
-    static func speakerPass() -> MeetingSpeakerPass {
-        MeetingSpeakerPass(diarizer: voiceDiarizer, ownerPrint: OwnerVoice.print)
+    /// - Parameter timeLimit: notes are waiting for a final pass, so it gives
+    ///   up after five minutes. Nothing waits for the user's own "Redo speakers".
+    static func speakerPass(timeLimit: Int = 300) -> MeetingSpeakerPass {
+        MeetingSpeakerPass(diarizer: voiceDiarizer, ownerPrint: OwnerVoice.print, timeLimit: timeLimit)
     }
 
     static let voiceDiarizer: (any VoiceDiarizer)? = {
