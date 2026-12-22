@@ -109,10 +109,14 @@ public enum AudioFinalizer {
                                                 frameCapacity: chunkFrames) else {
                 throw FinalizeError.unreadableSource("no buffer")
             }
+            var buffers = 0
             while source.framePosition < source.length {
                 try source.read(into: buffer, frameCount: chunkFrames)
                 guard buffer.frameLength > 0 else { break }
                 try output.write(from: try converter.convert(buffer, to: output.processingFormat))
+                buffers += 1
+                // Every few minutes of audio: hours of it take a while on an old phone.
+                if buffers % 256 == 0 { TranscriptionProgress.alive() }
             }
             output.close()
         } catch {

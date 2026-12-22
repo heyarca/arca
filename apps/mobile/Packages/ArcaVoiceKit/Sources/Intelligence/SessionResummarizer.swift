@@ -58,6 +58,8 @@ public enum SessionResummarizer {
         let userNotes = rough.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : rough
         let style: NoteStyle = userNotes == nil ? .meetingSummary : .enhancedNotes
         var notes = try await summarizer.summarize(rebuilt, userNotes: userNotes, style: style)
+        // Cancelled can mean that the recording was deleted.
+        try Task.checkCancellation()
         notes.actionItems = ActionEvidence.check(notes.actionItems, transcript: rebuilt, ownerName: "")
 
         let note = record.note ?? SessionNote(roughMarkdown: rough)

@@ -69,6 +69,37 @@ import ArcaVoiceKit
         #expect(orphans == ["lost-a", "lost-b"])
     }
 
+    /// Notes from the draft can only be improved by the cloud. Asking it again
+    /// after a refusal used to send the whole recording every time.
+    @Test(arguments: [
+        // notes, only notes owed, cloud picked, cloud usable
+        (false, false, true, false, true),
+        (true, false, true, false, false),
+        (true, false, true, true, true),
+        // The words are there and what is left needs no minutes.
+        (true, true, true, false, true),
+        // Picked "on this device" in the meantime.
+        (true, false, false, false, true),
+    ])
+    func retriesOnlyWhatAnotherPassCanImprove(_ hasNotes: Bool, _ owesOnlyNotes: Bool, _ usesCloud: Bool,
+                                              _ cloudIsUsable: Bool, _ expected: Bool) {
+        #expect(SessionRecovery.isWorthRetrying(hasNotes: hasNotes, owesOnlyNotes: owesOnlyNotes,
+                                                usesCloud: usesCloud, cloudIsUsable: cloudIsUsable) == expected)
+    }
+
+    @Test func silenceIsJudgedByEachFilesOwnLength() {
+        // An hour of zeros on both channels, at what AAC spends on silence.
+        #expect(SessionRecovery.isDigitallySilent([(bytes: 1_150_000, seconds: 3_600), (bytes: 1_000_000, seconds: 3_600)]))
+        // One channel heard something.
+        #expect(!SessionRecovery.isDigitallySilent([(bytes: 1_150_000, seconds: 3_600), (bytes: 14_400_000, seconds: 3_600)]))
+        // Ten minutes of speech from a recording that ran for an hour on the clock.
+        #expect(!SessionRecovery.isDigitallySilent([(bytes: 2_400_000, seconds: 600)]))
+        // Too short to tell, and nothing at all.
+        #expect(!SessionRecovery.isDigitallySilent([(bytes: 900, seconds: 2)]))
+        #expect(!SessionRecovery.isDigitallySilent([(bytes: 0, seconds: 3_600)]))
+        #expect(!SessionRecovery.isDigitallySilent([]))
+    }
+
     @Test func liveTranscriptStandsInOnlyWhenItCoversTheRecording() {
         // Covers the whole meeting — re-running the same on-device model over the
         // file would be duplicated work.

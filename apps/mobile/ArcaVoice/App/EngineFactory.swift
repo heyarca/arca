@@ -43,6 +43,13 @@ enum EngineFactory {
         cloudTranscriber() != nil
     }
 
+    /// Whether the cloud would transcribe a recording right now. A key of the
+    /// user's own doesn't run on ARCA Cloud's monthly minutes.
+    static var cloudIsUsable: Bool {
+        hasFinalPassKey && (!CloudMonthlyLimit().isReached()
+            || [ApiKeyKind.elevenLabs, .openAI].contains { KeychainStore.get($0)?.isEmpty == false })
+    }
+
     static var hasSummarizerKey: Bool {
         ArcaCloud.anthropicKey?.isEmpty == false || KeychainStore.get(.openAI)?.isEmpty == false
     }
@@ -76,7 +83,8 @@ enum EngineFactory {
             inviteToken: ArcaCloud.inviteToken,
             arcaCloudURL: ArcaCloud.baseURL.deletingLastPathComponent().appendingPathComponent("transcribe"),
             loopFallback: loopFallback,
-            cacheAccountId: cacheAccountId)
+            cacheAccountId: cacheAccountId,
+            minutesUsedUp: CloudMonthlyLimit().isReached())
         guard let base = engines.scribe else { return engines.whisper }
         var scribe: any FinalTranscriber = base
         if transcriptCorrectionEnabled, let key = ArcaCloud.anthropicKey, !key.isEmpty {
@@ -149,8 +157,11 @@ enum EngineFactory {
     ///   recognition over audio that was already recognized in real time is pure
     ///   duplicated work; promoting the stored segments is free. See
     ///   `FinalPassRunner`, which makes that call per session.
+    /// - Parameter writesNotes: pass `false` when the recording keeps the notes
+    ///   it has.
     static func processingPipeline(engine: TranscriptionEngine? = nil,
                                    includeOnDeviceFallback: Bool = true,
+                                   writesNotes: Bool = true,
                                    accountId: String) -> ProcessingPipeline? {
         let finalTranscriber: any FinalTranscriber
         switch (engine ?? transcriptionEngine, includeOnDeviceFallback) {
@@ -183,7 +194,8 @@ enum EngineFactory {
                 return nil
             }
         }
-        return ProcessingPipeline(finalTranscriber: finalTranscriber, summarizer: summarizer(),
+        return ProcessingPipeline(finalTranscriber: finalTranscriber,
+                                  summarizer: writesNotes ? summarizer() : nil,
                                   speakerAttributor: speakerAttributor(),
                                   speakerPass: speakerPass())
     }

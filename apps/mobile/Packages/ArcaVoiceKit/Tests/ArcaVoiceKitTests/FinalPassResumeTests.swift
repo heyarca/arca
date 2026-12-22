@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Testing
 import AVFoundation
 @testable import ArcaVoiceCore
@@ -55,6 +56,149 @@ import AVFoundation
             try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: cache.fileURL(for: key).path)
             #expect(cache.load(key) == nil)
         }
+    }
+
+    @Test func anAnswerStaysPastTheMonthOnlyIfItCanGoWithItsRecording() async throws {
+        try await withCache { cache, _ in
+            let request = Data("fixture".utf8), body = Data(#"{"segments":[]}"#.utf8)
+            let known = UploadResultCache.Key(accountId: "a", requestIdentity: request, recording: "meeting")
+            let unknown = UploadResultCache.Key(accountId: "a", requestIdentity: Data("older".utf8))
+            for key in [known, unknown] {
+                cache.store(body, for: key)
+                try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-31 * 86_400)],
+                                                      ofItemAtPath: cache.fileURL(for: key).path)
+            }
+            #expect(cache.load(known) == body)
+            #expect(cache.load(unknown) == nil)
+        }
+    }
+
+    /// The words of a deleted recording used to stay for a week.
+    @Test func answersGoWithTheirRecording() async {
+        await withCache { cache, _ in
+            let body = Data(#"{"segments":[]}"#.utf8)
+            func key(_ request: String, _ recording: String?) -> UploadResultCache.Key {
+                .init(accountId: "a", requestIdentity: Data(request.utf8), recording: recording)
+            }
+            for (request, recording) in [("1", "first"), ("2", "first"), ("3", "second"), ("4", nil)] {
+                cache.store(body, for: key(request, recording))
+            }
+            // Kept before the recording was part of the name, and still found.
+            #expect(cache.load(key("4", "first")) == body)
+            #expect(cache.load(key("3", "a copy of the second")) == body)
+            // What iOS brings back later carries the recording too.
+            let label = key("1", "first").taskDescription
+            #expect(UploadResultCache.Key(taskDescription: label) == key("1", "first"))
+            #expect(UploadResultCache.Key(taskDescription: label)?.belongs(to: "first") == true)
+            #expect(UploadResultCache.Key(taskDescription: label + ":0") == nil)
+            #expect(!label.contains("first"))
+
+            cache.removeAll(recording: "first")
+            #expect(cache.load(key("1", "first")) == nil)
+            #expect(cache.load(key("2", "first")) == nil)
+            #expect(cache.load(key("3", "second")) == body)
+            #expect(cache.load(key("4", nil)) == body)
+        }
+    }
+
+    /// The month's minutes ran out: what was paid for still counts, and nothing
+    /// is uploaded to hear the same answer again.
+    @Test func withoutMinutesOnlyKeptChunksAreRead() async throws {
+        try await withCache { cache, _ in
+            let source = try tone(seconds: 25, silences: [11.5...12.5])
+            defer { try? FileManager.default.removeItem(at: source) }
+            let transcriber = OpenAIDiarizedTranscriber(
+                apiKey: "test", endpoint: URL(string: "https://127.0.0.1:9/api/arca/transcribe")!,
+                auth: .arcaCloud, backend: .scribe, urlSession: URLSession(configuration: .ephemeral),
+                cacheAccountId: "fictional-a", uploadResultCache: cache, minutesUsedUp: true)
+            func run() async throws -> Transcript {
+                try await TranscriptionProgress.$recording.withValue(source) {
+                    try await transcriber.transcribe(fileURL: source, channel: .microphone, hints: TranscriptHints())
+                }
+            }
+            do {
+                _ = try await run()
+                Issue.record("There was nothing to read")
+            } catch let error as OpenAITranscriptionError {
+                #expect(error.isMonthlyLimit)
+            }
+
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("arca-fp-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            for chunk in try SpeechChunker.export(source, into: folder) {
+                let fields = transcriber.requestFields(language: nil, prompt: nil, keyterms: [], seconds: chunk.duration)
+                let key = try #require(transcriber.cacheKey(channel: .microphone, fingerprint: chunk.fingerprint, fields: fields))
+                cache.store(Data(#"{"words":[{"text":"kept","start":1,"end":2,"type":"word","speaker_id":"speaker_0"}]}"#.utf8), for: key)
+            }
+            #expect(try await run().segments.map(\.text) == ["kept"])
+        }
+    }
+
+    /// Only what the server said just now. Chunks from the cache count as done
+    /// too, and a recording that kept crashing the app looked like progress.
+    @Test func theServersAnswersAreReported() async throws {
+        final class Heard: @unchecked Sendable {
+            private let lock = NSLock()
+            private var stored: [TranscriptionProgress.Answer] = []
+            func add(_ answer: TranscriptionProgress.Answer) { lock.withLock { stored.append(answer) } }
+            var all: [TranscriptionProgress.Answer] { lock.withLock { stored } }
+        }
+        let source = try tone(seconds: 5)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let heard = Heard()
+        TranscriptionProgress.answers = { file, answer in if file == source { heard.add(answer) } }
+        defer { TranscriptionProgress.answers = nil }
+
+        func ask(status: Int, body: String) async throws -> Transcript {
+            let server = try LocalServer(status: status, body: body)
+            defer { server.stop() }
+            let transcriber = OpenAIDiarizedTranscriber(
+                apiKey: "test", endpoint: try await server.start(), auth: .arcaCloud, backend: .scribe,
+                urlSession: URLSession(configuration: .ephemeral))
+            return try await TranscriptionProgress.$recording.withValue(source) {
+                try await transcriber.transcribe(fileURL: source, channel: .microphone, hints: TranscriptHints())
+            }
+        }
+        let words = #"{"words":[{"text":"hello","start":1,"end":2,"type":"word","speaker_id":"speaker_0"}]}"#
+        #expect(try await ask(status: 200, body: words).segments.map(\.text) == ["hello"])
+        #expect(heard.all == [.words])
+
+        let before = Date.now
+        await #expect(throws: OpenAITranscriptionError.self) {
+            _ = try await ask(status: 402, body: #"{"error":"used up"}"#)
+        }
+        guard heard.all.count == 2, case .monthlyLimit(let asked) = heard.all[1] else {
+            Issue.record("The refusal was not reported: \(heard.all)")
+            return
+        }
+        #expect(asked >= before && asked <= .now)
+    }
+
+    /// Cutting hours of audio takes a while on an old phone. Without a sign of
+    /// life the pass was given up at the same place every time.
+    @Test func cuttingALongRecordingShowsThatItIsAlive() throws {
+        final class Count: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func add() { lock.withLock { value += 1 } }
+            var total: Int { lock.withLock { value } }
+        }
+        let source = try tone(seconds: 25, silences: [11.5...12.5])
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("arca-fp-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let signs = Count()
+        TranscriptionProgress.sink = { file, _, total in if file == source, total == 0 { signs.add() } }
+        defer { TranscriptionProgress.sink = nil }
+        let chunks = try TranscriptionProgress.$recording.withValue(source) {
+            try SpeechChunker.export(source, into: folder, target: 10, maxExtension: 4)
+        }
+        #expect(chunks.count == 2)
+        #expect(signs.total == chunks.count)
     }
 
     /// The whole point: chunks with a cached answer never reach the network.
@@ -177,6 +321,59 @@ import AVFoundation
         }
     }
 
+}
+
+/// Gives every request the same answer, on this machine only.
+private final class LocalServer: Sendable {
+    private let listener: NWListener
+
+    init(status: Int, body: String) throws {
+        let loopback = NWParameters.tcp
+        loopback.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: loopback)
+        let answer = Data(("HTTP/1.1 \(status) Fixture\r\nContent-Type: application/json\r\n"
+            + "Content-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n" + body).utf8)
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            Self.read(connection, received: Data(), answer: answer)
+        }
+    }
+
+    func start() async throws -> URL {
+        try await withCheckedThrowingContinuation { (started: CheckedContinuation<URL, any Error>) in
+            listener.stateUpdateHandler = { [listener] state in
+                switch state {
+                case .ready:
+                    listener.stateUpdateHandler = nil
+                    started.resume(returning: URL(string: "http://127.0.0.1:\(listener.port!.rawValue)/transcribe")!)
+                case .failed(let error):
+                    listener.stateUpdateHandler = nil
+                    started.resume(throwing: error)
+                default: break
+                }
+            }
+            listener.start(queue: .global())
+        }
+    }
+
+    func stop() { listener.cancel() }
+
+    private static func read(_ connection: NWConnection, received: Data, answer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { data, _, isComplete, error in
+            let all = received + (data ?? Data())
+            guard isComplete || error != nil || isWhole(all) else { return read(connection, received: all, answer: answer) }
+            connection.send(content: answer, contentContext: .finalMessage, isComplete: true,
+                            completion: .contentProcessed { _ in connection.cancel() })
+        }
+    }
+
+    private static func isWhole(_ request: Data) -> Bool {
+        guard let end = request.range(of: Data("\r\n\r\n".utf8)) else { return false }
+        let head = String(decoding: request[..<end.lowerBound], as: UTF8.self).lowercased()
+        let length = head.components(separatedBy: "\r\n").first { $0.hasPrefix("content-length:") }
+            .flatMap { Int($0.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)) } ?? 0
+        return request.distance(from: end.upperBound, to: request.endIndex) >= length
+    }
 }
 
 @Suite struct FailureEventTests {

@@ -58,7 +58,7 @@ public struct Transcript: Sendable {
 }
 
 /// Context passed to the final-pass engine to boost accuracy.
-public struct TranscriptHints: Sendable {
+public struct TranscriptHints: Sendable, Codable, Equatable {
     /// Vocabulary likely to appear: attendee names, product terms, company jargon.
     public var vocabulary: [String]
     public var languageCodes: [String]

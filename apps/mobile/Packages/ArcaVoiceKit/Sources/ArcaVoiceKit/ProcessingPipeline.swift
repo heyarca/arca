@@ -118,6 +118,8 @@ public struct ProcessingPipeline: Sendable {
     ///   them again, for as long as the cloud stayed out of reach.
     /// - Parameter onTranscribed: called with the words as soon as they exist,
     ///   before anyone works out who said them.
+    /// - Parameter onLiveFallback: called when nothing could be transcribed and
+    ///   the notes are about to be written from `liveFallback` instead.
     public func process(
         files: [CaptureChannel: URL],
         ownerName: String,
@@ -126,7 +128,8 @@ public struct ProcessingPipeline: Sendable {
         userNotes: String? = nil,
         liveFallback: AttributedTranscript? = nil,
         liveFallbackHasNotes: Bool = false,
-        onTranscribed: (@Sendable (AttributedTranscript) async -> Void)? = nil
+        onTranscribed: (@Sendable (AttributedTranscript) async -> Void)? = nil,
+        onLiveFallback: (@Sendable () async -> Void)? = nil
     ) async throws -> Output {
         // One dead channel (empty mic file, corrupt tap) must not sink the
         // whole pass — transcribe per channel, keep what succeeds, and only
@@ -203,8 +206,9 @@ public struct ProcessingPipeline: Sendable {
                 return Output(transcript: merged, notes: nil, channelErrors: channelErrors,
                               transcriptSource: source, monthlyLimitReached: monthlyLimitReached)
             }
+            await onLiveFallback?()
         } else if let firstError = channelErrors.first {
-            throw PipelineError.allChannelsFailed(firstError)
+            throw PipelineError.allChannelsFailed(firstError, monthlyLimitReached: monthlyLimitReached)
         } else {
             // Nothing was said and there is no live transcript to fall back on.
             // Report *why* rather than handing back a blank success, so the
@@ -408,11 +412,11 @@ public struct ProcessingPipeline: Sendable {
 }
 
 public enum PipelineError: Error, LocalizedError {
-    case allChannelsFailed(String)
+    case allChannelsFailed(String, monthlyLimitReached: Bool = false)
 
     public var errorDescription: String? {
         switch self {
-        case .allChannelsFailed(let detail): return "Transcription failed on every channel: \(detail)"
+        case .allChannelsFailed(let detail, _): return "Transcription failed on every channel: \(detail)"
         }
     }
 }

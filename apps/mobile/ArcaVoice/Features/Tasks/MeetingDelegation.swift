@@ -8,7 +8,9 @@ import ArcaVoiceKit
 /// yes/no question — on every device, without waiting for a Mac to sweep.
 @MainActor
 enum MeetingDelegation {
-    static func plan(record: RecordingSession) {
+    /// - Parameter again: these notes replace earlier ones. The to-dos were
+    ///   filed then, and the new wording would file each of them twice.
+    static func plan(record: RecordingSession, again: Bool = false) {
         guard let note = record.note, let context = record.modelContext,
               let data = note.actionItemsJSON,
               var items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data),
@@ -18,6 +20,7 @@ enum MeetingDelegation {
         let handedOff = TodoTask.macMiniHandoffPrefix + source
         let existing = (try? context.fetch(FetchDescriptor<TodoTask>(
             predicate: #Predicate { $0.sourceRaw == source || $0.sourceRaw == handedOff }))) ?? []
+        if again, !existing.isEmpty { return }
         // A re-summary writes fresh items without task links; the title is
         // what keeps it from filing the same to-do twice.
         var seen = Set(existing.map(\.title))

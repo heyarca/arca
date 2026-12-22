@@ -55,6 +55,32 @@ public enum SessionRecovery {
         return lastSegmentEnd >= duration * liveCoverageFloor
     }
 
+    /// Whether another automatic pass can make a recording any better.
+    ///
+    /// One that has notes was written up from its live transcript, and only the
+    /// cloud can improve on that. While the cloud can't be used, a pass would
+    /// end where the last one did.
+    public static func isWorthRetrying(hasNotes: Bool, owesOnlyNotes: Bool,
+                                       usesCloud: Bool, cloudIsUsable: Bool) -> Bool {
+        !hasNotes || owesOnlyNotes || !usesCloud || cloudIsUsable
+    }
+
+    /// Whether every file is exact digital zeros.
+    ///
+    /// No decoding needed: AAC spends ~2–3 kbps on pure silence against the
+    /// ~40 kbps the writer targets per channel, so bits-per-second alone
+    /// separates "nothing was captured" from "quiet room" by an order of
+    /// magnitude.
+    ///
+    /// Measured against each file's own length, not the recording's: ten
+    /// minutes of speech from an hour on the clock would pass for silence.
+    public static func isDigitallySilent(_ files: [(bytes: Int, seconds: TimeInterval)]) -> Bool {
+        let captured = files.filter { $0.bytes > 0 }
+        return !captured.isEmpty && captured.allSatisfy {
+            $0.seconds > 2 && Double($0.bytes) * 8 / $0.seconds < 8_000
+        }
+    }
+
     /// Session directories sitting on disk with no row pointing at them —
     /// what a kill before the first save leaves behind.
     public static func orphanDirectories(onDisk: [String],

@@ -140,6 +140,27 @@ import ArcaVoiceKit
             finalTranscriber: FallbackTranscriber(primary: limit, fallback: limit), summarizer: nil)
         let output = try await pipeline.process(files: [.microphone: url], ownerName: "Me", liveFallback: draft)
         #expect(output.monthlyLimitReached)
+        // Without a draft either, where it used to read like any other failure.
+        do {
+            _ = try await pipeline.process(files: [.microphone: url], ownerName: "Me")
+            Issue.record("Nothing could be transcribed and it still succeeded")
+        } catch PipelineError.allChannelsFailed(_, let monthlyLimitReached) {
+            #expect(monthlyLimitReached)
+        }
+    }
+
+    /// Notes get more time than audio, and stop holding up the next upload.
+    @Test func turningToTheDraftIsReportedBeforeItsNotes() async throws {
+        let url = try audio()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let events = Events()
+        let pipeline = ProcessingPipeline(finalTranscriber: Words(error: .api(status: 503, message: "down")),
+                                          summarizer: Notes(events: events))
+        for hasNotes in [false, true] {
+            _ = try await pipeline.process(files: [.microphone: url], ownerName: "Me", liveFallback: draft,
+                                           liveFallbackHasNotes: hasNotes, onLiveFallback: { events.add("draft") })
+        }
+        #expect(events.all == ["draft", "notes for Me"])
     }
 
     @Test func aDeadlineWalksAwayFromWorkThatIgnoresIt() async throws {

@@ -15,29 +15,49 @@ import Synchronization
 /// An iOS background completion can store a result for the original account
 /// even when that account is no longer active.
 public final class UploadResultCache: Sendable {
-    static let maxAge: TimeInterval = 7 * 86_400
+    /// Longer than a month: a recording that ran into the monthly limit half
+    /// way through goes on where it stopped when the minutes come back.
+    static let maxAge: TimeInterval = 35 * 86_400
+    /// For an answer that doesn't say which recording it belongs to, and so
+    /// can't go with it.
+    static let maxAgeWithoutRecording: TimeInterval = 7 * 86_400
 
     public struct Key: Equatable, Sendable {
         private static let version = "v2"
         private let account: String
         private let request: String
+        /// The recording the words belong to, so they can go when it does.
+        /// Nil for answers from before this was kept.
+        private let recording: String?
 
-        public init(accountId: String, requestIdentity: Data) {
+        public init(accountId: String, requestIdentity: Data, recording: String? = nil) {
             account = Self.digest(Data("arca-upload-account:\(accountId)".utf8))
             request = Self.digest(requestIdentity)
+            self.recording = recording.map(Self.recordingDigest)
         }
 
         init?(taskDescription: String?) {
             guard let taskDescription else { return nil }
             let parts = taskDescription.split(separator: ":", omittingEmptySubsequences: false)
-            guard parts.count == 3, parts[0] == Self.version,
-                  Self.isDigest(parts[1]), Self.isDigest(parts[2]) else { return nil }
+            guard (3...4).contains(parts.count), parts[0] == Self.version,
+                  parts.dropFirst().allSatisfy(Self.isDigest) else { return nil }
             account = String(parts[1])
             request = String(parts[2])
+            recording = parts.count == 4 ? String(parts[3]) : nil
         }
 
-        var taskDescription: String { "\(Self.version):\(account):\(request)" }
-        fileprivate var fileName: String { "\(account)-\(request).json" }
+        var taskDescription: String { ([Self.version] + digests).joined(separator: ":") }
+        fileprivate var fileName: String { digests.joined(separator: "-") + ".json" }
+        /// Every copy of the same answer: kept for another recording of the same
+        /// sound, or before the recording was part of the name.
+        fileprivate var anyFileName: String { "\(account)-\(request)" }
+        private var digests: [String] { [account, request] + (recording.map { [$0] } ?? []) }
+
+        fileprivate static func recordingDigest(_ name: String) -> String {
+            digest(Data("arca-upload-recording:\(name)".utf8))
+        }
+
+        func belongs(to name: String) -> Bool { recording == Self.recordingDigest(name) }
 
         private static func digest(_ data: Data) -> String {
             SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
@@ -63,11 +83,23 @@ public final class UploadResultCache: Sendable {
     func fileURL(for key: Key) -> URL { root.appendingPathComponent(key.fileName) }
 
     public func load(_ key: Key) -> Data? {
-        let url = fileURL(for: key)
+        load(key.fileName) ?? names { $0.hasPrefix(key.anyFileName) }.lazy.compactMap(load).first
+    }
+
+    private func names(where matches: (String) -> Bool) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).filter(matches)
+    }
+
+    private func load(_ fileName: String) -> Data? {
+        let url = root.appendingPathComponent(fileName)
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
               let modified = attributes[.modificationDate] as? Date,
-              Date.now.timeIntervalSince(modified) < Self.maxAge else { return nil }
+              Date.now.timeIntervalSince(modified) < Self.maxAge(of: fileName) else { return nil }
         return try? Data(contentsOf: url)
+    }
+
+    private static func maxAge(of fileName: String) -> TimeInterval {
+        fileName.split(separator: "-").count == 3 ? maxAge : maxAgeWithoutRecording
     }
 
     public func store(_ data: Data, for key: Key) {
@@ -93,7 +125,19 @@ public final class UploadResultCache: Sendable {
     }
 
     public func remove(_ key: Key) {
-        try? FileManager.default.removeItem(at: fileURL(for: key))
+        remove(names { $0.hasPrefix(key.anyFileName) })
+    }
+
+    /// Drops every answer that belongs to a recording: its pass is finished, or
+    /// it is being deleted.
+    /// - Parameter recording: the name of its folder.
+    public func removeAll(recording: String) {
+        let ending = "-\(Key.recordingDigest(recording)).json"
+        remove(names { $0.hasSuffix(ending) })
+    }
+
+    private func remove(_ names: [String]) {
+        for name in names { try? FileManager.default.removeItem(at: root.appendingPathComponent(name)) }
     }
 
     private func pruneIfDue() {
@@ -108,7 +152,7 @@ public final class UploadResultCache: Sendable {
         for file in files {
             let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?
                 .contentModificationDate ?? .distantPast
-            if Date.now.timeIntervalSince(modified) > Self.maxAge {
+            if Date.now.timeIntervalSince(modified) > Self.maxAge(of: file.lastPathComponent) {
                 try? FileManager.default.removeItem(at: file)
             }
         }
@@ -120,8 +164,19 @@ public final class UploadResultCache: Sendable {
 /// A sink rather than a parameter because the transcriber sits several
 /// wrappers deep (fallback, correction) and none of them should have to know.
 public enum TranscriptionProgress {
+    /// What the server said to a chunk.
+    public enum Answer: Equatable, Sendable {
+        /// A chunk's words. They are kept, so the next attempt starts further along.
+        case words
+        /// The month's minutes are used up. `asked` is when the chunk was sent.
+        case monthlyLimit(asked: Date)
+    }
+
     /// `(audio file, chunks done, chunks total)`, from any thread.
     nonisolated(unsafe) public static var sink: (@Sendable (URL, Int, Int) -> Void)?
+    /// `(audio file, answer)`, from any thread. Only what the server said just
+    /// now: `sink` counts chunks from the cache as done, too.
+    nonisolated(unsafe) public static var answers: (@Sendable (URL, Answer) -> Void)?
     /// The recording being transcribed, for the stages that only see a piece
     /// of it: a chunk's file, or the text.
     @TaskLocal public static var recording: URL?
@@ -134,5 +189,9 @@ public enum TranscriptionProgress {
     /// stage looks the same as one that hangs.
     public static func alive() {
         if let recording { sink?(recording, 0, 0) }
+    }
+
+    public static func answered(_ answer: Answer) {
+        if let recording { answers?(recording, answer) }
     }
 }
