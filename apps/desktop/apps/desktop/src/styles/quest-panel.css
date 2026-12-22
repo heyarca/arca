@@ -8,7 +8,7 @@
 .quest-section { display: grid; gap: 6px; padding: 12px; border-radius: 16px; background: var(--surface2); }
 .quest-section-header { display: flex; align-items: center; gap: 6px; min-height: 22px; }
 .quest-section-header h3 { flex: 1; font: 600 13px/18px var(--font); color: var(--dim); letter-spacing: 0; }
-.quest-section-header .text-button { font: 500 12px/16px var(--font); color: var(--link); }
+.quest-section > .text-button { justify-self: start; padding: 4px 8px; border: 0; background: none; font: 500 12px/16px var(--font); color: var(--link); cursor: pointer; }
 .quest-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--agent); color: var(--onAccent); font: 600 11px/1 var(--font); }
 .quest-note { color: var(--mute); font: 400 13px/18px var(--font); padding: 2px 0; }
 .quest-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
@@ -18,11 +18,10 @@
 .quest-check { display: grid; place-items: center; width: 26px; height: 26px; flex: 0 0 26px; border-radius: 8px; background: var(--surface); }
 .quest-check .swift-glyph { width: 15px; height: 15px; }
 .quest-live { width: 8px; height: 8px; flex: 0 0 8px; margin: 0 9px; border-radius: 50%; background: var(--live); }
-.quest-live[data-state="queued"], .quest-live[data-state="accepted"] { background: var(--mute); }
 .quest-item-text { flex: 1; min-width: 0; display: grid; }
 .quest-item-title { font: 500 14px/19px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .quest-item-meta { font: 400 12px/16px var(--font); color: var(--mute); }
-@media (prefers-reduced-motion: no-preference) { .quest-live[data-state="running"], .quest-live:not([data-state]) { animation: quest-pulse 1.6s ease-in-out infinite; } }
+@media (prefers-reduced-motion: no-preference) { .quest-live { animation: quest-pulse 1.6s ease-in-out infinite; } }
 @media (prefers-reduced-motion: reduce) { .quest-item { transition: none; } .quest-item:active { transform: none; } }
 @keyframes quest-pulse { 50% { opacity: .45; } }
 @media (max-width: 1180px) { .quest-panel[data-open="true"] { flex-basis: 248px; } }

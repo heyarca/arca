@@ -2,7 +2,6 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../App";
 import type { AskAction, ChatAsk, ChatThread } from "../data/contract";
-import { nativeHarnessData } from "../data/harness";
 import labels from "../strings/en.json";
 import { fixtureData } from "./fixtures";
 
@@ -83,7 +82,7 @@ it("marks Arca's own follow-up so it never reads as the person's message", async
 
 it("lists Arca's open asks in Quests and opens their chat", async () => {
   const readChatThread = vi.fn(async (id: string) => ({ ...thread, id }));
-  render(<App harness={{ ...nativeHarnessData, listRuns: async () => [] }} data={fixtureData({
+  render(<App data={fixtureData({
     memoryIndex: async () => ({ ownerId: "me", entries: [], decisions: [], promises: [] }),
     memorySearch: async () => ({ claims: [] }),
     listChatThreads: async () => [thread], readChatThread,

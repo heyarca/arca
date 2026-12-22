@@ -6,7 +6,6 @@ import { AppearanceProvider } from "../design/appearance";
 import { CHARACTER_STORAGE_KEY, characterTables } from "../design/characterColor";
 import { SWATCHES } from "../design/chatColor";
 import type { ChatMessage, ChatProvider, ChatSelection, ChatThread } from "../data/contract";
-import type { HarnessData, RunSummary } from "../data/harness";
 import { catalogs } from "../strings/catalog";
 import { connectCopy } from "../strings/connectCopy";
 import { LanguageProvider } from "../strings/language";
@@ -196,21 +195,12 @@ describe("desktop shell navigation", () => {
     await waitFor(() => expect(screen.queryByRole("article")).toBeNull());
   });
 
-  it("puts today's tasks and running workers in the quest panel from the run list", async () => {
-    const run = (runId: string, state: RunSummary["state"]): RunSummary => ({ runId, projectId: "p", threadId: null, state, lastEventSequence: 1, createdAt: at, updatedAt: at });
-    const harness = { listRuns: async () => [
-      { run: run("r1", "awaitingApproval"), title: "Approve the push" },
-      { run: run("r2", "running"), title: "Port the colors" },
-      { run: run("r3", "succeeded"), title: "Old work" },
-    ] } as unknown as HarnessData;
-    render(<App data={fixtureData()} harness={harness} />);
-    const panel = within(screen.getByRole("region", { name: labels.quests }));
-    expect(await panel.findByText("Approve the push")).toBeTruthy();
-    expect(panel.getByText("Port the colors")).toBeTruthy();
-    expect(panel.queryByText("Old work")).toBeNull();
-    expect(panel.queryByRole("heading", { name: labels.questUsage })).toBeNull();
+  it("folds the quest panel away and back", async () => {
+    render(<App data={fixtureData()} />);
+    const panel = within(await screen.findByRole("region", { name: labels.quests }));
     fireEvent.click(panel.getByRole("button", { name: labels.questHide }));
-    expect(screen.getByRole("button", { name: labels.questShow })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: labels.questShow }));
+    expect(screen.getByRole("button", { name: labels.questHide })).toBeTruthy();
   });
 
   it("opens account, profile and settings in one sheet from the account row and ⌘,", async () => {
@@ -244,24 +234,6 @@ describe("desktop shell navigation", () => {
     // The insight memory is what Actions lists on its Insights side.
     const connections = within(await screen.findByRole("region", { name: labels.insightsConnections }));
     expect(connections.getByText("Mina reviews the draft by Friday")).toBeTruthy();
-  });
-
-  it("only shows an empty quest list after a successful retry", async () => {
-    const listRuns = vi.fn().mockRejectedValueOnce(new Error("engine starting")).mockResolvedValue([]);
-    const harness = { listRuns } as unknown as HarnessData;
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    render(<App data={fixtureData({
-      memoryIndex: async () => ({ ownerId: "me", entries: [], decisions: [], promises: [], memoryCount: 1 }),
-      memoryEntity: async () => { throw new Error("unused"); },
-    })} harness={harness} />);
-    const panel = within(screen.getByRole("region", { name: labels.quests }));
-    const retry = await panel.findByRole("button", { name: labels.tryAgain });
-    expect(panel.queryByText(labels.questTodayEmpty)).toBeNull();
-    expect(panel.queryByText(labels.questWorkersEmpty)).toBeNull();
-    fireEvent.click(retry);
-    expect(await panel.findByText(labels.questTodayEmpty)).toBeTruthy();
-    expect(warn).toHaveBeenCalled();
-    warn.mockRestore();
   });
 
   const ai = (driver: string, state: ChatProvider["state"], available = state === "ready"): ChatProvider => ({

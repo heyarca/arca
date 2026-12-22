@@ -723,6 +723,7 @@
   "nextAutomation": "Next run · {time}",
   "questWorkersEmpty": "No workers are running.",
   "questSampleHint": "Promises from Memory appear here.",
+  "questTodayNew": "Promises you make in meetings and chats show up here.",
   "questUsageRemaining": "{percent} left",
   "questUsageSession": "Session",
   "questUsageWeekly": "Weekly",
