@@ -28,7 +28,8 @@ it("puts the task in the main chat as an unsent draft, under what is already typ
   const send = vi.fn();
   const fx = meetingHandoffFixture({ listChatThreads: async () => [chat("side", "Weekend plan"), chat("main", "Main control")], sendChatMessage: send });
   render(<App data={fx.data} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Main control" }));
+  await screen.findByRole("button", { name: "Weekend plan" });
+  fireEvent.click(screen.getByRole("button", { name: en.agent }));
   await screen.findByText("Body of Main control");
   fireEvent.input(composer(), { target: { value: "Half a thought" } });
   fireEvent.click(within(screen.getByRole("navigation", { name: en.primaryNavigation })).getByRole("button", { name: en.notetaker }));

@@ -133,7 +133,6 @@ export type ChatThread = Omit<NativeChatThread, "messages"> & {
   status?: string;
   lastActivity?: string;
   empty?: boolean;
-  system?: boolean;
   /** The one ongoing chat with Arca, as the daemon has it. */
   isMain?: boolean;
   projectTitle?: string;

@@ -229,7 +229,7 @@ describe("chat motion and work", () => {
 });
 
 describe("projects", () => {
-  it("adds a folder from Projects +, starts the next chat in it, and offers a worktree", async () => {
+  it("adds a folder from the projects menu, starts the next chat in it, and offers a worktree", async () => {
     const projects: { id: string; title: string; workspaceRoot: string }[] = [];
     const created: unknown[] = [];
     const data = { ...fixtureData({
@@ -240,8 +240,8 @@ describe("projects", () => {
       addProject: async () => { const p = { id: "proj", title: "demo-repo", workspaceRoot: "/Users/me/demo-repo", canWorktree: true }; projects.push(p); return p; },
     } as DesktopData;
     render(<App data={data} />);
-    fireEvent.click(await screen.findByRole("button", { name: labels.addProject }));
-    expect(await screen.findByRole("button", { name: "demo-repo" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: labels.projects }));
+    fireEvent.click(screen.getByRole("menuitem", { name: labels.addProject }));
     fireEvent.click(await screen.findByRole("radio", { name: labels.runInWorktree }));
     fireEvent.input(screen.getByRole("textbox", { name: labels.talkToArca }), { target: { value: "run the tests" } });
     fireEvent.click(screen.getByRole("button", { name: labels.send }));

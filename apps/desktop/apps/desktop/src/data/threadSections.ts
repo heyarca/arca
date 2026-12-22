@@ -1,13 +1,13 @@
-// How the sidebar lays threads out: one flat list of thread cards (T3's card list) between the main
-// chat and the Snoozed / Settled shelves. Pure functions over the engine's shell fields, so the list,
-// the ⌘1-9 jump order and the palette all agree on one order.
+// How the sidebar lays threads out: the main chat, one flat list of threads, and the shelves in History.
+// Pure functions over the engine's shell fields, so the list, the ⌘1-9 jump order and the palette all
+// agree on one order.
 import type { ChatThread } from "./contract";
 import { mainThreadId } from "./sidebarPrefs";
 import { isListed, isSettled, isSnoozed, isWorking, threadStatus } from "./threadStatus";
 
 const FORMER_TITLES = ["메인 관제", "main control", "main control tower"];
 
-/** The daemon's reserved read-only Briefings conversation. */
+/** The daemon's reserved, read-only chat with the briefings from before Arca wrote in the main chat. */
 export function isBriefingThread(thread: ChatThread) {
   return thread.briefing === true || thread.id === "arca-briefings";
 }
@@ -25,7 +25,8 @@ export function titledMainThread(threads: ChatThread[]): ChatThread | undefined 
   });
 }
 
-export const isSystem = (thread: ChatThread) => thread.system === true || isMainThread(thread) || isBriefingThread(thread);
+/** Arca's own chats: neither can be renamed, settled or deleted. */
+export const isBuiltIn = (thread: ChatThread) => isMainThread(thread) || isBriefingThread(thread);
 
 export const timestamp = (thread: ChatThread) => Date.parse(thread.lastActivity ?? thread.updatedAt) || 0;
 const newest = (a: ChatThread, b: ChatThread) => timestamp(b) - timestamp(a);
@@ -42,7 +43,7 @@ export function visibleThreads(threads: ChatThread[]) {
   const unique = new Map<string, ChatThread>();
   for (const thread of [...threads].sort(newest)) {
     if (!isListed(thread)) continue;
-    if ((thread.empty !== true || isWorking(thread) || isSystem(thread)) && !unique.has(thread.id)) unique.set(thread.id, thread);
+    if ((thread.empty !== true || isWorking(thread) || isMainThread(thread)) && !unique.has(thread.id)) unique.set(thread.id, thread);
   }
   return [...unique.values()];
 }
@@ -61,30 +62,30 @@ export function sortCards(rows: ChatThread[]) {
   return [...rows].sort((a, b) => cardTier(a) - cardTier(b) || (cardTier(a) === 2 ? pinOrder(a, b) : newest(a, b)));
 }
 
-/** The sidebar's parts: the main/system chats on top, one flat list of cards, and the Snoozed and Settled shelves. */
+/** The sidebar's parts: the main chat, the threads in play, and the two shelves of History. */
 export function groupThreads(threads: ChatThread[], now = Date.now()) {
-  const system: ChatThread[] = [];
+  let main: ChatThread | undefined;
   const snoozed: ChatThread[] = [];
   const settled: ChatThread[] = [];
   const active: ChatThread[] = [];
   for (const thread of visibleThreads(threads.filter((row) => !row.archived))) {
-    if (isSystem(thread)) system.push(thread);
-    else if (isSettled(thread)) settled.push(thread);
+    if (!main && isMainThread(thread)) main = thread;
+    else if (isSettled(thread) || isBriefingThread(thread)) settled.push(thread);
     else if (isSnoozed(thread, now)) snoozed.push(thread);
     else active.push(thread);
   }
   snoozed.sort((a, b) => Date.parse(a.snoozedUntil ?? "") - Date.parse(b.snoozedUntil ?? ""));
   settled.sort((a, b) => (Date.parse(b.settledAt ?? "") || timestamp(b)) - (Date.parse(a.settledAt ?? "") || timestamp(a)));
-  return { system, cards: sortCards(active), snoozed, settled };
+  return { main, cards: sortCards(active), snoozed, settled };
 }
 
-/** Thread ids in the order the sidebar shows them (⌘1-9, ⇧⌘[ / ⇧⌘]): Snoozed and Settled are shelves, not in it. */
+/** Thread ids in the order the sidebar shows them (⌘1-9, ⇧⌘[ / ⇧⌘]), the main chat first. What is in History is not in it. */
 export function sectionOrder(groups: ReturnType<typeof groupThreads>) {
-  return [...groups.system, ...groups.cards].map(({ id }) => id);
+  return [...(groups.main ? [groups.main] : []), ...groups.cards].map(({ id }) => id);
 }
 
-/** The project chips: pinned projects first, then the project worked in most recently. */
-export function chipOrder<P extends { id: string; pinned?: boolean }>(projects: P[], threads: ChatThread[]) {
+/** Projects to pick from: pinned ones first, then the project worked in most recently. */
+export function projectOrder<P extends { id: string; pinned?: boolean }>(projects: P[], threads: ChatThread[]) {
   const latest = new Map<string, number>();
   for (const thread of threads) {
     if (thread.projectId) latest.set(thread.projectId, Math.max(latest.get(thread.projectId) ?? 0, timestamp(thread)));

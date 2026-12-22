@@ -4,6 +4,7 @@ import { App } from "../App";
 import type { ChatThread, DesktopData, ThreadAction } from "../data/contract";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
+import { newChatInProject, showProject } from "./sidebar";
 
 const labels = catalogs.en;
 const hex = (n: number) => String(n).padStart(64, "0");
@@ -140,21 +141,26 @@ describe("settle, snooze and undo", () => {
 });
 
 describe("projects", () => {
-  it("filters with a project chip, and ⌘1 jumps to the first card of that project", async () => {
+  it("shows one project's threads, and ⌘1 jumps to the first of them", async () => {
     setup([row(1, "In orchard", { updatedAt: "2026-12-02T09:00:00Z" }), row(2, "Elsewhere", { projectId: "q" })], {
       listProjects: async () => [...projects, { id: "q", title: "Harbor", workspaceRoot: "/harbor" }],
     });
     const list = await sidebar();
     await list.findByRole("button", { name: "Elsewhere" });
-    const chips = within(list.getByRole("toolbar", { name: labels.projectChips }));
-    // Most recently worked-in project first.
-    expect(chips.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([labels.projectFilterAll, "Harbor", "Orchard"]);
-    fireEvent.click(chips.getByRole("button", { name: "Orchard" }));
-    expect(chips.getByRole("button", { name: "Orchard" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(list.getByRole("button", { name: labels.projects }));
+    // Most recently worked-in project first, then the ways to add one.
+    expect(within(screen.getByRole("menu", { name: labels.projects })).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      expect.stringMatching(/Harbor$/), expect.stringMatching(/Orchard$/), labels.addProject]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Orchard" }));
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(list.getByRole("heading", { name: "Orchard" })).toBeTruthy();
+    // The heading names the project, so its rows do not.
+    expect(list.getByRole("button", { name: "In orchard" }).textContent).not.toContain("Orchard");
     expect(list.queryByRole("button", { name: "Elsewhere" })).toBeNull();
     fireEvent.keyDown(window, { key: "1", metaKey: true });
     expect(await screen.findByText("Body In orchard")).toBeTruthy();
-    fireEvent.click(chips.getByRole("button", { name: labels.projectFilterAll }));
+    fireEvent.click(list.getByRole("button", { name: labels.projectFilterClear }));
+    expect(list.getByRole("heading", { name: labels.threads })).toBeTruthy();
     expect(await list.findByRole("button", { name: "Elsewhere" })).toBeTruthy();
   });
 
@@ -162,42 +168,38 @@ describe("projects", () => {
     const edits: unknown[] = [];
     setup([], { editProject: async (id, change) => { edits.push({ id, ...change }); } });
     const list = await sidebar();
-    // A chip's own menu (right-click), the same as the project row's.
-    fireEvent.contextMenu(await list.findByRole("button", { name: "Orchard" }));
+    await list.findByText(labels.emptyChats);
+    await showProject("Orchard");
+    const menu = () => fireEvent.click(list.getByRole("button", { name: labels.projectActions.replace("{project}", "Orchard") }));
+    menu();
     fireEvent.click(screen.getByRole("menuitem", { name: labels.projectPin }));
-    fireEvent.contextMenu(list.getByRole("button", { name: "Orchard" }));
+    menu();
     fireEvent.click(screen.getByRole("menuitem", { name: labels.projectIconChange }));
     fireEvent.change(list.getByRole("textbox", { name: labels.projectIconField }), { target: { value: "🚀" } });
     fireEvent.click(list.getByRole("button", { name: labels.projectIconApply }));
     await waitFor(() => expect(edits).toEqual([{ id: "p", pinned: true }, { id: "p", projectIcon: { kind: "emoji", emoji: "🚀" } }]));
   });
 
-  it("filters the list to one project and brings projects taken off the list back", async () => {
+  it("brings projects taken off the list back", async () => {
     let removed = [{ id: "gone", title: "Old repo", workspaceRoot: "/old" }];
     const edits: unknown[] = [];
-    setup([row(1, "In orchard"), row(2, "Elsewhere", { projectId: "q" })], {
-      listProjects: async () => [...projects, { id: "q", title: "Harbor", workspaceRoot: "/harbor" }],
+    setup([row(1, "In orchard")], {
       listArchivedProjects: async () => removed,
       editProject: async (id, change) => { edits.push({ id, ...change }); if (change.restore) removed = []; },
     });
     const list = await sidebar();
-    await list.findByRole("button", { name: "Elsewhere" });
-    fireEvent.contextMenu(list.getByRole("button", { name: "Orchard" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: labels.projectFilterOnly }));
-    expect(list.queryByRole("button", { name: "Elsewhere" })).toBeNull();
-    fireEvent.click(list.getByRole("button", { name: labels.projectFilterClear }));
-    expect(await list.findByRole("button", { name: "Elsewhere" })).toBeTruthy();
+    await list.findByRole("button", { name: "In orchard" });
     fireEvent.click(list.getByRole("button", { name: labels.history }));
     fireEvent.click(list.getByRole("button", { name: labels.projectsRemoved }));
     fireEvent.click(await list.findByRole("button", { name: labels.projectRestore }));
     await waitFor(() => expect(edits).toContainEqual({ id: "gone", restore: true }));
   });
 
-  it("clones a repository from the add menu", async () => {
+  it("clones a repository from the projects menu", async () => {
     const urls: string[] = [];
     setup([], { cloneProject: async (url) => { urls.push(url); return { id: "new", title: "repo", workspaceRoot: "/repo" }; } });
     const list = await sidebar();
-    fireEvent.click(await list.findByRole("button", { name: labels.addProjectMore }));
+    fireEvent.click(await list.findByRole("button", { name: labels.projects }));
     fireEvent.click(screen.getByRole("menuitem", { name: labels.projectClone }));
     fireEvent.change(list.getByRole("textbox", { name: labels.projectCloneUrl }), { target: { value: "https://github.com/a/repo.git" } });
     fireEvent.click(list.getByRole("button", { name: labels.projectCloneGo }));
@@ -226,11 +228,12 @@ describe("shortcuts and the palette", () => {
   it("starts a chat without a project with ⌥⌘N", async () => {
     setup([row(1, "In orchard")]);
     const list = await sidebar();
-    fireEvent.click(await list.findByRole("button", { name: "Orchard" }));
-    fireEvent.click(list.getByRole("button", { name: labels.newChatInProject.replace("{project}", "Orchard") }));
-    await waitFor(() => expect(list.getByRole("button", { name: "Orchard" }).hasAttribute("data-current")).toBe(true));
+    await list.findByRole("button", { name: "In orchard" });
+    await newChatInProject("Orchard");
+    const inProject = () => screen.getByRole("region", { name: labels.chat }).textContent!.includes("Orchard");
+    await waitFor(() => expect(inProject()).toBe(true));
     fireEvent.keyDown(window, { key: "n", code: "KeyN", metaKey: true, altKey: true });
-    await waitFor(() => expect(list.getByRole("button", { name: "Orchard" }).hasAttribute("data-current")).toBe(false));
+    await waitFor(() => expect(inProject()).toBe(false));
   });
 
   it("searches message text from ⌘K, shows project and branch, and filters commands with >", async () => {
@@ -252,8 +255,7 @@ describe("shortcuts and the palette", () => {
   it("offers project actions and theme in the palette", async () => {
     const edits: unknown[] = [];
     setup([], { editProject: async (id, change) => { edits.push({ id, ...change }); } });
-    await sidebar();
-    await waitFor(() => screen.getByRole("button", { name: "Orchard" }));
+    await (await sidebar()).findByText(labels.emptyChats);
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     fireEvent.change(screen.getByRole("combobox", { name: labels.cpTitle }), { target: { value: ">pin" } });
     fireEvent.click(screen.getByRole("option", { name: labels.cpPinProject.replace("{project}", "Orchard") }));

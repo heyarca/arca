@@ -1,13 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PhoneOffer } from "./components/PhoneOffer";
 import { AccountSheet } from "./components/AccountSheet";
-import { ArcaPet } from "./components/ArcaPet";
 import { CommandPalette } from "./components/CommandPalette";
 import { Icon } from "./components/Icon";
 import { QuestPanel } from "./components/QuestPanel";
 import { RecordControl } from "./components/RecordControl";
 import { ScribeOptions } from "./components/ScribeOptions";
-import { SwiftGlyph } from "./components/SwiftGlyph";
 import { useSidebarResize } from "./components/SidebarResize";
 import { ThreadList, threadOrder } from "./components/ThreadList";
 import { AppearanceProvider, useAppearance } from "./design/appearance";
@@ -90,7 +88,7 @@ function Shell({ data, recording }: { data: DesktopData; recording?: RecordingDa
     ?? threadList.find((thread) => thread.archived !== true && isMainThread(thread)) : undefined, [threadList, sidebarPrefs.mainThread]);
   // The notch shows the main chat and talks to it.
   useNotchTalk(data, mainThread);
-  const accountName = cloudProfile?.displayName.trim() || identity?.name?.trim() || null;
+  const account = cloudProfile?.displayName.trim() || identity?.name?.trim() || identity?.email || null;
   // A new owner reads its own threads; the first render already loads them.
   const ownerGeneration = useRef(signIn.ownerGeneration);
   const { newChat, reloadThreads, selectedId } = chat;
@@ -353,11 +351,10 @@ function Shell({ data, recording }: { data: DesktopData; recording?: RecordingDa
             onClick={sidebarLayout.toggleHidden}><Icon name="sidebarRight" /></button>}
           <nav className="primary-nav" aria-label={t("primaryNavigation")}>
             {PLACES.map((to) => (
-              <button key={to} type="button" aria-current={place === to ? "page" : undefined} className="nav-button"
-                aria-label={to === "agent" && news ? t("agentUnread") : t(to)} title={t(to)} onClick={() => goTo(to)}>
-                <span className="nav-glyph">{to === "notetaker" ? <SwiftGlyph name="library" /> : <ArcaPet size="nav" />}
-                  {to === "agent" && news && <span className="thread-live" data-status={news} />}</span>
-                <span>{t(to)}</span>
+              <button key={to} type="button" aria-current={place === to ? "page" : undefined} className="nav-button" data-side={to === "agent" && place === to && !mainOpen || undefined}
+                aria-label={to === "agent" && news ? t("agentUnread") : t(to)} title={to === "agent" && mainThread ? `${t(to)} ⌘1` : t(to)} onClick={() => goTo(to)}>
+                <Icon name={to === "notetaker" ? "library" : "chat"} /><span>{t(to)}</span>
+                {to === "agent" && news && <span className="thread-mark" data-status={news} />}
               </button>
             ))}
           </nav>
@@ -366,12 +363,9 @@ function Shell({ data, recording }: { data: DesktopData; recording?: RecordingDa
             <RecordControl controller={capture} variant="sidebar" onRecord={() => void startRecording()} canManage={Boolean(identity || data.localMeetings) && capture.isCurrent} showIssue={recordRequested || capture.state.phase !== "idle"} />
             <button type="button" className="account-chip" onClick={openProfile} aria-label={t("account")} aria-haspopup="dialog"
               aria-expanded={sheet !== null} title={identity?.email || t("account")}>
-              <span className="initial-avatar" aria-hidden="true">{(accountName ?? identity?.email ?? t("me")).slice(0, 1).toUpperCase()}</span>
-              <span className="account-chip-stack">
-                <span className="account-chip-name">{accountName ?? t("me")}</span>
-                <span className="account-chip-detail">{identity?.email || t("settings")}</span>
-              </span>
-              <Icon name="settings" />
+              {account ? <span className="initial-avatar" aria-hidden="true">{account.slice(0, 1).toUpperCase()}</span> : <Icon name="settings" />}
+              <span className="account-chip-name">{account ?? t("settings")}</span>
+              {account && <Icon name="settings" />}
             </button>
           </div>
         </aside>

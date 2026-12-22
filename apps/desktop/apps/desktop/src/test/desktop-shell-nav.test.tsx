@@ -29,9 +29,9 @@ beforeEach(startOnAgent);
 
 describe("desktop shell navigation", () => {
   it("shows the Arca lockup in the sidebar without replacing the chat mascot", async () => {
-    const { container } = render(<App data={fixtureData()} />);
+    render(<App data={fixtureData()} />);
     expect(screen.getByRole("img", { name: "Arca" }).getAttribute("src")).toContain("Arca-light.svg");
-    expect(container.querySelector(`.nav-button[aria-label='${labels.agent}'] img`)?.getAttribute("src")).toContain("arca-character");
+    expect(document.querySelector(".chat-canvas img")?.getAttribute("src")).toContain("arca-character");
     await screen.findByText(labels.emptyChats);
   });
 
@@ -224,17 +224,13 @@ describe("desktop shell navigation", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("pins the main control thread first, reads optional engine fields, and jumps with ⌘1…⌘9", async () => {
+  it("opens the main chat with ⌘1 and the listed threads from ⌘2 on, and reads optional engine fields", async () => {
     render(<App data={fixtureData({ listChatThreads: async () => threads })} />);
     const list = within(await screen.findByRole("region", { name: labels.recentChats }));
     const rows = await list.findAllByRole("button", { name: /Release notes|Weekend plan|메인 관제/ });
-    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["메인 관제", "Release notes", "Weekend plan"]);
-    expect(rows[0]!.textContent).toContain(labels.mainChat);
-    expect(rows[1]!.textContent).toContain("arca-app");
-    expect(rows[1]!.getAttribute("data-running")).toBe("true");
-    expect(rows[2]!.closest("section")?.getAttribute("aria-label")).toBe(labels.threads);
-    expect(rows[2]!.textContent).toContain(labels.noProject);
-    expect(rows[2]!.textContent).not.toContain(labels.product);
+    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["Release notes", "Weekend plan"]);
+    expect(rows[0]!.textContent).toBe(`Release notesarca-app${labels.threadStatusWorking}`);
+    expect(rows[1]!.closest("section")?.getAttribute("aria-label")).toBe(labels.threads);
     fireEvent.keyDown(window, { key: "2", metaKey: true });
     expect(within(await screen.findByRole("article")).getByText("Body of Release notes")).toBeTruthy();
     fireEvent.keyDown(window, { key: "1", metaKey: true });

@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { App } from "../App";
 import { overlapsOf, projectFor, readSplit } from "../data/captain";
 import type { ChatThread, DesktopData, ThreadMap } from "../data/contract";
 import { Chat } from "../screens/Chat";
 import { catalogs } from "../strings/catalog";
-import { fixtureData } from "./fixtures";
+import { fixtureData, startOnAgent } from "./fixtures";
 
 const labels = catalogs.en;
 const fence = String.fromCharCode(96).repeat(3);
@@ -102,14 +103,12 @@ it("the main chat shows the thread map on a click and starts a split only on the
     accepted?.(); return { id: "r2", role: "assistant", markdown: "ok " + text, createdAt: at };
   });
   const readCalls: string[] = [];
-  render(<Chat data={fixtureData({
+  startOnAgent();
+  render(<App data={fixtureData({
     listChatThreads: async () => [main, thread(A, "Fix login")], readChatThread: async (id) => { readCalls.push(id); return id === MAIN ? structuredClone(main) : thread(A, "Fix login"); },
     listProjects: async () => [{ id: "p1", title: "Arca", workspaceRoot: "/repo", canWorktree: true }],
     threadMap: async () => shown, startCaptainSplit, sendChatMessage,
   })} />);
-  // The "Main chat" start button shows until the list loads; wait for the real row.
-  await screen.findByRole("button", { name: "Fix login" });
-  fireEvent.click(screen.getByRole("button", { name: "Main chat" }));
   expect(await screen.findByText("Two parts.")).toBeTruthy();
   expect(readCalls).toContain(MAIN);
   // Closed, the panel is one line with its counts.

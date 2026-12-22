@@ -2,13 +2,13 @@
 // hands off is a card under that reply; and the daemon, not this window, decides which chat it is.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../App";
 import { TaskCard } from "../components/Captain";
 import { reasonLine } from "../data/briefings";
 import type { ArcaReason, CaptainRun, CaptainTask, ChatMessage, ChatThread, DesktopData, ThreadMap } from "../data/contract";
-import { Chat } from "../screens/Chat";
 import { catalogs } from "../strings/catalog";
 import type { StringKey } from "../strings/catalog";
-import { fixtureData } from "./fixtures";
+import { fixtureData, startOnAgent } from "./fixtures";
 
 const labels = catalogs.en;
 const at = "2026-12-22T00:30:00Z";
@@ -25,10 +25,11 @@ const run = (replyId: string, tasks: CaptainTask[], id = `task:${replyId}:0`): C
   ({ id, mainThreadId: MAIN, title: tasks[0]!.title, createdAt: at, replyId, tasks });
 const map = (captain: CaptainRun[] = []): ThreadMap => ({ threads: [], overlaps: [], models: {}, captain });
 
+/** The agent opens on its main chat. */
 function open(threads: ChatThread[], more: Partial<DesktopData> = {}) {
-  return render(<Chat data={fixtureData({ listChatThreads: async () => threads, readChatThread: async (id) => structuredClone(threads.find((row) => row.id === id)!), ...more })} />);
+  startOnAgent();
+  return render(<App data={fixtureData({ listChatThreads: async () => threads, readChatThread: async (id) => structuredClone(threads.find((row) => row.id === id)!), ...more })} />);
 }
-const openMain = async () => fireEvent.click(await screen.findByRole("button", { name: "Arca" }));
 const row = (text: string) => screen.getByText(text).closest("li")!;
 
 describe("a message Arca starts", () => {
@@ -40,7 +41,6 @@ describe("a message Arca starts", () => {
       say("u", "Morning", { role: "user", runId: "r" }), say("reply", "Hi there.", { runId: "r" }),
       say("arca", news, { createdAt: later, reasons, runId: null }),
     ], { isMain: true })]);
-    await openMain();
     const own = (await screen.findByText("→ Want me to draft it?")).closest("li")!;
     const why = within(own).getByText(labels.arcaWhyRecordingTitled.replace("{title}", "Estimate meeting"));
     const line = why.closest(".chat-time")!;
@@ -70,7 +70,6 @@ describe("a message Arca starts", () => {
   it("keeps a list of options as text in the main chat, while other chats still get buttons", async () => {
     const list = "Which one first?\n\n1. The estimate\n2. The landing page";
     open([chat(MAIN, "Arca", [say("m", list)], { isMain: true }), chat(OTHER, "Plans", [say("o", list)])]);
-    await openMain();
     await screen.findByText("The estimate");
     expect(screen.queryByRole("button", { name: /The estimate/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Plans" }));
@@ -83,7 +82,6 @@ describe("what the main chat does not show", () => {
     // The daemon keeps a quiet turn to itself, so the list and the chat come without it.
     open([chat(MAIN, "Arca", [say("u", "Hi", { role: "user", runId: "r" }), say("a", "Hello.", { runId: "r" })],
       { isMain: true, lastVisitedAt: at, latestRun: { id: "r", status: "completed", completedAt: at } })]);
-    await openMain();
     await screen.findByText("Hello.");
     expect(document.querySelectorAll(".thread-messages > li")).toHaveLength(2);
     expect(screen.queryByText(labels.threadStatusCompleted)).toBeNull();
@@ -93,7 +91,6 @@ describe("what the main chat does not show", () => {
   it("a reply that only handed work off is the card alone, without an empty bubble", async () => {
     open([chat(MAIN, "Arca", [say("u", "Compare the plans", { role: "user", runId: "r" }), say("handed", "", { runId: "r" })], { isMain: true })],
       { threadMap: async () => map([run("handed", [task()])]) });
-    await openMain();
     const card = await screen.findByRole("button", { name: /Compare plans/ });
     const li = card.closest("li")!;
     expect(li.querySelector(".chat-bubble")).toBeNull();
@@ -157,7 +154,6 @@ it("cards stand under the reply that handed the work off, change only their stat
     threadMap: async () => shown,
     chatAlerts: { enabled: async () => true, setEnabled: async () => {}, onOpen: () => () => {}, onQuestionsChanged: (listener) => { changed = listener; return () => {}; } },
   });
-  await openMain();
   await screen.findByText("Both, then.");
   const cards = () => [...document.querySelectorAll(".thread-messages > li")].map((li) => [...li.querySelectorAll(".task-card strong")].map((x) => x.textContent));
   await waitFor(() => expect(cards()).toEqual([["Older work"], ["Draft the estimate", "Write headlines"]]));
@@ -177,7 +173,6 @@ it("a click on a card opens its thread, where the handed-over instructions are n
     chat(MAIN, "Arca", [say("reply", "I'll compare them.")], { isMain: true }),
     chat(WORK, "Compare plans", [say("w", "Compare plans A and B", { role: "user", handedOff: true })]),
   ], { threadMap: async () => map([run("reply", [task()])]) });
-  await openMain();
   fireEvent.click(await screen.findByRole("button", { name: /Compare plans.*Working/ }));
   expect(await screen.findByText(labels.handedOffFrom)).toBeTruthy();
   // ↑ brings back what the person typed; they did not type this.
@@ -188,7 +183,6 @@ it("a click on a card opens its thread, where the handed-over instructions are n
 
 describe("which chat is the main one", () => {
   const prefs = () => JSON.parse(localStorage.getItem("arcaSidebarPrefs") ?? "{}") as { mainThread?: string | null };
-  const top = async () => within(await screen.findByRole("region", { name: labels.systemChats })).getAllByRole("button").map((button) => button.getAttribute("aria-label"));
 
   it("the window hands its earlier choice over once and then follows the daemon", async () => {
     localStorage.setItem("arcaSidebarPrefs", JSON.stringify({ mainThread: OTHER }));
@@ -196,7 +190,9 @@ describe("which chat is the main one", () => {
     const listChatThreads = vi.fn(async () => [chat(MAIN, "Arca", [say("m", "Hi")], { isMain: true }), chat(OTHER, "Plans", [say("o", "Hello")])]);
     open([], { claimMainChat, listChatThreads });
     await waitFor(() => expect(prefs().mainThread).toBe(MAIN));
-    expect(await top()).toEqual(["Arca"]);
+    // The former choice is an ordinary thread from then on.
+    expect(await screen.findByRole("button", { name: "Plans" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Arca" })).toBeNull();
     await waitFor(() => expect(listChatThreads.mock.calls.length).toBeGreaterThan(1), { timeout: 6_000 });
     expect(claimMainChat.mock.calls).toEqual([[OTHER]]);
   }, 10_000);
@@ -208,25 +204,37 @@ describe("which chat is the main one", () => {
     expect(claimMainChat).toHaveBeenCalledExactlyOnceWith(OTHER);
   });
 
-  it("a main chat the daemon started itself moves to the top", async () => {
-    let threads = [chat(OTHER, "Plans", [say("o", "Hello")])];
-    let changed: ((id: string) => void) | undefined;
-    open([], {
-      claimMainChat: async () => ({ threadId: null }), listChatThreads: async () => threads,
-      chatAlerts: { enabled: async () => true, setEnabled: async () => {}, onOpen: () => () => {}, onQuestionsChanged: (listener) => { changed = listener; return () => {}; } },
-    });
-    expect(await screen.findByRole("button", { name: labels.mainChat })).toBeTruthy();
-    threads = [chat(MAIN, "Arca", [say("m", "Good morning")], { isMain: true }), ...threads];
-    await act(async () => changed!(MAIN));
-    expect(await top()).toEqual(["Arca"]);
-    expect(screen.queryByRole("button", { name: labels.mainChat })).toBeNull();
-    expect(prefs().mainThread).toBe(MAIN);
+  it("a main chat the daemon started itself opens where the person waits, and leaves what is being typed alone", async () => {
+    const plans = chat(OTHER, "Plans", [say("o", "Hello")]);
+    const run = async (typed: string) => {
+      let threads = [plans];
+      let changed: ((id: string) => void) | undefined;
+      const view = open([], {
+        claimMainChat: async () => ({ threadId: null }), listChatThreads: async () => threads, readChatThread: async (id) => structuredClone(threads.find((row) => row.id === id)!),
+        chatAlerts: { enabled: async () => true, setEnabled: async () => {}, onOpen: () => () => {}, onQuestionsChanged: (listener) => { changed = listener; return () => {}; } },
+      });
+      await screen.findByRole("button", { name: "Plans" });
+      const editor = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca });
+      if (typed) fireEvent.input(editor, { target: { value: typed } });
+      threads = [chat(MAIN, "Arca", [say("m", "Good morning")], { isMain: true, lastVisitedAt: at, latestRun: { id: "arca:m", status: "completed", completedAt: later } }), plans];
+      await act(async () => changed!(MAIN));
+      await waitFor(() => expect(prefs().mainThread).toBe(MAIN));
+      return { ...view, editor };
+    };
+    const { unmount } = await run("");
+    expect(await screen.findByText("Good morning")).toBeTruthy();
+    unmount();
+    localStorage.clear();
+    const { editor } = await run("Plan my day");
+    // The Agent entry says that there is something new.
+    fireEvent.click(await screen.findByRole("button", { name: labels.agentUnread }));
+    expect(await screen.findByText("Good morning")).toBeTruthy();
+    expect(editor.value).toBe("Plan my day");
   });
 
   it("the first message of a new main chat asks the daemon for it", async () => {
     const createChatThread = vi.fn<DesktopData["createChatThread"]>(async () => chat(MAIN, "Arca", [], { isMain: true }));
     open([], { createChatThread, claimMainChat: async () => ({ threadId: null }) });
-    fireEvent.click(await screen.findByRole("button", { name: labels.mainChat }));
     const editor = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca });
     fireEvent.input(editor, { target: { value: "Plan my day" } });
     fireEvent.keyDown(editor, { key: "Enter" });

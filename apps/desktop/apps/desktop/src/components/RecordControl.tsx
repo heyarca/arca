@@ -63,8 +63,8 @@ function RecordingButtons({ recording, variant = "panel", onRecord, showIssue = 
   if (variant === "sidebar") {
     return <div className="sidebar-recording" role="group" aria-label={t("recordingControls")}>
       {showIssue && recording.issue !== null && <p className="recording-issue" role="alert">{t(recording.issue)}</p>}
-      {idle ? <button type="button" className="sidebar-record-button" onClick={start} disabled={busy} aria-label={t("record")} title={t("record")}>
-        <SwiftGlyph name="record" /><span>{t("record")}</span><kbd>{t("recordShortcut")}</kbd>
+      {idle ? <button type="button" className="sidebar-record-button" onClick={start} disabled={busy} aria-label={t("record")} title={`${t("record")} ${t("recordShortcut")}`}>
+        <SwiftGlyph name="record" /><span>{t("record")}</span>
       </button> : <div className="sidebar-record-live">
         <span className="recording-dot" aria-hidden="true" />
         <div><strong>{t(recordingBadges[phase])}</strong><span role="timer" aria-label={t("recordElapsed")}>{transcriptTime(elapsedMs / 1000, lang)}</span></div>

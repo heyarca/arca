@@ -8,8 +8,8 @@
       :root { color-scheme: light dark; }
       body { margin: 0; background: light-dark(#fff, #101113); }
       /* What shows until the app's first render: the window with its empty sidebar, whichever place opens. */
-      #boot-frame { position: fixed; inset: 0; display: grid; grid-template-columns: 273px 1fr; place-items: center; }
-      #boot-frame > div { box-sizing: border-box; place-self: stretch; margin: 9px 0 9px 9px; border: 1px solid light-dark(rgb(16 17 19 / 7%), rgb(244 245 247 / 7%)); border-radius: 18px; background: light-dark(#fff, #1b1d21); box-shadow: 0 1px 9px light-dark(rgb(16 17 19 / 8%), rgb(0 0 0 / 26%)); }
+      #boot-frame { position: fixed; inset: 0; display: grid; grid-template-columns: 272px 1fr; place-items: center; }
+      #boot-frame > div { box-sizing: border-box; place-self: stretch; border-right: 1px solid light-dark(rgb(16 17 19 / 7%), rgb(244 245 247 / 7%)); background: light-dark(#f8f9fa, #1b1c20); }
       #boot-frame > p { font: 15px/22px system-ui; color: light-dark(#5f6268, #a3a6ad); animation: boot-late .2s 1s both; }
       @keyframes boot-late { from { opacity: 0; } }
     </style>

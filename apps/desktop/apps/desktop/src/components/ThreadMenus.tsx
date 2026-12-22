@@ -142,10 +142,10 @@ export function ThreadMenu({ chat, menu, rowState }: { chat: Chat; menu: Menu; r
   </div>;
 }
 
-/** A project's menu (T3's project row menu): rename, pin, icon, change folder, show in Finder, filter, take off the list. */
-export function ProjectMenu({ chat, menu, close, onRename, onRemove, onIcon, onFilter }: {
+/** A project's menu (T3's project row menu): rename, pin, icon, change folder, show in Finder, take off the list. */
+export function ProjectMenu({ chat, menu, close, onRename, onRemove, onIcon }: {
   chat: Chat; menu: Menu; close: (menu: Menu | null) => void; onRename: (id: string) => void; onRemove: (id: string) => void;
-  onIcon: (id: string) => void; onFilter: (id: string) => void;
+  onIcon: (id: string) => void;
 }) {
   const { t } = useLanguage();
   const { ref, onKeyDown } = useMenu(close);
@@ -158,7 +158,6 @@ export function ProjectMenu({ chat, menu, close, onRename, onRemove, onIcon, onF
     chat.updateProject && { key: "projectIconChange" as const, run: () => onIcon(id) },
     chat.moveProject && { key: "projectMove" as const, run: () => void chat.moveProject!(id) },
     chat.revealProject && { key: "projectReveal" as const, run: () => void chat.revealProject!(id).catch(() => undefined) },
-    { key: "projectFilterOnly" as const, run: () => onFilter(id) },
   ].filter((item): item is NonNullable<typeof item> => Boolean(item));
   return <div ref={ref} className="thread-menu" role="menu" aria-label={t("projectActions").replace("{project}", project.title)} onKeyDown={onKeyDown}
     style={{ top: menu.y, left: Math.min(menu.x, window.innerWidth - 220) }}>

@@ -54,6 +54,8 @@ function briefingApp() {
   const view = render(<App data={data} />);
   return { view, data, sendChatMessage, openMarkdownLink, readChatThread, listChatThreads,
     openBriefings: async () => {
+      fireEvent.click(await screen.findByRole("button", { name: labels.history }));
+      fireEvent.click(within(await screen.findByRole("region", { name: labels.sectionSettled })).getByRole("button", { name: new RegExp(labels.sectionSettled) }));
       fireEvent.click(await screen.findByRole("button", { name: "Briefings" }));
       const article = await screen.findByRole("article");
       expect(article.textContent).toContain("Morning brief:");
@@ -67,7 +69,7 @@ function briefingApp() {
 }
 
 describe("briefings conversation", () => {
-  it("opens the reserved thread from the sidebar and renders it read-only", async () => {
+  it("opens the reserved thread from History and renders it read-only", async () => {
     const app = briefingApp();
     await app.openBriefings();
     // No composer, send, terminal, reactions or git surfaces in the reserved thread.
