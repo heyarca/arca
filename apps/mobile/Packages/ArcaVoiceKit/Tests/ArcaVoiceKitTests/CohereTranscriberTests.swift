@@ -139,6 +139,59 @@ struct CohereTranscriberTests {
         #expect(heard.count { $0 == "h" } > 170)
     }
 
+    /// Has the model's other weakness: of two languages in one clip it writes
+    /// the longer one. A letter for every 65 ms of it, "l" for the low tone and
+    /// "h" for the high one.
+    private static func writesOneLanguage(_ samples: [Float]) -> String {
+        let high = stride(from: 0, through: samples.count - 320, by: 320).map { start in
+            let frame = samples[start..<(start + 320)]
+            return zip(frame, frame.dropFirst()).count { ($0 < 0) != ($1 < 0) } > 24
+        }
+        let highs = high.count { $0 }, lows = high.count - highs
+        return String(repeating: highs > lows ? "h" : "l", count: Int(Double(max(highs, lows)) * 0.02 / 0.065))
+    }
+
+    /// Someone answers in another language without a pause: too short a gap to
+    /// cut at, and the model wrote only one of the two.
+    @Test func aReplyInAnotherLanguageWithoutAPauseIsNotLost() async throws {
+        func tone(_ hertz: Float, seconds: Int) -> [Float] {
+            (0..<seconds * rate).map { 0.1 * sin(2 * .pi * hertz * Float($0) / Float(rate)) }
+        }
+        let breath = [Float](repeating: 0, count: rate / 10)
+        let pair = tone(300, seconds: 6) + breath + tone(900, seconds: 4)
+        #expect(Set(Self.writesOneLanguage(pair)) == ["l"], "in one piece the reply is gone")
+
+        let location = try saved(pair)
+        defer { try? FileManager.default.removeItem(at: location) }
+        let recognizer = CohereTranscriber(language: "auto") { samples, _ in Self.writesOneLanguage(samples) }
+        let heard = try await recognizer.transcribe(fileURL: location, channel: .microphone, hints: .init()).segments
+        #expect(heard.map { Set($0.text) } == [["l"], ["h"]])
+        #expect(heard.first?.start == 0)
+        #expect(heard.first?.end == heard.last?.start)
+        #expect(abs((heard.last?.start ?? 0) - 6.05) < 0.1)
+        #expect(heard.last?.end == 10.1)
+    }
+
+    /// Listening again is for text that is too short, and changes nothing
+    /// unless there was more to hear.
+    @Test func aSlowSpeakerAndANoiseStayAsTheyWere() async throws {
+        let location = try saved([Float](repeating: 0.1, count: 10 * rate))
+        defer { try? FileManager.default.removeItem(at: location) }
+        func pass(_ letter: String, perSecond: Double) async throws -> (texts: Int, letters: Int, decoded: Int) {
+            let decoded = Mutex(0)
+            let recognizer = CohereTranscriber(language: "auto") { samples, _ in
+                decoded.withLock { $0 += 1 }
+                return String(repeating: letter, count: Int(Double(samples.count) / 16_000 * perSecond))
+            }
+            let segments = try await recognizer.transcribe(fileURL: location, channel: .microphone, hints: .init()).segments
+            return (segments.count, segments.reduce(0) { $0 + $1.text.count }, decoded.withLock { $0 })
+        }
+        #expect(try await pass("a", perSecond: 15) == (1, 150, 1), "plenty of text: heard once")
+        #expect(try await pass("가", perSecond: 7) == (1, 70, 1), "a syllable takes longer to say than a letter")
+        #expect(try await pass("a", perSecond: 5) == (1, 50, 5), "slow: heard again in two ways, and left alone")
+        #expect(try await pass("a", perSecond: 0) == (0, 0, 1), "a noise without words isn't searched for some")
+    }
+
     /// The queue gives a pass's place away after ten minutes without one.
     @Test func aFilePassGivesASignOfLifeAfterEveryClip() async throws {
         let voice = [Float](repeating: 0.03, count: 40_000), pause = [Float](repeating: 0, count: rate)

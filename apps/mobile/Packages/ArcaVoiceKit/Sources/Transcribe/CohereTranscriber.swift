@@ -21,11 +21,36 @@ public struct CohereTranscriber: LiveTranscriber, FinalTranscriber {
         self.resumedOffset = resumedOffset
     }
 
-    private func text(_ clip: CohereSpeechWindow.Clip) async throws -> String {
+    private func text(_ samples: [Float]) async throws -> String {
         try Task.checkCancellation()
-        let words = try await decode(CohereSpeechWindow.leveled(clip.samples), language)
+        let words = try await decode(CohereSpeechWindow.leveled(samples), language)
         try Task.checkCancellation()
         return words.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The model may write only one of two languages in a clip, so a reply in
+    /// the other one without a pause could disappear. The text is then too
+    /// short for the speech. Listen again in two parts, and keep them only if
+    /// they say clearly more.
+    private func segments(_ clip: CohereSpeechWindow.Clip) async throws -> [Transcript.Segment] {
+        let words = try await text(clip.samples)
+        guard !words.isEmpty else { return [] }
+        var best = [Transcript.Segment(text: words, start: clip.start, end: clip.end)]
+        guard clip.samples.count >= 4 * 16_000 else { return best }
+        let leveled = CohereSpeechWindow.leveled(clip.samples)
+        let said = CohereSpeechWindow.secondsToSay(words)
+        guard said < 0.9 * CohereSpeechWindow.voiced(leveled) else { return best }
+        var most = 1.2 * said
+        for cut in CohereSpeechWindow.quietPoints(leveled, count: 2) {
+            let first = try await text(Array(clip.samples[..<cut]))
+            let second = try await text(Array(clip.samples[cut...]))
+            let both = CohereSpeechWindow.secondsToSay(first + second)
+            guard both > most else { continue }
+            most = both
+            let middle = clip.start + Double(cut) / 16_000
+            best = [.init(text: first, start: clip.start, end: middle), .init(text: second, start: middle, end: clip.end)]
+        }
+        return best.filter { !$0.text.isEmpty }
     }
 
     public func transcribe(_ buffers: AsyncStream<CapturedBuffer>, channel: CaptureChannel, locale: Locale)
@@ -39,7 +64,7 @@ public struct CohereTranscriber: LiveTranscriber, FinalTranscriber {
                     func emit(_ clip: CohereSpeechWindow.Clip) async throws {
                         let words: String
                         do {
-                            words = try await text(clip)
+                            words = try await text(clip.samples)
                         } catch let reason as CohereDecoder.Unavailable where reason != .unsupported {
                             // Do not end the capture stream when the phone locks.
                             if !paused { previewPaused(true) }
@@ -90,11 +115,8 @@ public struct CohereTranscriber: LiveTranscriber, FinalTranscriber {
         var segments = [Transcript.Segment]()
         var frames = 0
         func emit(_ clip: CohereSpeechWindow.Clip) async throws {
-            let words = try await text(clip)
+            segments += try await self.segments(clip)
             TranscriptionProgress.alive()
-            if !words.isEmpty {
-                segments.append(.init(text: words, start: clip.start, end: clip.end))
-            }
         }
         while file.framePosition < file.length {
             try Task.checkCancellation()

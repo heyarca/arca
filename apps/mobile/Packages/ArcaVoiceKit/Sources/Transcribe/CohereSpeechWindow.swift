@@ -69,6 +69,46 @@ struct CohereSpeechWindow {
         return Clip(id: id, start: start, samples: samples, draft: false)
     }
 
+    private static func levels(_ samples: [Float]) -> [Float] {
+        stride(from: 0, to: samples.count, by: frame).map {
+            vDSP.rootMeanSquare(samples[$0..<min($0 + frame, samples.count)])
+        }
+    }
+
+    /// Seconds of a leveled clip with a voice in them.
+    static func voiced(_ leveled: [Float]) -> Double {
+        Double(levels(leveled).count { $0 > 0.02 } * frame) / 16_000
+    }
+
+    /// Roughly how many seconds it takes to say this.
+    static func secondsToSay(_ text: String) -> Double {
+        text.unicodeScalars.reduce(0) { total, character in
+            switch character.properties.generalCategory {
+            case .decimalNumber: total + 0.25
+            // From here on, writing by the syllable, as in Korean, or by the
+            // word. Letters without a case before it are Arabic's.
+            case .otherLetter where character.value >= 0x1100:
+                total + (character.properties.isIdeographic ? 0.2 : 0.15)
+            case .otherLetter, .lowercaseLetter, .uppercaseLetter, .titlecaseLetter: total + 0.065
+            default: total
+            }
+        }
+    }
+
+    /// Where a clip can be cut in two: its quietest points, a second or more
+    /// from its ends and from each other.
+    static func quietPoints(_ samples: [Float], count: Int) -> [Int] {
+        let levels = Self.levels(samples), margin = 50
+        guard levels.count > 2 * margin else { return [] }
+        let around = levels.indices.map { vDSP.sum(levels[max(0, $0 - 2)...min($0 + 2, levels.count - 1)]) }
+        var points = [Int]()
+        for i in (margin..<(levels.count - margin)).sorted(by: { around[$0] < around[$1] })
+        where points.count < count && points.allSatisfy({ abs($0 - i) >= margin }) {
+            points.append(i)
+        }
+        return points.map { $0 * frame }
+    }
+
     /// Apply gain to the decoder's copy only. A loud speaker must not set the
     /// level for a quiet speaker several seconds away in the same phrase.
     static func leveled(_ input: [Float]) -> [Float] {
