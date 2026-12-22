@@ -260,9 +260,15 @@ pub(in crate::desktop_chat) fn show_row(s: &Service, rows: &mut [Value]) {
         "requestedAt":when,"startedAt":when,"completedAt":when});
 }
 
-/// A message in one line for a list, without the blocks it carries for a program.
+/// A message in one line for a list or the notch: without the blocks it carries for a program, a
+/// link as its words, and no marks for bold.
 pub(in crate::desktop_chat) fn one_line(text: &str, max: usize) -> String {
+    static LINK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"!?\[([^\]]*)\]\((?:[^()\n]|\([^()\n]*\))*\)")
+            .expect("valid link pattern")
+    });
     let text = choices_as_text(&visible(text));
+    let text = LINK.replace_all(&text, "$1").replace("**", "");
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     flat.chars().take(max).collect()
 }

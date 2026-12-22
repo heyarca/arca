@@ -70,6 +70,9 @@ pub(super) struct Task {
     /// The files it changed and the commands it ran, as its work log has them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<String>,
+    /// The folder it worked in, so a file its report names can be opened from the main chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -1013,6 +1016,7 @@ pub(super) async fn finish(s: &App, run_id: &str, index: usize, end: End) {
         t.commit = commit;
         t.summary = Some(clip(&summary, MAX_SUMMARY)).filter(|s| !s.is_empty());
         t.work = work.map(|w| clip(&w, 1200));
+        t.folder = folder;
         Some((run.clone(), ready(run)))
     }) else {
         return;
@@ -1021,6 +1025,25 @@ pub(super) async fn finish(s: &App, run_id: &str, index: usize, end: End) {
     for i in next {
         begin(s.clone(), run_id.to_owned(), i);
     }
+}
+
+/// The folders in which work of this main chat ended, newest first. Arca links to files in them.
+pub(super) fn work_folders(state: &std::path::Path, main: &str) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = vec![];
+    for run in load(state)
+        .runs
+        .into_iter()
+        .rev()
+        .filter(|r| r.main == main)
+    {
+        for folder in run.tasks.into_iter().filter_map(|t| t.folder) {
+            let folder = PathBuf::from(folder);
+            if !folders.contains(&folder) {
+                folders.push(folder);
+            }
+        }
+    }
+    folders
 }
 
 /// Picks up what a stopped daemon left: parts that were running, parts that were ready to start,

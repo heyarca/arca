@@ -438,7 +438,7 @@ pub(in crate::desktop_chat) fn task_text(t: &Task) -> String {
         "Work only in this worktree, and commit your work on its branch when you finish."
     };
     format!(
-        "{}{RULES} You cannot see that chat, and the person reads your result there. {place} Do not push, merge, delete branches, send or publish anything, spend money, or take any other step that cannot be undone, unless the task says so. If you cannot go on without the person, ask one clear question. End with a short report in the language of the task: the result first, then what shows it (files, test results, links), then what is still open.",
+        "{}{RULES} You cannot see that chat, and the person reads your result there. {place} Do not push, merge, delete branches, send or publish anything, spend money, or take any other step that cannot be undone, unless the task says so. If you cannot go on without the person, ask one clear question. End with a short report in the language of the task: the result first, then what shows it (files by their full path, test results, links), then what is still open.",
         t.task.trim()
     )
 }

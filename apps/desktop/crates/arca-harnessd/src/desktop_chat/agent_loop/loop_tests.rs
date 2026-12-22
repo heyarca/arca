@@ -528,6 +528,15 @@ async fn the_phone_and_a_marked_passage_see_what_the_chat_shows() {
     }
 }
 
+#[test]
+fn a_message_reads_as_text_where_it_is_one_line_of_a_list() {
+    let said = "[공정표](</w/공정표 (최종).csv>) 만들었어요.\n\n**15작업일**이에요. [문서](https://a.example/x)";
+    assert_eq!(
+        one_line(said, 160),
+        "공정표 만들었어요. 15작업일이에요. 문서"
+    );
+}
+
 // --- Which model writes ------------------------------------------------------------------------
 
 #[tokio::test]

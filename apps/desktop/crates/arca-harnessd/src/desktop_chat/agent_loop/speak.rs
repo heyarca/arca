@@ -161,7 +161,7 @@ How to write it:
 - End an item with at most one offer of something you could do next for them, as a plain sentence on its own line that starts with "→ ", like "→ 답장 초안 써 드릴까요?" or "→ Want me to draft the reply?". A message without items may end with one offer. Offer only what helps; leave it out when nothing does.
 - No headings, tables, code, JSON or buttons. No link that is not in DATA. Do not say you did something unless DATA says it is done.
 - Notes of a recording: say what it was about and name their own to-dos with the dates. Someone else's to-do is not theirs. When only a transcript is saved, say so in passing and offer to write the notes.
-- Work they asked for that is done: tell them the result in your own words, then what shows it (files, a commit, a test, a link from DATA), then what is still open. Work that failed: what went wrong and what you suggest.
+- Work they asked for that is done: tell them the result in your own words, then what shows it (a commit, a test, a link from DATA), then what is still open. Name every file they now have as a Markdown link with its full path from DATA. Work that failed: what went wrong and what you suggest.
 - Do not repeat what "chat" already says. "toldAlready" marks what you told them before; mention it only if it matters today.
 - At most 1200 characters.
 If nothing here is worth a message to a busy colleague, answer with exactly [[quiet]] and nothing else.
@@ -192,11 +192,19 @@ pub(super) async fn write(s: &App, p: &Value, prompt: &str, way: Way) -> Result<
 
 const MAX_CHARS: usize = 2_400;
 
-/// The message as it is posted: plain text and simple Markdown, no blocks, no pictures, no address
-/// the evidence did not name, at most three numbered items. None when nothing is left.
-pub(super) fn clean(reply: &str, links: &BTreeSet<String>) -> Option<String> {
+/// What a message may link to.
+pub(super) struct Known<'a> {
+    /// Addresses the evidence itself names.
+    pub links: &'a BTreeSet<String>,
+    /// Folders in which work of this chat ended (`captain::work_folders`).
+    pub folders: &'a [PathBuf],
+}
+
+/// The message as it is posted: plain text and simple Markdown, no blocks, no pictures, no link to
+/// anything but what is `known`, at most three numbered items. None when nothing is left.
+pub(super) fn clean(reply: &str, known: &Known<'_>) -> Option<String> {
     let text = without_blocks(&choices_as_text(&visible(unwrapped(reply))));
-    let text = three_items(&only_known_links(&text, links));
+    let text = three_items(&only_known_links(&text, known));
     let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
     let mut text = lines.join("\n").trim().to_owned();
     if text.chars().count() > MAX_CHARS {
@@ -232,14 +240,43 @@ fn without_blocks(text: &str) -> String {
     kept.collect::<Vec<_>>().join("\n")
 }
 
-/// Removes pictures and any address the evidence did not name, so a message can neither load nor
-/// open something a page or a transcript slipped in.
-fn only_known_links(text: &str, known: &BTreeSet<String>) -> String {
+/// A file that work of this chat made, as the target of a link: its full path, and the line a model
+/// may add as `:12` or `#L12`. None for a file anywhere else.
+fn made_file(target: &str, folders: &[PathBuf]) -> Option<String> {
+    static LINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?:#L|:)(\d+)(?::\d+)?$").expect("valid line pattern")
+    });
+    let line = LINE.captures(target);
+    let name = line
+        .as_ref()
+        .map_or(target, |l| &target[..l.get(0).expect("the match").start()]);
+    // Some models write a space as %20.
+    let decoded = url::Url::parse(&format!("file://{name}")).ok();
+    let decoded = decoded.and_then(|u| Some(u.to_file_path().ok()?.to_str()?.to_owned()));
+    let path = std::iter::once(name.to_owned())
+        .chain(decoded)
+        .find_map(|name| {
+            let of = |folder: &PathBuf| projects::workspace_file(folder, &name, &[]).ok();
+            folders.iter().find_map(of)
+        })?;
+    let path = path
+        .to_str()
+        .filter(|p| !p.contains(['<', '>', '\\', '\n']))?;
+    let line = line.map_or(String::new(), |l| format!("#L{}", &l[1]));
+    Some(match path.contains([' ', '(', ')']) {
+        true => format!("<{path}{line}>"),
+        false => format!("{path}{line}"),
+    })
+}
+
+/// Removes pictures and any link to what is not `known`, so a message can neither load nor open
+/// something a page or a transcript slipped in.
+fn only_known_links(text: &str, known: &Known<'_>) -> String {
     static LINK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(
             r#"(?x)
             (?P<image> !\[ [^\]]* \] (?: \( [^)]* \) | \[ [^\]]* \] ) )
-          | \[ (?P<label> [^\]]* ) \] \( \s* <? (?P<target> [^)\s>]* ) >? [^)]* \)
+          | \[ (?P<label> [^\]]* ) \] \( (?P<target> (?: [^()\n] | \( [^()\n]* \) )* ) \)
           | <? (?P<bare> (?: https?:// | www\. ) [^\s<>()\[\]"'`]+ ) >?
           | (?P<tag> </? [a-zA-Z] [^>]* > )
             "#,
@@ -247,14 +284,18 @@ fn only_known_links(text: &str, known: &BTreeSet<String>) -> String {
         .expect("valid link pattern")
     });
     LINK.replace_all(text, |found: &regex::Captures<'_>| {
-        let is_known = |address: &str| known.contains(&news::bare(address));
+        let is_known = |address: &str| known.links.contains(&news::bare(address));
         if let Some(target) = found.name("target") {
             let label = found["label"].trim().to_owned();
-            return if is_known(target.as_str()) {
-                format!("[{label}]({})", target.as_str())
-            } else {
-                label
+            let target = target.as_str().trim();
+            // A title may follow an address, and a file's name may have spaces in it.
+            let address = target.split_whitespace().next().unwrap_or_default();
+            let address = address.trim_matches(['<', '>']);
+            let target = match is_known(address) {
+                true => Some(address.to_owned()),
+                false => made_file(target.trim_matches(['<', '>']), known.folders),
             };
+            return target.map_or(label.clone(), |target| format!("[{label}]({target})"));
         }
         match found.name("bare") {
             Some(bare) if is_known(bare.as_str()) => bare.as_str().to_owned(),

@@ -177,6 +177,57 @@ async fn work_without_a_project_runs_in_the_scratch_folder_and_is_reported_once(
     assert_eq!(runs(&f).len(), 1, "a report starts nothing");
 }
 
+#[tokio::test]
+async fn a_report_links_to_the_file_the_work_made_and_the_main_chat_opens_it() {
+    let f = Fixture::new(json!([codex()]));
+    let main = f.main("codex").await;
+    f.rules(json!([
+        {"when":"비교해 줘","reply":block(json!({"title":"요금제 비교","task":"Compare plans A and B"}))},
+        {"when":"Compare plans A and B","file":"요금제 (비교).csv","reply":"The table is saved."},
+    ]));
+    f.say(&main, "요금제 비교해 줘", false).await;
+    f.idle().await;
+    all_ended(&f, 1).await;
+    let folder = PathBuf::from(runs(&f)[0].tasks[0].folder.clone().unwrap());
+    let made = folder.canonicalize().unwrap().join("요금제 (비교).csv");
+    // The book is a file of this profile too, but no work made it.
+    let book = f.dir.path().join("captain.json");
+    let reply = format!(
+        "[비교표](<{}>) 만들었어요. [장부]({})",
+        made.display(),
+        book.display()
+    );
+    f.rules(json!([{"when":"colleague of","reply":reply}]));
+    f.at(NOW + 600_000);
+    f.pass().await;
+    let evidence = format!(
+        "Files in its folder {}: 요금제 (비교).csv",
+        folder.display()
+    );
+    assert!(f.prompts()[0].contains(&evidence));
+    let said = f.messages().remove(0).markdown;
+    assert_eq!(
+        said,
+        format!("[비교표](<{}>) 만들었어요. 장부", made.display())
+    );
+    let row = f.rows().await.into_iter().find(|r| r["isMain"] == true);
+    assert_eq!(row.unwrap()["lastLine"], "비교표 만들었어요. 장부");
+
+    let read = async |chat: &str, path: &std::path::Path| {
+        let query = serde_json::from_value(json!({"path":path,"threadId":chat})).unwrap();
+        projects::read_file(State(f.s.clone()), axum::extract::Query(query)).await
+    };
+    let file = read(&main, &made).await.map_err(|e| e.0).unwrap().0;
+    assert_eq!(
+        (&file["kind"], &file["text"]),
+        (&json!("text"), &json!("a,b\n1,2\n"))
+    );
+    assert!(read(&main, &book).await.is_err());
+    // Another chat reaches its own folder only.
+    let other = start_thread(&f.s, Selection::default()).await.unwrap();
+    assert!(read(other["id"].as_str().unwrap(), &made).await.is_err());
+}
+
 fn git(folder: &std::path::Path, args: &[&str]) {
     let mut command = std::process::Command::new("git");
     command.args(["-c", "user.name=t", "-c", "user.email=t@t.invalid", "-C"]);

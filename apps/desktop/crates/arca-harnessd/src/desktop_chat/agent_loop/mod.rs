@@ -479,8 +479,12 @@ async fn compose(
     if blocks::is_quiet(&reply) {
         return Ok(Written::Quiet(news, "quiet"));
     }
-    let text = speak::clean(&reply, &news.links)
-        .ok_or(Failure("the model answered with nothing usable"))?;
+    let known = speak::Known {
+        links: &news.links,
+        folders: &captain::work_folders(&s.state, &main),
+    };
+    let text =
+        speak::clean(&reply, &known).ok_or(Failure("the model answered with nothing usable"))?;
     // It may have taken a while: a run may be going now, or a to-do may be done or moved.
     let changed = !records::unchanged(&s.memory, &news.told.deadlines, now);
     if changed || busy(&s.detail(&main).await?) {

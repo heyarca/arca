@@ -12,6 +12,7 @@ context before them). Its fields:
   tools     work items to report before the answer
   approval  ask for this command first and wait for the decision
   commit    make a commit with this message in the thread's worktree
+  file      save a file with this name in the thread's folder
   fail      end with this error instead of an answer
   reply     the answer
 """
@@ -156,6 +157,8 @@ def perform(thread_id, run_id, text):
         folder = threads[thread_id]["thread"]["worktreePath"]
         subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@t.invalid",
                         "commit", "-q", "--allow-empty", "-m", rule["commit"]], check=True)
+    if "file" in rule:
+        (Path(threads[thread_id]["thread"]["worktreePath"]) / rule["file"]).write_text("a,b\n1,2\n")
     with lock:
         run = current()
         if not run:

@@ -82,10 +82,12 @@ fn a_provider_the_engine_still_checks_is_waited_for() {
 }
 
 fn cleaned(reply: &str) -> Option<String> {
-    clean(
-        reply,
-        &BTreeSet::from(["https://plans.example/b".to_owned()]),
-    )
+    let links = BTreeSet::from(["https://plans.example/b".to_owned()]);
+    let known = Known {
+        links: &links,
+        folders: &[],
+    };
+    clean(reply, &known)
 }
 
 #[test]
@@ -121,6 +123,55 @@ fn a_message_loses_blocks_pictures_tags_and_addresses_nobody_named() {
         cleaned("a < b and c > d").as_deref(),
         Some("a < b and c > d")
     );
+}
+
+#[test]
+fn a_message_links_to_the_files_its_own_work_made_and_to_no_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (work, other) = (root.join("work"), root.join("other"));
+    for folder in [&work, &other] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    for file in [
+        "work/plans.csv",
+        "work/요금제 (최종).csv",
+        "other/secret.txt",
+    ] {
+        std::fs::write(root.join(file), "a,b").unwrap();
+    }
+    std::os::unix::fs::symlink(&other, work.join("out")).unwrap();
+    let folders = [work.clone()];
+    let of = |target: &str| {
+        let known = Known {
+            links: &BTreeSet::new(),
+            folders: &folders,
+        };
+        clean(&format!("[표]({target}) 만들었어요."), &known).unwrap()
+    };
+    let (work, other) = (work.display(), other.display());
+    let plans = format!("[표]({work}/plans.csv) 만들었어요.");
+    assert_eq!(of(&format!("{work}/plans.csv")), plans);
+    assert_eq!(of("plans.csv"), plans, "a name in the folder it worked in");
+    for line in [":12", ":12:3", "#L12"] {
+        let linked = format!("[표]({work}/plans.csv#L12) 만들었어요.");
+        assert_eq!(of(&format!("{work}/plans.csv{line}")), linked);
+    }
+    let spaced = format!("<{work}/요금제 (최종).csv>");
+    let encoded = spaced.replace(' ', "%20");
+    for written in [spaced.trim_matches(['<', '>']), &spaced, &encoded] {
+        assert_eq!(of(written), format!("[표]({spaced}) 만들었어요."));
+    }
+    for outside in [
+        format!("{other}/secret.txt"),
+        format!("{work}/out/secret.txt"),
+        format!("{work}/../other/secret.txt"),
+        format!("{work}/gone.csv"),
+        format!("file://{work}/plans.csv"),
+        "/etc/hosts".into(),
+    ] {
+        assert_eq!(of(&outside), "표 만들었어요.", "{outside}");
+    }
 }
 
 #[test]
