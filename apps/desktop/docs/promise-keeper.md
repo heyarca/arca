@@ -22,8 +22,7 @@ once, word for word. Open asks stay visible until kept, deferred with a reason, 
 - **Store**: the existing `arca-brain` promise ledger (`add_promise`, `set_promise_state`, `promise_history`). An ask is a
   promise with promisor = Arca (one stable entity, kind person/agent, display "Arca"), beneficiary = me. It carries the
   thread id, the user message id, the exact quote, a short "done when" line, and an optional due date. Commit keys derive
-  from thread + message + index, so a replay never duplicates. Insights promise counts and the Quests panel pick these up
-  for free.
+  from thread + message + index, so a replay never duplicates. The Quests panel picks these up for free.
 - **Capture**: after `turns::send` accepts a user message in a project/scratch thread (not Briefings, not phone-declined
   paths), a background task calls `turns::toolless` with a strict JSON prompt: split the message into asks
   `[{action, doneWhen, due|null, quote}]`; chit-chat and questions answered in one reply yield `[]`. Max 8 asks per message.
@@ -45,7 +44,6 @@ once, word for word. Open asks stay visible until kept, deferred with a reason, 
   compaction cannot erase them.
 - **Comes back**: the Quests panel lists Arca's open asks across threads (newest first, due first), click opens the thread.
   An ask with a due date that passes while open fires the existing chat alert once.
-- **Metric**: Insights shows "지킨 약속" = kept / (kept + dropped-by-timeout-or-open past due) for Arca-owed asks.
 
 ## Out of scope (now)
 
