@@ -1,41 +1,57 @@
 use super::*;
 use arca_audio::{
-    MonotonicClock, OwnerSessions, Recording,
+    MonotonicClock, OwnerSessions, Phase, Recording, SessionDir,
     macos::{CoreAudioSystemAudio, CpalMicrophone},
 };
+use std::io;
+use tokio::sync::oneshot;
+use worker::{Action, Worker};
+
+mod worker;
+
+/// The notch waits 15 seconds for an answer, so this has to end before that.
+const START_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
+/// System audio usually joins right behind the microphone. An answer that waits this long for it
+/// does not have to begin with "microphone only".
+const JOIN_GRACE: Duration = Duration::from_millis(400);
+const PAUSE_LIMIT: Duration = Duration::from_secs(5);
+
+// The app tells these and the ones in `refusal` apart by their text (localCapture in meetings.ts).
+const ALREADY_RECORDING: Failure = Failure("a recording is already active");
+const NOT_RECORDING: Failure = Failure("no active recording");
 
 pub(super) struct Active {
     id: Uuid,
-    recording: Recording,
+    worker: Worker,
     approval: scribe::Approval,
-    /// What the recorder itself started with. False is the microphone-only
-    /// fallback, reported to the person instead of a guessed status.
-    system_audio: bool,
+    /// Somebody ends it. It keeps the slot until its audio is saved or gone.
+    ending: bool,
 }
 impl Active {
     /// The meeting this recording becomes, and how far into it the recording is now.
     pub(super) fn position(&self) -> (Uuid, u64) {
-        (
-            self.id,
-            self.recording.snapshot().elapsed.as_millis() as u64,
-        )
+        (self.id, self.worker.snapshot().elapsed.as_millis() as u64)
     }
 
     pub(super) fn id(&self) -> Uuid {
         self.id
     }
 
-    pub(super) fn phase(&self) -> arca_audio::Phase {
-        self.recording.snapshot().phase
+    pub(super) fn phase(&self) -> Phase {
+        if self.ending {
+            Phase::Stopping
+        } else {
+            self.worker.snapshot().phase
+        }
     }
 
     #[cfg(test)]
     pub(super) fn occupying(id: Uuid) -> Self {
         Self {
             id,
-            recording: recorder(false),
+            worker: Worker::idle(&recorder(false)),
             approval: scribe::Approval::Local,
-            system_audio: false,
+            ending: false,
         }
     }
 }
@@ -58,6 +74,30 @@ fn recorder(system: bool) -> Recording {
         Box::<MonotonicClock>::default(),
     )
 }
+
+/// Saves what an unfinished session holds, without opening a device.
+fn finish_on_disk(directory: &SessionDir) -> io::Result<()> {
+    let mut recording = recorder(false);
+    recording.recover(directory)?;
+    recording.stop().map(drop)
+}
+
+/// The shell tells the window and the notch, so both show at once what happened in the other.
+fn announce() {
+    println!("recording-changed");
+}
+
+/// What the person is told. The details are in the daemon log.
+fn refusal(error: &io::Error) -> Failure {
+    Failure(match error.kind() {
+        io::ErrorKind::NotFound => "no microphone is available",
+        io::ErrorKind::ResourceBusy => "the microphone is in use by another app",
+        io::ErrorKind::PermissionDenied => "microphone access is denied",
+        io::ErrorKind::Interrupted => "the recording was cancelled",
+        _ => "microphone could not start",
+    })
+}
+
 pub(super) async fn command_http(
     state: State<MeetingsApp>,
     action: Path<String>,
@@ -73,165 +113,303 @@ pub(super) async fn command(
     Path(action): Path<String>,
     Json(choice): Json<Choice>,
 ) -> Result<Json<Value>> {
-    let mut slot = s.capture.lock().await;
-    let sessions = OwnerSessions::open(&s.chat.state, "desktop")?;
-    if action == "start" {
-        if slot.is_some() {
-            return Err(Failure("a recording is already active"));
-        }
-        let id = Uuid::new_v4();
-        let transfer_admission = device::Admission::snapshot(&s);
-        let approval = scribe::admit(&s, id, &choice)?;
-        let dir = sessions.create(&id.to_string())?;
-        let make = |system: bool| match s.capture_recorder.get() {
-            Some(factory) => factory(system),
-            None => recorder(system),
-        };
-        let mut system_audio = true;
-        let mut recording = make(true);
-        if recording.start(&dir).is_err() {
-            system_audio = false;
-            recording = make(false);
-            if recording.start(&dir).is_err() {
-                drop(recording);
-                sessions.remove_empty_session(&id.to_string())?;
-                return Err(Failure("microphone could not start"));
-            }
-        }
-        if dir.mark_capture_started(now()).is_err() {
-            eprintln!("Could not persist recording start time");
-        }
-        if transfer_admission.persist(&s, id).is_err() {
-            eprintln!("Could not persist private transfer admission");
-        }
-        *slot = Some(Active {
-            id,
-            recording,
-            approval,
-            system_audio,
-        });
-        s.live.begin(id);
-        live::spawn(s.clone(), id);
-        let app = s.clone();
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_millis(25)).await;
-                if !poll(&app, id).await {
-                    break;
-                }
-            }
-        });
-    } else if action == "stop" || action == "recover" {
-        let (id, created_at, window, approval) = if action == "recover" {
-            if slot.is_some() {
-                return Err(Failure("a recording is already active"));
-            }
-            let c = recoverable_sessions(&s, &sessions)?
-                .into_iter()
-                .next()
-                .ok_or(Failure("no recoverable recording"))?;
-            let id = Uuid::parse_str(&c.session_id).map_err(|_| Failure("invalid capture id"))?;
-            let dir = sessions.open_prepared(&c.session_id)?;
-            let window = dir.recording_window(!c.finished).unwrap_or_else(|_| {
-                eprintln!("Could not recover recording timing");
-                None
-            });
-            if !c.finished {
-                let mut r = recorder(false);
-                r.recover(&dir)?;
-                r.stop()?;
-            }
-            let created_at = window.map_or_else(
-                || {
-                    c.created_at
-                        .duration_since(UNIX_EPOCH)
-                        .unwrap_or_default()
-                        .as_millis() as i64
-                },
-                |window| window.started_at_ms,
-            );
-            (id, created_at, window, scribe::Approval::Local)
-        } else {
-            let local = matches!(choice.transcription, scribe::Mode::Local);
-            if local {
-                let active = slot.as_ref().ok_or(Failure("no active recording"))?;
-                auto_yes::set_private(&s, active.id, true)?;
-            }
-            let mut active = slot.take().ok_or(Failure("no active recording"))?;
-            s.live.clear(active.id);
-            if let Err(error) = active.recording.stop() {
-                s.report(active.id, "interrupted");
-                return Err(error.into());
-            }
-            let stopped_at = now();
-            let window = sessions
-                .open_prepared(&active.id.to_string())
-                .and_then(|dir| dir.recording_window(false))
-                .unwrap_or_else(|_| {
-                    eprintln!("Could not read recording timing");
-                    None
-                });
-            (
-                active.id,
-                stopped_at,
-                window,
-                if local {
-                    scribe::Approval::Local
-                } else {
-                    active.approval
-                },
-            )
-        };
-        fs::create_dir_all(s.folder(id))?;
-        s.enqueue(id, choice, created_at, window, approval)?;
-        return Ok(Json(json!(id)));
-    } else if action == "pause" || action == "resume" {
-        let a = slot.as_mut().ok_or(Failure("no active recording"))?;
-        if action == "pause" {
-            a.recording.pause()?;
-            s.live.pause(a.id);
-        } else {
-            a.recording.resume()?
-        }
-    } else if action != "status" {
-        return Err(Failure("unknown recording command"));
+    match action.as_str() {
+        "start" => start(&s, choice).await?,
+        "stop" => return stop(&s, choice).await,
+        "recover" => return recover(&s, choice).await,
+        "pause" => change(&s, Action::Pause).await?,
+        "resume" => change(&s, Action::Resume).await?,
+        "status" => {}
+        _ => return Err(Failure("unknown recording command")),
     }
+    status(&s).await
+}
+
+/// Nobody holds the slot while talking to a device, so this never waits for one.
+async fn status(s: &MeetingsApp) -> Result<Json<Value>> {
+    let slot = s.capture.lock().await;
     let state = if let Some(a) = slot.as_ref() {
-        let snap = a.recording.snapshot();
-        json!({"phase":format!("{:?}",snap.phase).to_lowercase(),"elapsedMs":snap.elapsed.as_millis(),"sessionId":a.id,"recoverable":false,"systemAudio":a.system_audio,"live":s.live.snapshot(a.id)})
+        let snap = a.worker.snapshot();
+        let phase = a.phase();
+        // Before the microphone is heard there is nothing to say about the sources.
+        let system_audio = (phase != Phase::Starting).then_some(snap.system_audio);
+        json!({"phase":format!("{phase:?}").to_lowercase(),"elapsedMs":snap.elapsed.as_millis(),"sessionId":a.id,"recoverable":false,"systemAudio":system_audio,"live":s.live.snapshot(a.id)})
     } else {
-        let recoverable = recoverable_sessions(&s, &sessions)?.into_iter().next();
+        let sessions = OwnerSessions::open(&s.chat.state, "desktop")?;
+        let recoverable = recoverable_sessions(s, &sessions)?.into_iter().next();
         json!({"phase":"idle","elapsedMs":0,"sessionId":null,"recoverable":recoverable.is_some(),"recoverableSessionId":recoverable.map(|c| c.session_id),"live":null})
     };
     Ok(Json(state))
 }
 
-async fn poll(app: &Meetings, id: Uuid) -> bool {
-    let mut guard = app.capture.lock().await;
-    let Some(active) = guard.as_mut().filter(|active| active.id == id) else {
-        return false;
-    };
-    if active.recording.poll().is_err() {
-        *guard = None;
-        app.live.clear(id);
-        app.report(id, "interrupted");
-        return false;
+/// Answers when the microphone was heard. A request that ends earlier, because it was cancelled or
+/// nobody waits any more, takes the recording with it.
+async fn start(s: &MeetingsApp, choice: Choice) -> Result<()> {
+    let mut slot = s.capture.lock().await;
+    if slot.is_some() {
+        return Err(ALREADY_RECORDING);
     }
-    true
+    let sessions = OwnerSessions::open(&s.chat.state, "desktop")?;
+    let id = Uuid::new_v4();
+    let transfer_admission = device::Admission::snapshot(s);
+    let approval = scribe::admit(s, id, &choice)?;
+    let dir = sessions.create(&id.to_string())?;
+    let recording = match s.capture_recorder.get() {
+        Some(factory) => factory(true),
+        None => recorder(true),
+    };
+    let worker = Worker::start(recording, dir)?;
+    *slot = Some(Active {
+        id,
+        worker: worker.clone(),
+        approval,
+        ending: false,
+    });
+    drop(slot);
+    announce();
+    // Dropped together with this request.
+    let (_asking, gone) = oneshot::channel();
+    tokio::spawn(settle(s.clone(), id, worker, transfer_admission, gone))
+        .await
+        .map_err(|_| Failure("microphone could not start"))?
 }
 
+/// Waits for the microphone, and takes back a start that failed or that nobody waits for.
+async fn settle(
+    s: MeetingsApp,
+    id: Uuid,
+    worker: Worker,
+    transfer_admission: device::Admission,
+    mut gone: oneshot::Receiver<()>,
+) -> Result<()> {
+    let nobody_waits = || io::Error::new(io::ErrorKind::Interrupted, "Nobody waits for it");
+    let mut started = tokio::select! {
+        started = worker.started() => started,
+        () = tokio::time::sleep(START_LIMIT) => Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "The microphone did not open in time",
+        )),
+        _ = &mut gone => Err(nobody_waits()),
+    };
+    if started.is_ok() {
+        if transfer_admission.persist(&s, id).is_err() {
+            eprintln!("Could not persist private transfer admission");
+        }
+        s.live.begin(id);
+        live::spawn(s.clone(), id);
+        tokio::spawn(supervise(s.clone(), id, worker.clone()));
+        tokio::select! {
+            () = worker.joined() => {}
+            () = tokio::time::sleep(JOIN_GRACE) => {}
+            _ = &mut gone => started = Err(nobody_waits()),
+        }
+    }
+    if let Err(error) = started {
+        eprintln!("Arca recording: could not start ({error})");
+        withdraw(&s, id, &worker).await;
+        return Err(refusal(&error));
+    }
+    Ok(())
+}
+
+/// Ends a recording that never really began, and leaves nothing of it behind.
+async fn withdraw(s: &MeetingsApp, id: Uuid, worker: &Worker) {
+    if let Some(active) = s.capture.lock().await.as_mut()
+        && active.id == id
+    {
+        active.ending = true;
+    }
+    worker.discard().await;
+    let mut slot = s.capture.lock().await;
+    if slot.take_if(|active| active.id == id).is_none() {
+        return;
+    }
+    s.live.clear(id);
+    let removed = OwnerSessions::open(&s.chat.state, "desktop")
+        .and_then(|sessions| sessions.remove_recording(&id.to_string()));
+    if let Err(error) = removed {
+        eprintln!("Arca recording: could not remove what a failed start left ({error})");
+    }
+    announce();
+}
+
+/// Passes on what happens to a recording, and lets go of it when its microphone is lost for good.
+async fn supervise(s: MeetingsApp, id: Uuid, mut worker: Worker) {
+    while worker.changed().await {
+        announce();
+    }
+    let mut slot = s.capture.lock().await;
+    if slot
+        .take_if(|active| active.id == id && !active.ending)
+        .is_none()
+    {
+        return;
+    }
+    s.live.clear(id);
+    if let Some(error) = worker.interruption() {
+        eprintln!("Arca recording: interrupted ({error}). What was recorded is kept");
+    }
+    s.report(id, "interrupted");
+    announce();
+}
+
+async fn stop(s: &MeetingsApp, choice: Choice) -> Result<Json<Value>> {
+    let local = matches!(choice.transcription, scribe::Mode::Local);
+    let mut slot = s.capture.lock().await;
+    let active = slot
+        .as_mut()
+        .filter(|active| !active.ending)
+        .ok_or(NOT_RECORDING)?;
+    if local {
+        auto_yes::set_private(s, active.id, true)?;
+    }
+    let (id, worker) = (active.id, active.worker.clone());
+    let heard = active.phase() != Phase::Starting;
+    active.ending = true;
+    drop(slot);
+    announce();
+    let s = s.clone();
+    // On its own, so that it is also saved when whoever asked is gone.
+    tokio::spawn(async move {
+        if heard {
+            save(&s, id, &worker, choice, local).await
+        } else {
+            withdraw(&s, id, &worker).await;
+            Ok(Json(Value::Null))
+        }
+    })
+    .await
+    .map_err(|_| Failure("the recording could not be saved"))?
+}
+
+async fn save(
+    s: &MeetingsApp,
+    id: Uuid,
+    worker: &Worker,
+    choice: Choice,
+    local: bool,
+) -> Result<Json<Value>> {
+    let session = OwnerSessions::open(&s.chat.state, "desktop")
+        .and_then(|sessions| sessions.open_prepared(&id.to_string()));
+    let saved = match session {
+        Ok(dir) => worker.finish(&dir).await.map(|()| dir),
+        Err(error) => {
+            worker.discard().await;
+            Err(error)
+        }
+    };
+    let stopped_at = now();
+    // Held until the meeting exists. Before that, status would offer to recover it.
+    let mut slot = s.capture.lock().await;
+    let active = slot
+        .take_if(|active| active.id == id)
+        .ok_or(NOT_RECORDING)?;
+    s.live.clear(id);
+    announce();
+    let dir = saved.map_err(|error| {
+        eprintln!("Arca recording: could not stop ({error}). What was recorded is kept");
+        s.report(id, "interrupted");
+        Failure("the recording could not be saved")
+    })?;
+    let window = dir.recording_window(false).unwrap_or_else(|_| {
+        eprintln!("Could not read recording timing");
+        None
+    });
+    let approval = if local {
+        scribe::Approval::Local
+    } else {
+        active.approval
+    };
+    fs::create_dir_all(s.folder(id))?;
+    s.enqueue(id, choice, stopped_at, window, approval)?;
+    Ok(Json(json!(id)))
+}
+
+async fn recover(s: &MeetingsApp, choice: Choice) -> Result<Json<Value>> {
+    let slot = s.capture.lock().await;
+    if slot.is_some() {
+        return Err(ALREADY_RECORDING);
+    }
+    let sessions = OwnerSessions::open(&s.chat.state, "desktop")?;
+    let c = recoverable_sessions(s, &sessions)?
+        .into_iter()
+        .next()
+        .ok_or(Failure("no recoverable recording"))?;
+    let id = Uuid::parse_str(&c.session_id).map_err(|_| Failure("invalid capture id"))?;
+    let dir = sessions.open_prepared(&c.session_id)?;
+    let window = dir.recording_window(!c.finished).unwrap_or_else(|_| {
+        eprintln!("Could not recover recording timing");
+        None
+    });
+    if !c.finished {
+        finish_on_disk(&dir).inspect_err(|error| {
+            eprintln!("Arca recording: could not recover ({error})");
+        })?;
+    }
+    let created_at = window.map_or_else(
+        || {
+            c.created_at
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i64
+        },
+        |window| window.started_at_ms,
+    );
+    fs::create_dir_all(s.folder(id))?;
+    s.enqueue(id, choice, created_at, window, scribe::Approval::Local)?;
+    Ok(Json(json!(id)))
+}
+
+/// Pauses or resumes. The slot is free meanwhile, because both can wait for the audio server.
+async fn change(s: &MeetingsApp, action: Action) -> Result<()> {
+    let slot = s.capture.lock().await;
+    let active = slot
+        .as_ref()
+        .filter(|active| !active.ending)
+        .ok_or(NOT_RECORDING)?;
+    let (id, worker) = (active.id, active.worker.clone());
+    drop(slot);
+    let resume = action == Action::Resume;
+    let limit = if resume { START_LIMIT } else { PAUSE_LIMIT };
+    let changed = tokio::time::timeout(limit, worker.ask(action))
+        .await
+        .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
+    if let Err(error) = changed {
+        let what = if resume { "resume" } else { "pause" };
+        eprintln!("Arca recording: could not {what} ({error})");
+        return Err(if resume {
+            refusal(&error)
+        } else {
+            Failure("the recording could not be paused")
+        });
+    }
+    if !resume {
+        s.live.pause(id);
+    }
+    Ok(())
+}
+
+/// Sessions with audio that did not become a meeting yet, newest first. Call it only while nothing
+/// records: it removes sessions without audio.
 pub(super) fn recoverable_sessions(
     s: &Meetings,
     sessions: &OwnerSessions,
 ) -> Result<Vec<arca_audio::SessionCandidate>> {
     let mut recoverable = Vec::new();
     for candidate in sessions.candidates()? {
-        let id =
-            Uuid::parse_str(&candidate.session_id).map_err(|_| Failure("invalid capture id"))?;
-        if !recording_tools::is_deleted(s, id)?
-            && !sessions.remove_empty_session(&candidate.session_id)?
-            && (!candidate.finished || !s.folder(id).join("meeting.json").try_exists()?)
-        {
+        let session = &candidate.session_id;
+        let id = Uuid::parse_str(session).map_err(|_| Failure("invalid capture id"))?;
+        if recording_tools::is_deleted(s, id)? {
+            continue;
+        }
+        let waiting = if candidate.finished {
+            !s.folder(id).join("meeting.json").try_exists()?
+        } else {
+            // One folder that cannot be cleaned up must not fail every status.
+            !sessions.remove_empty_session(session).unwrap_or(false)
+                && sessions.may_have_audio(session).unwrap_or(true)
+        };
+        if waiting {
             recoverable.push(candidate);
         }
     }
@@ -248,28 +426,11 @@ mod tests {
     use super::*;
     use arca_audio::fake::{FixtureSource, ManualClock};
     use arca_audio::{
-        AudioSource, CaptureGate, Channel, MicrophoneSource, RecordingArtifacts, SourceEvent,
-        SystemAudioSource,
+        AudioSource, CaptureGate, Channel, MicrophoneSource, PcmPacket, RecordingArtifacts,
+        SourceEvent, SystemAudioSource,
     };
-    use std::io;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    struct BrokenSource;
-
-    impl AudioSource for BrokenSource {
-        fn prepare(&mut self, _: CaptureGate) -> io::Result<()> {
-            Ok(())
-        }
-        fn start(&mut self) -> io::Result<()> {
-            Err(io::Error::other("device refused"))
-        }
-        fn try_read(&mut self) -> io::Result<Option<SourceEvent>> {
-            Ok(None)
-        }
-        fn stop(&mut self) {}
-    }
-    impl MicrophoneSource for BrokenSource {}
-    impl SystemAudioSource for BrokenSource {}
+    use std::sync::{Condvar, Mutex as SyncMutex};
+    use std::time::Instant;
 
     fn speech() -> FixtureSource {
         FixtureSource::new([vec![SourceEvent::Pcm(arca_audio::PcmPacket {
@@ -279,31 +440,102 @@ mod tests {
         })]])
     }
 
-    /// The fake capture source of issue #286's acceptance: every start outcome
-    /// (dual success, mic-only fallback, total failure) is driven from here.
-    fn fixture_service(system_ok: bool, mic_ok: bool) -> (MeetingsApp, tempfile::TempDir) {
+    #[derive(Default)]
+    struct Device {
+        /// Core Audio holds it back while it opens.
+        stuck: bool,
+        /// It cannot be opened, or is lost when it runs.
+        error: Option<io::ErrorKind>,
+        opened: usize,
+        closed: usize,
+        ready: bool,
+    }
+
+    /// A microphone or system source that a test holds up, takes away and gives back. It delivers
+    /// 100 ms with every other read.
+    #[derive(Clone, Default)]
+    struct Fake(Arc<(SyncMutex<Device>, Condvar)>);
+
+    impl Fake {
+        fn edit<T>(&self, change: impl FnOnce(&mut Device) -> T) -> T {
+            let result = change(&mut self.0.0.lock().unwrap());
+            self.0.1.notify_all();
+            result
+        }
+
+        fn stuck() -> Self {
+            let fake = Self::default();
+            fake.edit(|device| device.stuck = true);
+            fake
+        }
+
+        fn refusing(error: io::ErrorKind) -> Self {
+            let fake = Self::default();
+            fake.edit(|device| device.error = Some(error));
+            fake
+        }
+
+        /// It lets the test's own thread go on, so nothing waits for it at the end.
+        fn release(&self) {
+            self.edit(|device| device.stuck = false);
+        }
+    }
+
+    impl AudioSource for Fake {
+        fn prepare(&mut self, _: CaptureGate) -> io::Result<()> {
+            Ok(())
+        }
+        fn start(&mut self) -> io::Result<()> {
+            self.edit(|device| device.opened += 1);
+            let (device, changed) = &*self.0;
+            let device = changed
+                .wait_while(device.lock().unwrap(), |device| device.stuck)
+                .unwrap();
+            device.error.map_or(Ok(()), |error| Err(error.into()))
+        }
+        fn try_read(&mut self) -> io::Result<Option<SourceEvent>> {
+            self.edit(|device| {
+                if let Some(error) = device.error {
+                    return Err(error.into());
+                }
+                device.ready = !device.ready;
+                Ok(device.ready.then(|| {
+                    SourceEvent::Pcm(PcmPacket {
+                        sample_rate: 16000,
+                        channels: 1,
+                        samples: vec![0.1; 1600],
+                    })
+                }))
+            })
+        }
+        fn stop(&mut self) {
+            self.edit(|device| device.closed += 1);
+        }
+    }
+    impl MicrophoneSource for Fake {}
+    impl SystemAudioSource for Fake {}
+
+    /// Each recording takes the next pair of sources, and the last pair again and again.
+    fn service(sources: &[(&Fake, Option<&Fake>)]) -> (MeetingsApp, tempfile::TempDir) {
         let temp = tempfile::tempdir().unwrap();
         let s = super::super::tests::service_with(
             temp.path(),
             share::Share::new(Arc::new(share::Offline)),
         );
-        let counter = Arc::new(AtomicUsize::new(0));
-        let attempts = counter.clone();
-        s.set_capture_recorder(Arc::new(move |system: bool| {
-            let attempt = attempts.fetch_add(1, Ordering::SeqCst);
-            let microphone: Box<dyn MicrophoneSource> = if mic_ok {
-                Box::new(speech())
-            } else {
-                Box::new(BrokenSource)
-            };
-            let system_audio: Option<Box<dyn SystemAudioSource>> = if !system {
-                None
-            } else if system_ok && attempt == 0 {
-                Some(Box::new(speech()))
-            } else {
-                Some(Box::new(BrokenSource))
-            };
-            Recording::new(microphone, system_audio, Box::new(ManualClock::default()))
+        let sources: Vec<_> = sources
+            .iter()
+            .map(|(mic, system)| ((*mic).clone(), system.cloned()))
+            .collect();
+        let next = SyncMutex::new(0);
+        s.set_capture_recorder(Arc::new(move |_| {
+            let mut next = next.lock().unwrap();
+            let (mic, system) = sources[(*next).min(sources.len() - 1)].clone();
+            *next += 1;
+            Recording::new(
+                Box::new(mic),
+                system.map(|system| Box::new(system) as Box<dyn SystemAudioSource>),
+                Box::<MonotonicClock>::default(),
+            )
         }));
         (s, temp)
     }
@@ -315,6 +547,63 @@ mod tests {
             Json(Choice::default()),
         )
         .await
+    }
+
+    async fn refused(app: &MeetingsApp, action: &str) -> &'static str {
+        match run(app, action).await {
+            Err(refusal) => refusal.0,
+            Ok(Json(answer)) => panic!("{action} was not refused: {answer}"),
+        }
+    }
+
+    /// Gives the recorder a moment, and says whether this recording still runs.
+    async fn poll(app: &MeetingsApp, id: Uuid) -> bool {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let slot = app.capture.lock().await;
+        slot.as_ref().is_some_and(|active| active.id == id)
+    }
+
+    async fn wait_for(app: &MeetingsApp, phase: &str) -> Value {
+        let limit = Instant::now() + Duration::from_secs(20);
+        loop {
+            let status = run(app, "status").await.unwrap().0;
+            if status["phase"] == phase {
+                return status;
+            }
+            assert!(Instant::now() < limit, "still {status}, not {phase}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    fn session_id(status: &Value) -> Uuid {
+        Uuid::parse_str(status["sessionId"].as_str().unwrap()).unwrap()
+    }
+
+    fn sessions(app: &MeetingsApp) -> OwnerSessions {
+        OwnerSessions::open(&app.chat.state, "desktop").unwrap()
+    }
+
+    fn saved(app: &MeetingsApp, id: &Value) -> RecordingArtifacts {
+        let dir = sessions(app).open_prepared(id.as_str().unwrap()).unwrap();
+        RecordingArtifacts::open_finished(dir.path()).unwrap()
+    }
+
+    fn interruptions(app: &MeetingsApp) -> Vec<Value> {
+        let events = app.meeting_events.lock().unwrap().clone();
+        events
+            .iter()
+            .map(|line| serde_json::from_str(line.strip_prefix("chat-event ").unwrap()).unwrap())
+            .collect()
+    }
+
+    /// Nothing records, and nothing is left on disk or offered.
+    async fn assert_nothing_left(app: &MeetingsApp) {
+        let status = wait_for(app, "idle").await;
+        assert_eq!(status["sessionId"], Value::Null);
+        assert_eq!(status["live"], Value::Null);
+        assert_eq!(status["recoverable"], false);
+        assert_eq!(fs::read_dir(sessions(app).path()).unwrap().count(), 0);
+        assert!(app.ids().unwrap().is_empty());
     }
 
     #[test]
@@ -329,6 +618,14 @@ mod tests {
         );
         assert!(recoverable_sessions(&s, &sessions).unwrap().is_empty());
         assert!(sessions.candidates().unwrap().is_empty());
+
+        // Finder leaves its own file in a folder someone looked at. It stays, and is not audio.
+        let dir = sessions.create(&id).unwrap();
+        fs::write(dir.path().join(".DS_Store"), b"Finder").unwrap();
+        assert!(recoverable_sessions(&s, &sessions).unwrap().is_empty());
+        assert!(dir.path().join(".DS_Store").exists());
+        fs::write(dir.path().join("microphone.caf"), [0u8; 128]).unwrap();
+        assert_eq!(recoverable_sessions(&s, &sessions).unwrap().len(), 1);
     }
 
     fn set_pcm_end(dir: &arca_audio::SessionDir, ended_at_ms: u64) {
@@ -344,39 +641,28 @@ mod tests {
 
     #[tokio::test]
     async fn interruption_reports_once_and_recovers_the_original_pre_midnight_window() {
-        let temp = tempfile::tempdir().unwrap();
-        let app = super::super::tests::service_with(
-            temp.path(),
-            share::Share::new(Arc::new(share::Offline)),
-        );
+        let mic = Fake::default();
+        let (app, _temp) = service(&[(&mic, None)]);
         let _worker = app.worker.lock().await;
-        let clock = ManualClock::default();
-        let source_clock = clock.clone();
-        app.set_capture_recorder(Arc::new(move |_| {
-            Recording::new(Box::new(speech()), None, Box::new(source_clock.clone()))
-        }));
-        let status = run(&app, "start").await.unwrap().0;
-        let id = Uuid::parse_str(status["sessionId"].as_str().unwrap()).unwrap();
+        let id = session_id(&run(&app, "start").await.unwrap().0);
         assert!(poll(&app, id).await);
-        let sessions = OwnerSessions::open(&app.chat.state, "desktop").unwrap();
-        let dir = sessions.open_prepared(&id.to_string()).unwrap();
+        // The microphone is unplugged, and does not come back.
+        mic.edit(|device| device.error = Some(io::ErrorKind::NotFound));
+        wait_for(&app, "recovering").await;
+        let dir = sessions(&app).open_prepared(&id.to_string()).unwrap();
         let midnight = 1_796_396_400_000u64;
         let start = midnight - 1_800_000;
         let end = midnight - 5_000;
         dir.mark_capture_started(start as i64).unwrap();
         set_pcm_end(&dir, end);
-        clock.advance(Duration::from_secs(3));
+        let status = wait_for(&app, "idle").await;
+        assert!(mic.edit(|device| device.opened) > 2, "it was opened again");
         assert!(!poll(&app, id).await);
-        assert!(!poll(&app, id).await);
-        let status = run(&app, "status").await.unwrap().0;
-        assert_eq!(status["phase"], "idle");
         assert_eq!(status["recoverableSessionId"], json!(id));
-        let signals = app.meeting_events.lock().unwrap().clone();
+        let signals = interruptions(&app);
         assert_eq!(signals.len(), 1);
-        let signal: Value =
-            serde_json::from_str(signals[0].strip_prefix("chat-event ").unwrap()).unwrap();
-        assert_eq!(signal["outcome"], "interrupted");
-        assert_eq!(signal["thread"], json!(id));
+        assert_eq!(signals[0]["outcome"], "interrupted");
+        assert_eq!(signals[0]["thread"], json!(id));
         // The wall clock of this recovery command is unrelated to the saved media.
         assert_eq!(run(&app, "recover").await.unwrap().0, json!(id));
         let saved = app.get(id).unwrap();
@@ -396,15 +682,13 @@ mod tests {
         app.set_capture_recorder(Arc::new(|_| {
             Recording::new(Box::new(speech()), None, Box::<ManualClock>::default())
         }));
-        let status = run(&app, "start").await.unwrap().0;
-        let id = Uuid::parse_str(status["sessionId"].as_str().unwrap()).unwrap();
+        let id = session_id(&run(&app, "start").await.unwrap().0);
         assert!(poll(&app, id).await);
         let _ = run(&app, "pause").await.unwrap();
         // Resuming into an empty part does not overwrite the old audio boundary.
         let _ = run(&app, "resume").await.unwrap();
         let _ = run(&app, "pause").await.unwrap();
-        let sessions = OwnerSessions::open(&app.chat.state, "desktop").unwrap();
-        let dir = sessions.open_prepared(&id.to_string()).unwrap();
+        let dir = sessions(&app).open_prepared(&id.to_string()).unwrap();
         let start = 1_796_394_600_000;
         let end = 1_796_396_400_000;
         dir.mark_capture_started(start).unwrap();
@@ -423,55 +707,180 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn falling_back_to_microphone_only_is_reported_while_recording() {
-        let (app, _temp) = fixture_service(false, true);
+    async fn system_audio_that_never_opens_leaves_a_microphone_recording_that_says_so() {
+        let (mic, system) = (Fake::default(), Fake::stuck());
+        let (app, _temp) = service(&[(&mic, Some(&system))]);
+        let _worker = app.worker.lock().await;
         let started = run(&app, "start").await.unwrap().0;
-        // The recorder itself fell back; the status says so from the first read.
+        assert_eq!(started["phase"], "recording");
         assert_eq!(started["systemAudio"], false);
-        assert_eq!(started["live"], serde_json::Value::Null);
-        // Let the poll loop write the fixture frames, as a real recording would.
-        tokio::time::sleep(Duration::from_millis(120)).await;
-        let reopened = run(&app, "status").await.unwrap().0;
-        assert_eq!(reopened["phase"], "recording");
-        assert_eq!(reopened["systemAudio"], false);
-        let Json(id) = run(&app, "stop").await.unwrap();
-        // The audio captured before and during the fallback is preserved.
-        let sessions = OwnerSessions::open(&app.chat.state, "desktop").unwrap();
-        let dir = sessions.open_prepared(id.as_str().unwrap()).unwrap();
-        let artifacts = RecordingArtifacts::open_finished(dir.path()).unwrap();
+        let _ = run(&app, "pause").await.unwrap();
+        assert_eq!(run(&app, "status").await.unwrap().0["phase"], "paused");
+        let _ = run(&app, "resume").await.unwrap();
+        assert_eq!(wait_for(&app, "recording").await["systemAudio"], false);
+        let id = run(&app, "stop").await.unwrap().0;
+        let artifacts = saved(&app, &id);
         assert!(
             artifacts
                 .files
                 .iter()
-                .all(|file| file.channel == Channel::Microphone)
+                .all(|file| file.channel == Channel::Microphone && file.frames >= 1600)
         );
-        assert!(artifacts.files.iter().any(|file| file.frames >= 1600));
+        assert!(interruptions(&app).is_empty());
+        system.release();
     }
 
     #[tokio::test]
     async fn dual_source_success_reports_system_audio() {
-        let (app, _temp) = fixture_service(true, true);
-        let started = run(&app, "start").await.unwrap().0;
-        assert_eq!(started["systemAudio"], true);
-        tokio::time::sleep(Duration::from_millis(120)).await;
-        let Json(id) = run(&app, "stop").await.unwrap();
-        let sessions = OwnerSessions::open(&app.chat.state, "desktop").unwrap();
-        let dir = sessions.open_prepared(id.as_str().unwrap()).unwrap();
-        let artifacts = RecordingArtifacts::open_finished(dir.path()).unwrap();
+        let (mic, system) = (Fake::default(), Fake::default());
+        let (app, _temp) = service(&[(&mic, Some(&system))]);
+        let _worker = app.worker.lock().await;
+        let _ = run(&app, "start").await.unwrap();
+        let limit = Instant::now() + Duration::from_secs(20);
+        while run(&app, "status").await.unwrap().0["systemAudio"] != true {
+            assert!(Instant::now() < limit, "system audio never joined");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let id = run(&app, "stop").await.unwrap().0;
+        let artifacts = saved(&app, &id);
         for channel in [Channel::Microphone, Channel::SystemAudio] {
             assert!(artifacts.files.iter().any(|file| file.channel == channel));
         }
     }
 
     #[tokio::test]
-    async fn total_microphone_failure_never_becomes_a_recording() {
-        let (app, _temp) = fixture_service(false, false);
-        assert!(run(&app, "start").await.is_err());
-        let status = run(&app, "status").await.unwrap().0;
-        assert_eq!(status["phase"], "idle");
-        assert_eq!(status["sessionId"], serde_json::Value::Null);
-        assert_eq!(status["live"], serde_json::Value::Null);
-        let sessions = OwnerSessions::open(&app.chat.state, "desktop").unwrap();
-        assert!(sessions.candidates().unwrap().is_empty());
+    async fn each_microphone_failure_has_its_own_answer_and_leaves_nothing() {
+        for (kind, message) in [
+            (io::ErrorKind::NotFound, "no microphone is available"),
+            (
+                io::ErrorKind::ResourceBusy,
+                "the microphone is in use by another app",
+            ),
+            (
+                io::ErrorKind::PermissionDenied,
+                "microphone access is denied",
+            ),
+            (io::ErrorKind::Other, "microphone could not start"),
+        ] {
+            let mic = Fake::refusing(kind);
+            let (app, _temp) = service(&[(&mic, None)]);
+            assert_eq!(refused(&app, "start").await, message);
+            assert_nothing_left(&app).await;
+            assert!(interruptions(&app).is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn status_answers_during_a_start_and_a_cancel_leaves_nothing_even_later() {
+        let (stuck, works) = (Fake::stuck(), Fake::default());
+        let (app, _temp) = service(&[(&stuck, None), (&works, None)]);
+        let _worker = app.worker.lock().await;
+        let starting = tokio::spawn({
+            let app = app.clone();
+            async move { refused(&app, "start").await }
+        });
+        let status = wait_for(&app, "starting").await;
+        assert_eq!(status["systemAudio"], Value::Null);
+        assert_eq!(
+            refused(&app, "start").await,
+            "a recording is already active"
+        );
+        let cancelled = Instant::now();
+        assert_eq!(run(&app, "stop").await.unwrap().0, Value::Null);
+        assert_eq!(starting.await.unwrap(), "the recording was cancelled");
+        assert!(cancelled.elapsed() < START_LIMIT, "it did not wait it out");
+        assert_nothing_left(&app).await;
+
+        // The next one works at once, whatever becomes of the first.
+        let id = session_id(&run(&app, "start").await.unwrap().0);
+        stuck.release();
+        let limit = Instant::now() + Duration::from_secs(20);
+        while stuck.edit(|device| device.closed) == 0 {
+            assert!(Instant::now() < limit, "the late microphone stayed open");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(poll(&app, id).await);
+        assert_eq!(fs::read_dir(sessions(&app).path()).unwrap().count(), 1);
+        assert_eq!(run(&app, "stop").await.unwrap().0, json!(id));
+        assert!(interruptions(&app).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_start_nobody_waits_for_never_becomes_a_hidden_recording() {
+        let mic = Fake::stuck();
+        let (app, _temp) = service(&[(&mic, None)]);
+        let request = tokio::spawn({
+            let app = app.clone();
+            async move { run(&app, "start").await.map(drop).is_ok() }
+        });
+        wait_for(&app, "starting").await;
+        // What the server does when the notch or the window hangs up.
+        request.abort();
+        assert_nothing_left(&app).await;
+        mic.release();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_nothing_left(&app).await;
+    }
+
+    #[tokio::test]
+    async fn a_start_that_takes_too_long_is_refused_and_taken_back() {
+        let mic = Fake::stuck();
+        let (app, _temp) = service(&[(&mic, None)]);
+        assert_eq!(refused(&app, "start").await, "microphone could not start");
+        assert_nothing_left(&app).await;
+        mic.release();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_nothing_left(&app).await;
+    }
+
+    #[tokio::test]
+    async fn a_microphone_that_comes_back_continues_the_same_recording() {
+        let mic = Fake::default();
+        let (app, _temp) = service(&[(&mic, None)]);
+        let _worker = app.worker.lock().await;
+        let id = session_id(&run(&app, "start").await.unwrap().0);
+        mic.edit(|device| device.error = Some(io::ErrorKind::NotFound));
+        let lost = wait_for(&app, "recovering").await;
+        assert_eq!(lost["sessionId"], json!(id));
+        mic.edit(|device| device.error = None);
+        wait_for(&app, "recording").await;
+        assert!(poll(&app, id).await);
+        assert_eq!(run(&app, "stop").await.unwrap().0, json!(id));
+        let parts: Vec<_> = saved(&app, &json!(id))
+            .files
+            .iter()
+            .map(|file| file.part)
+            .collect();
+        assert_eq!(parts.len(), 2);
+        assert!(interruptions(&app).is_empty());
+    }
+
+    #[tokio::test]
+    async fn stop_saves_the_recording_while_its_microphone_is_stuck() {
+        let mic = Fake::default();
+        let (app, _temp) = service(&[(&mic, None)]);
+        let _worker = app.worker.lock().await;
+        let id = session_id(&run(&app, "start").await.unwrap().0);
+        let _ = run(&app, "pause").await.unwrap();
+        mic.edit(|device| device.stuck = true);
+        let resuming = tokio::spawn({
+            let app = app.clone();
+            async move { refused(&app, "resume").await }
+        });
+        while mic.edit(|device| device.opened) < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(run(&app, "status").await.unwrap().0["phase"], "paused");
+        assert_eq!(run(&app, "stop").await.unwrap().0, json!(id));
+        let before = saved(&app, &json!(id));
+        assert!(!before.files.is_empty());
+        mic.release();
+        assert_eq!(resuming.await.unwrap(), "microphone could not start");
+        assert_eq!(
+            saved(&app, &json!(id)),
+            before,
+            "nothing was written after it"
+        );
+        assert!(app.get(id).is_ok());
     }
 }
