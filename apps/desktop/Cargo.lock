@@ -376,6 +376,7 @@ dependencies = [
  "keyring",
  "libc",
  "md-5",
+ "objc2-foundation",
  "quick-xml 0.42.0",
  "regex",
  "reqwest",

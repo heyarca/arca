@@ -21,6 +21,7 @@ mod draft;
 mod gateway;
 mod gmail;
 mod inference;
+mod language;
 mod live;
 mod notes;
 mod participants;
@@ -43,6 +44,12 @@ struct Preferences {
     /// Recording audio retention in days; 0 keeps audio until cleanup runs.
     #[serde(default)]
     audio_retention_days: u32,
+    /// The language to transcribe in. Unset means Automatic: the one heard in the recording.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transcription_language: Option<String>,
+    /// The language Arca is shown in, as its window last reported it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    app_language: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -111,6 +118,23 @@ struct Notes {
     decisions: Vec<String>,
     promises: Vec<Promise>,
 }
+/// A part of the recording that has audio but no transcript.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Gap {
+    start_ms: i64,
+    end_ms: i64,
+    channel: Option<String>,
+}
+impl Gap {
+    fn new(start_ms: i64, samples: u64, channel: Option<&str>) -> Self {
+        Self {
+            start_ms,
+            end_ms: start_ms + (samples / 16) as i64,
+            channel: channel.map(str::to_owned),
+        }
+    }
+}
 /// What the person can do about a transcript without notes.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -167,6 +191,11 @@ struct Meeting {
     transcription: Option<scribe::Processing>,
     notes_ms: u64,
     duration_ms: u64,
+    /// The language this Mac transcribed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    language: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    missing: Vec<Gap>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     next_step: Option<NextStep>,
     error: Option<String>,
@@ -418,6 +447,8 @@ impl Meetings {
             transcription: None,
             notes_ms: 0,
             duration_ms: 0,
+            language: None,
+            missing: vec![],
             next_step: None,
             error: None,
         })?;
@@ -482,6 +513,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         #[cfg(test)]
         gateway_call: Default::default(),
     });
+    language::clear_workspaces(&app.dir);
     if let Err(e) = recording_tools::resume_deletions(&app) {
         eprintln!(
             "Arca meetings: could not resume recording cleanup ({})",
@@ -733,8 +765,10 @@ fn require_local(phone: Option<Extension<super::idle::FromPhone>>) -> Result<()>
 }
 /// The saved notes preferences and available audio transcription choices.
 async fn settings(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
-    let mut view = json!(s.prefs()?);
+    let prefs = s.prefs()?;
+    let mut view = json!(prefs);
     view["scribe"] = scribe::settings(&s);
+    view["transcriptionLanguages"] = json!(language::choices(&prefs));
     Ok(Json(view))
 }
 /// A write merges into the saved settings, so a caller updating one switch
@@ -752,11 +786,24 @@ async fn set_settings(
                 merged.disabled = value.as_bool().ok_or(Failure("invalid meeting settings"))?;
             }
             "audioRetentionDays" => merged.audio_retention_days = retention::days(value)?,
+            "transcriptionLanguage" => merged.transcription_language = language_setting(value)?,
+            "appLanguage" => merged.app_language = language_setting(value)?,
             _ => return Err(Failure("unknown meeting setting")),
         }
     }
     write(&s.dir.join("preferences.json"), &merged)?;
     Ok(Json(merged))
+}
+/// A language code, or `auto` or null to clear the setting.
+fn language_setting(value: &Value) -> Result<Option<String>> {
+    match value {
+        Value::Null => Ok(None),
+        Value::String(tag) if tag == language::AUTOMATIC => Ok(None),
+        Value::String(tag) => language::code(tag)
+            .map(|code| Some(code.to_owned()))
+            .ok_or(Failure("unknown transcription language")),
+        _ => Err(Failure("invalid meeting settings")),
+    }
 }
 async fn recent(State(s): State<MeetingsApp>) -> Result<Json<Vec<Value>>> {
     indexed_rows(&s, 3, "")
@@ -1171,6 +1218,8 @@ mod tests {
             transcription: None,
             notes_ms: 30,
             duration_ms: 5000,
+            language: None,
+            missing: vec![],
             next_step: None,
             error: None,
         }

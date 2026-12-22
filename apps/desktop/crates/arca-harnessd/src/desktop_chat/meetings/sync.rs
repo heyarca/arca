@@ -441,6 +441,8 @@ fn apply(
         transcription: None,
         notes_ms: 0,
         duration_ms: 0,
+        language: None,
+        missing: vec![],
         next_step: None,
         error: None,
     });
