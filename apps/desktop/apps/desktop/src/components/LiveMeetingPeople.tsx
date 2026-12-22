@@ -42,17 +42,25 @@ export function LiveMeetingPeople({ event, onRename, onConnect }: {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const opener = useRef<HTMLButtonElement | null>(null);
+  // The opener is disabled while a name is being saved, and a disabled button takes no focus.
+  useEffect(() => {
+    if (editing || busy) return;
+    opener.current?.focus();
+    opener.current = null;
+  }, [editing, busy]);
   if (event?.needsAccess) return (
     <div className="live-people">
       <span className="live-people-label">{t("liveInvitedConnect")}</span>
       <button type="button" className="button" disabled={busy} onClick={() => {
         setBusy(true);
-        void onConnect().catch(() => undefined).finally(() => setBusy(false));
+        setFailed(false);
+        void onConnect().catch(() => setFailed(true)).finally(() => setBusy(false));
       }}>{t("calendarDraftGrant")}</button>
+      {failed && <p role="alert">{t("calendarDraftUnavailable")}</p>}
     </div>
   );
   if (!event?.people.length) return null;
-  const close = () => { setEditing(null); opener.current?.focus(); };
+  const close = () => setEditing(null);
   async function save() {
     if (!editing || busy || !name.trim()) return;
     setBusy(true);

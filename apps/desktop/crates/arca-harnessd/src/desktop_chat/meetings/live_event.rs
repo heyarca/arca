@@ -72,14 +72,27 @@ pub(super) fn with_known_names(s: &Meetings, guests: &[Value]) -> Vec<Value> {
         .collect()
 }
 
+/// When the microphone started. Its folder can be much older, because macOS may ask for access in
+/// between. The folder's time stands in only if the start could not be saved.
 fn started_at(s: &Meetings, id: Uuid) -> Result<Option<i64>> {
     let session = id.to_string();
-    Ok(OwnerSessions::open_existing(&s.chat.state, "desktop")?
+    let sessions = OwnerSessions::open_existing(&s.chat.state, "desktop")?;
+    let Some(candidate) = sessions
         .candidates()?
         .into_iter()
         .find(|candidate| candidate.session_id == session)
-        .and_then(|candidate| candidate.created_at.duration_since(UNIX_EPOCH).ok())
-        .map(|since| since.as_millis() as i64))
+    else {
+        return Ok(None);
+    };
+    let started = sessions
+        .open_prepared(&session)
+        .and_then(|dir| dir.capture_started())
+        .ok()
+        .flatten();
+    Ok(started.or_else(|| {
+        let made = candidate.created_at.duration_since(UNIX_EPOCH).ok()?;
+        Some(made.as_millis() as i64)
+    }))
 }
 
 fn view(s: &Meetings, event: &arca_connectors::Item) -> Value {
@@ -276,6 +289,19 @@ mod tests {
         assert_eq!(people(&s)[0]["name"], "Rowan Kim");
         assert!(set("not an address", "X").await.is_err());
         assert!(set("i@example.com", "a\nb").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_recording_begins_when_its_microphone_does() {
+        let dir = tempdir().unwrap();
+        let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+        let id = Uuid::new_v4();
+        let sessions = OwnerSessions::open(&s.chat.state, "desktop").unwrap();
+        let session = sessions.create(&id.to_string()).unwrap();
+        let made = started_at(&s, id).unwrap().unwrap();
+        session.mark_capture_started(made + 90_000).unwrap();
+        assert_eq!(started_at(&s, id).unwrap(), Some(made + 90_000));
+        assert_eq!(started_at(&s, Uuid::new_v4()).unwrap(), None);
     }
 
     #[tokio::test]

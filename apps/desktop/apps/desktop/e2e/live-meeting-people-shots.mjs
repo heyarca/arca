@@ -1,6 +1,6 @@
 /* global console, innerWidth */
 // Captures the live-meeting-people fixture in Chrome. Start the fixture server first:
-//   npx vite --config e2e/memory-write.vite.config.ts   (serves e2e/live-meeting-people.html)
+//   pnpm exec vite --config e2e/memory-write.vite.config.ts   (serves e2e/live-meeting-people.html)
 // Usage: node e2e/live-meeting-people-shots.mjs <out-dir> [playwright-core path]
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";

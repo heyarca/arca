@@ -14,9 +14,9 @@ const weekly: LiveEvent = {
 };
 const nameButton = (person: string) => labels.liveInvitedName.replace("{person}", person);
 
-function stage(read: () => Promise<LiveEvent | null>, name = vi.fn(async () => {})) {
+function stage(read: () => Promise<LiveEvent | null>, name = vi.fn(async () => {}), grantAccess = vi.fn(async () => {})) {
   const api = { list: vi.fn(), detail: vi.fn(), import: vi.fn(), retry: vi.fn(), automatic: vi.fn(), setAutomatic: vi.fn(),
-    liveEvent: { read: vi.fn(read), name, grantAccess: vi.fn(async () => {}) } } satisfies LocalMeetings;
+    liveEvent: { read: vi.fn(read), name, grantAccess } } satisfies LocalMeetings;
   return { api, name, view: render(<LiveCaptureStage api={api} recording={recording} />) };
 }
 
@@ -38,8 +38,18 @@ it("asks who an address is and shows the name once it is saved", async () => {
   fireEvent.change(screen.getByRole("combobox"), { target: { value: " Rowan Kim " } });
   await act(async () => fireEvent.click(screen.getByRole("button", { name: labels.meetingSpeakerSave })));
   expect(name).toHaveBeenCalledWith("rowan77@example.com", "Rowan Kim");
-  expect(screen.getByRole("button", { name: labels.liveInvitedRename.replace("{person}", "Rowan Kim") })).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: labels.liveInvitedRename.replace("{person}", "Rowan Kim") }));
   expect(screen.queryByRole("combobox")).toBeNull();
+});
+
+it("returns to the address when naming it is cancelled", async () => {
+  stage(async () => weekly);
+  const address = await screen.findByRole("button", { name: nameButton("rowan77@example.com") });
+  fireEvent.click(address);
+  expect(document.activeElement).toBe(screen.getByRole("combobox"));
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(document.activeElement).toBe(address);
 });
 
 it("keeps the typed name when saving fails", async () => {
@@ -70,4 +80,16 @@ it("offers the calendar permission only until it is granted, then shows the even
   expect(api.liveEvent.grantAccess).toHaveBeenCalledOnce();
   expect(screen.getByRole("heading", { name: "Weekly sync" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: labels.calendarDraftGrant })).toBeNull();
+});
+
+it("says so when the calendar does not answer the permission request, and lets you ask again", async () => {
+  const grantAccess = vi.fn(async () => {}).mockRejectedValueOnce(new Error("offline"));
+  stage(async () => ({ title: "", people: [], needsAccess: true }), undefined, grantAccess);
+  const grant = await screen.findByRole<HTMLButtonElement>("button", { name: labels.calendarDraftGrant });
+  await act(async () => fireEvent.click(grant));
+  expect(screen.getByRole("alert").textContent).toBe(labels.calendarDraftUnavailable);
+  expect(grant.disabled).toBe(false);
+  await act(async () => fireEvent.click(grant));
+  expect(grantAccess).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("alert")).toBeNull();
 });
