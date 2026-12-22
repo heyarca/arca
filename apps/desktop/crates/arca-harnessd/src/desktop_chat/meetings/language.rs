@@ -94,13 +94,12 @@ pub(super) fn spoken_here(prefs: &Preferences) -> Vec<&'static str> {
 /// What the setting offers besides Automatic: Arca's two languages and the Mac's.
 pub(super) fn choices(prefs: &Preferences) -> Vec<&'static str> {
     let mut offered = vec!["ko", "en"];
-    offered.extend(
-        spoken_here(prefs)
-            .into_iter()
-            .chain(prefs.transcription_language.as_deref().and_then(code))
-            .filter(|language| !["ko", "en"].contains(language)),
-    );
-    offered.dedup();
+    let saved = prefs.transcription_language.as_deref().and_then(code);
+    for language in spoken_here(prefs).into_iter().chain(saved) {
+        if !offered.contains(&language) {
+            offered.push(language);
+        }
+    }
     offered
 }
 
