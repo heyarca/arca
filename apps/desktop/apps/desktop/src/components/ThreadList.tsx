@@ -301,8 +301,8 @@ export function ThreadList({ chat, active, onOpen }: {
       </section>}
       <header className="thread-list-header">
         <h2>{t("threads")}</h2>
-        {running > 0 && <span className="threads-running" title={t("threadsRunning").replace("{n}", String(running))}>
-          <span className="threads-running-dot" aria-hidden="true" />{t("threadsRunning").replace("{n}", String(running))}</span>}
+        {running > 0 && <span className="threads-running" role="img" aria-label={t("threadsRunning").replace("{n}", String(running))}
+          title={t("threadsRunning").replace("{n}", String(running))}><span className="threads-running-dot" aria-hidden="true" />{running}</span>}
         <span className="thread-list-tools">
           <button type="button" className="icon-button subtle" aria-label={t("searchChats")} title={t("searchChats")} onClick={toggleSearch}><Icon name="search" /></button>
           {projectAdd.buttons}

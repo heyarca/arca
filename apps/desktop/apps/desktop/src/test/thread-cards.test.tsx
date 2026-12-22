@@ -98,6 +98,8 @@ it("draws a card with the project's icon, the pill, the diff and the provider's 
   // Waiting first, then working, then the rest.
   expect(within(list.getByRole("region", { name: labels.threads })).getAllByRole("button").map((b) => b.getAttribute("aria-label")))
     .toEqual(["Content plan", "Arca Labs Dev Work", "Landing copy"]);
-  expect(list.getByText(labels.threadsRunning.replace("{n}", "1"))).toBeTruthy();
+  // The chip shows only the number; its name and tooltip say what it counts.
+  const running = list.getByRole("img", { name: labels.threadsRunning.replace("{n}", "1") });
+  expect([running.textContent, running.title]).toEqual(["1", labels.threadsRunning.replace("{n}", "1")]);
   expect(list.getByRole("button", { name: "Arca" }).hasAttribute("data-running")).toBe(true);
 });

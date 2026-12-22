@@ -1,7 +1,7 @@
 /* Thread list under Chat (T3 Code sidebar rows): project glyph, project over a bold title, a meta line. */
 .thread-list { display: flex; flex-direction: column; min-height: 0; flex: 1; margin-top: 14px; }
 .thread-list-header { display: flex; align-items: center; gap: 2px; padding: 0 4px 4px 12px; }
-.thread-list-header h2 { margin: 0; font: 500 13px/18px var(--font); color: var(--mute); letter-spacing: 0; }
+.thread-list-header h2 { margin: 0; font: 500 13px/18px var(--font); color: var(--mute); letter-spacing: 0; white-space: nowrap; }
 .thread-list-tools { display: flex; align-items: center; gap: 2px; margin-inline-start: auto; }
 .thread-list-header .icon-button.subtle .icon { width: 16px; height: 16px; }
 .thread-search-field { margin: 0 4px 6px; }
@@ -197,8 +197,8 @@ li[data-file-over] > .thread-row { background: var(--surface3); box-shadow: inse
 @keyframes card-breathe { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
 @keyframes card-dot { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent); } 60% { box-shadow: 0 0 0 4px transparent; } }
 
-/* "3 running" beside the Threads title. */
-.thread-list-header { gap: 8px; }
+/* How many run, beside the Threads title. In a narrow sidebar the buttons take a line of their own. */
+.thread-list-header { flex-wrap: wrap; gap: 2px 8px; }
 .threads-running { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--live) 12%, transparent); color: var(--live); font: 600 11.5px/18px var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .threads-running-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; color: var(--live); }
 
