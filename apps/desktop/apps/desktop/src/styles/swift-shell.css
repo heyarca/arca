@@ -21,7 +21,6 @@ body { overflow: hidden; }
 .swift-shell .nav-button[aria-current] .icon { color: var(--ink); }
 .swift-shell .nav-button:disabled { opacity: .5; }
 .nav-glyph { position: relative; display: inline-flex; justify-content: center; align-items: center; width: 26px; height: 26px; flex: 0 0 26px; }
-.nav-dot { position: absolute; top: 0; inset-inline-end: 0; width: 9px; height: 9px; border-radius: 50%; background: var(--agent); box-shadow: 0 0 0 2px var(--surface2); }
 .swift-glyph { width: 20px; height: 20px; object-fit: contain; flex: 0 0 auto; filter: var(--icon-filter); }
 .sidebar-bottom { margin-top: auto; display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
 .account-chip { display: flex; gap: 10px; align-items: center; min-height: 40px; padding: 4px 6px; border: 0; background: transparent; border-radius: 14px; text-align: left; }

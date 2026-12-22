@@ -26,7 +26,7 @@ import { PLACES, readSpot, saveSpot } from "./data/places";
 import type { Place } from "./data/places";
 import { setSidebarPrefs, useSidebarPrefs } from "./data/sidebarPrefs";
 import { queueNewChatFiles } from "./data/sidebarDrafts";
-import { isListed, isSettled, isSnoozed, needsAttention } from "./data/threadStatus";
+import { isListed, isSettled, isSnoozed, needsAttention, threadStatus } from "./data/threadStatus";
 import { useChat } from "./data/useChat";
 import { requestSettingsSection, SETTINGS_SECTION_EVENT } from "./data/settingsNav";
 import type { RecordingTranscription } from "./data/localMeetings";
@@ -238,7 +238,7 @@ function Shell({ data, recording }: { data: DesktopData; recording?: RecordingDa
   useEffect(() => { if (!waiting) saveSpot({ place, wiki, thread: chat.selectedId }); }, [waiting, place, wiki, chat.selectedId]);
   // Arca can speak first: the Agent entry shows what is new in the main chat until the person is looking at it.
   const mainOpen = place === "agent" && chat.selectedId === (mainThread?.id ?? null);
-  const unread = mainThread !== undefined && !mainOpen && needsAttention(mainThread);
+  const news = mainThread && !mainOpen && needsAttention(mainThread) ? threadStatus(mainThread) : null;
   const order = threadOrder(chat.threads, chat.projects.map(({ id }) => id), { only: sidebarPrefs.onlyProject });
   const { setChoice: setTheme } = useAppearance();
   const goVisited = useCallback((step: -1 | 1) => {
@@ -356,9 +356,9 @@ function Shell({ data, recording }: { data: DesktopData; recording?: RecordingDa
           <nav className="primary-nav" aria-label={t("primaryNavigation")}>
             {PLACES.map((to) => (
               <button key={to} type="button" aria-current={place === to ? "page" : undefined} className="nav-button"
-                aria-label={to === "agent" && unread ? t("agentUnread") : t(to)} title={t(to)} onClick={() => goTo(to)}>
+                aria-label={to === "agent" && news ? t("agentUnread") : t(to)} title={t(to)} onClick={() => goTo(to)}>
                 <span className="nav-glyph">{to === "notetaker" ? <SwiftGlyph name="library" /> : to === "agent" ? <ArcaPet size="nav" /> : <Icon name="globe" />}
-                  {to === "agent" && unread && <span className="nav-dot" />}</span>
+                  {to === "agent" && news && <span className="thread-live" data-status={news} />}</span>
                 <span>{t(to)}</span>
               </button>
             ))}

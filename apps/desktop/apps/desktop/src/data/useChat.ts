@@ -419,15 +419,21 @@ export function useChat(data: DesktopData, showing = true) {
     }
   }, [data, loadThreads, loadProjects, refresh, wasStored]);
 
-  // A run that finishes in the thread being read is seen: mark it visited once per result.
+  // A run that finishes in the thread being read is seen, at once or when the person comes back to the
+  // window: mark it visited once per result.
   const seenResult = useRef("");
   useEffect(() => {
     const open = selectedId && Array.isArray(threads) ? threads.find((row) => row.id === selectedId) : undefined;
-    if (!showing || !open || !(hasUnseenCompletion(open) || hasUnseenFailure(open)) || !document.hasFocus()) return;
+    if (!showing || !open || !(hasUnseenCompletion(open) || hasUnseenFailure(open))) return;
     const key = `${open.id}:${open.latestRun?.completedAt}`;
-    if (seenResult.current === key) return;
-    seenResult.current = key;
-    void visit(open.id, false);
+    const see = () => {
+      if (!document.hasFocus() || seenResult.current === key) return;
+      seenResult.current = key;
+      void visit(open.id, false);
+    };
+    see();
+    window.addEventListener("focus", see);
+    return () => window.removeEventListener("focus", see);
   }, [threads, selectedId, visit, showing]);
 
   // Chat-event pipe: a committed message (a question, or a published briefing)

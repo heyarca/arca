@@ -266,6 +266,22 @@ describe("desktop shell navigation", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("counts a reply that arrived in the background as read once the person comes back to it", async () => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const id = "a".repeat(64);
+    let seen = "2026-11-30T09:00:00Z";
+    const main = () => thread(id, "메인 관제", { lastVisitedAt: seen, latestRun: { status: "completed", completedAt: "2026-11-30T09:05:00Z" } });
+    const visit = vi.fn(async (_id: string, action: { opened?: boolean }) => { if (!action.opened) seen = "2026-11-30T09:06:00Z"; });
+    render(<App data={fixtureData({ localMeetings, listChatThreads: async () => [main()], readChatThread: async () => main(), manageChatThread: visit as never })} />);
+    await screen.findByText("Body of 메인 관제");
+    expect(visit).not.toHaveBeenCalledWith(id, { action: "visit", opened: false });
+    focus.mockReturnValue(true);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(visit).toHaveBeenCalledWith(id, { action: "visit", opened: false });
+    fireEvent.click(entry(labels.world));
+    expect(entry(labels.agent)).toBeTruthy();
+  });
+
   it("shows the local Brain on the Wiki side", async () => {
     render(<App data={fixtureData({
       memoryIndex: async () => ({ ownerId: "me", entries: [{ id: "p", kind: "project", name: "Arca desktop", lastAt: 1, role: null, org: null }], promises: [], decisions: [], memoryCount: 3 }),
