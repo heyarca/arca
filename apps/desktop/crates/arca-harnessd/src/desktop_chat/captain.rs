@@ -726,6 +726,46 @@ pub(super) fn new_commit(folder: &str, base: Option<&str>) -> Option<String> {
         .map(|s| clip(&s, 120))
 }
 
+/// The files in the folder of work without a project, by their names in it. The folder was made for
+/// that work alone, and the engine keeps no list of changes there.
+fn files_made(folder: &std::path::Path) -> Vec<String> {
+    let (mut folders, mut files) = (vec![(folder.to_owned(), 0)], vec![]);
+    while let Some((inside, depth)) = folders.pop() {
+        for entry in std::fs::read_dir(inside).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // Not what a tool keeps for itself.
+            if name.starts_with('.') || name == "node_modules" || name == "__pycache__" {
+                continue;
+            }
+            // A link is neither, so nothing outside the folder is listed.
+            let (path, kind) = (entry.path(), entry.file_type().ok());
+            if kind.is_some_and(|k| k.is_dir()) && depth < 2 {
+                folders.push((path, depth + 1));
+            } else if kind.is_some_and(|k| k.is_file())
+                && let Ok(name) = path.strip_prefix(folder)
+            {
+                files.push(name.display().to_string());
+            }
+        }
+    }
+    files.sort();
+    files.truncate(20);
+    files
+}
+
+/// What a part did, for whoever reports or judges it: its work log, with the files of a folder the
+/// engine does not watch.
+fn work_done(log: String, folder: Option<&str>) -> String {
+    let made = folder.map(|f| files_made(std::path::Path::new(f)));
+    match (folder, made.filter(|files| !files.is_empty())) {
+        (Some(folder), Some(files)) => {
+            let files = format!("Files in its folder {folder}: {}", files.join(", "));
+            log.replacen("Changed files: none", &files, 1)
+        }
+        _ => log,
+    }
+}
+
 /// What a worker thread is told: its task, the results it waits on, and the ground rules.
 pub(super) fn task_text(run: &Run, index: usize) -> String {
     let t = &run.tasks[index];
@@ -938,9 +978,9 @@ pub(super) fn begin(s: App, run_id: String, index: usize) {
 /// person stopped needs no report.
 pub(super) async fn finish(s: &App, run_id: &str, index: usize, end: End) {
     let subject = format!("{run_id}:{index}");
-    let Some((thread, base)) = load(&s.state)
+    let Some((thread, base, scratch)) = load(&s.state)
         .part(&subject)
-        .map(|(_, t)| (t.thread_id.clone(), t.base.clone()))
+        .map(|(_, t)| (t.thread_id.clone(), t.base.clone(), t.project_id.is_empty()))
     else {
         return;
     };
@@ -948,13 +988,18 @@ pub(super) async fn finish(s: &App, run_id: &str, index: usize, end: End) {
         Some(thread) => s.detail(thread).await.unwrap_or_default(),
         None => Value::Null,
     };
+    let folder = p["thread"]["worktreePath"].as_str().map(str::to_owned);
     let (status, summary, work) = match end {
-        End::Done { reply, run } => ("done", reply, Some(asks::work_summary(&p, &run))),
+        End::Done { reply, run } => {
+            let log = asks::work_summary(&p, &run);
+            let made_in = folder.as_deref().filter(|_| scratch);
+            ("done", reply, Some(work_done(log, made_in)))
+        }
         End::Failed(why) => ("failed", why, None),
         End::Stopped => ("stopped", String::new(), None),
     };
-    let commit = p["thread"]["worktreePath"]
-        .as_str()
+    let commit = folder
+        .as_deref()
         .and_then(|folder| new_commit(folder, base.as_deref()));
     let now = s.briefing.clock().now_ms();
     let Some((run, next)) = edit(&s.state, |b| {
@@ -1263,6 +1308,26 @@ mod tests {
             "- \"Fix login\" · working · Arca · project folder · overlaps \"Main\" (a.rs, b.rs)".to_owned(),
             "- \"Docs\" · idle · Arca · worktree arca/docs".to_owned(),
         ]);
+    }
+
+    #[test]
+    fn work_without_a_project_names_the_files_it_left_behind() {
+        let tmp = tempfile::tempdir().unwrap();
+        for folder in ["charts", ".cache", "node_modules"] {
+            std::fs::create_dir(tmp.path().join(folder)).unwrap();
+        }
+        for file in ["plans.csv", "charts/a.png", ".cache/x", "node_modules/y.js"] {
+            std::fs::write(tmp.path().join(file), "").unwrap();
+        }
+        std::os::unix::fs::symlink("/", tmp.path().join("elsewhere")).unwrap();
+        let folder = tmp.path().to_str().unwrap();
+        let log = || "Changed files: none\nCommands:\nnone".to_owned();
+        assert_eq!(
+            work_done(log(), Some(folder)),
+            format!("Files in its folder {folder}: charts/a.png, plans.csv\nCommands:\nnone")
+        );
+        assert_eq!(work_done(log(), Some("/gone")), log());
+        assert_eq!(work_done(log(), None), log(), "a project has its own list");
     }
 
     #[test]
