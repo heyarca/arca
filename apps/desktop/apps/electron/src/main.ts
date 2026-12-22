@@ -796,7 +796,7 @@ async function startBackend(store: SignInStore): Promise<HarnessEndpointInfo | n
     chatBackend = backend;
     syncNotch();
     chatProxy = await startHarnessProxy({ ...backend, recordingMedia: true });
-    if (!existsSync(configPath)) return { baseUrl: chatProxy.url, chatBaseUrl: chatProxy.url, chatOnly: true };
+    if (!existsSync(configPath)) return { baseUrl: chatProxy.url, chatBaseUrl: chatProxy.url };
   }
   let target: HarnessTarget = { ...DEFAULT_HARNESS_TARGET };
   let bearer: string | null = null;

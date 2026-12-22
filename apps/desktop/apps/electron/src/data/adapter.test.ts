@@ -5,7 +5,6 @@ import {
   createElectronRuntime,
   isElectronRuntime,
   selectDesktopData,
-  selectHarnessData,
   selectRecordingData,
 } from "./adapter";
 import { DEFAULT_ARCA_ORIGIN } from "./electronSignIn";
@@ -14,9 +13,6 @@ import { DEFAULT_ARCA_ORIGIN } from "./electronSignIn";
 // selection must fall through to them without loading their host APIs.
 vi.mock("../../../desktop/src/data/contract", () => ({
   desktopData: { __host: "tauri" },
-}));
-vi.mock("../../../desktop/src/data/harness", () => ({
-  nativeHarnessData: { __host: "tauri" },
 }));
 vi.mock("../../../desktop/src/data/recording", () => ({
   recordingData: { __host: "tauri" },
@@ -66,7 +62,6 @@ describe("adapter runtime selection", () => {
   it("selects the Tauri implementations outside Electron", () => {
     expect(isElectronRuntime()).toBe(false);
     expect(selectDesktopData()).toEqual({ __host: "tauri" });
-    expect(selectHarnessData()).toEqual({ __host: "tauri" });
     expect(selectRecordingData()).toEqual({ __host: "tauri" });
   });
 
@@ -91,7 +86,6 @@ describe("adapter runtime selection", () => {
     const runtime = await createElectronRuntime(fakeBridge);
     expect(fakeBridge.harnessEndpoint).toHaveBeenCalledTimes(1);
     expect(runtime.data.listChatThreads).toBeTypeOf("function");
-    expect(runtime.harness.subscribe).toBeTypeOf("function");
     try {
       await expect(runtime.data.listChatThreads()).resolves.toEqual([]);
     } finally {
@@ -117,9 +111,9 @@ describe("adapter runtime selection", () => {
         ...bridge(),
         harnessEndpoint: async () => ({ baseUrl: `http://127.0.0.1:${server.port}` }),
       });
-      // listRuns goes to the wire regardless of the sign-in state (listMeetings
+      // The chat list goes to the wire regardless of the sign-in state (listMeetings
       // answers offline without a request while signed out).
-      await runtime.harness.listRuns().catch(() => undefined);
+      await runtime.data.listChatThreads().catch(() => undefined);
       expect(seen).not.toBeNull();
       expect(seen!.authorization).toBeUndefined();
     } finally {
@@ -151,7 +145,7 @@ describe("adapter runtime selection", () => {
     const runtime = await createElectronRuntime({
       ...bridge(),
       harnessEndpoint: async () => mode === "private only"
-        ? { baseUrl: privateUrl, chatBaseUrl: privateUrl, chatOnly: true }
+        ? { baseUrl: privateUrl, chatBaseUrl: privateUrl }
         : { baseUrl: configuredUrl, chatBaseUrl: privateUrl },
     });
     try {
@@ -198,7 +192,7 @@ describe("adapter runtime selection", () => {
     const runtime = await createElectronRuntime({
       ...bridge(),
       notes,
-      harnessEndpoint: async () => ({ baseUrl: "http://127.0.0.1:45203", chatBaseUrl: "http://127.0.0.1:45203", chatOnly: true }),
+      harnessEndpoint: async () => ({ baseUrl: "http://127.0.0.1:45203", chatBaseUrl: "http://127.0.0.1:45203" }),
     });
     try {
       const request = {

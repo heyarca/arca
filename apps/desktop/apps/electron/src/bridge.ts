@@ -7,8 +7,7 @@ export type ArcaAppInfo = { version: string; platform: NodeJS.Platform; buildSha
 // the paths after it are exactly the daemon's /v3 routes. The base URL points
 // at the shell's loopback proxy, which injects the caller secret: the bearer
 // never crosses this bridge, and null means the proxy is not up yet.
-/** `chatOnly`: no harnessd config, so the bundled chat daemon serves everything (it has no run routes). */
-export type HarnessEndpointInfo = { baseUrl: string; chatBaseUrl?: string; chatOnly?: boolean };
+export type HarnessEndpointInfo = { baseUrl: string; chatBaseUrl?: string };
 
 export type ArcaBridge = {
   agentSessions?: NonNullable<import("../../desktop/src/data/contract").DesktopData["agentSessions"]>;

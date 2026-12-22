@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { draftProblem, draftReview, writeCalendarReceipt, type CalendarAuthorization, type CalendarDraft, type CalendarEventApi, type CalendarListEntry, type CalendarWriteOutcome, type CalendarWriteRequest } from "../data/calendarEvents";
-import { asErrorBody } from "../data/harness";
+import { asErrorBody } from "../data/errorBody";
 import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
 import { Select, SelectItem } from "./Select";
