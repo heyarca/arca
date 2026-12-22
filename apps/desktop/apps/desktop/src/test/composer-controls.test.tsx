@@ -284,6 +284,23 @@ describe("projects", () => {
     expect(signals.map((signal) => signal.aborted)).toEqual([false]);
     if (reason === "unmount") unmount();
     await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+  it("learns a project added elsewhere with the first chat in it, and asks only once about a chat without one", async () => {
+    vi.useFakeTimers();
+    const rows: ChatThread[] = [{ ...threads[0]!, projectId: "scratch" }];
+    const projects = [{ id: "a", title: "Alpha", workspaceRoot: "/a" }];
+    const listProjects = vi.fn(async () => [...projects]);
+    render(<App data={fixtureData({ listChatThreads: async () => structuredClone(rows), listProjects })} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    // The first read, and one for the project the list never names.
+    expect(listProjects).toHaveBeenCalledTimes(2);
+    projects.push({ id: "b", title: "Beta", workspaceRoot: "/b" });
+    rows.push({ ...threads[0]!, id: "phone", title: "From the phone", projectId: "b" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    expect(listProjects).toHaveBeenCalledTimes(3);
+    fireEvent.click(screen.getByRole("button", { name: labels.projects }));
+    expect(screen.getByRole("menuitem", { name: "Beta" })).toBeTruthy();
+  });
+
     expect(signals.map((signal) => signal.aborted)).toEqual(reason === "unmount" ? [true] : [true, false]);
   });
 
