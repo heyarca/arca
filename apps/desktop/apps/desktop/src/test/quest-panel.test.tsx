@@ -1,21 +1,16 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
-import type { ChatProvider, ChatThread, DesktopData } from "../data/contract";
+import type { ChatProvider, DesktopData } from "../data/contract";
 import type { MemoryIndex, MemoryPromise } from "../data/memory";
 import labels from "../strings/en.json";
 import { fixtureData, identity, snapshot, startOnAgent } from "./fixtures";
 
-const at = "2026-12-01T08:00:00Z";
 const empty: MemoryIndex = { ownerId: "me", entries: [], decisions: [], promises: [] };
 const promise = (id: string, action: string, extra: Partial<MemoryPromise> = {}): MemoryPromise => ({
   id, action, promisorId: "me", beneficiaryId: "colleague", projectIds: [], status: "open",
   dueAt: null, dueLocalDate: null, dueTimezone: null, source: null, ...extra,
 });
-
-function thread(id: string, status: string): ChatThread {
-  return { id, status, title: id, createdAt: at, updatedAt: at, messages: [] };
-}
 
 function show(index: MemoryIndex, extra: Partial<DesktopData> = {}) {
   const data = fixtureData({
@@ -26,6 +21,7 @@ function show(index: MemoryIndex, extra: Partial<DesktopData> = {}) {
     ...extra,
   });
   render(<App data={data} />);
+  fireEvent.click(screen.getByRole("button", { name: labels.questShow }));
   return within(screen.getByRole("region", { name: labels.quests }));
 }
 
@@ -111,7 +107,6 @@ describe("Quests", () => {
   it("says what will appear on a new Mac, without made-up promises, and hides missing usage", async () => {
     const panel = show(empty);
     expect(await panel.findByText(labels.questTodayNew)).toBeTruthy();
-    expect(await panel.findByText(labels.questWorkersEmpty)).toBeTruthy();
     expect(panel.queryByRole("listitem")).toBeNull();
     expect(panel.queryByRole("heading", { name: labels.questUsage })).toBeNull();
   });
@@ -122,25 +117,19 @@ describe("Quests", () => {
     expect(panel.queryByText(labels.questTodayNew)).toBeNull();
   });
 
-  it("never claims nothing is due or running when it could not read that", async () => {
-    const panel = show(empty, { memoryIndex: async () => { throw new Error("locked"); }, listChatThreads: async () => { throw new Error("engine starting"); } });
+  it("never claims nothing is due when it could not read that", async () => {
+    const panel = show(empty, { memoryIndex: async () => { throw new Error("locked"); } });
     expect(await panel.findByText(labels.memoryUnavailable)).toBeTruthy();
     expect(panel.queryByText(labels.questTodayNew)).toBeNull();
     expect(panel.queryByText(labels.questTodayEmpty)).toBeNull();
-    expect(panel.queryByText(labels.questWorkersEmpty)).toBeNull();
   });
 
-  it("uses engine turn states and shows remaining quota only for signed-in providers", async () => {
+  it("shows remaining quota only for signed-in providers", async () => {
     const provider: ChatProvider = { id: "codex", name: "Codex", available: true, authStatus: "authenticated",
       models: [], accessModes: [], usageWindows: [{ id: "five-hour", label: "5-hour window", usedPercent: 27.5 }] };
     const panel = show(empty, {
-      listChatThreads: async () => ["running", "waiting", "queued", "preparing", "starting", "completed", "streaming"].map(status => thread(status, status)),
       listChatProviders: async () => [provider, { ...provider, id: "signed-out", name: "Signed out", authStatus: "unauthenticated" }],
     });
-    for (const title of ["running", "waiting", "queued", "preparing", "starting"]) {
-      expect(await panel.findByRole("button", { name: new RegExp(title) })).toBeTruthy();
-    }
-    expect(panel.queryByRole("button", { name: /completed|streaming/ })).toBeNull();
     expect(await panel.findByText("72.5% left")).toBeTruthy();
     expect(panel.queryByText("Signed out")).toBeNull();
   });

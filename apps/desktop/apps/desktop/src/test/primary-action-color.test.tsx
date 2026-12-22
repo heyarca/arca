@@ -11,7 +11,7 @@ import { LanguageProvider } from "../strings/language";
 import { readFileSync } from "node:fs";
 
 const sourceStyles = ["../design/tokens.css", "../design/base.css", "../styles/swift-shell.css",
-  "../styles/swift-chat.css", "../styles/chat-motion.css", "../styles/thread-list.css", "../styles/first-run.css", "../styles/talk.css", "../styles/quest-panel.css"]
+  "../styles/swift-chat.css", "../styles/chat-motion.css", "../styles/thread-list.css", "../styles/talk.css"]
   .map((path) => readFileSync(new URL(path, import.meta.url), "utf8")).join("\n");
 
 const root = document.documentElement;
@@ -65,18 +65,6 @@ describe("primary action chat color", () => {
     expect(root.style.getPropertyValue("--accent")).toBe("");
     expect(root.style.getPropertyValue("--onAccent")).toBe("");
     expect(root.style.getPropertyValue("--onAccentFilter")).toBe("");
-  });
-
-  it.each(["light", "dark"])("pairs the Quest count with readable cream and black ink in %s appearance", (appearance) => {
-    root.dataset.appearance = appearance;
-    render(<span className="quest-count">1</span>);
-    const count = screen.getByText("1");
-    for (const id of ["cream", "black"]) {
-      applyChatColor(id);
-      expect(getComputedStyle(count).background).toBe("var(--agent)");
-      expect(getComputedStyle(count).color).toBe("var(--onAccent)");
-      expect(contrast(token("--accent"), token("--onAccent"))).toBeGreaterThanOrEqual(4.5);
-    }
   });
 
   it.each(["light", "dark"])("updates Record and primary actions live and restores them in %s appearance", (appearance) => {

@@ -619,7 +619,7 @@ function projectLogo(data: DesktopData, project: ChatProject) {
 }
 
 // Turn states used by arca-harnessd desktop_chat::turns::in_progress.
-export function isChatTurnInProgress(thread: ChatThread | null) {
+function isChatTurnInProgress(thread: ChatThread | null) {
   return ["preparing", "queued", "starting", "running", "waiting"].includes(thread?.status ?? "");
 }
 

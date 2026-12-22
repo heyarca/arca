@@ -240,12 +240,15 @@ describe("desktop shell navigation", () => {
     await waitFor(() => expect(screen.queryByRole("article")).toBeNull());
   });
 
-  it("folds the quest panel away and back", async () => {
+  it("keeps the quests away until they are asked for, and as the person left them after a relaunch", async () => {
+    const first = render(<App data={fixtureData()} />);
+    fireEvent.click(await screen.findByRole("button", { name: labels.questShow }));
+    expect(screen.getByRole("region", { name: labels.quests })).toBeTruthy();
+    first.unmount();
     render(<App data={fixtureData()} />);
     const panel = within(await screen.findByRole("region", { name: labels.quests }));
     fireEvent.click(panel.getByRole("button", { name: labels.questHide }));
-    fireEvent.click(screen.getByRole("button", { name: labels.questShow }));
-    expect(screen.getByRole("button", { name: labels.questHide })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: labels.quests })).toBeNull();
   });
 
   it("opens account, profile and settings in one sheet from the account row and ⌘,", async () => {

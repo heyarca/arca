@@ -438,7 +438,7 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
         <ChatCanvas data={data} chat={chat} onOpenMain={() => props.onAskAgent()} draft={props.draft} onDraftUsed={props.onDraftUsed} onAskAbout={props.onAskAbout} onAgentSkills={props.onAgentSkills}
           onCalendarDraft={data.calendarEvents ? () => setCalendarRequest({ draft: emptyDraft() }) : undefined}
           welcomeExtra={<PhoneOffer signIn={signIn} />} owner={props.owner} onOpenNote={props.onOpenNote} />
-        <QuestPanel key={signIn.ownerGeneration} data={data} chat={chat} onOpenPromise={props.onOpenPromise} onOpenChat={props.onOpenChat} />
+        <QuestPanel key={signIn.ownerGeneration} data={data} onOpenPromise={props.onOpenPromise} onOpenChat={props.onOpenChat} />
       </div>
         : <Library key={props.notetaker.entry} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord}
           recording={props.recordingState} recordingControl={props.recordingControl} focus={props.notetaker.focus} startWiki={props.wiki} onWiki={props.onWiki}

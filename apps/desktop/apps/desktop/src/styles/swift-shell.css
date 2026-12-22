@@ -79,7 +79,7 @@ body { overflow: hidden; }
 }
 
 .workspace-loading { flex: 1; }
-.chat-stage { display: flex; flex: 1; min-height: 0; }
+.chat-stage { position: relative; display: flex; flex: 1; min-height: 0; }
 
 /* ⌘B hides the sidebar entirely; a small button brings it back. */
 .shell.swift-shell[data-sidebar-hidden] { grid-template-columns: minmax(0, 1fr); }

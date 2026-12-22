@@ -89,6 +89,7 @@ it("lists Arca's open asks in Quests and opens their chat", async () => {
     listChatThreads: async () => [thread], readChatThread,
     listOpenAsks: async () => [ask("late", "Send the report", { overdue: true, dueLocalDate: "2026-12-01" }), ask("b", "Create b.txt")],
   })} />);
+  fireEvent.click(screen.getByRole("button", { name: labels.questShow }));
   const panel = within(screen.getByRole("region", { name: labels.quests }));
   const section = within((await panel.findByRole("heading", { name: labels.questAsks })).closest("section")!);
   expect(section.getAllByRole("button").map(row => row.querySelector(".quest-item-title")?.textContent)).toEqual(["Send the report", "Create b.txt"]);

@@ -30,8 +30,6 @@
 .md-document .arca-markdown-task input { accent-color: #e8572a; width: 15px; height: 15px; translate: 0 2px; }
 .md-document .arca-markdown-task > div > :first-child { margin-top: 0; }
 .md-document .arca-markdown th { background: var(--surface); color: var(--ink); }
-/* The open document takes the quest panel's place, so the chat keeps a usable width. */
-.chat-stage:has(.md-panel) .quest-panel { display: none; }
 
 /* highlight.js tokens on the app palette, light and dark. */
 .md-document .hljs-keyword, .md-document .hljs-selector-tag, .md-document .hljs-built_in { color: #c0392b; }
