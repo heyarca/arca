@@ -193,8 +193,9 @@ async fn install(dir: &FsPath, files: &[File]) -> Result<PathBuf> {
     fs::create_dir(&staging.0)?;
     for file in files {
         let path = staging.0.join(file.name);
-        // Whisper can take over, so give up on a connection that could not finish in time anyway.
-        let patience = ["--speed-limit", "100000", "--speed-time", "60"];
+        // Below 270 kB/s the weights miss curl's 30 minutes, and curl would then start over twice.
+        // End each try after one slow minute instead, so that Whisper can take over.
+        let patience = ["--speed-limit", "270000", "--speed-time", "60"];
         fetch(
             &format!("{SOURCE}/{}", file.name),
             &path,
