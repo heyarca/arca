@@ -20,10 +20,11 @@ pub(super) fn is_deleted(s: &Meetings, id: Uuid) -> Result<bool> {
 pub(super) async fn text(
     State(s): State<MeetingsApp>,
     Path(id): Path<Uuid>,
+    phone: Option<Extension<super::super::idle::FromPhone>>,
 ) -> Result<Json<Value>> {
     let m = s.get(id)?;
     Ok(Json(
-        json!({"createdAt":m.created_at,"notes":promises::effective_notes(&s, &m)?,"segments":speakers::export_segments(&s, &m)?}),
+        json!({"createdAt":m.created_at,"notes":promises::effective_notes(&s, &m)?,"segments":speakers::export_segments(&s, &m, phone.is_none())?}),
     ))
 }
 
@@ -416,7 +417,7 @@ mod tests {
         let mut m = fixture(&app);
         m.phase = Phase::Complete;
         app.save(&m).unwrap();
-        let detail = super::super::detail(State(app.clone()), Path(m.id))
+        let detail = super::super::detail(State(app.clone()), Path(m.id), None)
             .await
             .unwrap()
             .0;
@@ -430,9 +431,9 @@ mod tests {
             &json!({"turns":[]}),
         )
         .unwrap();
-        let exported = text(State(app.clone()), Path(m.id)).await.unwrap().0;
+        let exported = text(State(app.clone()), Path(m.id), None).await.unwrap().0;
         assert_eq!(exported["segments"][0]["speaker"], "Rae");
-        let display = super::super::detail(State(app.clone()), Path(m.id))
+        let display = super::super::detail(State(app.clone()), Path(m.id), None)
             .await
             .unwrap()
             .0;
@@ -467,7 +468,7 @@ mod tests {
         let mut m = fixture(&s);
         m.phase = Phase::Complete;
         s.save(&m).unwrap();
-        let reply = text(State(s.clone()), Path(m.id)).await.unwrap().0;
+        let reply = text(State(s.clone()), Path(m.id), None).await.unwrap().0;
         assert_eq!(reply["segments"][0]["text"], "I will send the report.");
         assert_eq!(reply["notes"]["title"], "Review");
         assert!(s.drawing.lock().unwrap().is_empty());

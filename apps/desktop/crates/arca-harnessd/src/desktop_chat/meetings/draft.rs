@@ -34,8 +34,36 @@ fn path(s: &Meetings, id: Uuid) -> PathBuf {
     s.folder(id).join(NAME)
 }
 
+#[derive(Default, Serialize, Deserialize)]
+struct Stored {
+    #[serde(flatten)]
+    note: NoteDraft,
+    #[serde(default, skip_serializing_if = "is_false")]
+    confirmed_after_stop: bool,
+}
+
+// The stop decision is durable in meeting.json. It outranks both the last
+// saved opt-in and a delayed write from the live editor. Only an explicit
+// opt-in in the saved meeting may re-enable quoting the memo.
+fn effective(s: &Meetings, id: Uuid) -> (NoteDraft, bool) {
+    let Stored {
+        mut note,
+        confirmed_after_stop,
+    } = super::read::<Stored>(&path(s, id)).unwrap_or_default();
+    let omitted = !confirmed_after_stop
+        && match s.folder(id).join("meeting.json").try_exists() {
+            Ok(false) => false,
+            Ok(true) => s.get(id).map(|m| m.choice.omit_draft).unwrap_or(true),
+            Err(_) => true,
+        };
+    if omitted {
+        note.include_in_notes = false;
+    }
+    (note, omitted)
+}
+
 pub(super) fn load(s: &Meetings, id: Uuid) -> NoteDraft {
-    super::read::<NoteDraft>(&path(s, id)).unwrap_or_default()
+    effective(s, id).0
 }
 
 /// What note requests may quote: nothing unless the person opted this
@@ -94,15 +122,18 @@ pub(super) fn owned(s: &Meetings, id: Uuid) -> Result<bool> {
 }
 
 fn state(s: &Meetings, id: Uuid) -> Result<Json<Value>> {
-    let draft = load(s, id);
+    let (draft, omitted) = effective(s, id);
     let updated = fs::metadata(path(s, id))
         .and_then(|metadata| metadata.modified())
         .ok()
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .map(|since| since.as_millis() as u64);
-    Ok(Json(
-        json!({"text": draft.text, "includeInNotes": draft.include_in_notes, "updatedAt": updated}),
-    ))
+    let mut value =
+        json!({"text":draft.text, "includeInNotes":draft.include_in_notes, "updatedAt":updated});
+    if omitted {
+        value["omittedAtStop"] = json!(true);
+    }
+    Ok(Json(value))
 }
 
 pub(super) async fn read(
@@ -123,10 +154,27 @@ pub(super) struct SaveDraft {
     include_in_notes: bool,
 }
 
-pub(super) async fn save(
+#[derive(Default, Deserialize)]
+pub(super) struct Confirmation {
+    #[serde(default)]
+    saved: bool,
+}
+
+#[cfg(test)]
+async fn save(
+    state: State<MeetingsApp>,
+    phone: Option<Extension<FromPhone>>,
+    id: Path<Uuid>,
+    body: Json<SaveDraft>,
+) -> Result<Json<Value>> {
+    save_http(state, phone, id, Query(Confirmation::default()), body).await
+}
+
+pub(super) async fn save_http(
     State(s): State<MeetingsApp>,
     phone: Option<Extension<FromPhone>>,
     Path(id): Path<Uuid>,
+    Query(confirmation): Query<Confirmation>,
     Json(body): Json<SaveDraft>,
 ) -> Result<Json<Value>> {
     local_only(phone)?;
@@ -145,9 +193,14 @@ pub(super) async fn save(
         fs::create_dir_all(s.folder(id))?;
         write(
             &path(&s, id),
-            &NoteDraft {
-                text: body.text,
-                include_in_notes: body.include_in_notes,
+            &Stored {
+                confirmed_after_stop: confirmation.saved
+                    && body.include_in_notes
+                    && s.folder(id).join("meeting.json").is_file(),
+                note: NoteDraft {
+                    text: body.text,
+                    include_in_notes: body.include_in_notes,
+                },
             },
         )?;
     }
@@ -161,6 +214,39 @@ mod tests {
 
     fn service(path: &FsPath) -> MeetingsApp {
         service_with(path, share::Share::new(Arc::new(share::Offline)))
+    }
+
+    #[tokio::test]
+    async fn a_prior_opt_in_can_only_be_renewed_in_the_saved_note_after_a_failed_flush() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = service(tmp.path());
+        let mut m = fixture(&s);
+        m.choice = serde_json::from_value(json!({"omitDraft":true})).unwrap();
+        s.save(&m).unwrap();
+        let payload = || {
+            Json(SaveDraft {
+                text: "saved words".into(),
+                include_in_notes: true,
+            })
+        };
+        let _ = save(State(s.clone()), None, Path(m.id), payload())
+            .await
+            .unwrap();
+        assert_eq!(for_notes(&s, m.id), "");
+        assert_eq!(load(&s, m.id).text, "saved words");
+        let route = |confirmed| {
+            save_http(
+                State(s.clone()),
+                None,
+                Path(m.id),
+                Query(Confirmation { saved: confirmed }),
+                payload(),
+            )
+        };
+        let _ = route(true).await.unwrap();
+        assert_eq!(for_notes(&s, m.id), "saved words");
+        let _ = route(false).await.unwrap();
+        assert_eq!(for_notes(&s, m.id), "");
     }
 
     #[tokio::test]

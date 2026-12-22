@@ -122,7 +122,7 @@ pub(super) async fn command(
             }
         });
     } else if action == "stop" || action == "recover" {
-        let (id, created_at, window, approval) = if action == "recover" {
+        let (id, created_at, window, approval, labels) = if action == "recover" {
             if slot.is_some() {
                 return Err(Failure("a recording is already active"));
             }
@@ -150,15 +150,20 @@ pub(super) async fn command(
                 },
                 |window| window.started_at_ms,
             );
-            (id, created_at, window, scribe::Approval::Local)
+            (id, created_at, window, scribe::Approval::Local, Vec::new())
         } else {
+            // A draft flush may finish after another control has stopped
+            // this session and the user has already started a new one.
+            let active = slot.as_ref().ok_or(Failure("no active recording"))?;
+            if choice.expected_session_id.is_some_and(|id| id != active.id) {
+                return Err(Failure(RECORDING_CHANGED));
+            }
             let local = matches!(choice.transcription, scribe::Mode::Local);
             if local {
-                let active = slot.as_ref().ok_or(Failure("no active recording"))?;
                 auto_yes::set_private(&s, active.id, true)?;
             }
             let mut active = slot.take().ok_or(Failure("no active recording"))?;
-            s.live.clear(active.id);
+            let labels = s.live.finish(active.id);
             if let Err(error) = active.recording.stop() {
                 s.report(active.id, "interrupted");
                 return Err(error.into());
@@ -180,10 +185,11 @@ pub(super) async fn command(
                 } else {
                     active.approval
                 },
+                labels,
             )
         };
         fs::create_dir_all(s.folder(id))?;
-        s.enqueue(id, choice, created_at, window, approval)?;
+        s.enqueue(id, choice, created_at, window, approval, labels)?;
         return Ok(Json(json!(id)));
     } else if action == "pause" || action == "resume" {
         let a = slot.as_mut().ok_or(Failure("no active recording"))?;
@@ -315,6 +321,44 @@ mod tests {
             Json(Choice::default()),
         )
         .await
+    }
+
+    #[tokio::test]
+    async fn a_delayed_stop_cannot_end_a_new_session_or_quote_a_stale_draft() {
+        let (app, _temp) = fixture_service(true, true);
+        let _worker = app.worker.lock().await;
+        let status = run(&app, "start").await.unwrap().0;
+        let id = Uuid::parse_str(status["sessionId"].as_str().unwrap()).unwrap();
+        assert!(poll(&app, id).await);
+        fs::create_dir_all(app.folder(id)).unwrap();
+        let path = app.folder(id).join("draft.json");
+        let previous = json!({"text":"private typed text","includeInNotes":true});
+        write(&path, &previous).unwrap();
+        let stop = |expected| {
+            command(
+                State(app.clone()),
+                Path("stop".into()),
+                Json(
+                    serde_json::from_value(json!({"expectedSessionId":expected,"omitDraft":true}))
+                        .unwrap(),
+                ),
+            )
+        };
+        assert!(stop(Uuid::new_v4()).await.is_err());
+        assert_eq!(run(&app, "status").await.unwrap().0["sessionId"], json!(id));
+        assert_eq!(stop(id).await.unwrap().0, json!(id));
+        assert_eq!(draft::load(&app, id).text, "private typed text");
+        assert!(draft::for_notes(&app, id).is_empty());
+        // A late autosave cannot turn consent back on, even after a restart.
+        write(&path, &previous).unwrap();
+        assert!(draft::for_notes(&app, id).is_empty());
+        assert_eq!(
+            draft::read(State(app.clone()), None, Path(id))
+                .await
+                .unwrap()
+                .0["includeInNotes"],
+            false
+        );
     }
 
     #[test]

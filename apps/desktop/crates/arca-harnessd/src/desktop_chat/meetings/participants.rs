@@ -41,11 +41,11 @@ pub(super) struct Participant {
 
 #[derive(Deserialize)]
 pub(super) struct Named {
-    name: String,
+    pub(super) name: String,
     pub segment: usize,
 }
 
-pub(super) const INSTRUCTION: &str = r#"In "participants", list only other people the transcript identifies as present (speaking, being addressed, or joining). Cite the original segment index containing each name. Exclude the recorder, first-person labels, unnamed voices, invitees without transcript evidence, and people merely discussed. A microphone self-introduction is the recorder. Use [] if nobody can be identified."#;
+pub(super) const INSTRUCTION: &str = r#"In "participants", list only other people the transcript identifies as present (speaking, being addressed, or joining). Cite the original segment index containing each name. Exclude the recorder, first-person labels, unnamed voices, invitees without transcript evidence, and people merely discussed. A shared microphone may carry several people. Do not infer the recorder from the channel. Use [] if nobody can be identified."#;
 
 pub(super) fn normalized(name: &str) -> String {
     name.split_whitespace()
@@ -55,7 +55,7 @@ pub(super) fn normalized(name: &str) -> String {
 }
 
 /// Korean names are cited with an honorific or grammatical particle attached.
-const KOREAN_NAME_ENDINGS: [&str; 19] = [
+const KOREAN_NAME_ENDINGS: &[&str] = &[
     "님",
     "님이",
     "님은",
@@ -63,6 +63,10 @@ const KOREAN_NAME_ENDINGS: [&str; 19] = [
     "님도",
     "씨",
     "씨가",
+    "쌤",
+    "쌤이",
+    "선생님",
+    "선생님이",
     "이",
     "가",
     "은",
@@ -75,11 +79,13 @@ const KOREAN_NAME_ENDINGS: [&str; 19] = [
     "입니다",
     "예요",
     "이에요",
+    "라고",
+    "이라고",
 ];
 
 /// Whether one transcript segment names this person: the plain name, or a
 /// Korean name followed by an honorific or grammatical particle.
-fn transcript_evidences_segment(text: &str, key: &str) -> bool {
+pub(super) fn transcript_evidences_segment(text: &str, key: &str) -> bool {
     if key.is_empty() {
         return false;
     }
@@ -94,7 +100,7 @@ fn transcript_evidences_segment(text: &str, key: &str) -> bool {
 
 /// Whether the transcript itself names this person, independent of any
 /// calendar attribution.
-fn transcript_evidences(m: &Meeting, name: &str) -> bool {
+pub(super) fn transcript_evidences(m: &Meeting, name: &str) -> bool {
     let key = normalized(name);
     !key.is_empty()
         && m.segments
@@ -800,6 +806,26 @@ mod tests {
 
     fn service(path: &FsPath) -> MeetingsApp {
         service_with(path, share::Share::new(Arc::new(share::Offline)))
+    }
+
+    #[test]
+    fn self_introductions_require_the_spoken_name_including_its_real_boundaries() {
+        assert!(transcript_evidences_segment(
+            "저는 개발팀 김하윤이라고 합니다.",
+            "김하윤"
+        ));
+        assert!(transcript_evidences_segment(
+            "구매팀 유정아라고 합니다.",
+            "유정아"
+        ));
+        assert!(!transcript_evidences_segment(
+            "구매팀 유정아라고 합니다.",
+            "정아"
+        ));
+        assert!(!transcript_evidences_segment(
+            "개발팀 김하윤이라고 합니다.",
+            "김하은"
+        ));
     }
 
     fn calendar_row(name: &str, email: Option<&str>) -> Participant {
