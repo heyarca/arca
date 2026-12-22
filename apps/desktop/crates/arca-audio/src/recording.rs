@@ -78,6 +78,11 @@ impl Recording {
         }
     }
 
+    /// Whether there is a microphone to `poll`. Without one, `resume` opens it again.
+    pub fn is_open(&self) -> bool {
+        self.active.is_some()
+    }
+
     /// For another thread, in case the microphone gets stuck while it opens.
     pub fn opening(&self) -> Opening {
         self.opening.clone()

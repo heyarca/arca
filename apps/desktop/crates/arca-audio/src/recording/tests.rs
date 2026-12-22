@@ -185,6 +185,8 @@ fn a_recording_given_up_while_its_microphone_is_stuck_writes_nothing_more() {
         std::thread::sleep(Duration::from_millis(1));
     }
     assert!(opening.in_progress() && opening.abandon());
+    // Whoever gives up second does not have to wait for it either.
+    assert!(!opening.in_progress() && opening.abandon());
 
     // Its session can be finished without waiting for the stuck call.
     let nothing = Box::new(Scripted::default());

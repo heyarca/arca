@@ -15,10 +15,11 @@ impl Opening {
         self.0.load(Ordering::Acquire) == OPENING
     }
 
-    /// Returns true only when the microphone was being opened. The recording then writes nothing
-    /// more and fails once the stuck call returns, so its session can be finished without it.
+    /// Returns true when the microphone was being opened, also when it was given up before. The
+    /// recording then writes nothing more and fails once the stuck call returns, so its session can
+    /// be finished without it.
     pub fn abandon(&self) -> bool {
-        self.step(OPENING, ABANDONED)
+        self.step(OPENING, ABANDONED) || self.0.load(Ordering::Acquire) == ABANDONED
     }
 
     pub(crate) fn begin(&self) {
