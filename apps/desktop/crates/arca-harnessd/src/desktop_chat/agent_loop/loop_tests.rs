@@ -577,6 +577,8 @@ async fn a_model_without_the_tool_free_call_writes_in_a_thread_nobody_sees() {
         // It is gone, and the main chat's own thread was not used.
         let gone = f.commands("thread.delete");
         assert_eq!(gone[0]["threadId"], id.as_str(), "{name}");
+        let folders = std::fs::read_dir(f.dir.path().join("scratch")).unwrap();
+        assert_eq!(folders.count(), 1, "{name}: only the main chat's folder");
         assert!(captain::load(f.dir.path()).drafts.is_empty(), "{name}");
         assert_eq!(f.commands("message.dispatch").len(), 1, "{name}");
         assert!(f.commands("thread.runtime-mode.set").is_empty(), "{name}");

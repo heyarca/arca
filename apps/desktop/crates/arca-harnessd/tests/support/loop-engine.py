@@ -211,6 +211,10 @@ def stop_run(thread_id, run_id, asked):
 def launch(payload):
     strategy = payload["workspaceStrategy"]
     path = None
+    if payload["projectId"] == "scratch":
+        path = profile / "scratch" / str(number())
+        path.mkdir(parents=True)
+        path = str(path)
     if strategy["type"] == "worktree":
         project = find(fixture()["projects"], "id", payload["projectId"])
         path = str(profile / f"checkout-{number()}")

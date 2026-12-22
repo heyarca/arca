@@ -73,5 +73,10 @@ async fn remove(s: &App, id: &str) -> Result<()> {
         &json!({"type":"thread.delete","commandId":random_id(),"threadId":id}),
     )
     .await?;
+    // The engine keeps the folder it made for the thread. Nothing was written there, and one that
+    // is not empty after all stays.
+    if let Some(folder) = thread["worktreePath"].as_str() {
+        let _ = std::fs::remove_dir(folder);
+    }
     Ok(())
 }
