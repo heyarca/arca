@@ -1,5 +1,5 @@
 .snapshot-section { display: grid; gap: 10px; }
-.snapshot-section h3, .snapshot-insights h3 {
+.snapshot-section h3, .snapshot-section h4 {
   margin: 0;
   color: var(--ink);
   font: 600 14px/20px var(--font);
@@ -16,13 +16,13 @@
 .snapshot-section textarea { width: 100%; box-sizing: border-box; resize: vertical; }
 .snapshot-section textarea:focus-visible { outline: 2px solid var(--agent); }
 .snapshot-actions, .snapshot-insights-heading { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.snapshot-insights { margin-top: 16px; }
-.snapshot-insights-heading { justify-content: space-between; margin-bottom: 8px; }
-.snapshot-insights-heading h2 { margin: 0; }
+.snapshot-insights-heading { justify-content: space-between; }
 .snapshot-insights-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
   gap: 16px;
-  margin-top: 14px;
 }
-.snapshot-insights-grid h3 { margin-bottom: 6px; }
+.snapshot-rows { list-style: none; margin: 0; padding: 0; display: grid; }
+.snapshot-rows li { display: flex; align-items: center; gap: 10px; min-height: 32px; font: 500 14px/20px var(--font); }
+.snapshot-rows span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.snapshot-rows span:last-child { margin-inline-start: auto; flex: none; color: var(--mute); font: 400 13px/18px var(--font); }

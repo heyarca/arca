@@ -29,11 +29,11 @@ describe("desktop shell navigation", () => {
     await screen.findByText(labels.emptyChats);
   });
 
-  it("shows exactly Chat, Memory, Insights, World and no Library, Day, Condition or Profile", async () => {
+  it("shows exactly Chat, Memory, World and no Library, Day, Condition or Profile", async () => {
     render(<App data={fixtureData()} />);
     const nav = within(screen.getByRole("navigation"));
     expect(nav.getAllByRole("button").map((button) => button.getAttribute("aria-label")))
-      .toEqual([labels.chat, labels.memory, labels.insights, labels.world]);
+      .toEqual([labels.chat, labels.memory, labels.world]);
     expect(screen.queryByText(labels.onThisMac)).toBeNull();
     for (const gone of [labels.library, labels.day, labels.condition, labels.profile]) expect(nav.queryByRole("button", { name: gone })).toBeNull();
     await screen.findByText(labels.emptyChats);
@@ -216,11 +216,8 @@ describe("desktop shell navigation", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("opens Memory on the local Brain and Insights from the stored insight memories", async () => {
+  it("opens Memory on the local Brain", async () => {
     render(<App data={fixtureData({
-      memoryGraph: async () => ({ nodes: [
-        { id: "d", label: "Mina reviews the draft by Friday", kind: "insight", createdAt: at, source: "meeting", text: "" },
-      ], edges: [] }),
       memoryIndex: async () => ({ ownerId: "me", entries: [{ id: "p", kind: "project", name: "Arca desktop", lastAt: 1, role: null, org: null }], promises: [], decisions: [], memoryCount: 3 }),
       memoryEntity: async () => ({ entity: { id: "p", kind: "project", name: "Arca desktop" }, facts: [], history: [], owedBy: [], owedTo: [], events: [], links: [] }),
       memorySearch: async () => ({ claims: [] }),
@@ -229,10 +226,6 @@ describe("desktop shell navigation", () => {
     fireEvent.click(await screen.findByRole("tab", { name: labels.memoryProjects }));
     fireEvent.click(await screen.findByRole("button", { name: "Arca desktop" }));
     expect(await within(screen.getByRole("article")).findByRole("heading", { name: "Arca desktop" })).toBeTruthy();
-    fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.insights }));
-    // The insight memory is what Actions lists on its Insights side.
-    const connections = within(await screen.findByRole("region", { name: labels.insightsConnections }));
-    expect(connections.getByText("Mina reviews the draft by Friday")).toBeTruthy();
   });
 
   const ai = (driver: string, state: ChatProvider["state"], available = state === "ready"): ChatProvider => ({
@@ -306,17 +299,8 @@ describe("desktop shell navigation", () => {
     expect(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.memory }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("shows Actions' week from real sources and opens World as the office", async () => {
-    render(<App data={fixtureData({
-      listChatThreads: async () => threads.map((thread) => ({ ...thread, updatedAt: new Date().toISOString(),
-        messages: thread.messages.map(m => ({ ...m, createdAt: new Date().toISOString() })) })),
-      skillCatalog: async () => [{ id: "web", nameKo: "웹 검색", nameEn: "Web search", blurbKo: "", blurbEn: "Searches the web.",
-        requirement: { kind: "anthropic" }, tryPromptKo: "오늘 환율", tryPromptEn: "Check today's USD/KRW rate" }],
-    })} />);
-    await screen.findByText(labels.mainChat);
-    fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.insights }));
-    const week = within(await screen.findByRole("region", { name: labels.weekChanges }));
-    expect(week.getByText(labels.deltaChats).parentElement?.textContent).toContain("3");
+  it("opens World as the office", async () => {
+    render(<App data={fixtureData()} />);
     fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.world }));
     expect(await screen.findByRole("group", { name: labels.world })).toBeTruthy();
   });

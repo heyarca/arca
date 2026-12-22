@@ -1,8 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { App } from "../src/App";
-import type { LocalViewData } from "../src/App";
 import type { ChatThread, Meeting } from "../src/data/contract";
-import type { ApprovalSummary, EventsPage, HarnessData, RunEvent, RunSummary } from "../src/data/harness";
 import type { RecordingData, RecordingStatus } from "../src/data/recording";
 import { fixtureData, identity, meeting, relayConnection, snapshot } from "../src/test/fixtures";
 
@@ -79,40 +77,7 @@ function fixture() {
     pause: async () => record({ ...status, phase: "paused" }), resume: async () => record({ ...status, phase: "recording" }),
     stop: async () => { record({ ...status, phase: "finished" }); return "synthetic-recording"; }, recover: async () => "synthetic-recording",
   };
-  const at = "2026-11-26T13:15:00Z";
-  const approval: ApprovalSummary = { approvalId: "fixture-approval", runId: "fixture-run", state: "pending", action: { type: "gitPush", remote: "origin", branch: "feature/recording-controls", commit: "0123456789abcdef" }, expiresAt: "2027-01-01T00:00:00Z" };
-  let run: RunSummary = { runId: "fixture-run", projectId: "synthetic-project", threadId: "fixture-thread", state: "awaitingApproval", lastEventSequence: 6, createdAt: at, updatedAt: at };
-  const runEvents: RunEvent[] = [
-    { sequence: 1, runId: run.runId, at, kind: { type: "userMessage", text: "Update the recording controls" } },
-    { sequence: 2, runId: run.runId, at, kind: { type: "stateChanged", from: "queued", to: "running" } },
-    { sequence: 3, runId: run.runId, at, kind: { type: "workflowStep", step: "test", status: "succeeded" } },
-    { sequence: 4, runId: run.runId, at, kind: { type: "agentMessage", text: "The recording controls are ready. Tests pass and the changes are ready to push." } },
-    { sequence: 5, runId: run.runId, at, kind: { type: "approvalRequested", approval } },
-    { sequence: 6, runId: run.runId, at, kind: { type: "stateChanged", from: "running", to: "awaitingApproval" } },
-  ];
-  const callbacks = new Set<(p: EventsPage) => void>();
-  const harness: HarnessData = {
-    listRuns: async () => [{ run, title: "Update the recording controls" }, { run: { ...run, runId: "finished-run", state: "succeeded" }, title: "Review the meeting notes" },
-      { run: { ...run, runId: "working-run", state: "running" }, title: "Port the color system" }],
-    getRun: async (id) => id === "finished-run" ? { ...run, runId: id, state: "succeeded" } : run,
-    subscribe: async (id, _cursor, cb) => { callbacks.add(cb); cb({ type: "snapshot", ownerGeneration: 1, run: id === "finished-run" ? { ...run, runId: id, state: "succeeded" } : run, events: id === run.runId ? runEvents : [] }); return () => { callbacks.delete(cb); }; },
-    createRun: async () => { run = { ...run, state: "queued" }; return run; }, postMessage: async () => run,
-    stopRun: async () => { run = { ...run, state: "stopped", lastEventSequence: run.lastEventSequence + 1 }; return run; },
-    respondApproval: async (_id, request) => ({ ...approval, state: request.decision === "reject" ? "rejected" : "succeeded" }),
-  };
-  const now = new Date().toISOString();
-  const localViews: LocalViewData = {
-    day: { tracker: { enabled: true, permissionNeeded: false, intervalMinutes: 5, digestHour: 21 },
-      summaries: [{ id: "design", appName: "Figma", minutes: 45, seconds: 2700, lastActiveAt: now }, { id: "editor", appName: "Editor", minutes: 25, seconds: 1500, lastActiveAt: now }], snapshots: 3, wrapUps: [] },
-    memory: { nodes: [
-      { id: "self", label: "Me", kind: "user", createdAt: now, source: "Synthetic fixture" },
-      { id: "project", label: "Arca design", kind: "project", createdAt: now, source: "Synthetic fixture", text: "Bring the native desktop layouts into Arca." },
-      { id: "preference", label: "Readable notes", kind: "preference", createdAt: now, source: "Synthetic fixture", text: "Keep the notes readable in both themes." },
-    ], edges: [{ id: "self-project", a: "self", b: "project", strength: 1 }, { id: "project-preference", a: "project", b: "preference", strength: .7 }] },
-    condition: { enabled: true, lastRefreshAt: now, phoneLink: { phoneSeen: true, relayedAt: now },
-      today: { scores: { readiness: 72, stress: 36, sleep: 80 }, sleep: { asleepMinutes: 450, deepMinutes: 90, remMinutes: 100, coreMinutes: 260, awakenings: 1 }, meals: [], loggedCalories: 0, deepMeasures: [] } },
-  };
-  return { data, recording, harness, localViews };
+  return { data, recording };
 }
 
 export function UiFixture() {

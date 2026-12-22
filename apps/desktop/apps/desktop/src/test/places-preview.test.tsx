@@ -1,18 +1,12 @@
-import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { MemoryWiki } from "../screens/MemoryWiki";
-import { ActionsPlace } from "../screens/ActionsPlace";
-import { useChat } from "../data/useChat";
-import type { ChatThread, DesktopData } from "../data/contract";
+import type { DesktopData } from "../data/contract";
 import type { MemoryIndex, MemoryPage } from "../data/memory";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
 
 const labels = catalogs.en;
-const now = () => new Date().toISOString();
-const thread = (id: string, title: string): ChatThread => ({ id, title, createdAt: now(), updatedAt: now(),
-  messages: [{ id: `${id}-m`, role: "user", markdown: "hi", createdAt: now() }] });
 const emptyIndex: MemoryIndex = { ownerId: "me", entries: [], promises: [], decisions: [] };
 const noMeetings = {
   list: async () => ({ meetings: [], promises: [] }), recent: async () => [], detail: async () => { throw new Error("unused"); },
@@ -61,36 +55,4 @@ describe("place previews: sample when empty, real when there is data", () => {
     expect(screen.queryByText("Hana Kim")).toBeNull();
   });
 
-  it("Actions samples the empty ledger and focus panels and replaces them with real rows", async () => {
-    const recaps = { docs: [], unseen: [], seen: new Set<string>(), markSeen: () => {}, fresh: null, dismissFresh: () => {}, enabled: false };
-    const props = { recaps, onOpenPromise: () => {}, onOpenChat: () => {}, onOpenRuns: () => {} };
-    const data = fixtureData({ memoryIndex: async () => emptyIndex, listChatThreads: async () => [] });
-    function Empty() { return <ActionsPlace data={data} chat={useChat(data)} {...props} />; }
-    const view = render(<Empty />);
-    for (const name of [labels.ledgerTitle, labels.focusTitle]) {
-      expectHonest(await screen.findByRole("region", { name: `${name} · ${labels.sampleTag}` }));
-    }
-    expect(screen.queryByRole("region", { name: labels.ledgerTitle })).toBeNull();
-    view.unmount();
-    const owed: MemoryIndex = { ...emptyIndex, entries: [{ id: "p1", kind: "person", name: "Yeo Joonho", lastAt: Date.now(), role: null, org: null }],
-      promises: [{ id: "x", promisorId: "me", beneficiaryId: "p1", projectIds: [], action: "Send the deck", status: "open", dueAt: null, dueLocalDate: null, dueTimezone: null, source: null }] };
-    const filled = fixtureData({ memoryIndex: async () => owed, listChatThreads: async () => [thread("t1", "Ship it")] });
-    function Filled() { return <ActionsPlace data={filled} chat={useChat(filled)} {...props} />; }
-    render(<Filled />);
-    const ledgerPanel = await screen.findByRole("region", { name: labels.ledgerTitle });
-    expect(within(ledgerPanel).getByText("Yeo Joonho")).toBeTruthy();
-    expect(screen.queryByRole("region", { name: `${labels.ledgerTitle} · ${labels.sampleTag}` })).toBeNull();
-    expect(screen.queryByText("Taemin Kang")).toBeNull();
-  });
-});
-
-describe("Actions readability", () => {
-  const css = readFileSync("src/styles/actions-place.css", "utf8");
-  it("never cuts a name with an ellipsis or sets text under 13px", () => {
-    expect(css).not.toMatch(/text-overflow:\s*ellipsis/);
-    expect([...css.matchAll(/font:\s*\d+\s+(\d+)px/g)].filter(([, size]) => Number(size) < 13)).toEqual([]);
-  });
-  it("keeps Korean words whole", () => {
-    expect(css).toMatch(/\.actions-half:lang\(ko\)\s*\{[^}]*word-break:\s*keep-all/);
-  });
 });

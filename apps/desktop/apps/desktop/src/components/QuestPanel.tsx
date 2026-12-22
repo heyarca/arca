@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { ChatAsk, ChatProvider, DesktopData } from "../data/contract";
 import { hasMemory, isOverdue, openOwnerPromises } from "../data/memory";
+import type { MemoryPromise } from "../data/memory";
 import { isChatTurnInProgress, type useChat } from "../data/useChat";
 import { useMemoryIndex } from "../data/useMemoryIndex";
 import { pollWhileVisible } from "../data/visiblePolling";
@@ -18,6 +19,8 @@ const USAGE_LABELS: ReadonlyMap<string, StringKey> = new Map([
   ["Monthly credit limit", "questUsageMonthlyCredits"],
 ]);
 const STORAGE_KEY = "arcaQuestPanel";
+/** How long a checked promise can be unchecked before it is written: the ledger never reopens a closed one. */
+const CHECK_MS = 4000;
 
 function readOpen() {
   try { return localStorage.getItem(STORAGE_KEY) !== "closed"; } catch { return true; }
@@ -113,18 +116,8 @@ export function QuestPanel({ data, chat, onOpenChat, onOpenPromise }: {
         <button type="button" className="icon-button subtle" onClick={toggle} aria-expanded="true" aria-label={t("questHide")} title={t("questHide")}><Icon name="sidebarRight" /></button>
       </header>
       <QuestSection title={t("questToday")} count={count}>
-        {count > 0 && <QuestItems limit={5}>{promises.map(promise => {
-          const overdue = isOverdue(promise, now);
-          return <li key={promise.id}>
-            <button type="button" className="quest-item" onClick={() => onOpenPromise(promise.id)}>
-              <span className="quest-check"><SwiftGlyph name={overdue ? "alert" : "checklist"} /></span>
-              <span className="quest-item-text"><span className="quest-item-title">{promise.action}</span>
-                <span className="quest-item-meta" data-overdue={overdue || undefined}>
-                  {t(overdue ? "memoryOverdue" : promise.promisorId === index?.ownerId ? "memoryIOwe" : "memoryOwedToMe")}
-                </span></span>
-            </button>
-          </li>;
-        })}</QuestItems>}
+        {count > 0 && <QuestItems limit={5}>{promises.map(promise => <PromiseItem key={promise.id} promise={promise} overdue={isOverdue(promise, now)}
+          mine={promise.promisorId === index?.ownerId} complete={data.completePromise} onOpen={() => onOpenPromise(promise.id)} />)}</QuestItems>}
         {!memory || memoryFailed ? <p className="quest-note">{t("memoryUnavailable")}</p>
           : !index ? <p className="quest-note" role="status">{t("loading")}</p>
             : count === 0 && <p className="quest-note">{t(newHere ? "questTodayNew" : "questTodayEmpty")}</p>}
@@ -162,6 +155,40 @@ export function QuestPanel({ data, chat, onOpenChat, onOpenPromise }: {
       </QuestSection>}
     </section>
   );
+}
+
+/** One promise: a check on the left closes it, the rest of the row opens its page. */
+function PromiseItem({ promise, overdue, mine, complete, onOpen }: {
+  promise: MemoryPromise; overdue: boolean; mine: boolean; complete: DesktopData["completePromise"]; onOpen: () => void;
+}) {
+  const { t } = useLanguage();
+  const [checked, setChecked] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const pending = useRef(false);
+  useEffect(() => {
+    if (!checked || !complete) return;
+    const write = () => {
+      if (!pending.current) return;
+      pending.current = false;
+      complete(promise.id).catch(() => { setChecked(false); setFailed(true); });
+    };
+    const timer = setTimeout(write, CHECK_MS);
+    // Leaving the panel writes a waiting check now rather than dropping it.
+    return () => { clearTimeout(timer); write(); };
+  }, [checked, complete, promise.id]);
+  const glyph = <SwiftGlyph name={checked ? "done" : overdue ? "alert" : "checklist"} />;
+  return <li className="quest-promise" data-checked={checked || undefined}>
+    {complete ? <button type="button" className="quest-check" aria-pressed={checked} aria-label={t("todoCheck").replace("{title}", promise.action)}
+      title={t("todoCheck").replace("{title}", promise.action)}
+      onClick={() => { pending.current = !checked; setFailed(false); setChecked(!checked); }}>{glyph}</button>
+      : <span className="quest-check">{glyph}</span>}
+    <button type="button" className="quest-item" onClick={onOpen}>
+      <span className="quest-item-text"><span className="quest-item-title">{promise.action}</span>
+        <span className="quest-item-meta" data-overdue={failed || overdue || undefined} role={failed ? "alert" : undefined}>
+          {t(failed ? "todoFailed" : overdue ? "memoryOverdue" : mine ? "memoryIOwe" : "memoryOwedToMe")}
+        </span></span>
+    </button>
+  </li>;
 }
 
 function QuestSection({ title, count, children }: { title: string; count: number | null; children: ReactNode }) {

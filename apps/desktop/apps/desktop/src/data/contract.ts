@@ -1,7 +1,7 @@
 import { Channel } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { commands, events } from "../bindings";
-import type { ChatMessage as NativeChatMessage, ChatStreamFrame, ChatThread as NativeChatThread, DeviceAuthorization, DevicePoll, MeetingList_Serialize, MeetingRead_Serialize, MemoryGraph_Serialize, Profile_Serialize, RelayConnection, RelayRepository, Scoped, SignInStateChanged_Serialize, SignInState_Serialize } from "../bindings";
+import type { ChatMessage as NativeChatMessage, ChatStreamFrame, ChatThread as NativeChatThread, DeviceAuthorization, DevicePoll, MeetingList_Serialize, MeetingRead_Serialize, Profile_Serialize, RelayConnection, RelayRepository, Scoped, SignInStateChanged_Serialize, SignInState_Serialize } from "../bindings";
 
 import type { GestureReceipt, GestureRequest } from "./brain";
 import type { MemoryClaim, MemoryDay, MemoryIndex, MemoryPage } from "./memory";
@@ -18,7 +18,6 @@ export type Repository = RelayRepository;
 export type { AccountIdentity_Serialize as AccountIdentity } from "../bindings";
 export type SignInState = SignInState_Serialize;
 export type SignInSnapshot = SignInStateChanged_Serialize;
-export type MemoryGraph = MemoryGraph_Serialize;
 export type CloudProfile = Profile_Serialize;
 
 export type AttachState =
@@ -469,9 +468,6 @@ export interface DesktopData {
     /** Hides delivered bodies; the daemon keeps the dedup ledger and audit. */
     clearHistory(expectedRevision: number): Promise<BriefingState>;
   };
-  chatActivityDays?(): Promise<string[]>;
-  /** The Actions place's daemon routes: asks, to-dos, promise state, kept promises and recaps. */
-  actions?: import("./actionsApi").ActionsApi;
   /** Reviewed calendar events: writable calendars and one confirmed write per draft. */
   calendarEvents?: import("./calendarEvents").CalendarEventApi;
   /** World's agents: recent threads and their sub-agents, grouped by project (`GET /v3/chat/world`). */
@@ -612,7 +608,6 @@ export interface DesktopData {
   searchChatThreads?(query: string): Promise<ThreadSearchHit[]>;
   copyMarkdownCode(code: string): Promise<void>;
   openMarkdownLink(url: string): Promise<void>;
-  memoryGraph(): Promise<MemoryGraph>;
   /** Notes on this Mac (an Obsidian vault, Arca's memories file) for Memory; the Electron shell only. */
   notes?: import("./notes").NotesData;
   /** Notes the person writes in Memory, kept in the local Brain (desktop_chat/notes.rs). */
@@ -624,6 +619,8 @@ export interface DesktopData {
   actOnAsk?(threadId: string, askId: string, action: AskAction): Promise<{ asks: ChatAsk[] }>;
   /** GET /v3/chat/asks: Arca's open asks across every chat, a due date first. */
   listOpenAsks?(): Promise<ChatAsk[]>;
+  /** POST /v3/brain/promises/{id}/state: closes a promise as done. A closed promise cannot be opened again. */
+  completePromise?(id: string): Promise<void>;
   /** GET /v3/skills: the built-in skill catalog. */
   skillCatalog?(): Promise<SkillEntry[]>;
   agentSkillLinks?: {
@@ -676,7 +673,6 @@ export const desktopData: DesktopData = {
   deleteChatThread: async (threadId) => { await unwrap(commands.chatDeleteThread(threadId)); },
   copyMarkdownCode: async (code) => { await unwrap(commands.copyText(code)); },
   openMarkdownLink: async (url) => { await unwrap(commands.openExternalLink(url)); },
-  memoryGraph: () => unwrap(commands.memoryListNodes()),
   cloudProfile: () => unwrap(commands.profileGet()),
   saveCloudProfile: (profile) => unwrap(commands.profileSave(profile)),
 };

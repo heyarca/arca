@@ -1,10 +1,8 @@
 import type { Language } from "../strings/catalog";
 
-// Preview content for empty places: what a filled Memory or Insights looks like.
+// Preview content for empty places: what a filled Memory looks like.
 // It is only ever rendered inside <Sample>, which tags it "Sample", dims it and makes it inert, and
 // only when the real source has nothing. Names and numbers are made up and never mixed into real lists.
-// Each place gets its own slice of one life: Memory has the core cast (Hana, Leo, Sara), Insights has
-// other people. Don't reuse a name across places.
 
 type Pair = { en: string; ko: string };
 const pick = (lang: Language, pair: Pair) => pair[lang];
@@ -21,11 +19,6 @@ const PEOPLE: { name: Pair; detail: Pair; promises: number; news: Pair }[] = [
     news: { en: "Their Arca learned meeting-note summaries", ko: "Arca가 회의록 요약을 배웠어요" } },
   { name: { en: "Sara Lee", ko: "이서연" }, detail: { en: "Co-founder", ko: "공동창업자" }, promises: 0,
     news: { en: "Finished “Landing page copy” with Arca", ko: "Arca와 ‘랜딩 문구’를 끝냈어요" } },
-];
-const MET: { name: Pair; promises: number }[] = [
-  { name: { en: "Taemin Kang", ko: "강태민" }, promises: 2 },
-  { name: { en: "Yuri Shin", ko: "신유리" }, promises: 1 },
-  { name: { en: "Jihu Moon", ko: "문지후" }, promises: 0 },
 ];
 const PROJECTS: { name: Pair; detail: Pair }[] = [
   { name: { en: "Autumn pop-up", ko: "가을 팝업" }, detail: { en: "3 people · 2 decisions", ko: "3명 · 결정 2개" } },
@@ -46,32 +39,13 @@ const DAY = {
   decision: { en: "The pop-up opens on December 5.", ko: "팝업은 12월 5일에 연다." },
   promise: { en: "Send Hana the price list", ko: "하나 님께 가격표 보내기" },
 };
-const INSIGHTS: Pair[] = [
-  { en: "Your longest chats start after 9 p.m. Writing down tomorrow’s first task before bed would make the morning easier.",
-    ko: "대화는 밤 9시 이후에 가장 길어져요. 자기 전에 내일 첫 일을 적어 두면 아침이 한결 가벼워요." },
-  { en: "Your meetings bunch up on Tuesday afternoons. Moving two of them frees a two-hour focus block.",
-    ko: "화요일 오후에 회의가 몰려요. 두 개만 옮기면 두 시간짜리 집중 시간이 생겨요." },
-];
-const PLACES: { name: Pair; count: number }[] = [
-  { name: { en: "Newsletter drafts", ko: "뉴스레터 초안" }, count: 9 },
-  { name: { en: "Moving house", ko: "이사 준비" }, count: 5 },
-  { name: { en: "Quick chats", ko: "가벼운 대화" }, count: 3 },
-];
-const THREADS: Pair[] = [
-  { en: "Draft a reply to the landlord", ko: "집주인께 보낼 답장 쓰기" },
-  { en: "Sort this week’s receipts", ko: "이번 주 영수증 정리" },
-];
 export function samples(lang: Language) {
   return {
     recordings: RECORDINGS.map((r) => ({ title: pick(lang, r.title), minutes: r.minutes, ready: r.ready })),
-    met: MET.map((p) => ({ name: pick(lang, p.name), promises: p.promises })),
     people: PEOPLE.map((p) => ({ name: pick(lang, p.name), detail: pick(lang, p.detail), promises: p.promises, news: pick(lang, p.news) })),
     projects: PROJECTS.map((p) => ({ name: pick(lang, p.name), detail: pick(lang, p.detail) })),
     writings: WRITINGS.map((w) => pick(lang, w)),
     day: { title: pick(lang, DAY.title), summary: pick(lang, DAY.summary), decision: pick(lang, DAY.decision), promise: pick(lang, DAY.promise),
       people: PEOPLE.slice(0, 2).map((p) => pick(lang, p.name)) },
-    insights: INSIGHTS.map((i) => pick(lang, i)),
-    places: PLACES.map((p) => ({ name: pick(lang, p.name), count: p.count })),
-    threads: THREADS.map((t) => pick(lang, t)),
   };
 }

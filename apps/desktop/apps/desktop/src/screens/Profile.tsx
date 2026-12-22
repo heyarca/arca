@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { ChatColorSection } from "../components/ChatColorSection";
 import { ScreenAskSettings } from "../components/ScreenAskSettings";
 import { ScreenSnapshotSettings } from "../components/ScreenSnapshotSettings";
+import { SnapshotInsights } from "../components/SnapshotInsights";
 import { ChatNotificationSetting } from "../components/ChatNotificationSetting";
 import { BriefingSettings } from "../components/BriefingSettings";
 import { Icon } from "../components/Icon";
@@ -160,7 +161,7 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
                 </>
                 : section === "memory" && data && (data.notes?.openFolder || data.memoryImport || data.gmailMemory) ? <MemorySettings key={signIn.ownerGeneration} data={data} />
 
-                : section === "snapshots" && data?.snapshots ? <ScreenSnapshotSettings api={data.snapshots} />
+                : section === "snapshots" && data?.snapshots ? <><ScreenSnapshotSettings api={data.snapshots} /><SnapshotInsights api={data.snapshots} listProjects={data.listProjects} /></>
                   : section === "screenAsk" && data?.screenAsk ? <ScreenAskSettings api={data.screenAsk} />
                   : section === "devices" ? <Devices relay={relay} signIn={signIn} />
                   : section === "appearance" ? <><AppearanceSection /><ChatColorSection /><Suspense fallback={null}><TypographySection /></Suspense><LanguageSection /></>

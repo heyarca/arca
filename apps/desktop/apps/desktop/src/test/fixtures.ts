@@ -59,7 +59,6 @@ export function fixtureData(overrides: Partial<DesktopData> = {}): DesktopData {
     deleteChatThread: async () => {},
     copyMarkdownCode: async () => {},
     openMarkdownLink: async () => {},
-    memoryGraph: async () => ({ nodes: [], edges: [] }),
     cloudProfile: async () => ({ displayName: "", headline: "", company: "", avatarUrl: "", companyUrl: null, sources: [] }),
     ...overrides,
   };

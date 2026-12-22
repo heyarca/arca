@@ -19,7 +19,6 @@ import type { AccountIdentity, CloudProfile, DesktopData } from "./data/contract
 import { MeetingHandoffContext } from "./data/meetingHandoff";
 import { CALENDAR_RECEIPT_EVENT, emptyDraft, type CalendarDraftRequest } from "./data/calendarEvents";
 import { CalendarEventDraft } from "./components/CalendarEventDraft";
-import type { HarnessData } from "./data/harness";
 import { OwnerGenerationContext } from "./data/ownerGeneration";
 import { useRecording } from "./data/recording";
 import type { RecordingController, RecordingData, RecordingStatus } from "./data/recording";
@@ -31,17 +30,11 @@ import { requestSettingsSection, SETTINGS_SECTION_EVENT } from "./data/settingsN
 import type { RecordingTranscription } from "./data/localMeetings";
 import { keyOf, resolveChoice, useLoadShortcuts } from "./data/shortcuts";
 import { useCloudProfile } from "./data/useCloudProfile";
-import { useMemory } from "./data/useMemory";
-import { useRecaps } from "./data/recaps";
-import { RecapToast } from "./components/actions/RecapToast";
 import { useRelay } from "./data/useRelay";
 import { useSignIn } from "./data/useSignIn";
 import { ChatCanvas } from "./screens/Chat";
 import { isMainThread } from "./data/threadSections";
 import { useNotchTalk } from "./components/talk/useNotchTalk";
-import type { DayViewData } from "./screens/local/Day";
-import type { MemoryViewData } from "./screens/local/Memory";
-import type { ConditionViewData } from "./screens/local/Condition";
 import { LanguageProvider, useLanguage } from "./strings/language";
 import arcaLockupDark from "./assets/brand/Arca-dark.svg?no-inline";
 import arcaLockupLight from "./assets/brand/Arca-light.svg?no-inline";
@@ -50,25 +43,20 @@ import "./styles/swift-shell.css";
 // Chat is the first view and loads with the shell; every other screen loads on first visit.
 const Library = lazy(() => import("./screens/Library").then((m) => ({ default: m.Library })));
 const MemoryWiki = lazy(() => import("./screens/MemoryWiki").then((m) => ({ default: m.MemoryWiki })));
-const Insights = lazy(() => import("./screens/ActionsPlace").then((m) => ({ default: m.ActionsPlace })));
 const World = lazy(() => import("./screens/World").then((m) => ({ default: m.World })));
-const Actions = lazy(() => import("./screens/actions/ActionsScreen").then((m) => ({ default: m.Actions })));
 
-// The nav is exactly these four, in this order. Library opens from Memory's recent
-// recordings and the Record button; the skills market lives in World; Actions lives in the quest
-// panel; Profile and Settings live in the account sheet behind the bottom-left account row.
-const places = ["chat", "memory", "insights", "world"] as const;
-type Place = typeof places[number] | "library" | "actions";
+// The nav, in order. Library opens from Memory's recent recordings and the Record button.
+const places = ["chat", "memory", "world"] as const;
+type Place = typeof places[number] | "library";
 const LAST_SPOT_KEY = "arca:lastSpot";
 function readLastSpot(): { place?: string; thread?: string | null } | null {
   try { const value = JSON.parse(localStorage.getItem(LAST_SPOT_KEY) ?? "null"); return value && typeof value === "object" ? value : null; } catch { return null; }
 }
-export type LocalViewData = { day?: DayViewData; memory?: MemoryViewData; condition?: ConditionViewData };
 
-export function App({ data = desktopData, harness, recording, localViews }: {
-  data?: DesktopData; harness?: HarnessData; recording?: RecordingData; localViews?: LocalViewData;
+export function App({ data = desktopData, recording }: {
+  data?: DesktopData; recording?: RecordingData;
 }) {
-  return <LanguageProvider><AppearanceProvider><Shell data={data} harness={harness} recording={recording} localViews={localViews} /></AppearanceProvider></LanguageProvider>;
+  return <LanguageProvider><AppearanceProvider><Shell data={data} recording={recording} /></AppearanceProvider></LanguageProvider>;
 }
 
 /** `skillProjectId`: only when `/agent-skills` opened Settings, the chat's project to preview. */
@@ -76,7 +64,7 @@ export function App({ data = desktopData, harness, recording, localViews }: {
 type AgentRequest = { text?: string };
 type Sheet = { section: "profile" | "settings"; entry: number; skillProjectId?: string } | null;
 
-function Shell({ data, harness, recording, localViews }: { data: DesktopData; harness?: HarnessData; recording?: RecordingData; localViews?: LocalViewData }) {
+function Shell({ data, recording }: { data: DesktopData; recording?: RecordingData }) {
   const [place, setPlace] = useState<Place>("chat");
   const [memoryEntry, setMemoryEntry] = useState(0);
   const [memoryPromiseId, setMemoryPromiseId] = useState<string>();
@@ -101,30 +89,15 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
   const signIn = useSignIn(data);
   const capture = useRecording(recording, signIn.ownerGeneration);
   const identity = signIn.state.status === "linked" ? signIn.state.identity : null;
-  const memory = useMemory(data);
   const { profile: cloudProfile, reload: reloadCloudProfile } = useCloudProfile(data, identity);
   const chat = useChat(data);
-  // Recaps are written locally for each finished day, week and month; a new one raises a toast, a system notice and the Actions badge.
-  const [recapToOpen, setRecapToOpen] = useState<string | null>(null);
-  const { lang } = useLanguage();
-  const recaps = useRecaps(data, lang, useCallback((doc: import("./data/actionsApi").RecapDoc) => {
-    if (document.hasFocus() || typeof Notification === "undefined") return;
-    void (data.chatAlerts?.enabled() ?? Promise.resolve(true)).then((on) => {
-      if (!on) return;
-      const kind = t(doc.kind === "day" ? "recapKindDay" : doc.kind === "week" ? "recapKindWeek" : "recapKindMonth");
-      const note = new Notification(t("recapReadyToast").replace("{kind}", kind));
-      note.onclick = () => { window.focus(); setPlace("insights"); setRecapToOpen(doc.id); };
-    }).catch(() => undefined);
-  }, [data]));
   const owner = identity ? `${identity.organizationId}:${identity.userId}` : "local";
   const sidebarPrefs = useSidebarPrefs();
   const threadList = Array.isArray(chat.threads) ? chat.threads : null;
   const mainThread = useMemo(() => threadList ? threadList.find((thread) => thread.id === sidebarPrefs.mainThread && thread.archived !== true)
     ?? threadList.find((thread) => thread.archived !== true && isMainThread(thread)) : undefined, [threadList, sidebarPrefs.mainThread]);
-  // The notch shows the main chat, opens Actions for a to-do without a chat, and talks to the main chat.
+  // The notch shows the main chat and talks to it.
   useNotchTalk(data, mainThread);
-  // Explicit view data wins (previews); otherwise the store-backed views load.
-  const views = { ...localViews, memory: localViews?.memory ?? memory.memory ?? undefined, profile: cloudProfile };
   const accountName = cloudProfile?.displayName.trim() || identity?.name?.trim() || null;
   // A new owner reads its own threads; the first render already loads them.
   const ownerGeneration = useRef(signIn.ownerGeneration);
@@ -251,7 +224,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     if (restored.current || !threadList) return;
     restored.current = true;
     const spot = readLastSpot();
-    const place = spot?.place && (places as readonly string[]).concat("library", "actions").includes(spot.place) ? spot.place as Place : "chat";
+    const place = spot?.place && (places as readonly string[]).concat("library").includes(spot.place) ? spot.place as Place : "chat";
     if (place !== "chat") { setPlace(place); return; }
     const thread = threadList.find((row) => row.id === spot?.thread && row.archived !== true) ?? mainThread;
     if (thread) void chat.openThread(thread.id);
@@ -260,8 +233,8 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
     if (!restored.current) return;
     try { localStorage.setItem(LAST_SPOT_KEY, JSON.stringify({ place, thread: chat.selectedId })); } catch { /* not remembered; next launch opens the main chat */ }
   }, [place, chat.selectedId]);
-  // The Actions place (to-dos and asks) is the "insights" place, named Actions in the nav.
-  useEffect(() => notch?.onOpenActions?.(() => { setPlace("insights"); setSheet(null); }), [notch]);
+  // A to-do in the notch that no chat stands behind opens the agent.
+  useEffect(() => notch?.onOpenActions?.(() => openAgent()), [notch, openAgent]);
   const order = threadOrder(chat.threads, chat.projects.map(({ id }) => id), { only: sidebarPrefs.onlyProject });
   const { setChoice: setTheme } = useAppearance();
   const goVisited = useCallback((step: -1 | 1) => {
@@ -374,9 +347,8 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
               <button key={location} type="button" aria-current={place === location || (location === "memory" && place === "library") ? "page" : undefined}
                 className="nav-button" aria-label={t(location)} title={t(location)} onClick={() => selectPlace(location)}>
                 <span className="nav-glyph">{location === "chat" ? <ArcaPet size="nav" /> : location === "memory" ? <SwiftGlyph name="memory" />
-                  : <Icon name={location === "insights" ? "insights" : "globe"} />}</span>
+                  : <Icon name="globe" />}</span>
                 <span>{t(location)}</span>
-                {location === "insights" && recaps.unseen.length > 0 && <span className="nav-badge" aria-label={t("recapBadge").replace("{count}", String(recaps.unseen.length))}>{recaps.unseen.length}</span>}
               </button>
             ))}
           </nav>
@@ -397,22 +369,20 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
         {sidebarLayout.separator}
         <main className="workspace">
           {identity ? <LinkedWorkspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} identity={identity}
-            harness={harness} chat={chat} onRecord={() => void startRecording()} startWithOptions={startRecording} recordingState={capture.state} recordingControl={capture}
-            localViews={views} cloudProfile={cloudProfile} reloadCloudProfile={reloadCloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
+            chat={chat} onRecord={() => void startRecording()} startWithOptions={startRecording} recordingState={capture.state} recordingControl={capture}
+            cloudProfile={cloudProfile} reloadCloudProfile={reloadCloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
             memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} memoryNoteId={memoryNoteId} onOpenNote={openNote} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} onAskAgent={openAgent} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)}
+            onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} onAskAgent={openAgent} owner={owner}
             newNote={newNote} onNewNoteTaken={takeNewNote}
             onAgentSkills={openAgentSkills} />
             : <Workspace key={signIn.ownerGeneration} data={data} signIn={signIn} place={place} relay={null}
-              harness={harness} chat={chat} onRecord={() => void startRecording()} startWithOptions={startRecording} recordingState={capture.state} recordingControl={capture}
-              localViews={views} cloudProfile={cloudProfile} reloadCloudProfile={reloadCloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
+              chat={chat} onRecord={() => void startRecording()} startWithOptions={startRecording} recordingState={capture.state} recordingControl={capture}
+              cloudProfile={cloudProfile} reloadCloudProfile={reloadCloudProfile} openProfile={openProfile} onNavigate={selectPlace} onOpenChat={openChat}
               memoryEntry={memoryEntry} memoryPromiseId={memoryPromiseId} onOpenPromise={openPromise} memoryNoteId={memoryNoteId} onOpenNote={openNote} sheet={sheet} closeSheet={() => setSheet(null)} openPeople={() => selectPlace("memory")}
-              onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} onAskAgent={openAgent} owner={owner} recaps={recaps} openRecap={recapToOpen} onOpenedRecap={() => setRecapToOpen(null)}
+              onOpenLibrary={openLibrary} libraryFocus={libraryFocus} librarySearch={librarySearch} draft={draft} onDraftUsed={consumeDraft} onTry={trySkill} onAskAbout={askAbout} onAskAgent={openAgent} owner={owner}
               newNote={newNote} onNewNoteTaken={takeNewNote}
               onAgentSkills={openAgentSkills} />}
         </main>
-        {recaps.fresh && place !== "insights" && <RecapToast doc={recaps.fresh} onDismiss={recaps.dismissFresh}
-          onWatch={() => { const id = recaps.fresh!.id; recaps.dismissFresh(); selectPlace("insights"); setRecapToOpen(id); }} />}
         {palette && <CommandPalette commands={[
           ...shellCommands({ t, place, selectedId: chat.selectedId, threadIds: order, newChat: () => openChat(null), goTo: selectPlace, openSettings, openThread: openChat }),
           ...[...registry.values()].flat(),
@@ -431,9 +401,9 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
 }
 
 type WorkspaceProps = {
-  data: DesktopData; signIn: ReturnType<typeof useSignIn>; place: Place; harness?: HarnessData; chat: ReturnType<typeof useChat>;
+  data: DesktopData; signIn: ReturnType<typeof useSignIn>; place: Place; chat: ReturnType<typeof useChat>;
   startWithOptions: (choice: RecordingTranscription) => void;
-  onRecord: () => void; recordingState: RecordingStatus; recordingControl?: RecordingController; localViews?: LocalViewData;
+  onRecord: () => void; recordingState: RecordingStatus; recordingControl?: RecordingController;
   cloudProfile?: CloudProfile | null; reloadCloudProfile?: () => void;
   openProfile: () => void; onNavigate: (place: Place) => void; onOpenChat: (id: string | null) => void;
   memoryEntry: number; memoryPromiseId?: string; onOpenPromise: (id: string) => void;
@@ -450,7 +420,6 @@ type WorkspaceProps = {
   /** Whose chat this is: keys the waiting first message. */
   owner: string;
   onAgentSkills: (projectId: string | undefined) => void;
-  recaps: import("./data/recaps").Recaps; openRecap: string | null; onOpenedRecap: () => void;
   /** ⌘I: a pending new note for Memory (0: none). */
   newNote: number; onNewNoteTaken: () => void;
 };
@@ -461,7 +430,7 @@ function LinkedWorkspace(props: WorkspaceProps & { identity: AccountIdentity }) 
 }
 
 function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> | null }) {
-  const { data, signIn, place, relay, harness, chat, sheet } = props;
+  const { data, signIn, place, relay, chat, sheet } = props;
   const [calendarRequest, setCalendarRequest] = useState<CalendarDraftRequest | null>(null);
   const meetingHandoff = {
     owner: props.owner,
@@ -486,10 +455,7 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
             newNote={props.newNote} onNewNoteTaken={props.onNewNoteTaken} />
           : place === "memory" ? <MemoryWiki key={props.memoryEntry} initialPromiseId={props.memoryPromiseId} initialNoteId={props.memoryNoteId} data={data} onOpenChat={props.onOpenChat} onOpenLibrary={props.onOpenLibrary}
             newNote={props.newNote} onNewNoteTaken={props.onNewNoteTaken} />
-            : place === "insights" ? <Insights data={data} memory={props.localViews?.memory} chat={chat} harness={harness} recaps={props.recaps}
-              onOpenPromise={props.onOpenPromise} onOpenChat={props.onOpenChat} onOpenRuns={() => props.onNavigate("actions")} onOpenMeeting={props.onOpenLibrary} openRecap={props.openRecap} onOpenedRecap={props.onOpenedRecap} />
-                : place === "world" ? <World data={data} onOpen={props.onOpenChat} />
-                  : <Actions key={signIn.ownerGeneration} desktop={data} harness={harness} onOpenPromise={props.onOpenPromise} />}
+            : <World data={data} onOpen={props.onOpenChat} />}
     </Suspense>
     {sheet && <AccountSheet data={data} key={sheet.entry} section={sheet.section} signIn={signIn} relay={relay} cloudProfile={props.cloudProfile}
       reloadCloudProfile={props.reloadCloudProfile} onClose={props.closeSheet} onOpenPeople={props.openPeople}

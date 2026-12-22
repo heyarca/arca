@@ -18,7 +18,6 @@
 import { DaemonClient, HttpFailure, createSseParser, errorOf } from "./daemon";
 import { normalizeCatalog, type ProviderCatalog } from "./providerCatalog";
 import { electronAdmin } from "./electronAdmin";
-import { electronActions } from "./actionsApi";
 import { electronMemoryImport } from "./electronMemoryImport";
 import { isExternalLink } from "../externalLinks";
 import type {
@@ -422,8 +421,6 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     answerSecret: (thread, item, answer) => daemon().json("POST", threadPath(thread) + "/secrets/" + encodeURIComponent(item), answer),
     ...(options.client ? { admin: electronAdmin(options.client), memoryImport: electronMemoryImport(options.client) } : {}),
     ...(shell.system ? { system: shell.system } : {}),
-    chatActivityDays: () => daemon().json("GET", "/v3/chat/activity-days"),
-    ...(options.client ? { actions: electronActions(daemon) } : {}),
     ...(options.client ? { myNotes: electronMyNotes(options.client) } : {}),
     worldAgents: async () => (await daemon().json<{ departments: import("../../../desktop/src/data/contract").WorldDepartment[] }>("GET", "/v3/chat/world")).departments,
     threadMap: () => daemon().json("GET", "/v3/chat/map"),
@@ -595,6 +592,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     dispatchGesture: (request) => daemon().json("POST", "/v3/gestures", request),
     actOnAsk: (thread, ask, action) => daemon().json("POST", threadPath(thread) + "/asks/" + encodeURIComponent(ask), action),
     listOpenAsks: () => daemon().json("GET", "/v3/chat/asks"),
+    completePromise: async (id) => { await daemon().json("POST", "/v3/brain/promises/" + encodeURIComponent(id) + "/state", { action: "done" }); },
     skillCatalog: () => daemon().json("GET", "/v3/skills"),
     composerFiles: (scope, query, signal) => daemon().json("GET", "/v3/chat/composer/files?" + composerQuery(scope, query), undefined, signal),
     composerCommands: (scope, signal) => daemon().json("GET", "/v3/chat/composer/commands?" + composerQuery(scope), undefined, signal),
@@ -648,8 +646,6 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
       return daemon().json("GET", "/v3/memory/days?" + query);
     },
     summarizeDay: (day, offset, lang) => daemon().json("POST", `/v3/memory/days/${day}/summary`, { offset, lang, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
-    // preview-only: PR #123 added these to the shared contract; the Electron adapter has no backend for them yet.
-    memoryGraph: notConfigured,
     cloudProfile: options.profileCloud && options.cloudOrigin
       ? async () => parseCloudProfileReply(await options.profileCloud!("read", options.cloudOrigin!))
       : notConfigured,

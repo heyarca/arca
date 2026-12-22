@@ -2,9 +2,7 @@ import { TransferOnce } from "../components/settings/TransferDevices";
 import { RecordingExclusion } from "../components/settings/AutoYes";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  promisesThisWeek,
   type LocalDetail,
-  type LocalIndex,
   type LocalMeetings,
   type MeetingPhase,
   type MeetingRow,
@@ -747,46 +745,5 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
       )}
     </article>}
     </RecordingDetailTools>
-  );
-}
-export function LocalInsights({ api }: { api: LocalMeetings }) {
-  const { t } = useLanguage();
-  const { value, error } = useRead<LocalIndex>(api.list, true);
-  if (error && !value) return <p role="status">{t("meetingLoadError")}</p>;
-  if (!value) return <div className="insights-list"><section><h2>{t("meetingWeek")}</h2><div className="workspace-skeleton" aria-hidden="true" /></section></div>;
-  const recent = value.meetings.filter((m) => m.phase === "complete").slice(0, 8);
-  const promises = promisesThisWeek(value, new Date());
-  return (
-    <div className="insights-list">
-      <section>
-        <h2>{t("meetingWeek")}</h2>
-        {promises.length ? (
-          promises.map(({ id, promise: p }, i) => (
-            <article className="insights-card" key={id + i}>
-              <strong>{p.who}</strong>{t("actionsUi.separator")}{p.what}
-              <small>{p.due ?? t("meetingNoDue")}</small>
-            </article>
-          ))
-        ) : (
-          <p>{t("meetingNoPromises")}</p>
-        )}
-      </section>
-      <section>
-        <h2>{t("meetingRecent")}</h2>
-        {recent.length ? (
-          recent.map((row) => (
-            <article className="insights-card" key={row.id}>
-              <h3>{row.title}</h3>
-              <p>{row.tldr}</p>
-              <small>
-                {row.provider}{t("actionsUi.separator")}{row.model}
-              </small>
-            </article>
-          ))
-        ) : (
-          <p>{t("meetingNoNotes")}</p>
-        )}
-      </section>
-    </div>
   );
 }

@@ -11,7 +11,6 @@ From `desktop/`, `pnpm --filter @arca/electron build:renderer` and `pnpm --filte
 | [286-287-288-local-recording](286-287-288-local-recording.jpg) | Library. An active microphone-only capture with local captions and separate rough notes. |
 | [289-reviewed-note-correction](289-reviewed-note-correction.jpg) | Library. A proposed change remains unapplied until the user selects Apply. |
 | [290-correct-participant](290-correct-participant.jpg) | Library. The local participant correction form. |
-| [292-reopen-completed-todo](292-reopen-completed-todo.jpg) | Actions. A completed manually entered to-do can be reopened. |
 | [293-correct-promise-date](293-correct-promise-date.jpg) | Library. The current due date can be corrected or cleared. |
 | [295-opt-in-screen-shortcut](295-opt-in-screen-shortcut.jpg) | Settings. Screen-to-chat is off until the user enables it. |
 | [294-review-calendar-event](294-review-calendar-event.jpg) | Calendar. A meeting follow-up with its destination, date, times and time zone shown before confirmation. |

@@ -23,14 +23,14 @@ const shell = (over: Partial<Parameters<typeof shellCommands>[0]> = {}) => shell
 describe("command palette: command list and filter", () => {
   it("lists only existing actions: new chat, the other tabs, settings, with the shortcuts the app already has", () => {
     const list = shell();
-    expect(list.map((c) => c.id)).toEqual(["new-chat", "go-memory", "go-insights", "go-world", "settings"]);
-    expect(list.map((c) => c.label)).toEqual(["New chat", "Open Memory", "Open Actions", "Open World", "Open settings"]);
+    expect(list.map((c) => c.id)).toEqual(["new-chat", "go-memory", "go-world", "settings"]);
+    expect(list.map((c) => c.label)).toEqual(["New chat", "Open Memory", "Open World", "Open settings"]);
     expect(Object.fromEntries(list.filter((c) => c.shortcut).map((c) => [c.id, c.shortcut]))).toEqual({ "new-chat": "⌘N", settings: "⌘," });
   });
 
   it("leaves out the tab you are on and neighbours that do not exist", () => {
-    expect(shell({ place: "insights" }).map((c) => c.id)).toContain("go-chat");
-    expect(shell({ place: "insights" }).map((c) => c.id)).not.toContain("go-insights");
+    expect(shell({ place: "world" }).map((c) => c.id)).toContain("go-chat");
+    expect(shell({ place: "world" }).map((c) => c.id)).not.toContain("go-world");
     // The library is part of Memory.
     expect(shell({ place: "library" }).map((c) => c.id)).not.toContain("go-memory");
     const open = vi.fn();
@@ -68,7 +68,7 @@ describe("command palette: command list and filter", () => {
 
   it("matches Korean labels", () => {
     const list = shellCommands({ ...{ t: (key) => ko[key], place: "chat" as const, selectedId: null, threadIds: [], newChat: vi.fn(), goTo: vi.fn(), openSettings: vi.fn(), openThread: vi.fn() } });
-    expect(filterPalette(list, [], "액션").commands.map((c) => c.label)).toEqual(["액션 열기"]);
+    expect(filterPalette(list, [], "월드").commands.map((c) => c.label)).toEqual(["월드 열기"]);
     expect(filterPalette(list, [], "설정").commands.map((c) => c.id)).toEqual(["settings"]);
   });
 });
@@ -148,7 +148,7 @@ describe("command palette in the app", () => {
     const dialog = within(palette()!);
     expect(dialog.getByText(labels.cpCommands)).toBeTruthy();
     expect(options()).toEqual([
-      "New chat⌘N", "Open Memory", "Open Actions", "Open World", "Open settings⌘,", "Search chats", "Show or hide terminal⌘J",
+      "New chat⌘N", "Open Memory", "Open World", "Open settings⌘,", "Search chats", "Show or hide terminal⌘J",
       "New chat without a project⌥⌘N", "Toggle sidebar⌘B", "Theme: light", "Theme: dark", "Theme: follow system",
       "Release notes⌘1", "Weekend plan⌘2", "Tax filing⌘3",
     ]);
@@ -168,10 +168,10 @@ describe("command palette in the app", () => {
     renderApp();
     await screen.findByRole("region", { name: labels.recentChats });
     fireEvent.keyDown(window, { key: "k", metaKey: true });
-    fireEvent.change(search(), { target: { value: "acti" } });
+    fireEvent.change(search(), { target: { value: "worl" } });
     fireEvent.keyDown(search(), { key: "Enter" });
     expect(palette()).toBeNull();
-    expect(screen.getByRole("button", { name: labels.insights }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("button", { name: labels.world }).getAttribute("aria-current")).toBe("page");
   });
 
   it("opens settings, and jumps to a chat by title (also by click)", async () => {
@@ -227,6 +227,6 @@ describe("command palette in the app", () => {
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     expect(screen.getByRole("dialog", { name: ko.cpTitle })).toBeTruthy();
     expect(screen.getByPlaceholderText(ko.cpPlaceholder)).toBeTruthy();
-    expect(options().slice(0, 3)).toEqual(["새 대화⌘N", "메모리 열기", "액션 열기"]);
+    expect(options().slice(0, 3)).toEqual(["새 대화⌘N", "메모리 열기", "월드 열기"]);
   });
 });

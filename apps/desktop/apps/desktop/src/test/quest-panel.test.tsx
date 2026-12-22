@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import type { ChatProvider, ChatThread, DesktopData } from "../data/contract";
 import type { MemoryIndex, MemoryPromise } from "../data/memory";
@@ -54,6 +54,37 @@ describe("Quests", () => {
     expect(panel.queryByRole("button", { name: labels.memoryShowMore })).toBeNull();
     fireEvent.click(panel.getByRole("button", { name: /Receive the estimates/ }));
     expect(await screen.findByRole("heading", { name: "Receive the estimates" })).toBeTruthy();
+  });
+
+  it("closes a checked promise after a few seconds, takes the check back until then, and says when it could not", async () => {
+    const complete = vi.fn<(id: string) => Promise<void>>(async () => {});
+    const panel = show({ ...empty, promises: [promise("room", "Book the room")] }, { completePromise: complete });
+    const check = await panel.findByRole("button", { name: labels.todoCheck.replace("{title}", "Book the room") });
+    vi.useFakeTimers();
+    fireEvent.click(check);
+    expect(check.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(check);
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(complete).not.toHaveBeenCalled();
+    fireEvent.click(check);
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(complete.mock.calls).toEqual([["room"]]);
+    expect(check.getAttribute("aria-pressed")).toBe("true");
+
+    complete.mockRejectedValueOnce(new Error("busy"));
+    fireEvent.click(check);
+    fireEvent.click(check);
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(panel.getByRole("alert").textContent).toBe(labels.todoFailed);
+    expect(check.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("writes a waiting check when the panel closes", async () => {
+    const complete = vi.fn(async () => {});
+    const panel = show({ ...empty, promises: [promise("room", "Book the room")] }, { completePromise: complete });
+    fireEvent.click(await panel.findByRole("button", { name: labels.todoCheck.replace("{title}", "Book the room") }));
+    fireEvent.click(panel.getByRole("button", { name: labels.questHide }));
+    expect(complete).toHaveBeenCalledExactlyOnceWith("room");
   });
 
   it("says what will appear on a new Mac, without made-up promises, and hides missing usage", async () => {

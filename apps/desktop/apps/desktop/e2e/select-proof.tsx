@@ -1,9 +1,8 @@
-// Before/after proof for the BoardUI Select: Settings (Appearance, Recording & notes), the calendar event
-// form and the to-do quick add, with real components and synthetic data, no daemon. The shot script
-// opens or focuses a select. Params: scene=appearance|recording|calendar|todo, theme=light|dark, lang=en|ko.
+// Before/after proof for the BoardUI Select: Settings (Appearance, Recording & notes) and the calendar
+// event form, with real components and synthetic data, no daemon. The shot script
+// opens or focuses a select. Params: scene=appearance|recording|calendar, theme=light|dark, lang=en|ko.
 import { createRoot } from "react-dom/client";
 import { CalendarEventDraft } from "../src/components/CalendarEventDraft";
-import { TodoList } from "../src/components/actions/TodoList";
 import { Profile } from "../src/screens/Profile";
 import { useSignIn } from "../src/data/useSignIn";
 import { requestSettingsSection } from "../src/data/settingsNav";
@@ -19,7 +18,6 @@ import "../src/design/base.css";
 import "../src/design/screens.css";
 import "../src/design/content.css";
 import "../src/styles/swift-shell.css";
-import "../src/styles/actions-place.css";
 
 const params = new URLSearchParams(location.search);
 const scene = params.get("scene") ?? "appearance";
@@ -67,10 +65,6 @@ function Scene() {
   if (scene === "calendar") return <div style={{ position: "relative", flex: 1 }}>
     <CalendarEventDraft api={calendars} initial={draft} onClose={() => {}} />
   </div>;
-  if (scene === "todo") return <div style={{ flex: 1, padding: "32px 40px" }}>
-    <TodoList todos={[]} now={new Date("2026-12-11T09:00:00+09:00")} loaded unavailable={false} canAdd completed={[]}
-      onComplete={async () => {}} onSnooze={async () => {}} onDiscard={async () => {}} onReopen={async () => {}} onAdd={async () => {}} onOpen={() => {}} />
-  </div>;
   return <Settings />;
 }
 
@@ -84,7 +78,6 @@ const settled: Record<string, () => boolean> = {
   appearance: () => document.querySelectorAll(".swift-profile-section").length > 2,
   recording: () => Boolean(document.querySelector(".meeting-share-settings")) && !document.querySelector(".meeting-model-setting :is(select, button[aria-haspopup]):disabled"),
   calendar: () => Boolean(document.querySelector("[data-testid='calendar-review']")),
-  todo: () => Boolean(document.querySelector(".todo-add")),
 };
 const ready = setInterval(() => {
   if (!settled[scene]?.()) return;

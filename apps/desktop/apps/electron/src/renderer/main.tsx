@@ -39,7 +39,7 @@ function StartupHome() {
     }
     bootHome?.remove();
   }, []);
-  return <App data={electron?.data} harness={electron?.harness} recording={electron?.recording} />;
+  return <App data={electron?.data} recording={electron?.recording} />;
 }
 
 const appRoot = createRoot(root);
