@@ -1,10 +1,10 @@
 import type { Language } from "../strings/catalog";
 
-// Preview content for empty places: what a filled Memory, Insights or Connect looks like.
+// Preview content for empty places: what a filled Memory or Insights looks like.
 // It is only ever rendered inside <Sample>, which tags it "Sample", dims it and makes it inert, and
 // only when the real source has nothing. Names and numbers are made up and never mixed into real lists.
-// Each place gets its own slice of one life: Memory has the core cast (Hana, Leo, Sara), Insights and
-// Connect have other people. Don't reuse a name across places.
+// Each place gets its own slice of one life: Memory has the core cast (Hana, Leo, Sara), Insights has
+// other people. Don't reuse a name across places.
 
 type Pair = { en: string; ko: string };
 const pick = (lang: Language, pair: Pair) => pair[lang];
@@ -26,14 +26,6 @@ const MET: { name: Pair; promises: number }[] = [
   { name: { en: "Taemin Kang", ko: "강태민" }, promises: 2 },
   { name: { en: "Yuri Shin", ko: "신유리" }, promises: 1 },
   { name: { en: "Jihu Moon", ko: "문지후" }, promises: 0 },
-];
-const CONTACTS: { name: Pair; detail: Pair; promises: number; news: Pair }[] = [
-  { name: { en: "Doyun Han", ko: "한도윤" }, detail: { en: "Dalmuri Café · Owner", ko: "카페 달무리 · 사장님" }, promises: 1,
-    news: { en: "Their Arca set up a weekly order reminder", ko: "Arca가 주간 발주 알림을 만들었어요" } },
-  { name: { en: "Sejin Oh", ko: "오세진" }, detail: { en: "College friend", ko: "대학 동기" }, promises: 0,
-    news: { en: "Shared the session “Busan weekend plan”", ko: "‘부산 주말 코스’ 세션을 보냈어요" } },
-  { name: { en: "Haeun Ryu", ko: "류하은" }, detail: { en: "Hanbit Labs · Engineer", ko: "한빛랩 · 개발자" }, promises: 1,
-    news: { en: "Their Arca learned to draft release notes", ko: "Arca가 릴리스 노트 초안 쓰기를 배웠어요" } },
 ];
 const PROJECTS: { name: Pair; detail: Pair }[] = [
   { name: { en: "Autumn pop-up", ko: "가을 팝업" }, detail: { en: "3 people · 2 decisions", ko: "3명 · 결정 2개" } },
@@ -73,7 +65,6 @@ export function samples(lang: Language) {
   return {
     recordings: RECORDINGS.map((r) => ({ title: pick(lang, r.title), minutes: r.minutes, ready: r.ready })),
     met: MET.map((p) => ({ name: pick(lang, p.name), promises: p.promises })),
-    contacts: CONTACTS.map((p) => ({ name: pick(lang, p.name), detail: pick(lang, p.detail), promises: p.promises, news: pick(lang, p.news) })),
     people: PEOPLE.map((p) => ({ name: pick(lang, p.name), detail: pick(lang, p.detail), promises: p.promises, news: pick(lang, p.news) })),
     projects: PROJECTS.map((p) => ({ name: pick(lang, p.name), detail: pick(lang, p.detail) })),
     writings: WRITINGS.map((w) => pick(lang, w)),

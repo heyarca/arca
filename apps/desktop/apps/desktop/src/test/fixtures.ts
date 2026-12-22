@@ -61,8 +61,6 @@ export function fixtureData(overrides: Partial<DesktopData> = {}): DesktopData {
     openMarkdownLink: async () => {},
     memoryGraph: async () => ({ nodes: [], edges: [] }),
     cloudProfile: async () => ({ displayName: "", headline: "", company: "", avatarUrl: "", companyUrl: null, sources: [] }),
-    connectCards: async () => [],
-    peoplePage: async () => ({ people: [], nextOffset: null }),
     ...overrides,
   };
   // Without an explicit reader, read the thread back out of the (possibly

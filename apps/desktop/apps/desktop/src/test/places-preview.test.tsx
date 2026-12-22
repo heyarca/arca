@@ -3,13 +3,10 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { MemoryWiki } from "../screens/MemoryWiki";
 import { ActionsPlace } from "../screens/ActionsPlace";
-import { Connect } from "../screens/Connect";
-import { progress, xpForLevel } from "../data/progress";
 import { useChat } from "../data/useChat";
 import type { ChatThread, DesktopData } from "../data/contract";
 import type { MemoryIndex, MemoryPage } from "../data/memory";
 import { catalogs } from "../strings/catalog";
-import { connectCopy } from "../strings/connectCopy";
 import { fixtureData } from "./fixtures";
 
 const labels = catalogs.en;
@@ -84,37 +81,6 @@ describe("place previews: sample when empty, real when there is data", () => {
     expect(within(ledgerPanel).getByText("Yeo Joonho")).toBeTruthy();
     expect(screen.queryByRole("region", { name: `${labels.ledgerTitle} · ${labels.sampleTag}` })).toBeNull();
     expect(screen.queryByText("Taemin Kang")).toBeNull();
-  });
-
-  it("Connect shows bundled sample chats under one Sample tag, and real people alone below it", async () => {
-    const data = fixtureData({ brainPeople: async () => [] });
-    function Empty() { return <Connect data={data} chat={useChat(data)} />; }
-    const view = render(<Empty />);
-    const sample = await screen.findByRole("region", { name: `${connectCopy.en.messages} · ${labels.sampleTag}` });
-    expect(within(sample).getByText(labels.sampleTag)).toBeTruthy();
-    expect(within(sample).getByText(connectCopy.en.sampleHint)).toBeTruthy();
-    expect(samplesIn()).toHaveLength(1);
-    view.unmount();
-    const filled = fixtureData({ brainPeople: async () => [{ id: "p1", name: "Real Friend", openPromises: 1 }], listChatThreads: async () => [thread("t1", "Real chat")] });
-    function Filled() { return <Connect data={filled} chat={useChat(filled)} />; }
-    render(<Filled />);
-    const people = within(await screen.findByRole("region", { name: labels.connectPeople }));
-    expect(await people.findByText("Real Friend")).toBeTruthy();
-    // The real person is outside the sample, and the sample holds none of the real names.
-    expect(samplesIn()[0]!.textContent).not.toContain("Real Friend");
-    expect(samplesIn().map((s) => s.getAttribute("aria-label"))).toEqual([`${connectCopy.en.messages} · ${labels.sampleTag}`]);
-  });
-});
-
-describe("World XP from real counts", () => {
-  it("adds XP per counted item, skips missing sources, and levels at 100, 300, 600", () => {
-    expect([1, 2, 3, 4].map(xpForLevel)).toEqual([0, 100, 300, 600]);
-    expect(progress({})).toMatchObject({ xp: 0, level: 1, rows: [], toNext: 100 });
-    const grown = progress({ chats: 4, days: 2, recordings: 3, runs: null, promises: 1 });
-    expect(grown.rows.map((r) => r.source)).toEqual(["chats", "days", "recordings", "promises"]);
-    expect(grown.xp).toBe(4 * 10 + 2 * 15 + 3 * 30 + 20);
-    expect(grown).toMatchObject({ level: 2, intoLevel: 80, levelSpan: 200, toNext: 120 });
-    expect(progress({ chats: 30 })).toMatchObject({ xp: 300, level: 3, intoLevel: 0 });
   });
 });
 

@@ -1,7 +1,7 @@
 import { Channel } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { commands, events } from "../bindings";
-import type { ChatMessage as NativeChatMessage, ChatStreamFrame, ChatThread as NativeChatThread, ConnectOwnerCard_Serialize, DeviceAuthorization, DevicePoll, MeetingList_Serialize, MeetingRead_Serialize, MemoryGraph_Serialize, PeoplePage_Serialize, Profile_Serialize, RelayConnection, RelayRepository, Scoped, SignInStateChanged_Serialize, SignInState_Serialize } from "../bindings";
+import type { ChatMessage as NativeChatMessage, ChatStreamFrame, ChatThread as NativeChatThread, DeviceAuthorization, DevicePoll, MeetingList_Serialize, MeetingRead_Serialize, MemoryGraph_Serialize, Profile_Serialize, RelayConnection, RelayRepository, Scoped, SignInStateChanged_Serialize, SignInState_Serialize } from "../bindings";
 
 import type { GestureReceipt, GestureRequest } from "./brain";
 import type { MemoryClaim, MemoryDay, MemoryIndex, MemoryPage } from "./memory";
@@ -20,8 +20,6 @@ export type SignInState = SignInState_Serialize;
 export type SignInSnapshot = SignInStateChanged_Serialize;
 export type MemoryGraph = MemoryGraph_Serialize;
 export type CloudProfile = Profile_Serialize;
-export type ConnectOwnerCard = ConnectOwnerCard_Serialize;
-export type PeoplePage = PeoplePage_Serialize;
 
 export type AttachState =
   | { status: "needsAuthorization" }
@@ -352,11 +350,6 @@ export type ChatProvider = {
   accessModes: string[];
 };
 
-/** A person the local brain knows (meeting notes add them). */
-export type BrainPerson = { id: string; name: string; openPromises: number };
-export type PromiseCounts = { open: number; done: number; broken: number; snoozed: number;
-  /** Asks the person gave Arca in chat: kept, and still open past their due date. */
-  asks?: { kept: number; missed: number } };
 /** One built-in skill (arca-skills catalog), bilingual. */
 export type SkillEntry = {
   id: string; nameKo: string; nameEn: string; blurbKo: string; blurbEn: string;
@@ -627,12 +620,6 @@ export interface DesktopData {
   cloudProfile(): Promise<CloudProfile>;
   /** Confirms the profile (name, one-line intro, company) and returns the saved row. */
   saveCloudProfile?(profile: CloudProfile): Promise<CloudProfile>;
-  connectCards(): Promise<ConnectOwnerCard[]>;
-  peoplePage(query: string | null, offset: number): Promise<PeoplePage>;
-  /** GET /v3/brain/people: the people on this Mac's brain. */
-  brainPeople?(): Promise<BrainPerson[]>;
-  /** GET /v3/brain/promises: promise counts by state. */
-  promiseCounts?(): Promise<PromiseCounts>;
   /** POST /v3/chat/threads/{id}/asks/{askId}: mark done, drop or edit one ask; the thread's asks after it. */
   actOnAsk?(threadId: string, askId: string, action: AskAction): Promise<{ asks: ChatAsk[] }>;
   /** GET /v3/chat/asks: Arca's open asks across every chat, a due date first. */
@@ -692,8 +679,6 @@ export const desktopData: DesktopData = {
   memoryGraph: () => unwrap(commands.memoryListNodes()),
   cloudProfile: () => unwrap(commands.profileGet()),
   saveCloudProfile: (profile) => unwrap(commands.profileSave(profile)),
-  connectCards: () => unwrap(commands.connectListCards()),
-  peoplePage: (query, offset) => unwrap(commands.peopleList(query, offset)),
 };
 
 export function errorKind(error: unknown) {

@@ -21,10 +21,10 @@ const shell = (over: Partial<Parameters<typeof shellCommands>[0]> = {}) => shell
 });
 
 describe("command palette: command list and filter", () => {
-  it("lists only existing actions: new chat, the other four tabs, settings, with the shortcuts the app already has", () => {
+  it("lists only existing actions: new chat, the other tabs, settings, with the shortcuts the app already has", () => {
     const list = shell();
-    expect(list.map((c) => c.id)).toEqual(["new-chat", "go-memory", "go-insights", "go-connect", "go-world", "settings"]);
-    expect(list.map((c) => c.label)).toEqual(["New chat", "Open Memory", "Open Actions", "Open Connect", "Open World", "Open settings"]);
+    expect(list.map((c) => c.id)).toEqual(["new-chat", "go-memory", "go-insights", "go-world", "settings"]);
+    expect(list.map((c) => c.label)).toEqual(["New chat", "Open Memory", "Open Actions", "Open World", "Open settings"]);
     expect(Object.fromEntries(list.filter((c) => c.shortcut).map((c) => [c.id, c.shortcut]))).toEqual({ "new-chat": "⌘N", settings: "⌘," });
   });
 
@@ -148,7 +148,7 @@ describe("command palette in the app", () => {
     const dialog = within(palette()!);
     expect(dialog.getByText(labels.cpCommands)).toBeTruthy();
     expect(options()).toEqual([
-      "New chat⌘N", "Open Memory", "Open Actions", "Open Connect", "Open World", "Open settings⌘,", "Search chats", "Show or hide terminal⌘J",
+      "New chat⌘N", "Open Memory", "Open Actions", "Open World", "Open settings⌘,", "Search chats", "Show or hide terminal⌘J",
       "New chat without a project⌥⌘N", "Toggle sidebar⌘B", "Theme: light", "Theme: dark", "Theme: follow system",
       "Release notes⌘1", "Weekend plan⌘2", "Tax filing⌘3",
     ]);

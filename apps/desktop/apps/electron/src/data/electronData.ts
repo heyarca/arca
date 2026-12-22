@@ -593,8 +593,6 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     searchFileContents: (scope, search) => daemon().json("GET", "/v3/chat/files/grep?" + new URLSearchParams({ threadId: scope, q: search.query,
       caseSensitive: String(Boolean(search.caseSensitive)), wholeWord: String(Boolean(search.wholeWord)), regex: String(Boolean(search.regex)) })),
     dispatchGesture: (request) => daemon().json("POST", "/v3/gestures", request),
-    brainPeople: () => daemon().json("GET", "/v3/brain/people"),
-    promiseCounts: () => daemon().json("GET", "/v3/brain/promises"),
     actOnAsk: (thread, ask, action) => daemon().json("POST", threadPath(thread) + "/asks/" + encodeURIComponent(ask), action),
     listOpenAsks: () => daemon().json("GET", "/v3/chat/asks"),
     skillCatalog: () => daemon().json("GET", "/v3/skills"),
@@ -658,8 +656,6 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     saveCloudProfile: options.profileCloud && options.cloudOrigin
       ? async (profile) => parseCloudProfileReply(await options.profileCloud!("save", options.cloudOrigin!, profile))
       : undefined,
-    connectCards: notConfigured,
-    peoplePage: notConfigured,
     copyMarkdownCode: async (code) => {
       try {
         await clipboard.writeText(code);

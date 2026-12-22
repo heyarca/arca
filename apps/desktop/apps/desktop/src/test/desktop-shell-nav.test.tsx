@@ -7,7 +7,6 @@ import { CHARACTER_STORAGE_KEY, characterTables } from "../design/characterColor
 import { SWATCHES } from "../design/chatColor";
 import type { ChatMessage, ChatProvider, ChatSelection, ChatThread } from "../data/contract";
 import { catalogs } from "../strings/catalog";
-import { connectCopy } from "../strings/connectCopy";
 import { LanguageProvider } from "../strings/language";
 import { fixtureData, identity, snapshot } from "./fixtures";
 import { findSelectTrigger, selectTrigger, selectValue } from "./select";
@@ -30,11 +29,11 @@ describe("desktop shell navigation", () => {
     await screen.findByText(labels.emptyChats);
   });
 
-  it("shows exactly Chat, Memory, Insights, Connect, World and no Library, Day, Condition or Profile", async () => {
+  it("shows exactly Chat, Memory, Insights, World and no Library, Day, Condition or Profile", async () => {
     render(<App data={fixtureData()} />);
     const nav = within(screen.getByRole("navigation"));
     expect(nav.getAllByRole("button").map((button) => button.getAttribute("aria-label")))
-      .toEqual([labels.chat, labels.memory, labels.insights, labels.connect, labels.world]);
+      .toEqual([labels.chat, labels.memory, labels.insights, labels.world]);
     expect(screen.queryByText(labels.onThisMac)).toBeNull();
     for (const gone of [labels.library, labels.day, labels.condition, labels.profile]) expect(nav.queryByRole("button", { name: gone })).toBeNull();
     await screen.findByText(labels.emptyChats);
@@ -307,54 +306,10 @@ describe("desktop shell navigation", () => {
     expect(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.memory }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("lists brain people in Connect and forwards a chat as text", async () => {
-    const copied: string[] = [];
-    render(<App data={fixtureData({
-      listChatThreads: async () => threads,
-      brainPeople: async () => [{ id: "p1", name: "Yeo Joonho", openPromises: 2 }],
-      copyMarkdownCode: async (text) => { copied.push(text); },
-    })} />);
-    fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.connect }));
-    const people = within(await screen.findByRole("region", { name: labels.connectPeople }));
-    expect(await people.findByText("Yeo Joonho")).toBeTruthy();
-    expect(people.getByText(labels.connectOpenPromises.replace("{count}", "2"))).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: connectCopy.en.forwardChat }));
-    fireEvent.click(await within(await screen.findByRole("dialog", { name: labels.connectForward })).findByRole("button", { name: `${labels.connectForwardAction}: Release notes` }));
-    fireEvent.click(await screen.findByRole("button", { name: labels.connectCopy }));
-    expect(await screen.findByText(labels.connectCopied)).toBeTruthy();
-    expect(copied[0]).toContain("# Release notes");
-    expect(copied[0]).toContain("Body of Release notes");
-    // No Arca-to-Arca send exists, so there is no Send button; the share menu shows only when the shell has one.
-    expect(screen.queryByRole("button", { name: labels.connectShareMac })).toBeNull();
-  });
-
-  it("keeps forward actions disabled until retry can read the full message", async () => {
-    const detail = vi.fn().mockRejectedValueOnce(new Error("unavailable")).mockResolvedValue(threads[0]);
-    const copy = vi.fn();
-    render(<App data={fixtureData({ listChatThreads: async () => [{ ...threads[0]!, messages: [] }],
-      readChatThread: detail, copyMarkdownCode: copy, shareText: async () => {} })} />);
-    fireEvent.click(screen.getByRole("button", { name: labels.connect }));
-    fireEvent.click(await screen.findByRole("button", { name: connectCopy.en.forwardChat }));
-    fireEvent.click(await within(await screen.findByRole("dialog", { name: labels.connectForward })).findByRole("button", { name: labels.connectForwardAction + ": Release notes" }));
-    const dialog = within(await screen.findByRole("dialog", { name: labels.connectForward }));
-    const retry = await dialog.findByRole("button", { name: labels.tryAgain });
-    const copyButton = dialog.getByRole<HTMLButtonElement>("button", { name: labels.connectCopy });
-    expect(copyButton.disabled).toBe(true);
-    expect(dialog.getByRole<HTMLButtonElement>("button", { name: labels.connectShareMac }).disabled).toBe(true);
-    fireEvent.click(copyButton);
-    expect(copy).not.toHaveBeenCalled();
-    fireEvent.click(retry);
-    await waitFor(() => expect(copyButton.disabled).toBe(false));
-    fireEvent.click(copyButton);
-    expect(copy).toHaveBeenCalledWith(expect.stringContaining("Body of Release notes"));
-  });
-
   it("shows Actions' week from real sources and opens World as the office", async () => {
     render(<App data={fixtureData({
       listChatThreads: async () => threads.map((thread) => ({ ...thread, updatedAt: new Date().toISOString(),
         messages: thread.messages.map(m => ({ ...m, createdAt: new Date().toISOString() })) })),
-      brainPeople: async () => [{ id: "p1", name: "Yeo Joonho", openPromises: 0 }],
-      promiseCounts: async () => ({ open: 1, done: 3, broken: 7, snoozed: 0, asks: { kept: 4, missed: 1 } }),
       skillCatalog: async () => [{ id: "web", nameKo: "웹 검색", nameEn: "Web search", blurbKo: "", blurbEn: "Searches the web.",
         requirement: { kind: "anthropic" }, tryPromptKo: "오늘 환율", tryPromptEn: "Check today's USD/KRW rate" }],
     })} />);

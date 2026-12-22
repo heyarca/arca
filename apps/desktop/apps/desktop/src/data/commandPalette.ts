@@ -38,14 +38,14 @@ export const neighbourThread = (ids: string[], selectedId: string | null, step: 
 };
 
 // How the list reads top to bottom; anything not named sorts last.
-const ORDER = ["new-chat", "go-chat", "go-memory", "go-insights", "go-connect", "go-world", "settings",
+const ORDER = ["new-chat", "go-chat", "go-memory", "go-insights", "go-world", "settings",
   "thread-previous", "thread-next", "search-chats", "terminal", "terminal-new", "diff"];
 const orderOf = (id: string) => { const at = ORDER.indexOf(id); return at < 0 ? ORDER.length : at; };
 
-const PLACES = ["chat", "memory", "insights", "connect", "world"] as const;
+const PLACES = ["chat", "memory", "insights", "world"] as const;
 export type PalettePlace = typeof PLACES[number] | "library" | "actions";
 
-/** The commands that live in the app shell: new chat, the five tabs, settings, neighbouring threads. */
+/** The commands that live in the app shell: new chat, the tabs, settings, neighbouring threads. */
 export function shellCommands(input: {
   t: Translate; place: PalettePlace; selectedId: string | null; threadIds: string[];
   newChat: () => void; goTo: (place: typeof PLACES[number]) => void; openSettings: () => void; openThread: (id: string) => void;

@@ -52,14 +52,13 @@ import "./styles/swift-shell.css";
 const Library = lazy(() => import("./screens/Library").then((m) => ({ default: m.Library })));
 const MemoryWiki = lazy(() => import("./screens/MemoryWiki").then((m) => ({ default: m.MemoryWiki })));
 const Insights = lazy(() => import("./screens/ActionsPlace").then((m) => ({ default: m.ActionsPlace })));
-const Connect = lazy(() => import("./screens/Connect").then((m) => ({ default: m.Connect })));
 const World = lazy(() => import("./screens/World").then((m) => ({ default: m.World })));
 const Actions = lazy(() => import("./screens/actions/ActionsScreen").then((m) => ({ default: m.Actions })));
 
-// The nav is exactly these five, in this order (north star). Library opens from Memory's recent
+// The nav is exactly these four, in this order. Library opens from Memory's recent
 // recordings and the Record button; the skills market lives in World; Actions lives in the quest
 // panel; Profile and Settings live in the account sheet behind the bottom-left account row.
-const places = ["chat", "memory", "insights", "connect", "world"] as const;
+const places = ["chat", "memory", "insights", "world"] as const;
 type Place = typeof places[number] | "library" | "actions";
 const LAST_SPOT_KEY = "arca:lastSpot";
 function readLastSpot(): { place?: string; thread?: string | null } | null {
@@ -361,7 +360,7 @@ function Shell({ data, harness, recording, localViews }: { data: DesktopData; ha
               <button key={location} type="button" aria-current={place === location || (location === "memory" && place === "library") ? "page" : undefined}
                 className="nav-button" aria-label={t(location)} title={t(location)} onClick={() => selectPlace(location)}>
                 <span className="nav-glyph">{location === "chat" ? <ArcaPet size="nav" /> : location === "memory" ? <SwiftGlyph name="memory" />
-                  : <Icon name={location === "insights" ? "insights" : location === "connect" ? "people" : "globe"} />}</span>
+                  : <Icon name={location === "insights" ? "insights" : "globe"} />}</span>
                 <span>{t(location)}</span>
                 {location === "insights" && recaps.unseen.length > 0 && <span className="nav-badge" aria-label={t("recapBadge").replace("{count}", String(recaps.unseen.length))}>{recaps.unseen.length}</span>}
               </button>
@@ -479,7 +478,6 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
             newNote={props.newNote} onNewNoteTaken={props.onNewNoteTaken} />
             : place === "insights" ? <Insights data={data} memory={props.localViews?.memory} chat={chat} harness={harness} recaps={props.recaps}
               onOpenPromise={props.onOpenPromise} onOpenChat={props.onOpenChat} onOpenRuns={() => props.onNavigate("actions")} onOpenMeeting={props.onOpenLibrary} openRecap={props.openRecap} onOpenedRecap={props.onOpenedRecap} />
-              : place === "connect" ? <Connect data={data} chat={chat} />
                 : place === "world" ? <World data={data} onOpen={props.onOpenChat} />
                   : <Actions key={signIn.ownerGeneration} meetingTarget={meetingTarget} onTargetTaken={takeMeetingTarget} desktop={data} harness={harness} onOpenPromise={props.onOpenPromise} />}
     </Suspense>

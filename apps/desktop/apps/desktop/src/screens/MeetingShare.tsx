@@ -20,7 +20,7 @@ export function shareSummary(notes: NonNullable<LocalMeeting["notes"]>, t: Trans
 }
 
 // This card's newer words. en.json and ko.json are being edited by several slices at once, so these
-// live here like connectCopy.ts; `satisfies` keeps both languages complete. Fold in when quiet.
+// live here; `satisfies` keeps both languages complete. Fold in when quiet.
 const en = {
   needsCheck: "Needs checking",
   resend: "Send again (may duplicate)",
