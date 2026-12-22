@@ -146,15 +146,15 @@ const alerts = chatAlertCoordinator({
   show: (kind, open, meeting) => {
     if (!Notification.isSupported()) return;
     const ko = (alertLanguage ?? app.getLocale()).startsWith("ko");
-    // Briefing and meeting notifications stay a fixed generic copy: never a content preview.
+    // Every notification stays a fixed generic copy: never a content preview.
     const body = kind === "question"
       ? (ko ? "채팅에 답할 질문이 있습니다." : "A question is waiting in your chat.")
       : kind === "approval"
         ? (ko ? "승인이 필요한 작업이 있습니다." : "A chat needs your approval.")
         : kind === "failed"
           ? (ko ? "작업이 실패했습니다." : "Your chat run failed.")
-          : kind === "briefing"
-            ? (ko ? "새 브리핑이 준비됐어요." : "A new briefing is ready.")
+          : kind === "arca"
+            ? (ko ? "Arca가 메시지를 보냈어요." : "Arca sent you a message.")
             : kind === "overdue"
               ? (ko ? "기한이 지났는데 아직 안 끝난 요청이 있어요." : "Something you asked Arca is past due.")
               : kind === "meeting"
