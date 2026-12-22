@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { CaptainRun, CaptainTask, ChatProject, ChatThread, DesktopData, MapThread, ThreadMap, WorkKind } from "../data/contract";
+import type { CaptainRun, CaptainTask, ChatProject, ChatThread, DesktopData, ThreadMap, WorkKind } from "../data/contract";
 import { overlapsOf, projectFor, refreshThreadMap, useThreadMap, type SplitProposal } from "../data/captain";
 import { shortAgo } from "../data/threadCards";
 import { modelShort } from "../data/modelNames";
@@ -47,41 +47,6 @@ export function OverlapBanner({ data, thread, map, onMoved, onOpen }: {
     </div>)}
     {note && <p className="overlap-note" role={note.ok ? "status" : "alert"}>{t(note.key)}</p>}
   </div>;
-}
-
-const STATUS_KEYS: Record<MapThread["status"], StringKey> = { working: "mapWorking", blocked: "mapBlocked", idle: "mapIdle" };
-
-/** Above the main chat's composer, one line with how many other threads work, wait and collide. It opens to
- *  the threads and the splits still going; it starts closed, so the newest message keeps the room. */
-export function ThreadMapPanel({ map, mainId, onOpen }: { map: ThreadMap | null | undefined; mainId: string; onOpen: (id: string) => void }) {
-  const { t } = useLanguage();
-  const [open, setOpen] = useState(false);
-  if (!map) return null;
-  const others = map.threads.filter((x) => x.id !== mainId);
-  // A task has its card under the reply; its thread is among the others.
-  const runs = (map.captain ?? []).filter((r) => r.mainThreadId === mainId && !r.replyId && r.tasks.some((x) => x.status === "waiting" || x.status === "running"));
-  if (others.length === 0 && runs.length === 0) return null;
-  const count = (s: MapThread["status"]) => others.filter((x) => x.status === s).length;
-  const clashing = new Set(map.overlaps.flatMap((o) => o.threads));
-  return <section className="thread-map" aria-label={t("mapTitle")}>
-    <button type="button" className="thread-map-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-      <strong>{t("mapTitle")}</strong>
-      {(["working", "blocked", "idle"] as const).map((s) => count(s) > 0 && <span key={s} className="map-chip" data-status={s}>{t(STATUS_KEYS[s])} {count(s)}</span>)}
-      {map.overlaps.length > 0 && <span className="map-chip" data-status="overlap">{t("mapOverlaps")} {map.overlaps.length}</span>}
-      <Icon name="chevron" />
-    </button>
-    {open && <ul className="thread-map-rows">
-      {others.map((x) => <li key={x.id}>
-        <button type="button" onClick={() => onOpen(x.id)}>
-          <i className="map-dot" data-status={clashing.has(x.id) ? "overlap" : x.status} aria-hidden="true" />
-          <span className="map-title">{x.title || t("newChat")}</span>
-          <span className="map-meta">{[x.projectTitle, x.ownWorktree ? x.branch ?? t("mapWorktree") : t("mapFolder"), t(STATUS_KEYS[x.status])].filter(Boolean).join(t("actionsUi.separator"))}</span>
-        </button>
-      </li>)}
-      {runs.map((r) => <li key={r.id} className="map-run"><span className="map-title">{r.title}</span>
-        <span className="map-meta">{t("mapRunProgress").replace("{done}", String(r.tasks.filter((x) => x.status === "done").length)).replace("{total}", String(r.tasks.length))}</span></li>)}
-    </ul>}
-  </section>;
 }
 
 const TASK_KEYS: Record<CaptainTask["status"], StringKey> = {
@@ -158,7 +123,7 @@ function SplitCard({ data, split, cardId, chat, models, run }: {
     } catch { setState("failed"); }
   };
   return <section className="split-card" aria-label={t("splitTitle")}>
-    <h3><Icon name="split" />{split.title}</h3>
+    <h3>{split.title}</h3>
     <ol>{parts.map(({ part, project, model }, i) => {
       const done = run?.tasks[i];
       const name = done?.model ?? model?.model;

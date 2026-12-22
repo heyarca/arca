@@ -91,7 +91,7 @@ describe("composer controls", () => {
     expect(speed.getByRole("radio", { name: catalogs.ko.modelSpeedFast })).toBeTruthy();
   });
 
-  it("keeps the model's full name accessible, distinguishes billing, and separates Record from Talk", async () => {
+  it("keeps the model's full name accessible, says how a turn is paid for unless it is a subscription, and has one microphone", async () => {
     const data = withProviders({ talk: {
       prepare: async () => {}, recognize: async () => ({ text: "", language: "en" }),
       speak: async () => {}, stopVoice: async () => {}, onSpeaking: () => () => {},
@@ -101,12 +101,10 @@ describe("composer controls", () => {
     expect(model.getAttribute("title")).toContain("Fable 5.2 Medium");
     expect(screen.getByText(labels.modelBillingUnknownShort)).toBeTruthy();
     const composer = within(screen.getByRole("textbox", { name: labels.talkToArca }).closest(".composer") as HTMLElement);
-    const record = composer.getByRole("button", { name: labels.composerRecord });
+    // Recording starts from the sidebar; the composer only talks.
+    expect(composer.queryByRole("button", { name: labels.record })).toBeNull();
     const talk = composer.getByRole("button", { name: labels.talkStart });
-    expect(record.querySelector("svg path")?.getAttribute("d")).not.toBe(talk.querySelector("svg path")?.getAttribute("d"));
     // Icon-only: the label lives in aria-label and the tooltip, not as visible text.
-    expect(record.textContent).toBe("");
-    expect(record.getAttribute("title")).toBe(labels.composerRecord);
     expect(talk.getAttribute("title")).toContain(labels.talkStart);
     expect(talk.querySelector(".visually-hidden")?.textContent).toBe(labels.talkStart);
     expect(talk.querySelector("svg")).not.toBeNull();
@@ -283,6 +281,9 @@ describe("projects", () => {
     expect(signals.map((signal) => signal.aborted)).toEqual([false]);
     if (reason === "unmount") unmount();
     await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+    expect(signals.map((signal) => signal.aborted)).toEqual(reason === "unmount" ? [true] : [true, false]);
+  });
+
   it("learns a project added elsewhere with the first chat in it, and asks only once about a chat without one", async () => {
     vi.useFakeTimers();
     const rows: ChatThread[] = [{ ...threads[0]!, projectId: "scratch" }];
@@ -298,9 +299,6 @@ describe("projects", () => {
     expect(listProjects).toHaveBeenCalledTimes(3);
     fireEvent.click(screen.getByRole("button", { name: labels.projects }));
     expect(screen.getByRole("menuitem", { name: "Beta" })).toBeTruthy();
-  });
-
-    expect(signals.map((signal) => signal.aborted)).toEqual(reason === "unmount" ? [true] : [true, false]);
   });
 
   it("shows changed files with counts, the diff on demand, and editor actions", async () => {

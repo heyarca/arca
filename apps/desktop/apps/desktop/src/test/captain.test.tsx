@@ -111,14 +111,6 @@ it("the main chat shows the thread map on a click and starts a split only on the
   })} />);
   expect(await screen.findByText("Two parts.")).toBeTruthy();
   expect(readCalls).toContain(MAIN);
-  // Closed, the panel is one line with its counts.
-  const panel = await screen.findByRole("region", { name: labels.mapTitle });
-  const head = within(panel).getByRole("button", { expanded: false });
-  expect(within(panel).getByText(`${labels.mapWorking} 1`)).toBeTruthy();
-  expect(within(panel).getByText(`${labels.mapOverlaps} 1`)).toBeTruthy();
-  expect(within(panel).queryByText("Fix login")).toBeNull();
-  fireEvent.click(head);
-  expect(within(panel).getByText("Fix login")).toBeTruthy();
   const split = await screen.findByRole("region", { name: labels.splitTitle });
   expect(screen.getByText("Two parts.")).toBeTruthy();
   expect(screen.queryByText(/arca-split/)).toBeNull();

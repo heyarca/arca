@@ -49,7 +49,7 @@ import { queueSeparateTask } from "../data/followUp";
 import { dateAndTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
 import { BriefingAside } from "../components/BriefingMessage";
-import { OverlapBanner, ReplyWork, ThreadMapPanel, type MainChat } from "../components/Captain";
+import { OverlapBanner, ReplyWork, type MainChat } from "../components/Captain";
 import { readSplit, refreshThreadMap, useThreadMap } from "../data/captain";
 import { reasonLine } from "../data/briefings";
 import { isMainThread } from "../data/threadSections";
@@ -71,7 +71,7 @@ function greeting(hour: number) {
     : hour >= 17 && hour < 22 ? "goodEvening" : "goodNight";
 }
 
-type ThreadView = { id: string; title: string; messages: ChatMessage[] };
+type ThreadView = { id: string; title: string; main: boolean; messages: ChatMessage[] };
 type ChatState = ReturnType<typeof useChat>;
 
 /** The chat screen on its own (thread list beside the canvas); the app shell puts the list in the sidebar. */
@@ -94,8 +94,10 @@ const ACTION_LABELS = { remember: "highlightRemember", taste: "highlightTaste", 
 const REPLIED = "arcaFirstReplyDone";
 function readReplied() { try { return localStorage.getItem(REPLIED) === "1"; } catch { return false; } }
 
-export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbout, onAgentSkills, onCalendarDraft, welcomeExtra, owner = "local", onOpenNote }: {
-  data: DesktopData; chat: ChatState; onRecord?: () => void;
+export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAbout, onAgentSkills, onCalendarDraft, welcomeExtra, owner = "local", onOpenNote }: {
+  data: DesktopData; chat: ChatState;
+  /** The way back from any other chat to the main one. */
+  onOpenMain?: () => void;
   /** `/agent-skills`: opens Settings on Agent Skills for this chat's project. */
   onAgentSkills?: (projectId: string | undefined) => void;
   /** `/calendar`: opens the reviewed event draft; never sends a chat message. */
@@ -387,7 +389,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   if (chat.detail?.id === chat.selectedId) loadedThread.current = chat.detail;
   const transcriptReady = Boolean(chat.selectedId && chat.detail?.id === chat.selectedId);
   const thread: ThreadView | undefined = chat.selectedId && live.length > 0 && loadedThread.current
-    ? { id: loadedThread.current.id, title: loadedThread.current.title || t("newChat"), messages: live }
+    ? { id: loadedThread.current.id, title: loadedThread.current.title || t("newChat"), main: isMainThread(loadedThread.current), messages: live }
     : undefined;
   const mood = streaming ? "thinking" : "idle";
   const { name: characterName } = useCharacterName();
@@ -626,17 +628,16 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
       onDragLeave={canAttach ? (event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false); } : undefined}
       onDrop={canAttach ? (event) => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); setDropping(false); attach([...event.dataTransfer.files]); } : undefined}>
       {dropping && <div className="chat-drop" aria-hidden="true"><span>{t("attachDrop")}</span></div>}
-      {!thread && <header className="chat-canvas-header" />}
       {chat.messages === "error" ? <div className="chat-welcome" role="alert"><p>{t("loadError")}</p><button className="button" type="button" onClick={() => { if (chat.selectedId) void chat.openThread(chat.selectedId); }}>{t("tryAgain")}</button></div>
-        : thread ? <article ref={threadRef} onScroll={onScroll} className="thread swift-chat-thread" aria-busy={streaming} data-thread-id={thread.id}>
+        : thread ? <article ref={threadRef} onScroll={onScroll} className="swift-chat-thread" aria-busy={streaming} data-thread-id={thread.id}>
           <header className="chat-canvas-header">
-            <div className="chat-header-leading"><button type="button" className="button detail-back" onClick={chat.newChat}><Icon name="back" />{t("back")}</button></div>
-            <div className="chat-header-identity"><CharacterButton size="avatar" mood={mood} /><span className="name-capsule">{characterName || t("product")}</span><ScheduleIndicator at={chat.detail?.nextScheduledAt ?? selected?.nextScheduledAt} /></div>
-            <div className="chat-header-tools">{fileScope && <button type="button" className="icon-button subtle" aria-label={t("fileBrowser")} title={t("fileBrowser") + " (⌘P)"}
-              aria-pressed={files !== null} onClick={() => files ? setFiles(null) : openFiles("tree")}><Icon name="note" /></button>}
-              <button type="button" className="button new-chat-header" onClick={chat.newChat}>{t("newChat")}</button></div>
+            {thread.main ? <CharacterButton size="avatar" mood={mood} />
+              : onOpenMain && <button type="button" className="icon-button subtle" aria-label={t("back")} title={t("back") + " (⌘1)"} onClick={onOpenMain}><Icon name="back" /></button>}
+            <h2 title={thread.main ? undefined : thread.title}>{thread.main ? characterName || t("product") : thread.title}</h2>
+            <ScheduleIndicator at={chat.detail?.nextScheduledAt ?? selected?.nextScheduledAt} />
+            {fileScope && project && <button type="button" className="icon-button subtle chat-files" aria-label={t("fileBrowser")} title={t("fileBrowser") + " (⌘P)"}
+              aria-pressed={files !== null} onClick={() => files ? setFiles(null) : openFiles("tree")}><Icon name="folder" /></button>}
           </header>
-          <h2 className="visually-hidden">{thread.title}</h2>
           <ol className="thread-messages" inert={!transcriptReady || undefined}>{thread.messages.map((message, i) => {
             const previous = thread.messages[i - 1];
             const showTime = !previous || new Date(message.createdAt).getTime() - new Date(previous.createdAt).getTime() >= 30 * 60 * 1000
@@ -691,7 +692,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
               seedDraft(typed ? typed.replace(/\s*$/, "\n\n") + block : block);
             }} />}
         </article> : (!chat.selectedId || (Array.isArray(chat.messages) && chat.messages.length === 0)) ? <div className="chat-welcome">
-          <div className="chat-hero"><span className="companion-glow" aria-hidden="true" /><CharacterButton size="hero" mood={mood} /></div>
+          <CharacterButton size="hero" mood={mood} />
           <div className="chat-greeting"><h1>{t(greeting(new Date().getHours()))}</h1><p>{t("chatWelcomeDetail")}</p></div>
           {ai.ready === true ? <>
             <RunsIn data={data} chat={chat} />
@@ -728,7 +729,6 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
             <span>{t(n.kind === "result" ? "resultFrom" : "noteFrom").replace("{title}", n.fromTitle) + t("actionsUi.separator") + t("noteHeld")}</span>
             <MarkdownContent source={n.text} variant="chat" data={data} />
           </div>)}
-        {isMain && chat.selectedId && <ThreadMapPanel map={threadMap} mainId={chat.selectedId} onOpen={(id) => void chat.openThread(id)} />}
         {replied && !streaming && <div className="chat-phone-offer">{welcomeExtra}</div>}
         {stashed.length > 0 && <ul className="composer-stash" aria-label={t("stashList")}>{stashed.map(item => <li key={item.id}>
           <span title={item.text}>{item.text}</span>
@@ -750,12 +750,11 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           }} attachments={attachments} menu={composerMenu}
           onAttach={canAttach ? attach : undefined} onRemoveAttachment={removeAttachment} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} clearOnSubmit={!waitingForRoute || chat.busy} followUp={chat.busy && Boolean(data.sendFollowUp)}
           disabled={Boolean(chat.selectedId && !chat.detail) || (chat.busy && !data.sendFollowUp)}
-          leading={<><AttachMenu onFiles={canAttach ? attach : undefined} terminal={terminal} onTerminal={() => setTerminal(!terminal)} />
+          leading={<><AttachMenu onFiles={canAttach ? attach : undefined} plan={planMode} onPlan={togglePlanMode} terminal={terminal} onTerminal={() => setTerminal(!terminal)} />
             <ModelPicker data={data} owner={owner} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} />
-            <button type="button" className="plan-toggle" aria-pressed={planMode} title={t("planModeHint")} onClick={togglePlanMode}>{t("planMode")}</button></>}
+            {planMode && <button type="button" className="plan-toggle" aria-pressed="true" title={`${t("planModeHint")} (⇧Tab)`} onClick={togglePlanMode}>{t("planMode")}<Icon name="close" /></button>}</>}
           trailing={<>
             <UsageMeter provider={ai.providers.find(p => p.id === (chat.selectedId ? chat.detail?.provider : selection?.provider))} thread={chat.selectedId ? chat.detail : null} />
-            {onRecord && <button type="button" className="composer-record" aria-label={t("composerRecord")} title={t("composerRecord")} onClick={onRecord}><Icon name="mic" /></button>}
             {data.talk && <TalkButton talk={talk} disabled={chat.busy} />}
           </>}
           stop={chat.busy && chat.stop ? () => { void chat.stop!(); } : undefined} />
@@ -892,11 +891,11 @@ function QueueControls({ message, run, update, queue, sendNow }: { message: Chat
   </div>;
 }
 
-/// Where a new chat runs: the chosen project's folder or a new worktree of it, else Scratch.
+/// Where a new chat in a project runs: its folder or a new worktree of it.
 function RunsIn({ data, chat }: { data: DesktopData; chat: ChatState }) {
   const { t } = useLanguage();
   const project = chat.projects.find(({ id }) => id === chat.target.projectId);
-  if (!project) return chat.projects.length ? <p className="runs-in">{t("runsIn")} <b>{t("projectScratch")}</b></p> : null;
+  if (!project) return null;
   return <div className="runs-in-block"><div className="runs-in"><span>{t("runsIn")}</span><b title={project.workspaceRoot}>{project.title}</b>
     <span role="radiogroup" aria-label={t("runsIn")}>{(["folder", "worktree"] as const).map((w) =>
       <button key={w} type="button" role="radio" disabled={w === "worktree" && !project.canWorktree} aria-checked={chat.target.workspace === w} onClick={() => chat.setWorkspace(w)}>{t(w === "folder" ? "runInFolder" : "runInWorktree")}</button>)}</span></div>

@@ -1,6 +1,6 @@
 // Visual proof for the 12/04 polish pass: a long markdown table in an assistant message, a run in
-// flight (one "Working" row, no ghost "Sending…" avatar), the winter edge on the composer, and the
-// "Other threads" card. Params: running, character=<id>, lang=en|ko. Needs the vitest stub alias
+// flight (one "Working" row, no ghost "Sending…" avatar), and the winter edge on the composer when it is
+// turned on. Params: running, character=<id>, lang=en|ko. Needs the vitest stub alias
 // (e2e/polish-1204.vite.config.ts) because the fixtures import vitest.
 import { createRoot } from "react-dom/client";
 import { App } from "../src/App";

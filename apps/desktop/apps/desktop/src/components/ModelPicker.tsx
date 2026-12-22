@@ -283,7 +283,7 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
   });
   const summary = resolved ? baseName(resolved.model.name) : t("modelPickerNone");
   const billing = resolved ? billingOf(resolved.provider, resolved.model.name) : null;
-  // The model, then which AI runs it and how it is paid for (a subscription, or an API key billed per use).
+  // The model, then which AI runs it and how it is paid for. The button itself says so only when it is not a subscription.
   const spoken = resolved ? [summary, resolved.reasoning && optionLabel(resolved.reasoning, t),
     `· ${resolved.provider.name}`, `· ${t(billing ? BILLING_KEYS[billing] : "modelBillingUnknown")}`].filter(Boolean).join(" ") : summary;
   const usageTooltip = t("modelBillingUsageTooltip");
@@ -294,7 +294,7 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
         aria-label={`${t("modelPicker")}: ${spoken}`} title={usageRoute ? `${spoken}. ${usageTooltip}` : spoken} onClick={() => onOpenChange(!open)}>
         <ProviderLogo mark={selected?.provider.mark ?? null} size={14} />
         <span className="model-picker-summary">{summary}</span>
-        <span className="model-picker-billing" data-billing={billing ?? "unknown"}>{t(billing === "api" ? "modelBillingMeteredShort" : billing ? BILLING_KEYS[billing] : "modelBillingUnknownShort")}</span>
+        {resolved && billing !== "subscription" && <span className="model-picker-billing">{t(billing === "api" ? "modelBillingMeteredShort" : billing ? BILLING_KEYS[billing] : "modelBillingUnknownShort")}</span>}
         <span className="model-picker-caret" aria-hidden="true"><Icon name="chevron" /></span>
       </button>
       {effortNote && <span className="usage-chip" role="status">{t("modelEffortNow").replace("{level}", effortNote)}</span>}

@@ -435,7 +435,7 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
   return <MeetingHandoffContext.Provider value={meetingHandoff}>
     <Suspense fallback={<div className="workspace-loading" aria-hidden="true" />}>
       {place === "agent" ? <div className="chat-stage">
-        <ChatCanvas data={data} chat={chat} onRecord={props.onRecord} draft={props.draft} onDraftUsed={props.onDraftUsed} onAskAbout={props.onAskAbout} onAgentSkills={props.onAgentSkills}
+        <ChatCanvas data={data} chat={chat} onOpenMain={() => props.onAskAgent()} draft={props.draft} onDraftUsed={props.onDraftUsed} onAskAbout={props.onAskAbout} onAgentSkills={props.onAgentSkills}
           onCalendarDraft={data.calendarEvents ? () => setCalendarRequest({ draft: emptyDraft() }) : undefined}
           welcomeExtra={<PhoneOffer signIn={signIn} />} owner={props.owner} onOpenNote={props.onOpenNote} />
         <QuestPanel key={signIn.ownerGeneration} data={data} chat={chat} onOpenPromise={props.onOpenPromise} onOpenChat={props.onOpenChat} />

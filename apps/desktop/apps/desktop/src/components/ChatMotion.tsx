@@ -63,7 +63,7 @@ export function useNow(everyMs: number) {
   return now;
 }
 
-/// The working row under a turn in flight: moving eyes, dots and elapsed time.
+/// The working row under a turn in flight: moving eyes and elapsed time.
 /// Stop task stays in the composer status row above the writing field.
 export function WorkingRow({ since }: { since: string }) {
   const { t } = useLanguage();
@@ -72,7 +72,6 @@ export function WorkingRow({ since }: { since: string }) {
   return (
     <div className="working-row" role="status" aria-live="polite">
       <TypingEyes />
-      <span className="typing-bubble" aria-hidden="true"><i /><i /><i /></span>
       <span className="working-label">{t("chatWorking")}</span>
       <time className="working-clock">{clock(now - start)}</time>
     </div>

@@ -1,20 +1,20 @@
 /* Slice B: approval cards, message actions, queue controls, plan card, usage meter. */
 .chat-approval {
-  width: min(100%, 36rem); box-sizing: border-box; margin: 14px auto; padding: 16px 18px;
-  border: 1px solid var(--line2); border-radius: var(--radius-md); background: var(--surface2);
+  width: min(100%, 680px); box-sizing: border-box; margin: 14px auto; padding: 14px 16px;
+  border: 1px solid var(--line2); border-radius: var(--radius-md);
   color: var(--ink); font: 500 14px/1.45 var(--font); overflow-wrap: anywhere; display: grid; gap: 8px;
 }
 .chat-approval small { color: var(--mute); font-size: 12px; font-weight: 500; }
-.chat-approval h3 { margin: 0; font-size: 16px; font-weight: 650; }
+.chat-approval h3 { margin: 0; font: 600 15px/20px var(--font); }
 .chat-approval-detail {
   margin: 0; padding: 10px 12px; max-height: 14rem; overflow: auto; white-space: pre-wrap; border-radius: 8px;
-  background: var(--control); font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: var(--surface); font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .chat-approval-note { margin: 0; color: var(--mute); font-size: 12.5px; font-weight: 500; }
 .chat-approval .text-button { justify-self: start; padding: 0; border: 0; background: none; color: var(--mute); font: inherit; font-size: 12.5px; text-decoration: underline; cursor: pointer; }
 .chat-approval-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
 .chat-approval-actions button {
-  border: 1px solid var(--line2); border-radius: 7px; padding: 7px 14px; background: var(--control); color: var(--ink); font: inherit; cursor: pointer;
+  border: 1px solid var(--line2); border-radius: 999px; padding: 7px 14px; background: transparent; color: var(--ink); font: inherit;
 }
 .chat-approval-actions button[data-tone="primary"] { border-color: transparent; background: var(--primaryButton); color: var(--primaryGlyph); }
 .chat-approval-actions button[data-tone="danger"] { color: #c0392b; }
@@ -22,18 +22,19 @@
 .chat-approval-actions button:disabled { opacity: .5; cursor: default; }
 
 /* Copy and fork under a message; visible on hover or keyboard focus. */
-.message-actions { display: flex; align-items: center; gap: 10px; min-height: 18px; opacity: 0; transition: opacity .12s; color: var(--mute); font: 400 12px/18px var(--font); }
+.message-actions { display: flex; align-items: center; gap: 12px; min-height: 18px; padding-inline: 4px; opacity: 0; transition: opacity .12s; color: var(--mute); font: 400 12px/18px var(--font); }
 [data-role="user"] .message-actions { justify-self: end; }
 [data-role="user"] .message-actions [role="status"] { order: -1; }
 .thread-messages > li:hover .message-actions, .message-actions:focus-within { opacity: 1; }
 @media (hover: none) { .message-actions { opacity: 1; } }
-.message-actions button, .run-banner button { border: 0; background: transparent; color: var(--ink); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 3px; padding: 0; }
-.message-actions button:disabled, .run-banner button:disabled { opacity: .5; cursor: default; }
+.message-actions button { border: 0; padding: 0; background: transparent; color: var(--mute); font: inherit; }
+.message-actions button:hover:not(:disabled) { color: var(--ink); }
+.run-banner button { border: 0; padding: 0; background: transparent; color: var(--ink); font: inherit; text-decoration: underline; text-underline-offset: 3px; }
 
 /* Paused queue and Force stop above the composer. */
-.run-banners { display: grid; gap: 6px; margin-bottom: 8px; }
-.run-banner { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 8px 12px; border: 1px solid var(--line2); border-radius: var(--radius-md); background: var(--surface2); color: var(--ink); font: 500 13px/1.4 var(--font); }
-.run-banner-note { margin: 0; color: var(--mute); font: 500 12.5px/1.4 var(--font); }
+.run-banners { display: grid; gap: 6px; }
+.run-banner { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 8px 12px; border: 1px solid var(--line2); border-radius: var(--radius-md); color: var(--ink); font: 500 13px/18px var(--font); }
+.run-banner-note { margin: 0; padding-inline: 4px; color: var(--mute); font: 400 13px/18px var(--font); }
 
 /* Syntax colors in chat code blocks (highlight.js tokens on the app palette). */
 .arca-markdown-code .hljs-keyword, .arca-markdown-code .hljs-selector-tag, .arca-markdown-code .hljs-built_in { color: #c0392b; }
@@ -54,19 +55,19 @@
 
 /* Usage and context chips beside the composer controls. */
 .usage-meter { display: inline-flex; align-items: center; gap: 6px; }
-.usage-chip { padding: 2px 8px; border-radius: 999px; background: var(--surface); color: var(--mute); font: 500 11.5px/18px var(--font); white-space: nowrap; }
+.usage-chip { padding-inline: 4px; color: var(--mute); font: 400 12px/18px var(--font); white-space: nowrap; }
 .usage-chip[data-level="high"] { color: #c0392b; }
 @media (prefers-color-scheme: dark) { :root:not([data-appearance="light"]) .usage-chip[data-level="high"] { color: #ff8a73; } }
 
-/* Plan mode toggle, the proposed plan, and prompts set aside with ⌘S. */
-.plan-toggle { border: 0; border-radius: 999px; padding: 4px 10px; background: transparent; color: var(--dim); font: 500 12.5px/18px var(--font); cursor: pointer; }
-.plan-toggle:hover { background: var(--surface); color: var(--ink); }
-.plan-toggle[aria-pressed="true"] { background: var(--surface3); color: var(--ink); }
-.chat-plan { width: min(100%, 40rem); box-sizing: border-box; margin: 14px auto; padding: 16px 18px; display: grid; gap: 10px; border: 1px solid var(--line2); border-radius: var(--radius-md); background: var(--surface2); color: var(--ink); font: 500 14px/1.45 var(--font); }
+/* Plan mode while it is on, the proposed plan, and prompts set aside with ⌘S. */
+.plan-toggle { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px; padding: 6px 9px 6px 12px; background: var(--surface3); color: var(--ink); font: 500 13px/18px var(--font); }
+.plan-toggle .icon { width: 11px; height: 11px; color: var(--mute); }
+.plan-toggle:hover .icon { color: var(--ink); }
+.chat-plan { width: min(100%, 680px); box-sizing: border-box; margin: 14px auto; padding: 14px 16px; display: grid; gap: 10px; border: 1px solid var(--line2); border-radius: var(--radius-md); color: var(--ink); font: 500 14px/1.45 var(--font); }
 .chat-plan > small { color: var(--mute); font-size: 12px; }
 .chat-plan-body { max-height: 24rem; overflow: auto; }
 .chat-plan-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.chat-plan-actions button { border: 1px solid var(--line2); border-radius: 7px; padding: 7px 14px; background: var(--control); color: var(--ink); font: inherit; cursor: pointer; }
+.chat-plan-actions button { border: 1px solid var(--line2); border-radius: 999px; padding: 7px 14px; background: transparent; color: var(--ink); font: inherit; }
 .chat-plan-actions button[data-tone="primary"] { border-color: transparent; background: var(--primaryButton); color: var(--primaryGlyph); }
 .chat-plan-actions button:disabled { opacity: .5; cursor: default; }
 .composer-stash { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 4px; }
@@ -75,10 +76,12 @@
 .composer-stash button { border: 0; background: transparent; color: var(--ink); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 3px; padding: 0; }
 
 /* To-do steps in the work log, and the question card's Skip. */
-.work-todo { list-style: none; margin: 4px 0 2px 26px; padding: 0; display: grid; gap: 4px; font: 400 13px/1.4 var(--font); color: var(--ink); }
+.work-todo { grid-column: 2 / -1; list-style: none; margin: 2px 0 6px; padding: 0; display: grid; gap: 4px; font: 400 13px/1.4 var(--font); color: var(--dim); }
 .work-todo li { display: flex; align-items: baseline; gap: 8px; }
 .work-todo-mark { flex: 0 0 9px; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--mute); translate: 0 1px; }
 .work-todo li[data-status="completed"] { color: var(--mute); text-decoration: line-through; }
 .work-todo li[data-status="completed"] .work-todo-mark { background: var(--mute); }
-.work-todo li[data-status="running"] .work-todo-mark { border-color: var(--o1); background: color-mix(in srgb, var(--o1) 35%, transparent); }
-.chat-question .question-dismiss { margin-left: 8px; background: transparent; color: var(--mute); text-decoration: underline; text-underline-offset: 3px; }
+.work-todo li[data-status="running"] { color: var(--ink); }
+.work-todo li[data-status="running"] .work-todo-mark { border-color: var(--ink); }
+.chat-question .question-dismiss { margin-left: 4px; background: transparent; color: var(--mute); }
+.chat-question .question-dismiss:hover { color: var(--ink); }

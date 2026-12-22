@@ -54,7 +54,7 @@ describe("the hero character", () => {
   it("is petted by a click or a stroke, and only the pencil opens My Arca", async () => {
     render(<App data={fixtureData()} />);
     const pencil = await screen.findByRole("button", { name: labels.characterEditorOpen });
-    const pet = document.querySelector<HTMLElement>(".chat-hero .arca-pet")!;
+    const pet = document.querySelector<HTMLElement>(".arca-pet--hero")!;
     expect(pet).toBeTruthy();
     expect(pet.closest("button")).toBeNull();
     fireEvent.click(pet);

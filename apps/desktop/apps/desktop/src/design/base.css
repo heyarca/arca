@@ -7,10 +7,10 @@ button, select { cursor: pointer; }
 button:disabled { cursor: default; opacity: .54; }
 :root { --focus-ring: color-mix(in srgb, var(--accent) 62%, transparent); }
 :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
-/* Text fields never get the box outline: they show a soft accent halo, or their shell does. */
+/* Text fields never get the box outline: they show a soft accent halo, and the message box a darker edge. */
 textarea:focus-visible, select:focus-visible, input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]):focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
 .composer textarea:focus-visible { box-shadow: none; }
-.composer:focus-within { border-color: var(--focus-ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent), var(--panel-shadow); }
+.composer:focus-within { border-color: color-mix(in srgb, var(--ink) 30%, transparent); }
 ::selection { color: var(--userInk); background: var(--userBubble); }
 h1, h2, h3, h4, p, dl, dd { margin: 0; overflow-wrap: anywhere; }
 h1 { font: var(--type-title1); letter-spacing: -.024em; }

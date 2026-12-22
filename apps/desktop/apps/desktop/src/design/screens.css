@@ -48,7 +48,6 @@
 .meeting-row-main { display: grid; gap: var(--space-xs); min-width: 0; }
 .source-label { color: var(--o1); font: var(--type-eyebrow); }
 .meeting-meta { display: flex; flex-wrap: wrap; gap: var(--space-xs) var(--space-sm); color: var(--mute); font: var(--type-caption); }
-.detail-back { align-self: flex-start; margin-bottom: var(--space-md); }
 .offline-strip {
   display: flex;
   flex-wrap: wrap;

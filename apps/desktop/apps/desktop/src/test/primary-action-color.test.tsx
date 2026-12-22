@@ -44,7 +44,6 @@ function renderControls() {
     <RecordControl variant="sidebar" controller={controller("recording")} />
     <Composer initialDraft="Synthetic draft" onSend={() => {}} />
     <button type="button" className="changed-action git-primary">Commit changes</button>
-    <div className="phone-offer"><button type="button" className="button-pill">Link iPhone</button></div>
     <button type="button" className="composer-talk" data-live="true">Stop talking</button>
     <div className="thread-confirm"><button type="button" className="button danger">Delete chat</button></div>
   </AppearanceProvider></LanguageProvider>);
@@ -87,12 +86,11 @@ describe("primary action chat color", () => {
     const record = screen.getByRole("button", { name: "Record" });
     const send = screen.getByRole("button", { name: "Send" });
     const commit = screen.getByRole("button", { name: "Commit changes" });
-    const phone = screen.getByRole("button", { name: "Link iPhone" });
     const talk = screen.getByRole("button", { name: "Stop talking" });
     const semanticTokens = ["--rec", "--recording", "--o1", "--ember", "--live"].map(token);
 
     // jsdom preserves var() references, so check the control rules and root values separately.
-    for (const action of [record, send, commit, phone, talk]) {
+    for (const action of [record, send, commit, talk]) {
       expect(getComputedStyle(action).background).toBe("var(--primaryButton)");
       expect(getComputedStyle(action).color).toBe("var(--primaryGlyph)");
     }

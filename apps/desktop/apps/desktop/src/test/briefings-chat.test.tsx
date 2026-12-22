@@ -72,9 +72,9 @@ describe("briefings conversation", () => {
   it("opens the reserved thread from History and renders it read-only", async () => {
     const app = briefingApp();
     await app.openBriefings();
-    // No composer, send, terminal, reactions or git surfaces in the reserved thread.
+    // No composer, send, tools or git surfaces in the reserved thread.
     expect(screen.queryByRole("textbox", { name: labels.talkToArca })).toBeNull();
-    expect(screen.queryByRole("button", { name: labels.terminalToggle })).toBeNull();
+    expect(screen.queryByRole("button", { name: labels.attachMenu })).toBeNull();
     expect(screen.queryByRole("button", { name: labels.send })).toBeNull();
     expect(screen.queryByRole("button", { name: labels.chatStop })).toBeNull();
     expect(document.querySelector(".git-card")).toBeNull();

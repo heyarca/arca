@@ -1,44 +1,4 @@
-.meeting-detail, .thread { display: grid; align-content: start; gap: var(--space-lg); min-width: 0; }
-.meeting-header { display: grid; gap: var(--space-sm); }
-.meeting-header > h2, .thread > h2 { font: var(--type-title1); }
-.paper {
-  display: grid;
-  gap: var(--space-sm);
-  color-scheme: light;
-  padding: var(--space-lg);
-  border: solid 1px var(--pLine);
-  border-radius: var(--radius-lg);
-  background: var(--paper);
-  color: var(--pInk);
-  font: var(--type-document);
-}
-.paper > h4 { margin-top: var(--space-sm); }
-.paper > ul { margin: 0; padding-inline-start: var(--space-xl); }
-.paper a { color: var(--pLink); }
-.paper :focus-visible { outline-color: var(--pLink); }
-.transcript { display: grid; gap: var(--space-sm); }
-.transcript-list, .thread-messages { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-md); }
-.transcript-segment {
-  display: grid;
-  gap: var(--space-xs);
-  padding: var(--space-sm) var(--space-md);
-  border-inline-start: 2px solid var(--speaker, var(--line2));
-  border-radius: var(--radius-joined);
-  background: var(--surface);
-}
-.transcript-segment[data-speaker="0"] { --speaker: var(--speaker-0); }
-.transcript-segment[data-speaker="1"] { --speaker: var(--speaker-1); }
-.transcript-segment[data-speaker="2"] { --speaker: var(--speaker-2); }
-.transcript-segment[data-speaker="3"] { --speaker: var(--speaker-3); }
-.transcript-segment[data-speaker="4"] { --speaker: var(--speaker-4); }
-.transcript-segment[data-speaker="5"] { --speaker: var(--speaker-5); }
-.transcript-segment[data-speaker="6"] { --speaker: var(--speaker-6); }
-.transcript-segment[data-speaker="7"] { --speaker: var(--speaker-7); }
-.transcript-segment > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-sm); }
-.transcript-segment > div > span { color: var(--mute); font: var(--type-caption); font-variant-numeric: tabular-nums; }
-.thread-messages > li { min-width: 0; border-radius: var(--radius-bubble); background: var(--surface); padding: var(--space-md); }
-.thread-messages > li[data-role="user"] { width: fit-content; max-width: 100%; justify-self: end; background: var(--userBubble); color: var(--userInk); }
-.thread-messages > li[data-role="user"] time { color: var(--userInk); }
+.thread-messages { list-style: none; margin: 0; padding: 0; display: grid; }
 .arca-markdown {
   --arca-markdown-ink: var(--ink);
   --arca-markdown-dim: var(--dim);
@@ -73,7 +33,6 @@
   border: 1px solid var(--line2);
   border-radius: 22px;
   background: var(--surface2);
-  box-shadow: var(--panel-shadow);
 }
 .composer-writing-row { min-width: 0; }
 .composer textarea {

@@ -21,7 +21,8 @@ const icons = {
   globe: <g><circle cx="12" cy="12" r="9" /><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18M5 7h14M5 17h14"/></g>,
   link: <g><path d="m10 13 4-4M8 15l-2 2a4 4 0 0 1-5.7-5.7l4-4A4 4 0 0 1 10 7M14 17a4 4 0 0 0 5.7 0l4-4A4 4 0 0 0 18 7l-2 2" transform="translate(0 -1)" /></g>,
   plus: <path d="M12 4v16M4 12h16" />,
-  folderAdd: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM12 10.5v5M9.5 13h5" />,
+  folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />,
+  list: <path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" />,
   more: <g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></g>,
   pause: <g fill="currentColor" stroke="none"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></g>,
   play: <path d="m7 4 13 8-13 8Z" fill="currentColor" stroke="none" />,
@@ -45,8 +46,6 @@ const icons = {
   info: <g><circle cx="12" cy="12" r="9" /><path d="M12 11v5.5M12 7.5h.01" /></g>,
   bolt: <path d="M13 2 4 14h7l-1 8 9-12h-7Z" />,
   split: <g><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M12 4v16" /></g>,
-  laptop: <g><rect x="4.5" y="5" width="15" height="10.5" rx="1.5" /><path d="M2.5 19h19" /></g>,
-  branch: <g><circle cx="6.5" cy="5.5" r="2" /><circle cx="6.5" cy="18.5" r="2" /><circle cx="17.5" cy="7.5" r="2" /><path d="M6.5 7.5v9M17.5 9.5c0 4.5-5 4-9.6 7.6" /></g>,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof icons;
