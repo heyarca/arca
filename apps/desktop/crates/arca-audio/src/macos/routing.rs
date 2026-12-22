@@ -46,6 +46,21 @@ impl OutputRoute {
     }
 }
 
+/// The microphone macOS would use now. A Mac without one answers with an unknown object, which
+/// must not be mistaken for a device.
+pub(super) fn default_input() -> io::Result<AudioObjectID> {
+    read_default(kAudioHardwarePropertyDefaultInputDevice)
+        .map_err(|_| io::Error::new(io::ErrorKind::NotFound, "No default microphone"))
+}
+
+/// Whether another app holds this device for itself.
+pub(super) fn taken(device: AudioObjectID) -> bool {
+    let mut owner: libc::pid_t = -1;
+    property(device, kAudioDevicePropertyHogMode, &mut owner).is_ok()
+        && owner != -1
+        && owner != std::process::id() as libc::pid_t
+}
+
 fn transport_of_builtin(device: AudioObjectID) -> bool {
     transport(device).is_ok_and(|t| t == kAudioDeviceTransportTypeBuiltIn)
 }
@@ -73,7 +88,7 @@ fn read_default(selector: AudioObjectPropertySelector) -> io::Result<AudioObject
     if id == kAudioObjectUnknown {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            "No default audio output",
+            "No default audio device",
         ));
     }
     Ok(id)
