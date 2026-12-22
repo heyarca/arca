@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Library } from "../screens/Library";
 import type { DesktopData, Meeting, MeetingList, MeetingSummary } from "../data/contract";
 import type { useRelay } from "../data/useRelay";
@@ -8,9 +8,12 @@ import { catalogs } from "../strings/catalog";
 import { fixtureData, meeting, relayConnection } from "./fixtures";
 
 const labels = catalogs.en;
-beforeEach(() => vi.clearAllMocks());
+// Noon, so half an hour ago is still today whenever the tests run.
+const noon = new Date(2026, 10, 24, 12);
+beforeEach(() => { vi.clearAllMocks(); vi.useFakeTimers({ toFake: ["Date"], now: noon }); });
+afterEach(() => { vi.useRealTimers(); });
 
-const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const minutesAgo = (minutes: number) => new Date(noon.getTime() - minutes * 60_000).toISOString();
 const summary = (fields: Partial<MeetingSummary> & { uid: string; title: string }): MeetingSummary => ({
   createdAt: minutesAgo(30), updatedAt: minutesAgo(30), stateRaw: "ready", sourceRaw: "voiceMemo",
   duration: 90, meetingApp: null, ...fields,
