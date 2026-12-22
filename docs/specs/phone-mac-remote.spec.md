@@ -19,7 +19,7 @@ there is no Mac. Same App Store app and TestFlight slot.
 ## Chat tab
 
 - Linked (a Mac host is online over the phone link): Chat shows a Mac thread inline (no sheet). First launch
-  opens the Mac main chat (`메인 관제` titles, same rule as `threadSections.ts`); later launches reopen the
+  opens the Mac main chat (the row the Mac marks as `main`); later launches reopen the
   thread left open.
 - The drawer lists the Mac's threads as cards in the Mac order: waiting on you → working → pinned (pin
   order) → newest; main/system chats on top. Each card: project monogram (Mac palette + monogram rules from

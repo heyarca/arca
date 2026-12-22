@@ -9,6 +9,8 @@
 //!   people's words in the evidence cannot make Arca act, and never reach the main thread.
 //! - The person answers in their own words. That turn runs in the engine with the context from
 //!   `context.rs`; work its reply hands off (`tasks.rs`) comes back here as the next event.
+//!
+//! `docs/agent-loop.md` describes the whole loop, with what the clients show.
 mod blocks;
 mod context;
 mod draft;

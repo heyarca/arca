@@ -39,7 +39,8 @@ once, word for word. Open asks stay visible until kept, deferred with a reason, 
   "끝냈으면 근거(테스트 결과·파일·링크)를 붙이고, 못 하면 이유를 적어 주세요." At most one automatic follow-up per user
   message; after that, open asks just stay open and visible. A setting (Settings → Chat, default on) turns the automatic
   follow-up off. Never on a phone-started run, never while an approval/question is pending, never on an interrupted or
-  failed run (those show the asks as still open).
+  failed run (those show the asks as still open). Never in the main chat: work it hands off is judged by the worker's
+  report when that work ends, and Arca comes back with the result by itself ([agent loop](agent-loop.md)).
 - **Survives summarization**: open asks live in the brain DB, and the follow-up re-sends them verbatim, so context
   compaction cannot erase them.
 - **Comes back**: the Quests panel lists Arca's open asks across threads (newest first, due first), click opens the thread.
