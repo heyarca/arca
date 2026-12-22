@@ -212,10 +212,7 @@ pub(super) async fn archived(State(s): State<App>) -> Result<Json<Value>> {
         .await?
         .unary("orchestration.getArchivedShellSnapshot", &json!({}))
         .await?;
-    Ok(Json(json!(shell_rows(
-        &v,
-        s.memory.memory_thread().as_deref()
-    )?)))
+    Ok(Json(json!(shell_rows(&v, &s.hidden())?)))
 }
 
 #[derive(Deserialize)]
@@ -234,14 +231,13 @@ pub(super) async fn search(
         return Ok(Json(json!([])));
     }
     let rpc = s.rpc().await?;
-    let hidden = s.memory.memory_thread();
-    Ok(Json(search_threads(&rpc, &query, hidden.as_deref()).await?))
+    Ok(Json(search_threads(&rpc, &query, &s.hidden()).await?))
 }
 
 pub(super) async fn search_threads(
     rpc: &T3Client,
     query: &str,
-    hidden: Option<&str>,
+    hidden: &[String],
 ) -> Result<Value> {
     let v = rpc
         .unary(
@@ -253,7 +249,11 @@ pub(super) async fn search_threads(
         .as_array()
         .ok_or(Failure("invalid search result"))?
         .iter()
-        .filter(|m| m["threadId"].as_str().is_some_and(|id| hidden != Some(id)))
+        .filter(|m| {
+            m["threadId"]
+                .as_str()
+                .is_some_and(|id| !hidden.iter().any(|h| h == id))
+        })
         .map(|m| json!({"threadId":m["threadId"],"snippet":m["snippet"],"source":m["source"]}))
         .collect::<Vec<_>>();
     Ok(json!(rows))
@@ -599,7 +599,7 @@ mod tests {
     async fn search_reads_message_matches_and_hides_the_memory_thread() {
         let (_server, rpc, conn) = engine().await;
         let task = tokio::spawn(async move {
-            search_threads(&rpc, "release notes", Some("memory"))
+            search_threads(&rpc, "release notes", &["memory".into()])
                 .await
                 .unwrap()
         });

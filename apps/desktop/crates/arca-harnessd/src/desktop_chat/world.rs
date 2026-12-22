@@ -166,7 +166,7 @@ fn rank(status: &str) -> u8 {
 }
 
 /// Departments (projects) with the agents on their floor, busiest first.
-pub(super) fn departments(shell: &Value, hidden: Option<&str>, now: OffsetDateTime) -> Value {
+pub(super) fn departments(shell: &Value, hidden: &[String], now: OffsetDateTime) -> Value {
     let titles: std::collections::HashMap<_, _> = shell["projects"]
         .as_array()
         .into_iter()
@@ -178,7 +178,7 @@ pub(super) fn departments(shell: &Value, hidden: Option<&str>, now: OffsetDateTi
         .into_iter()
         .flatten()
         .filter_map(|t| {
-            let id = t["id"].as_str().filter(|id| valid_thread_id(id) && hidden != Some(id))?;
+            let id = t["id"].as_str().filter(|id| valid_thread_id(id) && !hidden.iter().any(|h| h == id))?;
             if t["archivedAt"].is_string() || t["createdBy"] == "system" || t["lineage"]["sideChat"] == true {
                 return None;
             }
@@ -190,7 +190,7 @@ pub(super) fn departments(shell: &Value, hidden: Option<&str>, now: OffsetDateTi
             }
             let last_line = t["latestVisibleMessage"]["text"]
                 .as_str()
-                .map(|text| clip(super::captain::strip_context(text), 120))
+                .map(|text| clip(&super::agent_loop::one_line(super::captain::strip_context(text), 400), 120))
                 .unwrap_or_default();
             let title = Some(clip(t["title"].as_str().unwrap_or(""), 80))
                 .filter(|title| {
@@ -248,7 +248,7 @@ pub(super) async fn list(State(s): State<App>) -> Result<Json<Value>> {
     let shell = s.engine().await?.read("/api/orchestration/shell").await?;
     Ok(Json(departments(
         &shell,
-        s.memory.memory_thread().as_deref(),
+        &s.hidden(),
         OffsetDateTime::now_utc(),
     )))
 }
@@ -364,7 +364,7 @@ mod tests {
             ],
         });
         let hidden = id(11);
-        let out = departments(&shell, Some(&hidden), now());
+        let out = departments(&shell, &[hidden], now());
         let rows = out["departments"].as_array().unwrap();
         let names: Vec<_> = rows
             .iter()
@@ -405,7 +405,7 @@ mod tests {
         let threads: Vec<_> = (0u8..=250)
             .map(|n| thread(n, "t", "p", "idle", "2026-12-04T09:00:00Z"))
             .collect();
-        let out = departments(&json!({"projects": [], "threads": threads}), None, now());
+        let out = departments(&json!({"projects": [], "threads": threads}), &[], now());
         assert_eq!(
             out["departments"][0]["agents"].as_array().unwrap().len(),
             MAX_AGENTS

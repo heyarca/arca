@@ -1,5 +1,6 @@
 //! Private desktop profile. The authenticated daemon owns a lazy, pinned T3 process.
 mod admin;
+mod agent_loop;
 mod approvals;
 mod asks;
 mod brain;
@@ -120,13 +121,15 @@ struct Service {
     briefing: briefing::BriefingApp,
 }
 type App = Arc<Service>;
+/// The refusal while an update is about to restart the app.
+const UPDATING: &str = "restarting to update";
 impl Service {
     fn admit_turn(&self) -> Result<idle::Turn> {
         let guard = self
             .turns
             .clone()
             .try_read_owned()
-            .map_err(|_| Failure("restarting to update"))?;
+            .map_err(|_| Failure(UPDATING))?;
         Ok(self.idle.turn(guard))
     }
 
@@ -142,8 +145,15 @@ impl Service {
     async fn rpc(&self) -> Result<T3Client> {
         Ok(self.engine().await?.rpc.clone())
     }
+    /// Threads no client may see or reach: the old memory thread, and the ones in which only a
+    /// message of Arca's is being written.
+    fn hidden(&self) -> Vec<String> {
+        let mut ids = captain::load(&self.state).drafts;
+        ids.extend(self.memory.memory_thread());
+        ids
+    }
     fn require_visible(&self, id: &str) -> Result<()> {
-        if self.memory.memory_thread().as_deref() == Some(id) {
+        if self.hidden().iter().any(|hidden| hidden == id) {
             return Err(Failure("unknown chat thread"));
         }
         Ok(())
@@ -197,7 +207,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         .map_err(|e| Error::Config(format!("cannot open the desktop Brain: {e}")))?;
     let binary = PathBuf::from(binary);
     let memory = Arc::new(memory);
-    let briefing = briefing::Briefing::open(&state, memory.clone(), &uid.0)?;
+    let briefing = briefing::Briefing::open(&state, memory.clone())?;
     let app = Arc::new(Service {
         state: state.clone(),
         owner: uid.0.clone(),
@@ -214,7 +224,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         calendar: calendar::Calendar::open(&state),
     });
     briefing.attach(app.clone());
-    let (briefing_shutdown, briefing_loop) = briefing::spawn_loop(&briefing);
+    let (stop_loop, agent_loop) = agent_loop::spawn(&briefing);
     let update_state = app.clone();
     let reaper = idle::reap(app.clone());
     let _due = asks::watch_due(app.clone());
@@ -256,15 +266,16 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
         _ = reaper => Ok(()),
     };
     app.engine_child.close();
-    // Let an in-flight briefing finish and stop the next one from starting.
-    let _ = briefing_shutdown.send(true);
-    let mut briefing_loop = briefing_loop;
-    if tokio::time::timeout(Duration::from_secs(5), &mut briefing_loop)
+    // Let a message Arca is writing finish and stop the next one from starting. One that is cut
+    // off is written again after the next start.
+    let _ = stop_loop.send(true);
+    let mut agent_loop = agent_loop;
+    if tokio::time::timeout(Duration::from_secs(5), &mut agent_loop)
         .await
         .is_err()
     {
-        briefing_loop.abort();
-        let _ = briefing_loop.await;
+        agent_loop.abort();
+        let _ = agent_loop.await;
     }
     // Reap T3 before the shell can reopen this profile. Dropping the runtime
     // alone can leave the old process holding the profile's server lock.
@@ -278,6 +289,7 @@ fn chat_router(app: App) -> Router {
         .merge(briefing::routes::router())
         .route("/v3/chats/sync", post(chat_sync::exchange))
         .route("/v3/chat/threads", get(list).post(create))
+        .route("/v3/chat/main", post(agent_loop::claim_main))
         .route("/v3/chat/talk/sessions", post(talk::open))
         .route("/v3/chat/talk/sessions/{id}/messages", post(talk::turn))
         .route("/v3/chat/talk/sessions/{id}/close", post(talk::close))
@@ -592,9 +604,8 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
             Ok(bytes) => {
                 let mut rows: Vec<Value> = serde_json::from_slice(&bytes)
                     .map_err(|_| Failure("invalid thread list cache"))?;
-                if let Some(hidden) = s.memory.memory_thread() {
-                    rows.retain(|row| row["id"].as_str() != Some(hidden.as_str()));
-                }
+                let hidden = s.hidden();
+                rows.retain(|row| !hidden.iter().any(|id| row["id"] == id.as_str()));
                 rows
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
@@ -608,6 +619,7 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
     };
     let mut rows = rows;
     schedules::decorate(&s.state, &mut rows);
+    agent_loop::show_row(&s, &mut rows);
     for phone in chat_sync::sidebar(&s.state)? {
         if !rows.iter().any(|row| row["id"] == phone["id"])
             && let Some(id) = phone["id"].as_str()
@@ -634,7 +646,7 @@ async fn list(State(s): State<App>) -> Result<Json<Value>> {
 async fn cache_threads(s: &Service, engine: &Engine) -> Result<Vec<Value>> {
     let cache = s.state.join("thread-list.json");
     let v = engine.read("/api/orchestration/shell").await?;
-    let rows = shell_rows(&v, s.memory.memory_thread().as_deref())?;
+    let rows = shell_rows(&v, &s.hidden())?;
     let bytes = serde_json::to_vec(&rows).map_err(|_| Failure("invalid thread list"))?;
     let tmp = cache.with_extension("tmp");
     std::fs::write(&tmp, bytes)?;
@@ -655,8 +667,8 @@ fn valid_thread_id(id: &str) -> bool {
     });
     imported || (id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()))
 }
-/// Sidebar rows from engine thread shells, without the private memory thread.
-fn shell_rows(shell: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
+/// Sidebar rows from engine thread shells, without the hidden ones.
+fn shell_rows(shell: &Value, hidden: &[String]) -> Result<Vec<Value>> {
     let titles: std::collections::HashMap<_, _> = shell["projects"]
         .as_array()
         .into_iter()
@@ -670,7 +682,7 @@ fn shell_rows(shell: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
         .filter(|t| {
             t["id"]
                 .as_str()
-                .is_some_and(|id| valid_thread_id(id) && hidden != Some(id))
+                .is_some_and(|id| valid_thread_id(id) && !hidden.iter().any(|h| h == id))
         })
         .map(|t| {
             let mut row = thread(t, &Value::Null);
@@ -685,15 +697,7 @@ fn shell_rows(shell: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
             row["system"] = json!(t["createdBy"] == "system");
             // The newest visible message in one line (the notch's main chat row).
             if let Some(text) = t["latestVisibleMessage"]["text"].as_str() {
-                row["lastLine"] = json!(
-                    captain::strip_context(text)
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                        .chars()
-                        .take(160)
-                        .collect::<String>()
-                );
+                row["lastLine"] = json!(agent_loop::one_line(captain::strip_context(text), 160));
             }
             if t["title"].as_str().is_none_or(|title| {
                 matches!(
@@ -702,15 +706,7 @@ fn shell_rows(shell: &Value, hidden: Option<&str>) -> Result<Vec<Value>> {
                 )
             }) && let Some(text) = t["latestVisibleMessage"]["text"].as_str()
             {
-                row["title"] = json!(
-                    captain::strip_context(text)
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                        .chars()
-                        .take(80)
-                        .collect::<String>()
-                );
+                row["title"] = json!(agent_loop::one_line(captain::strip_context(text), 80));
             }
             if let Some(title) = t["projectId"].as_str().and_then(|id| titles.get(id)) {
                 row["projectTitle"] = json!(title);
@@ -802,10 +798,12 @@ fn thread(t: &Value, p: &Value) -> Value {
     let active = active_run(p);
     json!({"activeRunId":active.and_then(|r|r["id"].as_str()),"activeRunStartedAt":active.and_then(|r|r["startedAt"].as_str().or_else(|| r["requestedAt"].as_str())),"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"interactionMode":t["interactionMode"],"pinned":t["pinnedAt"].is_string(),"archived":t["archivedAt"].is_string(),"status":turn_status(t, p),"messages":messages})
 }
+/// One message as every client shows it: without the context or ground rules Arca put around it and
+/// without the blocks its replies carry for the daemon.
 fn message(m: &Value) -> Value {
-    let text = m["text"]
-        .as_str()
-        .map_or(m["text"].clone(), |t| json!(captain::strip_context(t)));
+    let text = m["text"].as_str().map_or(m["text"].clone(), |t| {
+        json!(shown(m["role"].as_str().unwrap_or(""), t))
+    });
     let mut row = json!({"id":m["id"],"role":m["role"],"markdown":text,"createdAt":m["createdAt"],"revision":m["updatedAt"],"runId":m["runId"]});
     // Arca's own follow-up on unfinished asks: a user-role message nobody typed.
     if m["role"] == "user" && m["createdBy"] == "system" && m["creationSource"] == "server" {
@@ -818,6 +816,13 @@ fn message(m: &Value) -> Value {
             .collect();
     }
     row
+}
+fn shown(role: &str, text: &str) -> String {
+    if role == "assistant" {
+        agent_loop::visible(text)
+    } else {
+        agent_loop::without_rules(captain::strip_context(text)).to_owned()
+    }
 }
 /// One compact work-log row (T3's work log): commands, file edits, searches, tools and
 /// sub-agents. Conversation text and reasoning are not work rows.
@@ -968,6 +973,8 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
     view["plan"] = threads::active_plan(&p);
     view["notes"] = captain::notes_view(&s, &id);
     captain::label_notes(&mut view);
+    agent_loop::label_work(&s, &id, &mut view);
+    agent_loop::show_main(&s, &id, &mut view);
     view["runInProgress"] = json!(
         p["runs"]
             .as_array()
@@ -991,6 +998,7 @@ async fn delete(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
         &json!({"type":"thread.delete","commandId":random_id(),"threadId":id}),
     )
     .await?;
+    agent_loop::forget(&s, &id);
     let kept = match p["thread"]["worktreePath"].as_str() {
         Some(path) => projects::drop_worktree(&s, &rpc, &p["thread"]["projectId"], path).await,
         None => None,
@@ -1121,9 +1129,9 @@ pub(super) struct Selection {
     /// Starts a new provider session without the thread's earlier context (`/clear`).
     #[serde(default, rename = "freshContext")]
     fresh_context: bool,
-    /// Sent from Arca's main chat: the turn gets the thread map and may propose a split.
+    /// A new chat that is to be the main one. When there is a main chat already, that one opens.
     #[serde(default)]
-    captain: bool,
+    main: bool,
 }
 impl Selection {
     fn permits_metered(&self) -> bool {
@@ -1187,6 +1195,15 @@ async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
     }))
 }
 async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json<Value>> {
+    let view = if sel.main {
+        agent_loop::open_main(&s, sel).await?
+    } else {
+        start_thread(&s, sel).await?
+    };
+    Ok(Json(view))
+}
+/// Makes an empty chat on the chosen model and returns its view.
+async fn start_thread(s: &App, sel: Selection) -> Result<Value> {
     let _turn = s.admit_turn()?;
     let interaction = threads::interaction_mode(&sel)?.unwrap_or("default");
     let rpc = s.rpc().await?;
@@ -1196,12 +1213,12 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
         && sel.worktree_path.is_none()
         && match sel.project.as_deref() {
             Some(project) => {
-                captain::worktree_when_busy(&s) && overlap::folder_busy(&s, project).await
+                captain::worktree_when_busy(s) && overlap::folder_busy(s, project).await
             }
             None => false,
         };
     let (project, strategy) = projects::workspace(
-        &s,
+        s,
         &rpc,
         sel.project.as_deref(),
         sel.workspace.as_deref() == Some("worktree") || auto_worktree,
@@ -1218,7 +1235,7 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
         .chars()
         .take(80)
         .collect();
-    let mut launches = projects::ProtectedLaunches::new(&s, &rpc);
+    let mut launches = projects::ProtectedLaunches::new(s, &rpc);
     let prepared = launches
         .prepare(projects::LaunchThread {
             thread_id: &id,
@@ -1231,12 +1248,15 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
         })
         .await;
     let projection = launches.finish(prepared).await?;
-    let _rows = list(State(s)).await?;
+    // The chat exists now, whether or not the sidebar's copy of the list could be renewed.
+    if let Err(error) = list(State(s.clone())).await {
+        eprintln!("Arca chat: could not refresh the chat list: {}", error.0);
+    }
     let mut view = thread(&projection["thread"], &projection);
     if auto_worktree {
         view["autoWorktree"] = json!(true);
     }
-    Ok(Json(view))
+    Ok(view)
 }
 
 fn gesture_hash(body: &Value) -> String {
@@ -1486,14 +1506,14 @@ mod work_tests {
             assert!(!valid_thread_id(bad), "{bad}");
         }
         let shell = json!({"projects":[],"threads":[{"id":"import:claudeAgent:abc-1","title":"Add a README"},{"id":"nope","title":"x"}]});
-        let rows = shell_rows(&shell, None).unwrap();
+        let rows = shell_rows(&shell, &[]).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["id"], "import:claudeAgent:abc-1");
         assert!(rows[0]["lastLine"].is_null());
         let shell = json!({"projects":[],"threads":[{"id":"a".repeat(64),"title":"Main",
             "latestVisibleMessage":{"text":"  all   done\nwith the  thing ","role":"assistant"}}]});
         assert_eq!(
-            shell_rows(&shell, None).unwrap()[0]["lastLine"],
+            shell_rows(&shell, &[]).unwrap()[0]["lastLine"],
             "all done with the thing"
         );
     }

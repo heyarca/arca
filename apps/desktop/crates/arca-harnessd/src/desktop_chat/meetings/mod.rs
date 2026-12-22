@@ -424,6 +424,7 @@ impl Meetings {
         #[cfg(test)]
         self.meeting_events.lock().unwrap().push(line.clone());
         println!("{line}");
+        super::agent_loop::recording_finished(&self.chat, id, outcome);
     }
     fn enqueue(
         self: &Arc<Self>,
