@@ -23,7 +23,7 @@ Keep current native account fences, recording controls, read-only relay data and
 
 - General Chat history/storage/send and projects.
 - Browser and the Needs-you inbox outside Harness runs.
-- Day tracking, Memory persistence/weave, and Condition relay/measurement backends. Their screen structures now exist, with explicitly unavailable production data.
+- Day tracking, the Memory graph, and Condition relay/measurement. The desktop has no screens for them.
 - Cloud profile editing, Connect, people, connectors, skills and coats.
 - The historical Tauri port did not support local library import, audio playback or editable meeting details. The private Electron app now imports WAVs, plays local recordings, seeks from the transcript, copies notes and copies or exports transcript text, and supports local speaker edits and meeting actions. The read-only relay detail does not acquire local audio playback. Speaker corrections and meeting chat do not sync to other devices. Re-summarizing an existing local note preserves its commitment receipts; it does not rewrite linked Swift notes.
 
