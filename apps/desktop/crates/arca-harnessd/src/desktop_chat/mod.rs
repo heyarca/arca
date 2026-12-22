@@ -756,7 +756,7 @@ fn thread(t: &Value, p: &Value) -> Value {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|m| matches!(m["role"].as_str(), Some("user" | "assistant")))
+        .filter(|m| matches!(m["role"].as_str(), Some("user" | "assistant")) && !engine_wrote(m))
         .filter_map(|m| {
             if m["runId"]
                 .as_str()
@@ -795,6 +795,11 @@ fn thread(t: &Value, p: &Value) -> Value {
         .collect::<Vec<_>>();
     let active = active_run(p);
     json!({"activeRunId":active.and_then(|r|r["id"].as_str()),"activeRunStartedAt":active.and_then(|r|r["startedAt"].as_str().or_else(|| r["requestedAt"].as_str())),"activity":activity,"changes":projects::changes(p),"missingChanges":projects::missing_changes(p),"worktreePath":t["worktreePath"],"id":t["id"],"title":t["title"],"createdAt":t["createdAt"],"updatedAt":t["updatedAt"],"lastActivity":t["updatedAt"],"projectId":t["projectId"],"provider":t["modelSelection"].get("instanceId").unwrap_or(&t["providerInstanceId"]),"model":t["modelSelection"]["model"],"options":t["modelSelection"].get("options").cloned().unwrap_or_else(||json!([])),"accessMode":t["runtimeMode"],"interactionMode":t["interactionMode"],"pinned":t["pinnedAt"].is_string(),"archived":t["archivedAt"].is_string(),"status":turn_status(t, p),"messages":messages})
+}
+/// Whether the engine wrote this user message for the agent: the words that let a turn go on after a
+/// restart or a usage limit, or news about background work. Nobody typed it, so no client shows it.
+fn engine_wrote(m: &Value) -> bool {
+    m["role"] == "user" && m["createdBy"] == "agent" && m["creationSource"] == "server"
 }
 /// One message as every client shows it: without the context or ground rules Arca put around it and
 /// without the blocks its replies carry for the daemon.

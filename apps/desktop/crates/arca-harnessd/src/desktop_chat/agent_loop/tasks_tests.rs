@@ -313,6 +313,13 @@ async fn a_restart_while_work_runs_ends_in_one_report() {
             2,
             "it was not sent again"
         );
+        // How the engine went on is between it and the agent.
+        let view = f.view(task.thread_id.as_deref().unwrap()).await;
+        let said = view["messages"].as_array().unwrap().iter();
+        let said: Vec<&str> = said.filter_map(|m| m["markdown"].as_str()).collect();
+        let answer = goes_on.then_some("B is cheaper.");
+        let expected = std::iter::once("Compare plans A and B").chain(answer);
+        assert_eq!(said, expected.collect::<Vec<_>>());
         let f = f.restart().await;
         f.pass().await;
         f.pass().await;

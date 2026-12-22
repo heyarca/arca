@@ -411,8 +411,12 @@ def recover():
             run.update(status="interrupted", completedAt=stamp())
             if fixture().get("goesOn"):
                 message = find(entry["messages"], "id", run["userMessageId"])
-                start_run(thread_id, f"message:restart-continuation:{run['id']}", message["text"],
-                          restartContinuationOfRunId=run["id"])
+                again = f"message:restart-continuation:{run['id']}"
+                entry["messages"].append({"id": again, "role": "user", "runId": None,
+                                          "text": "Continue where you left off.", "attachments": [],
+                                          "createdBy": "agent", "creationSource": "server",
+                                          "createdAt": stamp(), "updatedAt": stamp()})
+                start_run(thread_id, again, message["text"], restartContinuationOfRunId=run["id"])
 
 
 with lock:

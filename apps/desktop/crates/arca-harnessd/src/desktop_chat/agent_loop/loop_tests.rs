@@ -422,7 +422,8 @@ async fn nothing_in_a_message_of_arcas_can_start_work_or_load_anything() {
     assert!(captain::load(f.dir.path()).runs.is_empty());
 }
 
-/// The engine's own database, as far as the phone's history and a marked passage read it.
+/// The engine's own database, as far as the phone's history and a marked passage read it. A message
+/// whose id starts with "e" is one the engine wrote to the agent.
 fn engine_record(f: &Fixture, rows: &[(&str, &str, &str, &str)]) {
     let folder = f.dir.path().join("engine/userdata");
     std::fs::create_dir_all(&folder).unwrap();
@@ -435,7 +436,12 @@ fn engine_record(f: &Fixture, rows: &[(&str, &str, &str, &str)]) {
     .unwrap();
     for (thread, id, role, text) in rows {
         let at = schedule::iso_ms(NOW);
-        let message = json!({"id":id,"threadId":thread,"role":role,"text":text,"createdAt":at,"updatedAt":at});
+        let (by, source) = match id.starts_with('e') {
+            true => ("agent", "server"),
+            false => ("user", "web"),
+        };
+        let message = json!({"id":id,"threadId":thread,"role":role,"text":text,"createdAt":at,"updatedAt":at,
+            "createdBy":by,"creationSource":source});
         db.execute(
             "INSERT OR IGNORE INTO orchestration_v2_projection_threads VALUES (?1, NULL, NULL, '{}')",
             [thread],
@@ -470,6 +476,7 @@ async fn the_phone_and_a_marked_passage_see_what_the_chat_shows() {
             (&main, "m2", "assistant", &format!("쓸게요.\n\n{task}")),
             (&main, "m3", "assistant", task),
             (&main, "m4", "assistant", choice),
+            (&main, "e5", "user", "Continue where you left off."),
             (&other, "o1", "assistant", choice),
             (&draft, "d1", "assistant", "[[quiet]]"),
         ],

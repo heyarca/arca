@@ -147,7 +147,9 @@ pub(super) fn exchange_page(s: App, page: Page) -> Result<Json<Value>> {
                 AND m.thread_id NOT IN (SELECT value FROM json_each(?4))
                 AND length(m.thread_id)=64 AND m.streaming=0 AND m.role IN ('user','assistant')
                 AND coalesce(json_extract(t.payload_json,'$.createdBy'),'user')!='system'
-                AND coalesce(r.status,'') NOT IN ('rolled_back','cancelled','queued')",
+                AND coalesce(r.status,'') NOT IN ('rolled_back','cancelled','queued')
+                AND NOT (m.role='user' AND json_extract(m.payload_json,'$.createdBy') IS 'agent'
+                  AND json_extract(m.payload_json,'$.creationSource') IS 'server')",
         );
     }
     if has_own {
