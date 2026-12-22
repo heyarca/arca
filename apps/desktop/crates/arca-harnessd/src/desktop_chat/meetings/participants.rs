@@ -1122,6 +1122,8 @@ mod tests {
             local_author: Some(false),
             wire: json!({"uid": replica.id.to_string().to_uppercase()}),
             projection: Default::default(),
+            filed: None,
+            announce_by: None,
         });
         s.save(&replica).unwrap();
         let replica_edit = request(

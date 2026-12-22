@@ -3,6 +3,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 
 mod actions_wire;
+pub(super) mod filing;
 
 const CHUNK: usize = 96 * 1024;
 const MAX_RECORD: usize = 32 * 1024 * 1024;
@@ -15,6 +16,12 @@ pub(super) struct Replica {
     pub(super) wire: Value,
     // Allows a later native retry to replace its projection without erasing phone-only fields.
     pub(super) projection: Value,
+    /// The owner's action items of a phone recording in this Mac's ledger: item to receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) filed: Option<filing::Filed>,
+    /// The finished signal is still owed. Until then the phone may be writing the notes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) announce_by: Option<i64>,
 }
 
 pub(super) fn share_timestamp(marker: &Value) -> Option<i64> {
@@ -104,6 +111,14 @@ pub(super) fn merge_share_fields(wire: &mut Value, previous: &Value) {
     }
 }
 
+/// The title a person gave on the phone to a recording this Mac has no notes for.
+pub(super) fn given_title(m: &Meeting) -> Option<&str> {
+    wire(m).filter(|_| m.notes.is_none())?["title"]
+        .as_str()
+        .filter(|title| !title.trim().is_empty() && *title != UNTITLED)
+}
+const UNTITLED: &str = "Meeting";
+
 pub(super) fn wire(m: &Meeting) -> Option<&Value> {
     m.relay.as_ref().map(|r| &r.wire)
 }
@@ -144,7 +159,7 @@ fn hash(bytes: &[u8]) -> String {
 
 fn project(s: &Meetings, m: &Meeting) -> Value {
     let notes = m.notes.as_ref();
-    let title = notes.map(|n| n.title.as_str()).unwrap_or("Meeting");
+    let title = notes.map(|n| n.title.as_str()).unwrap_or(UNTITLED);
     let summary = notes.map(|n| n.tldr.as_str()).unwrap_or_default();
     let topics: Vec<_> = notes
         .iter()
@@ -505,29 +520,42 @@ fn apply(
         None
     };
     m.duration_ms = (r.duration * 1000.).round() as u64;
-    let n = m.notes.get_or_insert_with(|| Notes {
-        title: String::new(),
-        tldr: String::new(),
-        topics: vec![],
-        decisions: vec![],
-        promises: vec![],
-    });
-    n.title = r.title;
-    if changed("summaryMarkdown") {
-        n.tldr = r.summary.unwrap_or_default();
-    }
-    if changed("topics")
-        && let Some(topics) = r.topics
-    {
-        n.topics = topics;
-    }
-    if changed("decisionsJSON")
-        && let Some(bytes) = wire["decisionsJSON"]
-            .as_str()
-            .and_then(|x| STANDARD.decode(x).ok())
-        && let Ok(decisions) = serde_json::from_slice(&bytes)
-    {
-        n.decisions = decisions;
+    let decisions: Option<Vec<String>> = wire["decisionsJSON"]
+        .as_str()
+        .and_then(|x| STANDARD.decode(x).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let written = r.summary.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || r.topics.as_ref().is_some_and(|topics| !topics.is_empty())
+        || decisions.as_ref().is_some_and(|rows| !rows.is_empty());
+    // A new title or name on the phone does not make notes for a recording that waits for
+    // them here; they would stop this Mac from writing the real ones.
+    if fresh || written || m.notes.is_some() {
+        let n = m.notes.get_or_insert_with(|| Notes {
+            title: String::new(),
+            tldr: String::new(),
+            topics: vec![],
+            decisions: vec![],
+            promises: vec![],
+        });
+        n.title = r.title;
+        if changed("summaryMarkdown") {
+            n.tldr = r.summary.unwrap_or_default();
+        }
+        if changed("topics")
+            && let Some(topics) = r.topics
+        {
+            n.topics = topics;
+        }
+        if changed("decisionsJSON")
+            && let Some(decisions) = decisions
+        {
+            n.decisions = decisions;
+        }
+        if written && m.phase == Phase::TranscriptReady {
+            m.phase = Phase::Complete;
+            m.next_step = None;
+            m.error = None;
+        }
     }
     let before = current
         .and_then(|doc| actions_wire::decode(&doc[actions_wire::KEY]))
@@ -543,18 +571,76 @@ fn apply(
     if let Some(edits) = speaker_edits {
         speakers::save(s, id, &edits)?;
     }
+    let previous = m.relay.take();
     m.relay = Some(Replica {
         local_author: recorded_origin,
         projection: Value::Null,
         wire,
+        filed: previous.as_ref().and_then(|r| r.filed.clone()),
+        announce_by: match previous {
+            Some(replica) => replica.announce_by,
+            None if fresh && is_news(s, &m)? => Some(now() + NOTES_WAIT_MS),
+            None => None,
+        },
     });
     let projection = project(s, &m);
     if let Some(replica) = &mut m.relay {
         replica.projection = projection;
     }
+    filing::file(s, &mut m)?;
     fs::create_dir_all(s.folder(id))?;
     s.save(&m)?;
     Ok(m)
+}
+
+/// How long the phone gets to add the notes before its recording is announced without them.
+const NOTES_WAIT_MS: i64 = 10 * 60 * 1000;
+/// A recording that arrives later than this is history.
+const NEWS_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// When a phone first reached this Mac. What it recorded before that is its old library.
+fn first_contact(s: &Meetings) -> Result<i64> {
+    let path = s.dir.join("phone-library.json");
+    if path.try_exists()? {
+        return read(&path);
+    }
+    let at = now();
+    write(&path, &at)?;
+    Ok(at)
+}
+
+fn is_news(s: &Meetings, m: &Meeting) -> Result<bool> {
+    let ended = m.created_at.saturating_add(m.duration_ms as i64);
+    Ok(ended >= first_contact(s)? && ended >= now() - NEWS_MS)
+}
+
+/// Sends the finished signal of a phone recording once: with its notes when they are here,
+/// or as a transcript when the wait is over. Its action items are in the ledger by then.
+pub(super) fn announce(s: &MeetingsApp, m: &mut Meeting) {
+    let written = m.notes.as_ref().is_some_and(|n| {
+        !n.tldr.trim().is_empty() || !n.topics.is_empty() || !n.decisions.is_empty()
+    });
+    let Some(by) = m.relay.as_ref().and_then(|replica| replica.announce_by) else {
+        return;
+    };
+    let wait = by - now();
+    if !written && wait > 0 {
+        let (app, id) = (s.clone(), m.id);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(wait as u64 + 1)).await;
+            let _guard = app.worker.lock().await;
+            if let Ok(mut m) = app.get(id) {
+                announce(&app, &mut m);
+            }
+        });
+        return;
+    }
+    if let Some(replica) = &mut m.relay {
+        replica.announce_by = None;
+    }
+    if s.save(m).is_ok() {
+        s.report(m.id, if written { "notes" } else { "transcript" });
+    }
 }
 
 pub(super) async fn exchange(
@@ -574,6 +660,7 @@ pub(super) async fn exchange(
     };
     let _guard = s.worker.lock().await;
     if op == "list" {
+        first_contact(&s)?;
         let after = q["after"].as_str().unwrap_or_default();
         let index = s
             .recent
@@ -589,7 +676,7 @@ pub(super) async fn exchange(
         let heads = promises::heads_for(
             &s,
             page.iter()
-                .flat_map(|entry| entry.links.values().map(String::as_str)),
+                .flat_map(|entry| entry.links.values().map(|link| link.receipt.as_str())),
         )?;
         let rows: Vec<_> = page
             .into_iter()
@@ -693,7 +780,7 @@ pub(super) async fn exchange(
     let mut data = Vec::with_capacity(size);
     file.read_to_end(&mut data)?;
     let wire: Value = serde_json::from_slice(&data).map_err(|_| Failure("invalid record"))?;
-    let saved = match apply(
+    let mut saved = match apply(
         &s,
         id,
         wire,
@@ -710,6 +797,7 @@ pub(super) async fn exchange(
     let (_, next) = effective_document(&s, &saved, &promises::heads(&s, &saved)?);
     drop(file);
     let _ = fs::remove_file(path);
+    announce(&s, &mut saved);
     Ok(Json(json!({"rev":next})))
 }
 
@@ -783,12 +871,12 @@ mod tests {
 
     use tempfile::tempdir;
 
-    async fn request(s: &MeetingsApp, mut q: Value) -> Value {
+    pub(super) async fn request(s: &MeetingsApp, mut q: Value) -> Value {
         q["shareAuthorityV1"] = json!(true);
         exchange(State(s.clone()), Json(q)).await.unwrap().0
     }
 
-    async fn upload(s: &MeetingsApp, uid: &Value, rev: &Value, wire: &Value) -> Value {
+    pub(super) async fn upload(s: &MeetingsApp, uid: &Value, rev: &Value, wire: &Value) -> Value {
         let bytes = serde_json::to_vec(wire).unwrap();
         request(
             s,
@@ -798,7 +886,7 @@ mod tests {
         .await
     }
 
-    async fn get(s: &MeetingsApp, entry: &Value) -> Value {
+    pub(super) async fn get(s: &MeetingsApp, entry: &Value) -> Value {
         let reply = request(s, json!({"op":"get","uid":entry["uid"],"rev":entry["rev"]})).await;
         serde_json::from_slice(&STANDARD.decode(reply["data"].as_str().unwrap()).unwrap()).unwrap()
     }

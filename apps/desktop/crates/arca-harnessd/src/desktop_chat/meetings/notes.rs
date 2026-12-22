@@ -303,7 +303,11 @@ async fn generate_metered(
 fn keep(s: &MeetingsApp, m: &mut Meeting, context: &Context, draft: Draft) -> Result<()> {
     context.collect(m, draft.participants);
     participants::apply_user_overrides(m, &participants::load_overrides(s, m.id)?);
-    m.notes = Some(draft.notes);
+    let mut notes = draft.notes;
+    if let Some(title) = sync::given_title(m) {
+        notes.title = title.to_owned();
+    }
+    m.notes = Some(notes);
     Ok(())
 }
 
@@ -498,6 +502,18 @@ fn person(
     Ok(id)
 }
 
+/// Stands for the other side of a promise that names nobody.
+pub(super) fn participants_topic(brain: &arca_brain::BrainStore, id: Uuid) -> Result<String> {
+    brain
+        .create_entity(
+            &commit(&format!("{id}/participants"), "Meeting participants"),
+            EntityKind::Topic,
+            "Meeting participants",
+        )
+        .map(|topic| topic.value.id)
+        .map_err(brain_error)
+}
+
 fn link(s: &MeetingsApp, id: Uuid, event: &str, entity: &str) -> Result<()> {
     s.brain()
         .link_event_entity(
@@ -584,17 +600,7 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
         };
         let to = match named.filter(|to| *to != who) {
             Some(to) => to,
-            None => {
-                brain
-                    .create_entity(
-                        &commit(&format!("{id}/participants"), "Meeting participants"),
-                        EntityKind::Topic,
-                        "Meeting participants",
-                    )
-                    .map_err(brain_error)?
-                    .value
-                    .id
-            }
+            None => participants_topic(brain, m.id)?,
         };
         sides.extend([who.clone(), to.clone()]);
         let input = NewPromise {

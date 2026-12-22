@@ -50,6 +50,10 @@ struct Preferences {
     /// The language Arca is shown in, as its window last reported it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     app_language: Option<String>,
+    /// The name on this account's profile, as the window last read it. The phone writes it
+    /// on the owner's lines and action items.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    owner_name: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -336,7 +340,7 @@ fn meeting_row(m: &Meeting) -> Value {
             names.extend(topic.body.lines().map(str::trim).filter(|s| !s.is_empty()));
         }
     }
-    json!({"people":people,"projects":projects,"id":m.id,"createdAt":m.created_at,"phase":m.phase,"title":m.notes.as_ref().map(|n|&n.title),"tldr":m.notes.as_ref().map(|n|&n.tldr),"durationMs":m.duration_ms,"provider":m.provider,"model":m.model})
+    json!({"people":people,"projects":projects,"id":m.id,"createdAt":m.created_at,"phase":m.phase,"title":m.notes.as_ref().map(|n|n.title.as_str()).or_else(||sync::given_title(m)),"tldr":m.notes.as_ref().map(|n|&n.tldr),"durationMs":m.duration_ms,"provider":m.provider,"model":m.model})
 }
 impl Meetings {
     fn note_model(&self) -> Result<Option<NoteModel>> {
@@ -549,6 +553,8 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
                     Phase::Queued | Phase::Downloading | Phase::Transcribing | Phase::Saving
                 ) {
                     app.queue(id, None);
+                } else {
+                    sync::announce(&app, &mut m);
                 }
             } else {
                 app.unreadable
@@ -560,6 +566,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
     // The saved audio-retention policy applies on its own, like the Swift app's janitor.
+    sync::filing::library(&app, false);
     retention::autorun(&app);
     gmail::autorun(&app);
     let gmail = gmail::router(app.clone());
@@ -779,6 +786,7 @@ async fn set_settings(
     Json(p): Json<Value>,
 ) -> Result<Json<Preferences>> {
     let mut merged = s.prefs()?;
+    let known_name = merged.owner_name.clone();
     let fields = p.as_object().ok_or(Failure("invalid meeting settings"))?;
     for (key, value) in fields {
         match key.as_str() {
@@ -788,10 +796,23 @@ async fn set_settings(
             "audioRetentionDays" => merged.audio_retention_days = retention::days(value)?,
             "transcriptionLanguage" => merged.transcription_language = language_setting(value)?,
             "appLanguage" => merged.app_language = language_setting(value)?,
+            "ownerName" => {
+                let name = value
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty());
+                if name.is_some_and(|name| name.chars().count() > 254) {
+                    return Err(Failure("invalid meeting settings"));
+                }
+                merged.owner_name = name.map(str::to_owned);
+            }
             _ => return Err(Failure("unknown meeting setting")),
         }
     }
     write(&s.dir.join("preferences.json"), &merged)?;
+    if merged.owner_name.is_some() && merged.owner_name != known_name {
+        sync::filing::library(&s, true);
+    }
     Ok(Json(merged))
 }
 /// A language code, or `auto` or null to clear the setting.
@@ -843,8 +864,8 @@ async fn list(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
             continue;
         }
         let m = s.get(id)?;
-        if let Some(n) = &m.notes {
-            for p in &n.promises {
+        if m.notes.is_some() {
+            for p in sync::effective_actions(&m, &Default::default()) {
                 if let Some(receipt) = &p.receipt {
                     open.push((
                         receipt.clone(),
@@ -962,7 +983,7 @@ async fn retry(
         .map_err(|_| Failure("a meeting is processing"))?;
     let mut m = s.get(id)?;
     if m.is_swift_import()
-        || m.relay.is_some()
+        || !sync::locally_authored(&m)
         || !matches!(m.phase, Phase::Failed | Phase::TranscriptReady)
     {
         return Err(Failure("meeting cannot be retried"));
