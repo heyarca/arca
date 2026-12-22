@@ -56,8 +56,11 @@ it("keeps the typed name when saving fails", async () => {
   stage(async () => weekly, vi.fn(async () => { throw new Error("offline"); }));
   fireEvent.click(await screen.findByRole("button", { name: nameButton("rowan77@example.com") }));
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "Rowan" } });
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: labels.meetingSpeakerSave })));
+  const save = screen.getByRole("button", { name: labels.meetingSpeakerSave });
+  save.focus();
+  await act(async () => fireEvent.click(save));
   expect(screen.getByRole("alert").textContent).toBe(labels.liveInvitedFailed);
+  expect(document.activeElement).toBe(screen.getByRole("combobox"));
   expect((screen.getByRole("combobox") as HTMLInputElement).value).toBe("Rowan");
 });
 

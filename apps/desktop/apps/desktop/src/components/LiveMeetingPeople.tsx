@@ -42,12 +42,17 @@ export function LiveMeetingPeople({ event, onRename, onConnect }: {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const opener = useRef<HTMLButtonElement | null>(null);
-  // The opener is disabled while a name is being saved, and a disabled button takes no focus.
+  const field = useRef<HTMLInputElement | null>(null);
+  // Everything here is disabled while a name is being saved, and what is disabled loses the focus.
   useEffect(() => {
-    if (editing || busy) return;
+    if (busy) return;
+    if (editing) {
+      if (failed) field.current?.focus();
+      return;
+    }
     opener.current?.focus();
     opener.current = null;
-  }, [editing, busy]);
+  }, [editing, busy, failed]);
   if (event?.needsAccess) return (
     <div className="live-people">
       <span className="live-people-label">{t("liveInvitedConnect")}</span>
@@ -97,7 +102,7 @@ export function LiveMeetingPeople({ event, onRename, onConnect }: {
       {editing && <form onSubmit={submit => { submit.preventDefault(); void save(); }}
         onKeyDown={key => { if (key.key === "Escape" && !key.nativeEvent.isComposing && !busy) close(); }}>
         <label>{t("liveInvitedPrompt").replace("{email}", editing)}
-          <input autoFocus value={name} maxLength={254} autoComplete="off" list={known} disabled={busy}
+          <input ref={field} autoFocus value={name} maxLength={254} autoComplete="off" list={known} disabled={busy}
             onChange={change => setName(change.currentTarget.value)} />
         </label>
         <datalist id={known}>{(event.known ?? []).map(person => <option key={person} value={person} />)}</datalist>
