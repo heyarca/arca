@@ -433,6 +433,29 @@ impl OwnerSessions {
         Ok(true)
     }
 
+    /// Whether a recovery could find anything here. A track that cannot be read counts until a
+    /// recovery has set it aside. A session that is kept only because of a foreign file does not.
+    pub fn may_have_audio(&self, session_id: &str) -> io::Result<bool> {
+        let session = self.open_prepared(session_id)?;
+        let root = session.root.try_clone()?;
+        for (index, name) in PartStore(session).parts()? {
+            let handle;
+            let part = if index == 0 {
+                &root
+            } else {
+                handle = session_fs::open_dir(&root, &name)?;
+                &handle
+            };
+            for channel in [Channel::Microphone, Channel::SystemAudio] {
+                let name = channel.filename();
+                if part.symlink_metadata(name).is_ok() && !empty_track(part, name) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// Checks that a missing or existing capture session can be removed without touching
     /// unrecognized files. Capture callers must hold their recording lock through removal.
     pub fn verify_removable(&self, session_id: &str) -> io::Result<()> {
@@ -1285,6 +1308,47 @@ mod tests {
             fs::read(sessions.path().join(with_audio).join("microphone.caf")).unwrap(),
             b"payload"
         );
+    }
+
+    #[test]
+    fn a_start_that_heard_nothing_leaves_a_session_that_is_removed() {
+        let app_data = tempdir().unwrap();
+        let sessions = OwnerSessions::open(app_data.path(), "key-a").unwrap();
+        let id = "00000000-0000-4000-8000-000000000001";
+        // What a hung start left on a real Mac: the start time and two tracks of 68 bytes.
+        let session = sessions.create(id).unwrap();
+        for channel in [Channel::Microphone, Channel::SystemAudio] {
+            caf::initialize(session_fs::create_file(&session.root, channel.filename()).unwrap())
+                .unwrap();
+        }
+        session.mark_capture_started(1).unwrap();
+        assert!(!sessions.may_have_audio(id).unwrap());
+        assert!(sessions.remove_empty_session(id).unwrap());
+        assert!(!session.path().exists());
+    }
+
+    #[test]
+    fn a_foreign_file_keeps_a_session_but_is_not_audio() {
+        let app_data = tempdir().unwrap();
+        let sessions = OwnerSessions::open(app_data.path(), "key-a").unwrap();
+        let id = "00000000-0000-4000-8000-000000000001";
+        let session = sessions.create(id).unwrap();
+        let store = PartStore::create(&session).unwrap();
+        store.new_part().unwrap().close().unwrap();
+        fs::write(session.path().join(".DS_Store"), b"Finder was here").unwrap();
+        assert!(!sessions.remove_empty_session(id).unwrap());
+        assert!(!sessions.may_have_audio(id).unwrap());
+
+        let mut part = store.new_part().unwrap();
+        part.write(packet(16)).unwrap();
+        part.close().unwrap();
+        assert!(sessions.may_have_audio(id).unwrap());
+
+        // Unreadable audio is worth one recovery, which sets it aside.
+        fs::write(session.path().join("part-1/microphone.caf"), [0x11; 100]).unwrap();
+        assert!(sessions.may_have_audio(id).unwrap());
+        PartStore::recover(&session).unwrap();
+        assert!(!sessions.may_have_audio(id).unwrap());
     }
 
     #[test]
