@@ -92,9 +92,9 @@ struct NotchView: View {
 
     @ViewBuilder private var badge: some View {
         let snap = model.snap
-        if let capture = snap.capture {
+        if let capture = model.capture {
             HStack(spacing: 5) {
-                Image(systemName: capture.phase == "paused" ? "pause.fill" : "mic.fill")
+                Image(systemName: capture.waiting ? "pause.fill" : "mic.fill")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(ember)
                 if model.snapshotting {
@@ -104,7 +104,9 @@ struct NotchView: View {
                         .accessibilityLabel(model.copy.snapshotting)
                 }
                 Group {
-                    if let start = model.recordingStart {
+                    if capture.starting {
+                        WorkingDots(color: ink)
+                    } else if let start = model.recordingStart {
                         Text(timerInterval: start...Date.distantFuture, countsDown: false)
                     } else {
                         Text(Duration.seconds(capture.elapsedMs / 1000), format: .time(pattern: .minuteSecond))
@@ -115,7 +117,7 @@ struct NotchView: View {
             }
             .padding(.leading, model.geometry.hasNotch ? 6 : 0)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(model.copy.recording)
+            .accessibilityLabel(capture.starting ? model.copy.recordStarting : model.copy.recording)
         } else if snap.needs > 0 {
             Text("\(snap.needs)")
                 .font(.system(size: 11, weight: .bold).monospacedDigit())
@@ -186,13 +188,17 @@ struct NotchView: View {
 
     private var actions: some View {
         let copy = model.copy
-        let capture = model.snap.capture
+        let capture = model.capture
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Pill(ink: ink, active: capture != nil, label: capture != nil ? copy.stopRecording : copy.record) {
-                    model.send(.record(start: capture == nil))
+                Pill(ink: ink, active: capture != nil, label: capture.map { $0.starting ? copy.cancelRecording : copy.stopRecording } ?? copy.record) {
+                    model.toggleRecording()
                 } content: {
-                    if let capture {
+                    if capture?.starting == true {
+                        Circle().fill(ember).frame(width: 7, height: 7)
+                        Text(copy.recordStarting).font(.system(size: 12, weight: .semibold))
+                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                    } else if let capture {
                         Circle().fill(ember).frame(width: 7, height: 7)
                         Group {
                             if let start = model.recordingStart {
@@ -208,7 +214,7 @@ struct NotchView: View {
                         Text(copy.record).font(.system(size: 12, weight: .semibold))
                     }
                 }
-                if capture != nil {
+                if capture?.starting == false {
                     Pill(ink: ink, active: false, label: copy.snapshot) {
                         model.meeting?.snapshotNow()
                     } content: {
@@ -224,7 +230,7 @@ struct NotchView: View {
                 }
                 Spacer(minLength: 0)
             }
-            // The recorder itself fell back to the microphone; say so while the meeting runs.
+            // Only the microphone is recorded so far; say so while the meeting runs.
             if capture != nil, capture?.systemAudio == false {
                 VStack(alignment: .leading, spacing: 3) {
                     Label(copy.micOnlyRecording, systemImage: "mic.fill")
@@ -235,8 +241,9 @@ struct NotchView: View {
                 .padding(.leading, 4)
                 .accessibilityElement(children: .combine)
             }
-            if model.recordFailed {
-                Text(copy.recordFailed).font(.system(size: 11, weight: .medium)).foregroundStyle(ember).padding(.leading, 4)
+            if let failure = model.recordFailure {
+                Text(copy.recordFailed(failure)).font(.system(size: 11, weight: .medium)).foregroundStyle(ember)
+                    .fixedSize(horizontal: false, vertical: true).padding(.leading, 4)
             }
             if capture != nil, model.snapshotting {
                 Label(copy.snapshotting, systemImage: "camera.fill")

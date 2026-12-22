@@ -31,8 +31,8 @@ public enum Inbound: Equatable, Sendable {
     case main(String?)
     /// The window's voice session, while the Talk overlay is open.
     case talk(TalkPhase)
-    /// Recording could not start (the microphone was refused or busy).
-    case recordFailed
+    /// The shell is through with a click on Record. nil: it records, or the start was taken back.
+    case recordAnswered(RecordFailure?)
     /// The "ask when a meeting starts" setting changed.
     case askMeetings(Bool)
 }
@@ -83,8 +83,8 @@ public func readInbound(_ line: String) -> Inbound? {
     case "talk":
         guard let value = object["phase"] as? String, let phase = TalkPhase(rawValue: value) else { return nil }
         return .talk(phase)
-    case "record-failed":
-        return .recordFailed
+    case "record-answered":
+        return .recordAnswered((object["refusal"] as? String).flatMap(RecordFailure.init))
     case "ask-meetings":
         guard let value = object["value"] as? Bool else { return nil }
         return .askMeetings(value)

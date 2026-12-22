@@ -16,7 +16,11 @@ final class NotchModel: ObservableObject {
     @Published var sent: Bool?
     /// The message field has focus: the panel stays open and takes keys until it closes.
     @Published var typing = false
-    @Published var recordFailed = false
+    @Published var recordFailure: RecordFailure?
+    /// Record was clicked, and neither the daemon nor the shell said yet what came of it.
+    @Published private var recordRequested = false
+    /// What records now, including a start that was only just asked for.
+    var capture: Capture? { snap.capture ?? (recordRequested ? .requested : nil) }
     /// The Talk overlay is open.
     @Published var talking = false
     /// "회의 중인 것 같아요. Arca가 들을까요?" for this call (its app's name), until answered.
@@ -67,6 +71,7 @@ final class NotchModel: ObservableObject {
         } else {
             recordingStart = nil
         }
+        if next.capture != nil { recordRequested = false }
         if next != previous { snap = next }
     }
 
@@ -85,11 +90,24 @@ final class NotchModel: ObservableObject {
         }
     }
 
-    func flagRecordFailed() {
-        recordFailed = true
+    /// The Record button, and "Listen" for a call. A second click ends the recording, or takes back
+    /// a start that is not through yet.
+    func toggleRecording() {
+        guard capture?.phase != "stopping" else { return }
+        let start = capture == nil
+        recordRequested = start
+        recordFailure = nil
+        send(.record(start: start))
+    }
+
+    func recordAnswered(_ failure: RecordFailure?) {
+        recordRequested = false
+        recordFailure = failure
+        guard failure != nil else { return }
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(4))
-            self?.recordFailed = false
+            // Long enough to read where the setting is.
+            try? await Task.sleep(for: .seconds(8))
+            if self?.recordFailure == failure { self?.recordFailure = nil }
         }
     }
 
@@ -104,7 +122,7 @@ final class NotchModel: ObservableObject {
     // MARK: Layout (points). The band hugs the notch; the open panel hangs below it.
 
     private var flanks: (left: Double, right: Double) {
-        geometry.flanks(recording: snap.capture != nil, snapshotting: snapshotting)
+        geometry.flanks(recording: capture != nil, snapshotting: snapshotting)
     }
     var leftFlank: CGFloat { flanks.left }
     var rightFlank: CGFloat { flanks.right }

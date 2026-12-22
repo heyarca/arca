@@ -95,6 +95,14 @@ final class StatusTests: XCTestCase {
         XCTAssertNil(snapshot(threads: [], capture: idle, notes: nil, share: nil, now: now).capture)
         let asking = rows(#"[{"id":"q","pendingRuntimeRequest":{"kind":"command_approval"}}]"#)
         XCTAssertEqual(snapshot(threads: asking, capture: capture, notes: nil, share: nil, now: now).mood, .needsYou)
+        // The whole recording counts, from the click until it is saved. Only its clock stands still.
+        for (phase, waiting) in [("starting", false), ("paused", true), ("recovering", true), ("stopping", false)] {
+            let other = try! JSONDecoder().decode(Capture.self, from: Data(#"{"phase":"\#(phase)","elapsedMs":0,"sessionId":"x","recoverable":false,"systemAudio":null}"#.utf8))
+            XCTAssertEqual(snapshot(threads: [], capture: other, notes: nil, share: nil, now: now).capture, other)
+            XCTAssertEqual(other.waiting, waiting)
+            XCTAssertEqual(other.starting, phase == "starting")
+        }
+        XCTAssertTrue(Capture.requested.starting && Capture.requested.active)
         let micOnly = try! JSONDecoder().decode(Capture.self, from: Data(#"{"phase":"recording","elapsedMs":65000,"sessionId":"x","recoverable":false,"systemAudio":false}"#.utf8))
         XCTAssertEqual(micOnly.systemAudio, false)
     }

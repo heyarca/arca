@@ -220,17 +220,32 @@ function toWindow(channel: string, payload?: unknown): void {
   if (window.webContents.isLoading()) window.webContents.once("did-finish-load", deliver); else deliver();
 }
 
+/** The notch's start that has no answer yet. Its Stop takes it back, also while macOS still asks for the microphone. */
+let notchStart: AbortController | null = null;
+
 /** Record from the notch: the shell asks for the microphone (only it can show the prompt), then the daemon records. */
 async function notchRecording(action: "start" | "stop"): Promise<void> {
   const backend = chatBackend;
   if (!backend) return;
-  if (action === "start") {
+  notchStart?.abort();
+  notchStart = null;
+  if (action === "stop") {
+    await notchRecord(backend.target, backend.bearer, "stop");
+  } else {
+    const attempt = new AbortController();
+    notchStart = attempt;
     const status = systemPreferences.getMediaAccessStatus("microphone");
     const granted = status === "granted" || (status === "not-determined" && await systemPreferences.askForMediaAccess("microphone"));
-    if (!granted) { notch?.recordFailed(); return; }
+    const refusal = granted ? await notchRecord(backend.target, backend.bearer, "start", attempt.signal) : "microphoneDenied";
+    if (notchStart === attempt) notchStart = null;
+    if (!attempt.signal.aborted) notch?.recordAnswered(refusal);
   }
-  const ok = await notchRecord(backend.target, backend.bearer, action);
-  if (!ok && action === "start") notch?.recordFailed();
+  notch?.refresh();
+}
+
+/** The daemon says that a recording started, paused or ended. The window and the notch read it again now. */
+function recordingChanged(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("arca:recording-changed");
   notch?.refresh();
 }
 
@@ -776,7 +791,7 @@ async function startBackend(store: SignInStore): Promise<HarnessEndpointInfo | n
   if (app.isPackaged && !process.env.ARCA_HARNESSD_CONFIG) {
     const owner = chatOwner(await store.load());
     chatOwnerAtStart = owner;
-    const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), owner, (child) => { chatSidecar = child; }, line => { console.log(`[arca] ${line}`); logs.write("daemon.log", line); }, signal => { void deliverChatSignal(signal, store); });
+    const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), owner, (child) => { chatSidecar = child; }, line => { console.log(`[arca] ${line}`); logs.write("daemon.log", line); }, signal => { void deliverChatSignal(signal, store); }, recordingChanged);
     attachPhoneLink(store, backend);
     chatBackend = backend;
     syncNotch();

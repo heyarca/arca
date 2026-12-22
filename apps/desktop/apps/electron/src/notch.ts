@@ -7,6 +7,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
+import { recordingRefusal, type RecordingRefusal } from "./recordingRefusal";
 
 export type NotchMessage =
   | { type: "ready" }
@@ -110,7 +111,8 @@ export type NotchControl = {
   /** The sidebar's main chat, or null before there is one. */
   setMain(id: string | null): void;
   setTalk(phase: NotchTalkPhase): void;
-  recordFailed(): void;
+  /** What came of a click on Record: null when it records, otherwise why not. */
+  recordAnswered(refusal: RecordingRefusal | null): void;
   setAskMeetings(on: boolean): void;
   stop(graceMs?: number): Promise<void>;
   readonly child: ChildProcess;
@@ -137,7 +139,7 @@ export function startNotch(options: NotchOptions): NotchControl {
     setCharacter: (color) => write({ type: "character", color }),
     setMain: (id) => write({ type: "main", id }),
     setTalk: (phase) => write({ type: "talk", phase }),
-    recordFailed: () => write({ type: "record-failed" }),
+    recordAnswered: (refusal) => write({ type: "record-answered", refusal }),
     setAskMeetings: (on) => write({ type: "ask-meetings", value: on }),
     async stop(graceMs = 2000) {
       if (child.exitCode !== null || child.signalCode !== null) return;
@@ -168,16 +170,23 @@ function captureChoice(now = new Date()) {
   return { date: `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
 }
 
-/** Starts or stops a meeting recording on the daemon, as the window's Record button does. */
-export async function notchRecord(target: { port: number }, bearer: string, action: "start" | "stop", fetcher: typeof fetch = fetch): Promise<boolean> {
+/**
+ * Starts or stops a meeting recording on the daemon, as the window's Record button does. Returns why it was
+ * refused, or null when it worked. The daemon takes back a start whose request ends early, so neither the
+ * timeout nor `cancel` leaves a recording nobody knows about.
+ */
+export async function notchRecord(target: { port: number }, bearer: string, action: "start" | "stop",
+  cancel?: AbortSignal, fetcher: typeof fetch = fetch): Promise<RecordingRefusal | null> {
+  const failed = action === "start" ? "startFailed" : "operationFailed";
   try {
+    const timeout = AbortSignal.timeout(15_000);
     const response = await fetcher(`http://127.0.0.1:${target.port}/v3/meetings/capture/${action}`, {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000),
+      method: "POST", redirect: "error", signal: cancel ? AbortSignal.any([cancel, timeout]) : timeout,
       headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
       body: JSON.stringify(captureChoice()),
     });
-    return response.ok;
+    return response.ok ? null : recordingRefusal(await response.json(), failed);
   } catch {
-    return false;
+    return cancel?.aborted ? "cancelled" : failed;
   }
 }
