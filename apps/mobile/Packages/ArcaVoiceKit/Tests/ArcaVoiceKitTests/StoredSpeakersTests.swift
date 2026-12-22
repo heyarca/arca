@@ -92,6 +92,32 @@ import ArcaVoiceKit
         #expect(!record.segments.contains { $0.isFinal })
     }
 
+    /// One side of a call has its final words, the other still the ones from
+    /// while recording. The block splits, and the draft stays a draft.
+    @Test func aDraftNextToFinalWordsStaysADraft() async throws {
+        func half() throws -> (RecordingSession, ModelContainer) {
+            let (record, container) = try recording()
+            record.segments.append(StoredSegment(text: "Hello from the call.", start: 10, end: 12, channel: .systemAudio))
+            return (record, container)
+        }
+        func drafts(_ record: RecordingSession) -> [String] {
+            record.segments.filter { !$0.isFinal }.map(\.text)
+        }
+        let (named, container) = try half()
+        defer { withExtendedLifetime(container) {} }
+        #expect(try await StoredSpeakers.attribute(named, ownerName: "Jiwoo",
+                                                   with: Conversation(names: ["Jiwoo", "Haneul", "Minseo"])))
+        #expect(lines(named) == ["Jiwoo: Can you send it?", "Haneul: Yes, tomorrow.", "Minseo: Hello from the call."])
+        #expect(drafts(named) == ["Hello from the call."])
+
+        let (split, other) = try half()
+        defer { withExtendedLifetime(other) {} }
+        _ = try await StoredSpeakers.splitVoices(of: split, micFile: file, ownerName: "Jiwoo",
+                                                 with: pass(Voices(segments: Self.two)), oneVoiceIsOwner: true)
+        #expect(split.segments.count == 3)
+        #expect(drafts(split) == ["Hello from the call."])
+    }
+
     @Test func aNameTypedInTheMeantimeStands() async throws {
         let (record, container) = try recording()
         defer { withExtendedLifetime(container) {} }

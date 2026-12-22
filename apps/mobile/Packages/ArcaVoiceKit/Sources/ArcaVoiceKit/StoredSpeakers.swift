@@ -59,10 +59,10 @@ public enum StoredSpeakers {
         let stored = SessionResummarizer.orderedSegments(record)
         guard areUnnamed(stored) else { return false }
         let before = stored.map { Row($0) }
-        // A final pass stores blocks, and two people can share one. Rows from
-        // while recording are lines already, and stay the rows they are.
-        let isFinal = stored.allSatisfy(\.isFinal)
-        var turns = isFinal ? sentences(of: stored) : stored.map { turn($0) }
+        // A final pass stores blocks, and two people can share one. With only
+        // rows from while recording, they are lines already and stay as they are.
+        let holdsBlocks = stored.contains(where: \.isFinal)
+        var turns = holdsBlocks ? sentences(of: stored) : stored.map { turn($0) }
         guard turns.count >= 2 else { return false }
         for index in turns.indices {
             turns[index].speakerKey = turns[index].channel == .microphone ? "Me" : "Other"
@@ -72,7 +72,7 @@ public enum StoredSpeakers {
             context: SpeakerContext(ownerName: ownerName, participants: record.participants.map(\.name)))
         try Task.checkCancellation()
         guard names.count == turns.count, unchanged(record, since: before) else { return false }
-        if isFinal {
+        if holdsBlocks {
             for (index, name) in names.enumerated() { turns[index].speakerKey = name }
             replaceRows(of: record, with: turns)
         } else {
@@ -117,12 +117,15 @@ public enum StoredSpeakers {
     }
 
     private static func replaceRows(of record: RecordingSession, with turns: [SpeakerTurn]) {
-        let isFinal = record.segments.contains(where: \.isFinal)
+        // One channel can have its final words while the other still has the
+        // ones from while recording.
+        let final = Set(record.segments.filter(\.isFinal).map { turn($0).channel })
         record.segments.removeAll()
         for turn in ProcessingPipeline.grouped(turns) {
             record.segments.append(StoredSegment(
                 text: turn.text, start: turn.start, end: turn.end, channel: turn.channel,
-                speakerKey: turn.speakerKey.isEmpty ? nil : turn.speakerKey, isFinal: isFinal))
+                speakerKey: turn.speakerKey.isEmpty ? nil : turn.speakerKey,
+                isFinal: final.contains(turn.channel)))
         }
     }
 }

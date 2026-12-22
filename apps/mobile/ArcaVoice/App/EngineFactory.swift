@@ -157,10 +157,13 @@ enum EngineFactory {
     ///   recognition over audio that was already recognized in real time is pure
     ///   duplicated work; promoting the stored segments is free. See
     ///   `FinalPassRunner`, which makes that call per session.
+    /// - Parameter onDeviceTakeover: called when the cloud fails and the
+    ///   on-device engine answers in its place.
     /// - Parameter writesNotes: pass `false` when the recording keeps the notes
     ///   it has.
     static func processingPipeline(engine: TranscriptionEngine? = nil,
                                    includeOnDeviceFallback: Bool = true,
+                                   onDeviceTakeover: (@Sendable () -> Void)? = nil,
                                    writesNotes: Bool = true,
                                    accountId: String) -> ProcessingPipeline? {
         let finalTranscriber: any FinalTranscriber
@@ -183,6 +186,7 @@ enum EngineFactory {
             case let (cloud?, true):
                 finalTranscriber = FallbackTranscriber(primary: cloud,
                                                        fallback: onDeviceTranscriber(),
+                                                       onTakeover: onDeviceTakeover,
                                                        log: { DebugTrace.log($0) })
             case let (cloud?, false):
                 finalTranscriber = cloud

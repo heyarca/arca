@@ -83,6 +83,18 @@ public enum AudioFinalizer {
         (try? AVAudioFile(forReading: url))?.length == 0
     }
 
+    /// The size in bytes of the largest packet in a file, which its index
+    /// knows. Nil when it can't be opened.
+    public static func largestPacket(of url: URL) -> Int? {
+        var file: AudioFileID?
+        guard AudioFileOpenURL(url as CFURL, .readPermission, 0, &file) == noErr, let file else { return nil }
+        defer { AudioFileClose(file) }
+        var largest: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioFileGetProperty(file, kAudioFilePropertyMaximumPacketSize, &size, &largest) == noErr else { return nil }
+        return Int(largest)
+    }
+
     /// Encodes `caf` to an m4a next to it and returns the m4a's URL. Throws —
     /// leaving any existing m4a and the CAF untouched — if the result can't be
     /// verified.

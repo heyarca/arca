@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import SwiftData
 import ArcaVoiceKit
+import Synchronization
 import UIKit
 
 /// Runs the background quality pass for a stored session (used by both live
@@ -233,7 +234,7 @@ enum FinalPassRunner {
         unfinished.clear(directoryName)
         attempts[directoryName] = nil
         BackgroundUploader.shared.cancelUploads(recording: directoryName)
-        UploadResultCache.shared.removeAll(recording: directoryName)
+        UploadResultCache.shared.forget(recording: directoryName)
     }
 
     private static func forget(_ dir: String) {
@@ -398,13 +399,17 @@ enum FinalPassRunner {
         // A pass that stays pending runs again; the user hears about the
         // summary once, not on every retry.
         let alreadyNotified = hasNotes(record)
-        // Chosen, but this phone has no access yet. What it writes down itself
-        // is for the meantime.
-        let awaitsCloud = usesCloud(engine) && !EngineFactory.hasFinalPassKey
         var owed = OwedPass.load(from: directory)
+        // This device has listened to the file already, for want of the cloud.
+        // It would only hear the same again.
+        let deviceIsDone = owed.awaitsCloud == true
+        // The cloud was chosen, but there is no access yet, or it fails now.
+        // What this device writes down instead is for the meantime.
+        let cloudIsMissing = Atomic(usesCloud(engine) && !EngineFactory.hasFinalPassKey)
 
         guard let pipeline = EngineFactory.processingPipeline(
-            engine: engine, includeOnDeviceFallback: !hasUsableLive,
+            engine: engine, includeOnDeviceFallback: !hasUsableLive && !deviceIsDone,
+            onDeviceTakeover: { cloudIsMissing.store(true, ordering: .relaxed) },
             writesNotes: !owed.wereEdited(record.note), accountId: accountId) else {
             audioIsDone(dir, token: token)
             await summarizeLiveTranscriptOnly(record: record, ownerName: ownerName)
@@ -422,7 +427,6 @@ enum FinalPassRunner {
                                    keyterms: BrainClient.cachedContext?.glossary ?? [])
         }()
         owed.hints = hints
-        owed.awaitsCloud = awaitsCloud
         owed.save(to: directory)
 
         do {
@@ -440,6 +444,7 @@ enum FinalPassRunner {
                     await MainActor.run {
                         guard inFlight[dir] == token,
                               AccountStore.currentAccountId() == accountId else { return }
+                        setAwaitsCloud(cloudIsMissing.load(ordering: .relaxed), in: directory)
                         saveEarlyTranscript(transcript, to: pending)
                         // The words are safe, and won't be paid for twice.
                         unfinished.clear(dir)
@@ -451,6 +456,9 @@ enum FinalPassRunner {
             // got back is from a torn-down upload and must not be written.
             try Task.checkCancellation()
             guard AccountStore.currentAccountId() == accountId else { return }
+            // In an empty file there is nothing for the cloud to hear either.
+            let awaitsCloud = cloudIsMissing.load(ordering: .relaxed) && output.emptyReason != .noAudioCaptured
+            if awaitsCloud, output.channelErrors.isEmpty { setAwaitsCloud(true, in: directory) }
 
             // The on-device transcript is the only copy of what was said.
             // Replace it ONLY once the cloud pass has actually produced
@@ -460,8 +468,8 @@ enum FinalPassRunner {
             // is how a recorded conversation disappeared with no error.
             guard !output.transcript.turns.isEmpty else {
                 record.state = .ready
-                record.qualityPassPending = false
-                record.processingError = Self.emptyPassNotice(
+                record.qualityPassPending = awaitsCloud
+                record.processingError = awaitsCloud ? nothingHeardMessage : Self.emptyPassNotice(
                     reason: output.emptyReason,
                     keptOnDeviceTranscript: !record.segments.isEmpty)
                 try record.modelContext?.save()
@@ -474,7 +482,7 @@ enum FinalPassRunner {
             // could transcribe the audio. Rewriting them from themselves
             // would only relabel them as final, which they are not.
             if let attributionError = output.attributionError {
-                DebugTrace.log("speakers: attribution skipped — \(attributionError)")
+                DebugTrace.log("speakers: \(attributionError) (named from the conversation: \(output.speakersAttributed))")
             }
             if output.transcriptSource == .liveSegments, output.speakersAttributed {
                 applySpeakerNames(output.transcript.turns.map(\.speakerKey), to: record)
@@ -552,15 +560,17 @@ enum FinalPassRunner {
                     "One channel couldn't be transcribed accurately (\(output.channelErrors.joined(separator: " · "))). Some of this meeting may be missing.")
                 DebugTrace.log("final pass: partial channel failure — \(output.channelErrors.joined(separator: " | "))")
             case (.liveSegments, true):
-                // No error: it listened to all of it and heard nobody. That is
-                // the answer, and asking again would only send the audio again.
+                // No error: it listened to all of it and heard nobody. From the
+                // cloud that is the answer, and asking again would only send
+                // the audio again.
                 record.qualityPassPending = awaitsCloud
-                record.processingError = emptyPassNotice(reason: .noSpeechFound, keptOnDeviceTranscript: true)
+                record.processingError = awaitsCloud ? awaitsCloudMessage
+                    : emptyPassNotice(reason: .noSpeechFound, keptOnDeviceTranscript: true)
             case (.liveSegments, false):
                 // Notes were still written, off the live transcript. The
                 // pass stays pending so a working network heals it later.
                 record.qualityPassPending = true
-                record.processingError = draftNotice(
+                record.processingError = deviceIsDone ? awaitsCloudMessage : draftNotice(
                     monthlyLimit: output.monthlyLimitReached, reason: output.channelErrors.joined(separator: " · "),
                     hasNotes: newNotes != nil || alreadyNotified)
                 DebugTrace.log("final pass: fell back to stored live transcript for \(dir)")
@@ -669,6 +679,17 @@ enum FinalPassRunner {
     private static var awaitsCloudMessage: String {
         L("이 기기에서 먼저 받아 적었어요. Arca 클라우드를 쓸 수 있게 되면 더 정확하게 다시 받아 적어요.",
           "Transcribed on this device for now. I'll redo it more accurately once Arca Cloud is available.")
+    }
+
+    private static var nothingHeardMessage: String {
+        L("이 기기에서는 말소리를 찾지 못했어요. Arca 클라우드를 쓸 수 있게 되면 한 번 더 들어 볼게요.",
+          "This device found no speech. I'll listen once more when Arca Cloud is available.")
+    }
+
+    private static func setAwaitsCloud(_ awaitsCloud: Bool, in directory: URL) {
+        var owed = OwedPass.load(from: directory)
+        owed.awaitsCloud = awaitsCloud
+        owed.save(to: directory)
     }
 
     /// What the detail screen says while a transcript made during the recording
@@ -1061,7 +1082,9 @@ enum FinalPassRunner {
         if EngineFactory.transcriptionEngine == .localFree {
             record.state = .ready
             record.qualityPassPending = false
-            record.processingError = nil
+            // Without words, this device has listened already and heard nobody.
+            record.processingError = record.segments.isEmpty
+                ? emptyPassNotice(reason: .noSpeechFound, keptOnDeviceTranscript: false) : nil
             try? record.modelContext?.save()
             guard !hasNotes(record), SessionResummarizer.canResummarize(record) else { return }
             guard let summarizer = EngineFactory.summarizer() else {
@@ -1095,7 +1118,8 @@ enum FinalPassRunner {
         // Pending on purpose: coming online (or adding a key) later heals the
         // session on the next sweep.
         record.qualityPassPending = true
-        record.processingError = L(
+        let deviceIsDone = OwedPass.load(from: SessionPaths.directory(for: record.directoryName)).awaitsCloud == true
+        record.processingError = deviceIsDone ? (record.segments.isEmpty ? nothingHeardMessage : awaitsCloudMessage) : L(
             "클라우드 전사에 연결하지 못했어요. 인터넷이 연결되면 다시 시도해요. 설정에서 전사 엔진을 '기기에서 (무료)'로 바꿔도 돼요.",
             "Couldn't reach cloud transcription. I'll retry once you're online. You can also switch to \"On this device (free)\" in Settings.")
         try? record.modelContext?.save()
@@ -1238,18 +1262,22 @@ enum FinalPassRunner {
 
     /// Whether an automatic pass could make this recording any better now.
     private static func isWorthRetrying(_ record: RecordingSession, engine: TranscriptionEngine?) -> Bool {
-        SessionRecovery.isWorthRetrying(
-            hasNotes: hasNotes(record), owesOnlyNotes: engine == nil && hasSummaryCheckpoint(record),
+        // Without words there will be no notes, so those can't tell that this
+        // device has done its part.
+        let heardNothing = record.segments.isEmpty
+            && OwedPass.load(from: SessionPaths.directory(for: record.directoryName)).awaitsCloud == true
+        return SessionRecovery.isWorthRetrying(
+            hasNotes: hasNotes(record) || heardNothing, owesOnlyNotes: engine == nil && hasSummaryCheckpoint(record),
             usesCloud: usesCloud(engine), cloudIsUsable: EngineFactory.cloudIsUsable)
     }
 
     /// Whether the user can ask for the accurate transcript of a recording that
-    /// has one from while it was being recorded. Automatic retries wait for the
-    /// month to turn; a bigger plan doesn't have to.
+    /// has one from this device. Automatic retries wait for the month to turn;
+    /// a bigger plan doesn't have to.
     static func canTranscribeAgain(_ record: RecordingSession) -> Bool {
         record.state == .ready && record.qualityPassPending && !record.segments.isEmpty
             && !hasSummaryCheckpoint(record) && inFlight[record.directoryName] == nil
-            && hasRecoverableAudio(record)
+            && usesCloud(nil) && EngineFactory.hasFinalPassKey && hasRecoverableAudio(record)
     }
 
     // MARK: - Recovery
@@ -1286,12 +1314,13 @@ enum FinalPassRunner {
           "No sound reached this recording, and it can't be recovered. If earphones or a Bluetooth device is connected, disconnect it and make a short test recording with the built-in microphone.")
     }
 
-    /// A file's size and length, for `SessionRecovery.isDigitallySilent`. The
-    /// recording's own length only stands in for a file that holds nothing.
+    /// What `SessionRecovery.isDigitallySilent` goes by. The recording's own
+    /// length only stands in for a file that holds nothing.
     nonisolated private static func measured(_ file: URL, stored: TimeInterval = 0,
-                                             recording: TimeInterval) -> (bytes: Int, seconds: TimeInterval) {
+                                             recording: TimeInterval) -> SessionRecovery.CapturedFile {
         let seconds = stored > 0 ? stored : AudioFinalizer.duration(of: file)
-        return (fileSize(file), seconds > 0 ? seconds : recording)
+        return .init(bytes: fileSize(file), seconds: seconds > 0 ? seconds : recording,
+                     largestPacket: { AudioFinalizer.largestPacket(of: file) })
     }
 
     struct LibraryWarnings: Sendable {

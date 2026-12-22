@@ -6,6 +6,20 @@ import Testing
 @testable import Capture
 @testable import Transcribe
 
+/// Whether Apple's Korean model can be used here. A machine that has to download
+/// it first gets half a minute; a test about the engine must not hang on that.
+func koreanSpeechIsReady() async -> Bool {
+    guard #available(macOS 26.0, iOS 26.0, *), SpeechTranscriber.isAvailable else { return false }
+    let ready: Bool? = try? await withDeadline(seconds: 30) {
+        let locale = try await AppleFileTranscriber.resolveLocale(preferred: Locale(identifier: "ko-KR"), hints: TranscriptHints())
+        try await AppleFileTranscriber.installAssets(
+            for: SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: []),
+            locale: locale)
+        return true
+    }
+    return ready ?? false
+}
+
 /// A recording that opened its file and never captured a sample. Apple's
 /// on-device engine never ends its result stream for one, so the final pass
 /// waited on it forever and every other recording waited behind it.
@@ -85,8 +99,9 @@ import Testing
 
     /// Being able to stop the engine is what lets a stuck pass give its place
     /// in line to the next recording.
-    @Test func onDeviceEngineStopsWhenCancelled() async throws {
-        guard #available(macOS 26.0, iOS 26.0, *), SpeechTranscriber.isAvailable else { return }
+    @Test(.enabled("needs Apple's Korean speech model") { await koreanSpeechIsReady() })
+    func onDeviceEngineStopsWhenCancelled() async throws {
+        guard #available(macOS 26.0, iOS 26.0, *) else { return }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("arca-long-\(UUID().uuidString).m4a")
         defer { try? FileManager.default.removeItem(at: url) }

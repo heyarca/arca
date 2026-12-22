@@ -21,8 +21,9 @@ public struct CloudMonthlyLimit {
 
     /// - Parameter asked: when the refused audio was sent, not when the answer
     ///   came. A refusal from the last minute of a month must not close the
-    ///   next one.
-    public func reached(asked: Date) {
+    ///   next one, and one that comes later still must not open it again.
+    public func reached(asked: Date, now: Date = .now) {
+        guard !isReached(now: now) else { return }
         AccountDefaults.set(Self.month(asked), for: Self.key, defaults: defaults)
     }
 

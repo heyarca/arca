@@ -79,20 +79,25 @@ public enum SessionResummarizer {
 
     /// Action items are rewritten wholesale, so anything the user had already
     /// pushed to their todo list or calendar would come back unlinked and get
-    /// pushed a second time. Carries the links across by task text.
+    /// pushed a second time. Carries the links across by task text, each to one
+    /// item: two people can have the same task.
     public static func relinked(_ items: [MeetingNotes.ActionItem], to previous: Data?) -> [MeetingNotes.ActionItem] {
-        let links = decodeActionItems(previous).reduce(into: [String: MeetingNotes.ActionItem]()) { links, item in
-            guard item.isLinked else { return }
-            links[item.text] = item
+        var links = decodeActionItems(previous).filter(\.isLinked)
+        var relinked = items
+        // The same person's first. A better transcript can also change whose it is.
+        for sameOwner in [true, false] {
+            for index in relinked.indices where !relinked[index].isLinked {
+                guard let match = links.firstIndex(where: {
+                    $0.text == relinked[index].text
+                        && (!sameOwner || $0.assigneeName == relinked[index].assigneeName)
+                }) else { continue }
+                let link = links.remove(at: match)
+                relinked[index].id = link.id
+                relinked[index].todoTaskUID = link.todoTaskUID
+                relinked[index].calendarEventID = link.calendarEventID
+            }
         }
-        return items.map { item in
-            guard let previous = links[item.text] else { return item }
-            var carried = item
-            carried.id = previous.id
-            carried.todoTaskUID = previous.todoTaskUID
-            carried.calendarEventID = previous.calendarEventID
-            return carried
-        }
+        return relinked
     }
 
     // MARK: - One-time bulk backfill

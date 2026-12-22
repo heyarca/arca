@@ -65,19 +65,34 @@ public enum SessionRecovery {
         !hasNotes || owesOnlyNotes || !usesCloud || cloudIsUsable
     }
 
+    /// What tells silence from sound without decoding a file.
+    public struct CapturedFile {
+        public var bytes: Int
+        /// The file's own length, not the recording's: ten minutes of speech
+        /// from an hour on the clock would pass for silence.
+        public var seconds: TimeInterval
+        /// Its largest packet in bytes, nil if it can't be opened. Asked only
+        /// when the size leaves a doubt.
+        public var largestPacket: () -> Int?
+
+        public init(bytes: Int, seconds: TimeInterval, largestPacket: @escaping () -> Int? = { nil }) {
+            self.bytes = bytes
+            self.seconds = seconds
+            self.largestPacket = largestPacket
+        }
+    }
+
     /// Whether every file is exact digital zeros.
     ///
-    /// No decoding needed: AAC spends ~2–3 kbps on pure silence against the
-    /// ~40 kbps the writer targets per channel, so bits-per-second alone
-    /// separates "nothing was captured" from "quiet room" by an order of
-    /// magnitude.
-    ///
-    /// Measured against each file's own length, not the recording's: ten
-    /// minutes of speech from an hour on the clock would pass for silence.
-    public static func isDigitallySilent(_ files: [(bytes: Int, seconds: TimeInterval)]) -> Bool {
+    /// AAC spends ~2–3 kbps on pure silence against the 32 kbps the writer
+    /// targets per channel, so most files settle it by their size. One below
+    /// 8 kbps can still hold some minutes of speech between long stretches of
+    /// zeros. Then its largest packet tells: 4 bytes for zeros, about 300 as
+    /// soon as there is any sound.
+    public static func isDigitallySilent(_ files: [CapturedFile]) -> Bool {
         let captured = files.filter { $0.bytes > 0 }
         return !captured.isEmpty && captured.allSatisfy {
-            $0.seconds > 2 && Double($0.bytes) * 8 / $0.seconds < 8_000
+            $0.seconds > 2 && Double($0.bytes) * 8 / $0.seconds < 8_000 && ($0.largestPacket() ?? 0) <= 32
         }
     }
 

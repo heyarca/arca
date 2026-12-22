@@ -3,6 +3,7 @@ import Foundation
 import AVFoundation
 @testable import Capture
 import ArcaVoiceCore
+import Store
 
 /// The recording file must survive the process dying at any moment, and the
 /// compaction that follows must never be the thing that loses it.
@@ -49,6 +50,31 @@ import ArcaVoiceCore
         try data.prefix(data.count / 2).write(to: torn)
         #expect(!AudioFinalizer.isFullyReadable(torn))
         #expect(!AudioFinalizer.isFullyReadable(dir.appendingPathComponent("missing.m4a")))
+    }
+
+    /// A few seconds of speech in minutes of zeros average out to what zeros
+    /// alone take. Such a recording was written off as one without any sound.
+    @Test(arguments: [(nil, true), (Float(0.4), false), (0.000_05, false)])
+    func littleSoundIsNotSilence(_ amplitude: Float?, _ silent: Bool) throws {
+        let dir = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let m4a = dir.appendingPathComponent("microphone.m4a")
+        let out = try AVAudioFile(forWriting: m4a, settings: AudioFinalizer.aacSettings,
+                                  commonFormat: .pcmFormatFloat32, interleaved: false)
+        let sound = micBuffer(seconds: 1, rate: 16_000)
+        let zeros = micBuffer(seconds: 1, rate: 16_000)
+        for i in 0..<16_000 {
+            zeros.floatChannelData![0][i] = 0
+            sound.floatChannelData![0][i] *= (amplitude ?? 0) / 0.4
+        }
+        for second in 0..<300 { try out.write(from: (150..<155).contains(second) ? sound : zeros) }
+        out.close()
+        let bytes = try #require(try m4a.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+        #expect(SessionRecovery.isDigitallySilent([.init(bytes: bytes, seconds: 300)]), "the size alone settles it")
+        #expect(SessionRecovery.isDigitallySilent([
+            .init(bytes: bytes, seconds: 300, largestPacket: { AudioFinalizer.largestPacket(of: m4a) }),
+        ]) == silent)
+        #expect(AudioFinalizer.largestPacket(of: dir.appendingPathComponent("missing.m4a")) == nil)
     }
 
     @Test func aRecordingKilledMidWriteIsStillReadable() throws {

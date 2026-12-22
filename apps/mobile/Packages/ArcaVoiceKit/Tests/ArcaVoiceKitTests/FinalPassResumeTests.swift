@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Synchronization
 import Testing
 import AVFoundation
 @testable import ArcaVoiceCore
@@ -98,6 +99,31 @@ import AVFoundation
             #expect(cache.load(key("2", "first")) == nil)
             #expect(cache.load(key("3", "second")) == body)
             #expect(cache.load(key("4", nil)) == body)
+            // The pass is finished, but the user can ask for another.
+            cache.store(body, for: key("1", "first"))
+            #expect(cache.load(key("1", "first")) == body)
+        }
+    }
+
+    /// The upload was under way when its recording was deleted. Its answer came
+    /// after the others had gone, and stayed.
+    @Test func noAnswerIsKeptForADeletedRecording() async throws {
+        await withCache { cache, _ in
+            let body = Data(#"{"segments":[]}"#.utf8)
+            let deleted = UploadResultCache.Key(accountId: "a", requestIdentity: Data("1".utf8), recording: "deleted")
+            let other = UploadResultCache.Key(accountId: "a", requestIdentity: Data("2".utf8), recording: "other")
+            for key in [deleted, other] { cache.store(body, for: key) }
+            cache.forget(recording: "deleted")
+            #expect(cache.load(deleted) == nil)
+
+            let answered = HTTPURLResponse(url: URL(string: "https://fixture.invalid")!, statusCode: 200,
+                                           httpVersion: nil, headerFields: nil)
+            for key in [deleted, other] {
+                cache.store(body, for: key)
+                cache.storeRecoveredResponse(body, taskDescription: key.taskDescription, response: answered, error: nil)
+            }
+            #expect(cache.load(deleted) == nil)
+            #expect(cache.load(other) == body)
         }
     }
 
@@ -128,7 +154,10 @@ import AVFoundation
             defer { try? FileManager.default.removeItem(at: folder) }
             for chunk in try SpeechChunker.export(source, into: folder) {
                 let fields = transcriber.requestFields(language: nil, prompt: nil, keyterms: [], seconds: chunk.duration)
-                let key = try #require(transcriber.cacheKey(channel: .microphone, fingerprint: chunk.fingerprint, fields: fields))
+                // Kept under the recording's own name, as a real pass keeps it.
+                let key = try #require(TranscriptionProgress.$recording.withValue(source) {
+                    transcriber.cacheKey(channel: .microphone, fingerprint: chunk.fingerprint, fields: fields)
+                })
                 cache.store(Data(#"{"words":[{"text":"kept","start":1,"end":2,"type":"word","speaker_id":"speaker_0"}]}"#.utf8), for: key)
             }
             #expect(try await run().segments.map(\.text) == ["kept"])
@@ -199,6 +228,33 @@ import AVFoundation
         }
         #expect(chunks.count == 2)
         #expect(signs.total == chunks.count)
+    }
+
+    /// An hour in which nobody speaks brings no words for the engine to report,
+    /// and used to look like one that hangs.
+    @Test(.enabled("needs Apple's Korean speech model") { await koreanSpeechIsReady() })
+    func listeningToSilenceShowsThatItIsAlive() async throws {
+        guard #available(macOS 26.0, iOS 26.0, *) else { return }
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent("arca-silent-\(UUID().uuidString).caf")
+        defer { try? FileManager.default.removeItem(at: source) }
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let minute = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 960_000))
+        minute.frameLength = minute.frameCapacity
+        let file = try AVAudioFile(forWriting: source, settings: format.settings)
+        for _ in 0..<5 { try file.write(from: minute) }
+        file.close()
+
+        let signs = Atomic(0)
+        TranscriptionProgress.sink = { file, _, total in
+            if file == source, total == 0 { signs.add(1, ordering: .relaxed) }
+        }
+        defer { TranscriptionProgress.sink = nil }
+        let transcript = try await TranscriptionProgress.$recording.withValue(source) {
+            try await AppleFileTranscriber(locale: Locale(identifier: "ko-KR"))
+                .transcribe(fileURL: source, channel: .microphone, hints: TranscriptHints())
+        }
+        #expect(transcript.segments.isEmpty)
+        #expect(signs.load(ordering: .relaxed) >= 4)
     }
 
     /// The whole point: chunks with a cached answer never reach the network.

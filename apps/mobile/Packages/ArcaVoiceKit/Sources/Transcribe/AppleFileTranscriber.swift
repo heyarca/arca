@@ -52,6 +52,16 @@ public struct AppleFileTranscriber: FinalTranscriber {
         // read badly.
         try await Self.applyVocabulary(hints.vocabulary, to: analyzer)
 
+        // Results come only where somebody speaks, and an hour of quiet has
+        // none. How far the engine has listened also says that it works.
+        let recording = TranscriptionProgress.recording
+        var reported: TimeInterval = 0
+        await analyzer.setVolatileRangeChangedHandler { range, _, _ in
+            guard range.end.seconds >= reported + 60 else { return }
+            reported = range.end.seconds
+            TranscriptionProgress.$recording.withValue(recording) { TranscriptionProgress.alive() }
+        }
+
         // Started before the analyzer runs: results stream out as the file is
         // consumed, and attaching afterwards would miss the early ones.
         let collector = Task { () -> [Transcript.Segment] in

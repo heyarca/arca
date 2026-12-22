@@ -54,6 +54,8 @@ enum OrphanRecovery {
                 // leaving it in `.recording` would show a live-looking row
                 // forever.
                 record.state = .failed
+                // The files it was going to write. They would pass for audio.
+                record.audioAssets.removeAll()
                 record.processingError = "저장 전에 앱이 꺼져서 이 녹음의 오디오가 남지 않았어요."
                 record.touch()
                 changed = true

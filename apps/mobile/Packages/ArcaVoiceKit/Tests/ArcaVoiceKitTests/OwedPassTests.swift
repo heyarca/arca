@@ -60,6 +60,25 @@ import ArcaVoiceKit
         ]
         for note in edited { #expect(owed.wereEdited(note)) }
     }
+
+    /// Two people can have the same task. Both came back with the link of
+    /// whoever was last.
+    @MainActor @Test func everyLinkGoesToOneTask() throws {
+        typealias Item = MeetingNotes.ActionItem
+        let filed = [Item(id: UUID(), text: "Send the draft", assigneeName: "Jiwoo", todoTaskUID: "task-jiwoo"),
+                     Item(id: UUID(), text: "Send the draft", assigneeName: "Haneul", todoTaskUID: "task-haneul"),
+                     Item(id: UUID(), text: "Book the room", assigneeName: "Speaker 2", calendarEventID: "event")]
+        let again = SessionResummarizer.relinked(
+            [Item(text: "Send the draft", assigneeName: "Haneul"), Item(text: "Send the draft", assigneeName: "Jiwoo"),
+             Item(text: "Send the draft", assigneeName: "Minseo"),
+             // The better transcript knows who that was.
+             Item(text: "Book the room", assigneeName: "Haneul"), Item(text: "Bring the samples")],
+            to: try JSONEncoder().encode(filed))
+        #expect(again.map(\.todoTaskUID) == ["task-haneul", "task-jiwoo", nil, nil, nil])
+        #expect(again.map(\.calendarEventID) == [nil, nil, nil, "event", nil])
+        #expect(again.map(\.id) == [filed[1].id, filed[0].id, nil, filed[2].id, nil])
+        #expect(again.map(\.assigneeName) == ["Haneul", "Jiwoo", "Minseo", "Haneul", nil])
+    }
 }
 
 /// The month in which ARCA Cloud has no minutes left.
@@ -88,6 +107,17 @@ import ArcaVoiceKit
         withLimit { limit, _ in
             limit.reached(asked: at("2026-12-31T14:59:30Z"))
             #expect(!limit.isReached(now: at("2026-12-31T15:00:30Z")))
+        }
+    }
+
+    /// The answer to an upload from last month came after this month was
+    /// closed, and opened it again.
+    @Test func aLateRefusalDoesNotReopenThisMonth() {
+        withLimit { limit, _ in
+            let january = at("2027-01-05T00:00:00Z")
+            limit.reached(asked: january, now: january)
+            limit.reached(asked: at("2026-12-31T14:59:30Z"), now: january)
+            #expect(limit.isReached(now: january))
         }
     }
 

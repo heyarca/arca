@@ -88,16 +88,21 @@ import ArcaVoiceKit
     }
 
     @Test func silenceIsJudgedByEachFilesOwnLength() {
+        func isSilent(_ files: (bytes: Int, seconds: TimeInterval)...) -> Bool {
+            SessionRecovery.isDigitallySilent(files.map { .init(bytes: $0.bytes, seconds: $0.seconds) })
+        }
         // An hour of zeros on both channels, at what AAC spends on silence.
-        #expect(SessionRecovery.isDigitallySilent([(bytes: 1_150_000, seconds: 3_600), (bytes: 1_000_000, seconds: 3_600)]))
+        #expect(isSilent((1_150_000, 3_600), (1_000_000, 3_600)))
         // One channel heard something.
-        #expect(!SessionRecovery.isDigitallySilent([(bytes: 1_150_000, seconds: 3_600), (bytes: 14_400_000, seconds: 3_600)]))
-        // Ten minutes of speech from a recording that ran for an hour on the clock.
-        #expect(!SessionRecovery.isDigitallySilent([(bytes: 2_400_000, seconds: 600)]))
+        #expect(!isSilent((1_150_000, 3_600), (14_400_000, 3_600)))
+        // Ten minutes of speech from a recording that ran for an hour on the
+        // clock, alone and beside a channel with nothing in it.
+        #expect(!isSilent((2_400_000, 600)))
+        #expect(!isSilent((1_150_000, 3_600), (2_400_000, 600)))
         // Too short to tell, and nothing at all.
-        #expect(!SessionRecovery.isDigitallySilent([(bytes: 900, seconds: 2)]))
-        #expect(!SessionRecovery.isDigitallySilent([(bytes: 0, seconds: 3_600)]))
-        #expect(!SessionRecovery.isDigitallySilent([]))
+        #expect(!isSilent((900, 2)))
+        #expect(!isSilent((0, 3_600)))
+        #expect(!isSilent())
     }
 
     @Test func liveTranscriptStandsInOnlyWhenItCoversTheRecording() {

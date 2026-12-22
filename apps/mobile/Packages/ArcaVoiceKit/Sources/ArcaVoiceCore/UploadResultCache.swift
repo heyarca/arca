@@ -28,7 +28,7 @@ public final class UploadResultCache: Sendable {
         private let request: String
         /// The recording the words belong to, so they can go when it does.
         /// Nil for answers from before this was kept.
-        private let recording: String?
+        fileprivate let recording: String?
 
         public init(accountId: String, requestIdentity: Data, recording: String? = nil) {
             account = Self.digest(Data("arca-upload-account:\(accountId)".utf8))
@@ -74,6 +74,9 @@ public final class UploadResultCache: Sendable {
 
     private let root: URL
     private let pruned = Mutex(false)
+    /// Recordings deleted since launch. The answer to an upload that was under
+    /// way comes after that, and belongs to nobody.
+    private let deleted = Mutex<Set<String>>([])
 
     init(directory: URL) {
         // Never look in the unscoped cache. A hit there has no proven owner.
@@ -104,18 +107,18 @@ public final class UploadResultCache: Sendable {
 
     public func store(_ data: Data, for key: Key) {
         guard !data.isEmpty else { return }
-        do {
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            #if os(iOS)
-            let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
-            #else
-            let options: Data.WritingOptions = [.atomic]
-            #endif
-            try data.write(to: fileURL(for: key), options: options)
-        } catch {
-            return
+        #if os(iOS)
+        let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+        #else
+        let options: Data.WritingOptions = [.atomic]
+        #endif
+        // Under the lock, so the recording can't be deleted in the middle.
+        let stored = deleted.withLock { deleted in
+            if let recording = key.recording, deleted.contains(recording) { return false }
+            try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            return (try? data.write(to: fileURL(for: key), options: options)) != nil
         }
-        pruneIfDue()
+        if stored { pruneIfDue() }
     }
 
     func storeRecoveredResponse(_ data: Data, taskDescription: String?, response: URLResponse?, error: Error?) {
@@ -128,12 +131,18 @@ public final class UploadResultCache: Sendable {
         remove(names { $0.hasPrefix(key.anyFileName) })
     }
 
-    /// Drops every answer that belongs to a recording: its pass is finished, or
-    /// it is being deleted.
+    /// Drops every answer that belongs to a recording whose pass is finished.
     /// - Parameter recording: the name of its folder.
     public func removeAll(recording: String) {
         let ending = "-\(Key.recordingDigest(recording)).json"
         remove(names { $0.hasSuffix(ending) })
+    }
+
+    /// The same for a recording that is being deleted. Answers that are still
+    /// on their way to it are not kept either.
+    public func forget(recording: String) {
+        deleted.withLock { _ = $0.insert(Key.recordingDigest(recording)) }
+        removeAll(recording: recording)
     }
 
     private func remove(_ names: [String]) {
