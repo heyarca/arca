@@ -45,6 +45,8 @@ async fn a_finished_recording_is_told_once_and_the_main_thread_is_not_touched() 
         (&json!("codex"), &json!("gpt-6.2-sol"), &json!(true))
     );
     let prompt = &f.prompts()[0];
+    assert!(prompt.contains("Two to-dos of theirs are two items"));
+    assert!(prompt.contains("End every item with one offer"));
     let data: Value = serde_json::from_str(prompt.split_once("DATA:\n").unwrap().1).unwrap();
     assert_eq!(data["news"][0]["theirToDos"][0]["what"], "견적서 보내기");
     assert_eq!(data["news"][0]["theirToDos"][0]["due"], "2026-12-24");
