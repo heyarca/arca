@@ -10,7 +10,7 @@ body { overflow: hidden; }
 .swift-shell .workspace { height: 100%; overflow: hidden; }
 /* The sidebar is part of the window: one shade off the page and a hairline, no card. */
 .swift-shell .sidebar { position: relative; top: auto; display: flex; flex-direction: column; height: 100%; margin: 0; padding: 50px 8px 8px; overflow: hidden; border-width: 0 1px 0 0; border-radius: 0; background: color-mix(in srgb, var(--surface) 50%, var(--bg)); }
-.arca-brand { display: flex; align-items: center; width: 100%; height: 25px; padding: 0 10px; margin: 6px 0 14px; }
+.arca-brand { display: flex; align-items: center; width: 100%; height: 25px; padding: 0 10px; margin: 4px 0 16px; }
 .arca-brand img { display: block; width: auto; height: 25px; }
 .arca-brand-dark { display: none !important; }
 @media (prefers-color-scheme: dark) { :root:not([data-appearance="light"]) .arca-brand-light { display: none; } :root:not([data-appearance="light"]) .arca-brand-dark { display: block !important; } }
@@ -26,8 +26,7 @@ body { overflow: hidden; }
 .swift-shell .nav-button[data-side]:not(:hover) { background: transparent; }
 .nav-button > .thread-mark { margin-inline-start: auto; }
 .swift-glyph { width: 20px; height: 20px; object-fit: contain; flex: 0 0 auto; filter: var(--icon-filter); }
-.sidebar-hide { position: absolute; top: 12px; right: 10px; z-index: 2; color: var(--mute); }
-.sidebar-hide:hover { color: var(--ink); }
+.sidebar-hide { position: absolute; top: 10px; right: 10px; z-index: 2; }
 .sidebar-reveal .icon { transform: scaleX(-1); }
 .sidebar-bottom { margin-top: auto; display: grid; gap: 4px; padding-top: 10px; }
 .account-chip { display: flex; gap: 10px; align-items: center; min-height: 36px; padding: 4px 10px; border: 0; border-radius: 8px; background: transparent; font: 500 14px/20px var(--font); letter-spacing: -.1px; text-align: start; }
@@ -52,6 +51,8 @@ body { overflow: hidden; }
 .icon-button { display: inline-grid; place-items: center; width: 34px; height: 34px; flex: 0 0 34px; padding: 0; border-radius: 50%; color: var(--ink); }
 .icon-button > span { font: 400 26px/1 system-ui; }
 .icon-button.subtle { background: transparent; border: 0; box-shadow: none; width: 28px; height: 28px; flex-basis: 28px; }
+.icon-button:is(.sidebar-hide, .sidebar-reveal, .quest-toggle) { border-radius: 8px; color: var(--mute); }
+.icon-button:is(.sidebar-hide, .sidebar-reveal, .quest-toggle):hover { background: color-mix(in srgb, var(--surface3) 55%, transparent); color: var(--ink); }
 .text-button { padding: 0; background: transparent; border: 0; color: var(--link); font: var(--type-caption); }
 .swift-shell .button { border-radius: 999px; }
 .swift-shell .pane-header { padding: 14px 16px; min-height: 72px; border-bottom: 0; }
@@ -83,4 +84,5 @@ body { overflow: hidden; }
 /* ⌘B hides the sidebar entirely; a small button brings it back. */
 .shell.swift-shell[data-sidebar-hidden] { grid-template-columns: minmax(0, 1fr); }
 .shell.swift-shell[data-sidebar-hidden] > .sidebar, .shell.swift-shell[data-sidebar-hidden] > .window-drag-strip { display: none; }
-.sidebar-reveal { position: absolute; top: 10px; left: 10px; z-index: 3; }
+.sidebar-reveal { position: absolute; top: 10px; left: 10px; z-index: 4; }
+.shell.swift-shell[data-sidebar-hidden] :is(.chat-canvas-header, .swiftLib-listHeader) { padding-inline-start: 48px; }

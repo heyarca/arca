@@ -340,7 +340,7 @@ function Shell({ data, recording }: { data: DesktopData; recording?: RecordingDa
       <div className="shell swift-shell" data-sidebar-collapsed={sidebarLayout.collapsed || undefined} data-sidebar-hidden={sidebarLayout.hidden || undefined}
         style={{ "--sidebar-width": `${sidebarLayout.width}px` } as React.CSSProperties}>
         <div className="window-drag-strip" data-tauri-drag-region="true" />
-        {sidebarLayout.hidden && <button type="button" className="icon-button sidebar-reveal" aria-label={t("sidebarShow")} title={`${t("sidebarShow")} ⌘B`}
+        {sidebarLayout.hidden && <button type="button" className="icon-button subtle sidebar-reveal" aria-label={t("sidebarShow")} title={`${t("sidebarShow")} ⌘B`}
           onClick={sidebarLayout.toggleHidden}><Icon name="sidebarRight" /></button>}
         <aside className="sidebar">
           <div className="arca-brand" aria-label={t("product")}>
