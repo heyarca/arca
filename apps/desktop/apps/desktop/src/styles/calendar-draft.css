@@ -17,6 +17,8 @@
 .calendar-draft-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .calendar-draft-result { display: grid; gap: 10px; }
 @media (prefers-reduced-motion: no-preference) {
-  .calendar-draft { animation: sheet-in .25s cubic-bezier(.2, .9, .3, 1.15); }
-  .calendar-draft-scrim { animation: scrim-in .2s ease-out; }
+  .calendar-draft { animation: calendar-draft-in .25s cubic-bezier(.2, .9, .3, 1.15); }
+  .calendar-draft-scrim { animation: calendar-draft-scrim-in .2s ease-out; }
 }
+@keyframes calendar-draft-in { from { opacity: 0; transform: translateY(10px) scale(.985); } }
+@keyframes calendar-draft-scrim-in { from { opacity: 0; } }

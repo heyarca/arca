@@ -135,33 +135,40 @@ function MeetingGatewaySetting({ read, save, onChange }: {
     } catch { setFailed(true); } finally { setBusy(false); }
   }
 
-  return <form className="meeting-gateway-setting" onSubmit={e => {
-    e.preventDefault();
-    const trimmed = address.trim();
-    void submit({ origin: trimmed || null, ...(token.trim() ? { token: token.trim() } : {}) });
-  }}>
-    <label htmlFor={originId}>{t("meetingGateway")}</label>
-    <input id={originId} className="sa-input" type="url" inputMode="url" autoComplete="off" spellCheck={false} aria-describedby={helpId}
-      placeholder={t("meetingGatewayThisMac")} value={address} disabled={busy || !current}
-      onChange={e => setOrigin(e.currentTarget.value)} />
-    <label htmlFor={tokenId}>{t("meetingGatewayToken")}</label>
-    <input id={tokenId} className="sa-input" type="password" autoComplete="off" value={token} disabled={busy || !current}
-      placeholder={current?.hasToken ? t("meetingGatewayTokenSaved") : t("meetingGatewayTokenNone")}
-      onChange={e => setToken(e.currentTarget.value)} />
-    <small id={helpId}>{t("meetingGatewayHelp")}</small>
-    <div className="meeting-gateway-actions">
-      <button className="button" type="submit" disabled={busy || !current}>{t("meetingGatewaySave")}</button>
-      {current?.hasToken && <button className="button" type="button" disabled={busy}
-        onClick={() => void submit({ origin: current.custom ? current.origin : null, token: "" })}>{t("meetingGatewayTokenRemove")}</button>}
-      {current?.custom && <button className="button" type="button" disabled={busy}
-        onClick={() => void submit({ origin: null })}>{t("meetingGatewayUseThisMac")}</button>}
-    </div>
-    {current && <small role={current.origin ? "status" : "alert"}>
-      {current.origin ? t("meetingGatewayCurrent").replace("{origin}", current.origin) : t("meetingGatewayUnreadable")}
-    </small>}
-    {settings.error && <small role="alert">{t("meetingLoadError")}</small>}
-    {failed && <small role="alert">{t("meetingGatewaySaveFailed")}</small>}
-  </form>;
+  // Folded until a gateway is saved here or the saved one cannot be read.
+  const shown = settings.error || (settings.value && (settings.value.custom || !settings.value.origin));
+  return <section className="swift-profile-section">
+    <details open={Boolean(shown)}>
+      <summary>{t("aiAdvanced")}</summary>
+      <form className="meeting-gateway-setting" onSubmit={e => {
+        e.preventDefault();
+        const trimmed = address.trim();
+        void submit({ origin: trimmed || null, ...(token.trim() ? { token: token.trim() } : {}) });
+      }}>
+        <label htmlFor={originId}>{t("meetingGateway")}</label>
+        <input id={originId} className="sa-input" type="url" inputMode="url" autoComplete="off" spellCheck={false} aria-describedby={helpId}
+          placeholder={t("meetingGatewayThisMac")} value={address} disabled={busy || !current}
+          onChange={e => setOrigin(e.currentTarget.value)} />
+        <label htmlFor={tokenId}>{t("meetingGatewayToken")}</label>
+        <input id={tokenId} className="sa-input" type="password" autoComplete="off" value={token} disabled={busy || !current}
+          placeholder={current?.hasToken ? t("meetingGatewayTokenSaved") : t("meetingGatewayTokenNone")}
+          onChange={e => setToken(e.currentTarget.value)} />
+        <small id={helpId}>{t("meetingGatewayHelp")}</small>
+        <div className="meeting-gateway-actions">
+          <button className="button" type="submit" disabled={busy || !current}>{t("meetingGatewaySave")}</button>
+          {current?.hasToken && <button className="button" type="button" disabled={busy}
+            onClick={() => void submit({ origin: current.custom ? current.origin : null, token: "" })}>{t("meetingGatewayTokenRemove")}</button>}
+          {current?.custom && <button className="button" type="button" disabled={busy}
+            onClick={() => void submit({ origin: null })}>{t("meetingGatewayUseThisMac")}</button>}
+        </div>
+        {current && <small role={current.origin ? "status" : "alert"}>
+          {current.origin ? t("meetingGatewayCurrent").replace("{origin}", current.origin) : t("meetingGatewayUnreadable")}
+        </small>}
+        {settings.error && <small role="alert">{t("meetingLoadError")}</small>}
+        {failed && <small role="alert">{t("meetingGatewaySaveFailed")}</small>}
+      </form>
+    </details>
+  </section>;
 }
 function MeetingModelSetting({ read, save, providers, gatewayRevision }: {
   read: NonNullable<LocalMeetings["model"]>;
@@ -237,7 +244,7 @@ function MeetingModelSetting({ read, save, providers, gatewayRevision }: {
   }
 
   return <div className="meeting-model-setting">
-    <Select ref={select} label={t("meetingModel")} isDisabled={selectDisabled}
+    <Select ref={select} className="swift-profile-picker" label={t("meetingModel")} isDisabled={selectDisabled}
       selectedKey={selected === undefined ? "loading" : !selected ? "" : matchesSavedRoute ? meetingModelId(selected) : "saved"}
       onSelectionChange={key => {
         const option = options.find(o => meetingModelId(o.choice) === key);
@@ -286,7 +293,7 @@ function MeetingLanguageSetting({ read, save }: {
     try { setUpdated(await save(next)); } catch { setFailed(true); } finally { setBusy(false); }
   }
   return <div className="meeting-model-setting">
-    <Select label={t("meetingLanguage")} isDisabled={busy || !value} selectedKey={!value ? "loading" : choice ?? ""}
+    <Select className="swift-profile-picker" label={t("meetingLanguage")} isDisabled={busy || !value} selectedKey={!value ? "loading" : choice ?? ""}
       onSelectionChange={key => void submit(key ? String(key) : null)}>
       {!value ? <SelectItem id="loading">{t(error ? "meetingLoadError" : "loading")}</SelectItem> : null}
       <SelectItem id="">{t("meetingLanguageAuto")}</SelectItem>
@@ -303,11 +310,14 @@ export function MeetingPreferences({ api, providers }: { api: LocalMeetings; pro
   const [updated, setUpdated] = useState<boolean>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  return (
-    <div className="meeting-setting">
-      <label>
+  return <>
+    <section className="swift-profile-section">
+      <h3 className="swift-profile-section-header">{t("meetingNotes")}</h3>
+      <label className="settings-toggle">
+        <span>{t("meetingAuto")}</span>
         <input
           type="checkbox"
+          role="switch"
           checked={updated ?? value ?? false}
           disabled={busy || value === undefined}
           onChange={async (e) => {
@@ -322,19 +332,17 @@ export function MeetingPreferences({ api, providers }: { api: LocalMeetings; pro
               setBusy(false);
             }
           }}
-        />{" "}
-        {t("meetingAuto")}
+        />
       </label>
+      {(error || failed) && <p role="alert">{t("meetingLoadError")}</p>}
       {api.language && api.setLanguage && <MeetingLanguageSetting read={api.language} save={api.setLanguage} />}
       {api.model && api.setModel && providers && <MeetingModelSetting read={api.model} save={api.setModel} providers={providers} gatewayRevision={gatewayRevision} />}
-      {api.gateway && api.setGateway && <MeetingGatewaySetting read={api.gateway} save={api.setGateway} onChange={() => setGatewayRevision(n => n + 1)} />}
-      {api.share && <SharePreferences api={api.share} />}
-
-      <small>{t("meetingPrivacy")}</small>
-      {api.scribe && <button type="button" className="button" onClick={() => requestSettingsSection("autoYes")}>{t("meetingScribeManage")}</button>}
-      {(error || failed) && <p role="alert">{t("meetingLoadError")}</p>}
-    </div>
-  );
+      <p className="settings-note">{t("meetingPrivacy")}</p>
+      {api.scribe && <div><button type="button" className="button" onClick={() => requestSettingsSection("autoYes")}>{t("meetingScribeManage")}</button></div>}
+    </section>
+    {api.share && <SharePreferences api={api.share} />}
+    {api.gateway && api.setGateway && <MeetingGatewaySetting read={api.gateway} save={api.setGateway} onChange={() => setGatewayRevision(n => n + 1)} />}
+  </>;
 }
 /** A recording made elsewhere: an icon in the list's header, with the file picker under it. */
 export function ImportRecording({ api, onImported, onFailed }: { api: LocalMeetings; onImported: (id: string) => void; onFailed: (failed: boolean) => void }) {

@@ -30,7 +30,10 @@ body { overflow: hidden; }
 .sidebar-reveal .icon { transform: scaleX(-1); }
 .sidebar-bottom { margin-top: auto; display: grid; gap: 4px; padding-top: 10px; }
 .account-chip { display: flex; gap: 10px; align-items: center; min-height: 36px; padding: 4px 10px; border: 0; border-radius: 8px; background: transparent; font: 500 14px/20px var(--font); letter-spacing: -.1px; text-align: start; }
-.account-chip:is(:hover, [aria-expanded="true"]) { background: color-mix(in srgb, var(--surface3) 55%, transparent); }
+.account-chip:hover { background: color-mix(in srgb, var(--surface3) 55%, transparent); }
+/* Settings covers the page, so its row is the marked one until it closes. */
+.account-chip[aria-expanded="true"] { background: var(--surface3); }
+.sidebar:has(.account-chip[aria-expanded="true"]) [aria-current]:not(:hover) { background: transparent; }
 .initial-avatar { display: inline-grid; place-items: center; width: 22px; height: 22px; flex: 0 0 22px; margin-inline: -2px; border-radius: 50%; background: var(--surface3); color: var(--dim); font: 600 11px/1 var(--font); }
 .account-chip-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-chip > .icon { width: 16px; height: 16px; color: var(--mute); }

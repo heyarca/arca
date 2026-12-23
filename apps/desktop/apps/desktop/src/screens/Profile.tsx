@@ -6,7 +6,6 @@ import { SnapshotInsights } from "../components/SnapshotInsights";
 import { ChatNotificationSetting } from "../components/ChatNotificationSetting";
 import { BriefingSettings } from "../components/BriefingSettings";
 import { Icon } from "../components/Icon";
-import type { IconName } from "../components/Icon";
 import { ProviderSetup } from "../components/ProviderSetup";
 import plusLicense from "../assets/fonts/PlusJakartaSans-OFL.txt?raw";
 import pretendardLicense from "../assets/fonts/Pretendard-OFL.txt?raw";
@@ -43,32 +42,42 @@ const AgentSkillsPage = lazy(() => import("../components/AgentSkills").then(m =>
 
 export type SettingsSection = "account" | "general" | "providers" | "projects" | "skills" | "usage" | "storage" | "shortcuts" | "secrets" | "import" | "notifications" | "autoYes" | "briefings" | "recording" | "memory" | "snapshots" | "screenAsk" | "devices" | "appearance" | "about";
 
-const sectionMeta: Record<SettingsSection, { label: StringKey; icon: IconName }> = {
-  account: { label: "settingsUi.account", icon: "profile" },
-  general: { label: "saGeneral", icon: "settings" },
-  providers: { label: "settingsUi.providers", icon: "sparkles" },
-  projects: { label: "saProjects", icon: "library" },
-  skills: { label: "agentSkills", icon: "link" },
-  usage: { label: "saUsage", icon: "insights" },
-  storage: { label: "saStorage", icon: "display" },
-  shortcuts: { label: "saShortcuts", icon: "bolt" },
-  secrets: { label: "saSecrets", icon: "store" },
-  import: { label: "saImport", icon: "forward" },
-  notifications: { label: "chatNotifications", icon: "bell" },
-  autoYes: { label: "autoYes.title", icon: "bolt" },
-  briefings: { label: "settingsUi.briefings", icon: "bolt" },
-  recording: { label: "settingsUi.recording", icon: "mic" },
-  memory: { label: "settingsMemoryFolder", icon: "library" },
-  snapshots: { label: "snapshots.title", icon: "display" },
-  screenAsk: { label: "screenAsk.title", icon: "bolt" },
-  devices: { label: "settingsUi.devices", icon: "display" },
-  appearance: { label: "settingsUi.appearance", icon: "brush" },
-  about: { label: "settingsUi.about", icon: "info" },
-};
+/** The menu in four groups, set apart by space: the person and the app, what Arca hears and says, the AI and its projects, the rest. */
+const sectionGroups = [
+  {
+    account: "settingsUi.account",
+    general: "saGeneral",
+    appearance: "settingsUi.appearance",
+    notifications: "chatNotifications",
+    shortcuts: "saShortcuts",
+  },
+  {
+    recording: "settingsUi.recording",
+    briefings: "settingsUi.briefings",
+    memory: "settingsMemoryFolder",
+    autoYes: "autoYes.title",
+    snapshots: "snapshots.title",
+    screenAsk: "screenAsk.title",
+    devices: "settingsUi.devices",
+  },
+  {
+    providers: "settingsUi.providers",
+    projects: "saProjects",
+    skills: "agentSkills",
+    secrets: "saSecrets",
+    import: "saImport",
+    usage: "saUsage",
+    storage: "saStorage",
+  },
+  { about: "settingsUi.about" },
+] as const satisfies Partial<Record<SettingsSection, StringKey>>[];
+// A section missing from every group fails the typecheck here.
+const sectionLabels: Record<SettingsSection, StringKey> = { ...sectionGroups[0], ...sectionGroups[1], ...sectionGroups[2], ...sectionGroups[3] };
+const idsOf = (group: object) => Object.keys(group) as SettingsSection[];
 
 /** Sections in list order; one without a real backing source is left out rather than shown empty. */
 export function settingsSections(data?: DesktopData): SettingsSection[] {
-  return (Object.keys(sectionMeta) as SettingsSection[]).filter((section) =>
+  return idsOf(sectionLabels).filter((section) =>
     section === "general" ? Boolean(data?.admin || data?.system)
       : section === "projects" ? Boolean(data?.admin && data.listProjects)
       : section === "skills" ? Boolean(data?.agentSkillLinks && data.listProjects)
@@ -122,16 +131,16 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
       <div className="settings-nav">
         <h1 className="settings-nav-title">{t("settings")}</h1>
         <div className="settings-tabs" role="tablist" aria-orientation="vertical" aria-label={t("settingsUi.sections")}>
-        {sections.map((id) => (
+        {sectionGroups.flatMap((group) => idsOf(group).filter((id) => sections.includes(id)).map((id, at) => (
           <button key={id} type="button" role="tab" id={`settings-tab-${id}`} aria-controls="settings-pane" aria-selected={id === section}
-            className="settings-nav-item" onClick={() => setSection(id)}>
-            <Icon name={sectionMeta[id].icon} /><span>{t(sectionMeta[id].label)}</span>
+            className="settings-nav-item" data-group={at === 0 || undefined} onClick={() => setSection(id)}>
+            {t(sectionLabels[id])}
           </button>
-        ))}
+        )))}
         </div>
       </div>
       <div className="settings-pane" key={section} id="settings-pane" role="tabpanel" aria-labelledby={`settings-tab-${section}`}>
-        <h2 className="settings-pane-title">{t(sectionMeta[section].label)}</h2>
+        <h2 className="settings-pane-title">{t(sectionLabels[section])}</h2>
         {section === "account" ? <>
           <Account signIn={signIn} relay={relay} cloudProfile={cloudProfile} saveCloudProfile={data?.saveCloudProfile} onProfileSaved={reloadCloudProfile} />
           {onOpenPeople && <SettingsRow label={t("profileUi.peopleYouMet")} action={t("profileUi.seeEveryone")} onClick={onOpenPeople} />}
@@ -157,7 +166,7 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
               : section === "briefings" && data?.briefings ? <BriefingSettings api={data.briefings} />
                 : section === "recording" && data?.localMeetings ? <>
                   {transcriptionOptions}
-                  <section className="swift-profile-section"><MeetingPreferences api={data.localMeetings} providers={data.listChatProviders} /></section>
+                  <MeetingPreferences api={data.localMeetings} providers={data.listChatProviders} />
                 </>
                 : section === "memory" && data && (data.notes?.openFolder || data.memoryImport || data.gmailMemory) ? <MemorySettings key={signIn.ownerGeneration} data={data} />
 
@@ -215,7 +224,7 @@ function Devices({ relay, signIn }: { relay: ReturnType<typeof useRelay> | null;
   const { status } = state;
   return <>
     <section className="swift-profile-section">
-      <div className="settings-device"><Icon name="display" /><span>{t("profileUi.thisMac")}</span></div>
+      <p className="settings-device">{t("profileUi.thisMac")}</p>
     </section>
     {relay?.configured ? <RelayAttach relay={relay} />
       : state.status === "linked" ? <section className="swift-profile-section">

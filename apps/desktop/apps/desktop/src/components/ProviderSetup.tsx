@@ -3,7 +3,6 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { IN_APP_LOGIN_DRIVERS, type ChatProvider, type DesktopData, type ProviderAction, type SetupState } from "../data/contract";
 import { friendlyProviderError, useProviderLogin } from "../data/providerLogin";
 import { useLanguage } from "../strings/language";
-import { ArcaPet } from "./ArcaPet";
 import { ProviderLoginPanel } from "./ProviderLoginPanel";
 import { AddAccount, ProviderManage } from "./settings/ProviderManage";
 import { Icon } from "./Icon";
@@ -151,7 +150,7 @@ export function ProviderSetup({ data }: { data: DesktopData }) {
       </Fragment>;
   };
   return <section className="ai-setup" aria-label={t("aiConnect")}>
-    <header><ArcaPet size="card" colorId="arca" /><div><h2>{t("aiConnect")}</h2><p>{t("aiIntro")}</p></div></header>
+    <header><h2>{t("aiConnect")}</h2><p>{t("aiIntro")}</p></header>
     {data.importT3Providers && <button type="button" disabled={locked} onClick={async () => {
       setBusy(true); setError(false); setImportCount(undefined); setAttention([]);
       try {

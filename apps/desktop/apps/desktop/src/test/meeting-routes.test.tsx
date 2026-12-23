@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { LocalLibrary, MeetingPreferences } from "../screens/LocalMeetings";
 import type { ChatProvider } from "../data/contract";
@@ -114,7 +114,7 @@ it("does not steal focus after the setting unmounts during a save", async () => 
   unmount();
   setup();
   await routesLoaded();
-  const automatic = screen.getByRole("checkbox", { name: en.meetingAuto });
+  const automatic = screen.getByRole("switch", { name: en.meetingAuto });
   automatic.focus();
   await act(async () => resolve(metered));
   expect(document.activeElement).toBe(automatic);
@@ -253,6 +253,25 @@ it("lets a person replace a gateway setting the daemon cannot read", async () =>
   fireEvent.click(screen.getByRole("button", { name: en.meetingGatewayUseThisMac }));
   await screen.findByText(en.meetingGatewayCurrent.replace("{origin}", "http://127.0.0.1:8787"));
   expect(api.setGateway).toHaveBeenCalledExactlyOnceWith({ origin: null });
+});
+
+it.each([
+  ["this Mac's own gateway", { origin: "http://127.0.0.1:8787", custom: false, hasToken: false }, false],
+  ["a gateway saved here", { origin: "http://studio.local:8787", custom: true, hasToken: true }, true],
+  ["a saved gateway that cannot be read", { origin: null, custom: true, hasToken: false }, true],
+  ["a failed read", null, true],
+] as const)("folds the gateway away unless there is something to see: %s", async (_, saved, open) => {
+  const api = {
+    gateway: vi.fn(async (): Promise<MeetingGateway> => { if (!saved) throw new Error("synthetic failure"); return saved; }),
+    setGateway: vi.fn(),
+    list: vi.fn(async () => ({ meetings: [], promises: [] })),
+    detail: vi.fn(), import: vi.fn(), retry: vi.fn(), resummarize: vi.fn(),
+    automatic: vi.fn(async () => true), setAutomatic: vi.fn(async (enable: boolean) => enable),
+  } satisfies LocalMeetings;
+  render(<MeetingPreferences api={api} />);
+  const fold = (await screen.findByText(en.aiAdvanced)).closest("details")!;
+  await within(fold).findByText(saved ? (saved.origin ? en.meetingGatewayCurrent.replace("{origin}", saved.origin) : en.meetingGatewayUnreadable) : en.meetingLoadError);
+  expect(fold.open).toBe(open);
 });
 
 it("explains that audio upload depends on approval, not a configured key", async () => {

@@ -20,7 +20,7 @@ The Electron window is 1440 x 900 and never smaller than 900 x 648 ([main.ts](..
 1. **Sidebar**: the two places (Notetaker and Agent), the threads, Record, and the account row.
 2. **Notetaker**: the recordings and the one being read, or the Wiki on the same page's toggle.
 3. **Agent**: the main chat, the other chats, and Quests in a column that opens from the header's corner.
-4. **Settings**: a sheet over the page.
+4. **Settings**: a page over the workspace, beside the sidebar. It has a close button and Escape closes it.
 
 The Mac also shows Arca in the notch ([ArcaNotch](../../apps/desktop/apps/notch/Sources/ArcaNotch/)). It uses the same dots and words.
 
@@ -77,6 +77,8 @@ Tracking is zero or slightly negative. Numbers that change or line up use `tabul
 
 **Tabs.** Words side by side, the chosen one on `--surface3`. No box around them.
 
+**Switches.** 30 by 18, orange when on. Only for what stays on or off.
+
 **Icon buttons.** 28 square, no border and no fill at rest, with a label and a tooltip that names the shortcut.
 
 **Cards.** One outline in `--line2`, radius 14, no fill. The heading is 15/20. The primary answer comes first and is the only filled button.
@@ -99,7 +101,7 @@ Tracking is zero or slightly negative. Numbers that change or line up use `tabul
 
 **Quests.** Closed until the person opens it, then a 272 column with a hairline: today's promises with a circle to check them off, what Arca took on, and what is left of each AI plan. In a window under 1100 it lies over the chat.
 
-**Settings.** The sections on the left, one page on the right.
+**Settings.** The sections on the left in four groups set apart by space, words only. The open one on the right, in a column of 640 under its name. A setting is a row: what it does, a grey line if that needs explaining, and its control at the end. What stays on or off is a switch; picking from a list is a checkbox. Parts of a page are set apart by a hairline, and what few people need is folded under Advanced.
 
 ## Motion
 

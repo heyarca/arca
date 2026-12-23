@@ -1,5 +1,5 @@
 /* Settings > Chat color: a two-bubble preview and the 18 swatches. Colors come from the tokens. */
-.color-preview { display: grid; gap: 6px; padding: 14px; border-radius: 20px; background: var(--surface2); border: 1px solid var(--line); }
+.color-preview { display: grid; gap: 6px; }
 .color-preview-bubble {
   width: fit-content; max-width: 80%; padding: 11px 14px; border-radius: var(--radius-bubble);
   background: var(--surface); color: var(--ink); font: 400 16px/20px var(--font); letter-spacing: -.16px;

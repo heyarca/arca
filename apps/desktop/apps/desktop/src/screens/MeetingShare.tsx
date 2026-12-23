@@ -172,12 +172,12 @@ const pending = (d: ShareDelivery) => d.startedAt !== null && d.sentAt === null 
 const unknown = (d: ShareDelivery) => d.error === "unknown" || d.error === "interrupted";
 const emailPattern = /^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+\.[^\s@<>,;:"()[\]\\]+$/;
 
-function SlackPicker({ targets, value, onChange, label, none }: {
-  targets: SlackTargets; value: string | null; onChange: (value: string | null) => void; label: StringKey; none: StringKey;
+function SlackPicker({ targets, value, onChange, label, none, className = "meeting-share-field" }: {
+  targets: SlackTargets; value: string | null; onChange: (value: string | null) => void; label: StringKey; none: StringKey; className?: string;
 }) {
   const { t } = useLanguage();
   return (
-    <Select className="meeting-share-field" label={t(label)} selectedKey={value ?? ""} onSelectionChange={(key) => onChange(String(key) || null)}>
+    <Select className={className} label={t(label)} selectedKey={value ?? ""} onSelectionChange={(key) => onChange(String(key) || null)}>
       <SelectItem id="">{t(none)}</SelectItem>
       {targets.me ? <SelectItem id={targets.me}>{t("meetingShareSlackMe")}</SelectItem> : null}
       {targets.channels.map((c) => <SelectItem key={c.id} id={c.id} textValue={c.name}>{"#" + c.name}</SelectItem>)}
@@ -488,21 +488,22 @@ export function SharePreferences({ api }: { api: MeetingSharing }) {
   }
   if (!value) return failed ? <p role="alert">{t("meetingLoadError")}</p> : null;
   return (
-    <div className="meeting-setting meeting-share-settings">
-      <label>
-        <input type="checkbox" checked={value.autoSend} onChange={(e) => void save({ ...value, autoSend: e.currentTarget.checked })} />{" "}
-        {t("meetingShareAuto")}
+    <section className="swift-profile-section meeting-share-settings">
+      <h3 className="swift-profile-section-header">{t("meetingShareTitle")}</h3>
+      <label className="settings-toggle">
+        <span>{t("meetingShareAuto")}</span>
+        <input type="checkbox" role="switch" checked={value.autoSend} onChange={(e) => void save({ ...value, autoSend: e.currentTarget.checked })} />
       </label>
-      <Select className="meeting-share-field" label={t("meetingShareDefault")} selectedKey={value.recipients}
+      <Select className="swift-profile-picker" label={t("meetingShareDefault")} selectedKey={value.recipients}
         onSelectionChange={(key) => void save({ ...value, recipients: key === "me" ? "me" : "attendees" })}>
         <SelectItem id="attendees">{t("meetingShareAttendees")}</SelectItem>
         <SelectItem id="me">{t("meetingShareJustMe")}</SelectItem>
       </Select>
       {targets?.connected
         ? <SlackPicker targets={targets} value={value.slackChannel} onChange={(slackChannel) => void save({ ...value, slackChannel })}
-          label="meetingShareSlackDefault" none="meetingShareSlackNone" />
-        : <small>{t("meetingShareConnectSlack")}</small>}
+          label="meetingShareSlackDefault" none="meetingShareSlackNone" className="swift-profile-picker" />
+        : <p className="settings-note">{t("meetingShareConnectSlack")}</p>}
       {failed && <p role="alert">{t("meetingShareError")}</p>}
-    </div>
+    </section>
   );
 }

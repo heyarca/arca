@@ -47,8 +47,7 @@
 /* A heading inside a part of the note stays under that part's own. */
 .meeting-document .swiftLib-card .arca-markdown :is(h1, h2, h3, h4) { font: 600 .9375rem/1.4667 var(--font); letter-spacing: -.01em; }
 .meeting-document small,
-.meeting-list small,
-.meeting-setting small {
+.meeting-list small {
   color: var(--mute);
 }
 .meeting-citation {
@@ -58,25 +57,13 @@
   background: none;
   cursor: pointer;
 }
-.meeting-setting {
-  display: grid;
-  gap: 0.4rem;
-  margin: 16px 24px 24px;
-}
-.meeting-setting label {
-  cursor: pointer;
-}
 .meeting-model-setting, .meeting-model-confirm, .meeting-gateway-setting {
   display: grid;
   gap: 8px;
 }
-.meeting-gateway-setting input {
-  width: min(100%, 28rem);
-  box-sizing: border-box;
-}
-.settings-pane .meeting-setting :is(.meeting-gateway-setting, .meeting-model-setting) small {
-  padding-left: 0;
-}
+:is(.meeting-model-setting, .meeting-gateway-setting) small { color: var(--mute); font: 400 13px/18px var(--font); }
+.meeting-gateway-setting label { color: var(--dim); font: 500 13px/18px var(--font); }
+.meeting-gateway-setting label:not(:first-child) { margin-top: 6px; }
 .meeting-gateway-actions, .meeting-next-step {
   display: flex;
   flex-wrap: wrap;
@@ -87,9 +74,6 @@
 .meeting-progress p { color: var(--dim); font: 400 15px/22px var(--font); }
 .meeting-progress progress { width: min(100%, 320px); accent-color: var(--ink); }
 .meeting-next-step:not(:empty) { margin-top: 6px; }
-.meeting-model-setting .select {
-  justify-self: start;
-}
 .meeting-model-confirm {
   padding: 12px;
   border: 1px solid var(--line);
