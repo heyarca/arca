@@ -91,23 +91,27 @@ describe("composer controls", () => {
     expect(speed.getByRole("radio", { name: catalogs.ko.modelSpeedFast })).toBeTruthy();
   });
 
-  it("keeps the model's full name accessible, says how a turn is paid for unless it is a subscription, and has one microphone", async () => {
-    const data = withProviders({ talk: {
-      prepare: async () => {}, recognize: async () => ({ text: "", language: "en" }),
-      speak: async () => {}, stopVoice: async () => {}, onSpeaking: () => () => {},
-    } });
-    render(<App data={data} />);
+  it("keeps the model's full name accessible and says how a turn is paid for unless it is a subscription", async () => {
+    render(<App data={withProviders()} />);
     const model = await screen.findByRole("button", { name: new RegExp(`^${labels.modelPicker}: Fable 5.2 Medium · Claude · ${labels.modelBillingUnknown}$`) });
     expect(model.getAttribute("title")).toContain("Fable 5.2 Medium");
     expect(screen.getByText(labels.modelBillingUnknownShort)).toBeTruthy();
-    const composer = within(screen.getByRole("textbox", { name: labels.talkToArca }).closest(".composer") as HTMLElement);
-    // Recording starts from the sidebar; the composer only talks.
-    expect(composer.queryByRole("button", { name: labels.record })).toBeNull();
-    const talk = composer.getByRole("button", { name: labels.talkStart });
-    // Icon-only: the label lives in aria-label and the tooltip, not as visible text.
-    expect(talk.getAttribute("title")).toContain(labels.talkStart);
-    expect(talk.querySelector(".visually-hidden")?.textContent).toBe(labels.talkStart);
-    expect(talk.querySelector("svg")).not.toBeNull();
+  });
+
+  it("is for writing only: nothing in it listens, on a Mac with voice either", async () => {
+    const openChat = vi.fn(async () => ({ id: "voice" }));
+    render(<App data={withProviders({ talk: {
+      openChat, closeChat: async () => {}, prepare: async () => {}, recognize: async () => ({ text: "", language: "en" }),
+      speak: async () => {}, stopVoice: async () => {}, onSpeaking: () => () => {},
+    } })} />);
+    const model = await screen.findByRole("button", { name: new RegExp(`^${labels.modelPicker}: Fable`) });
+    const composer = model.closest(".composer") as HTMLElement;
+    // Recording starts from the sidebar, and Talk from the notch.
+    expect(within(composer).getAllByRole("button")).toEqual([
+      within(composer).getByRole("button", { name: labels.attachMenu }), model, within(composer).getByRole("button", { name: labels.send }),
+    ]);
+    fireEvent.keyDown(window, { key: " ", code: "Space", altKey: true });
+    expect(openChat).not.toHaveBeenCalled();
   });
 
   it("keeps terminal's pressed state in the plus menu and keyboard shortcut", async () => {

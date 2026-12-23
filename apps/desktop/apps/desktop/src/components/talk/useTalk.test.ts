@@ -6,14 +6,14 @@ import { useTalk } from "./useTalk";
 
 vi.mock("./microphone", () => ({ microphone: vi.fn(async () => async () => {}) }));
 
-async function open(voiceTurn: NonNullable<TalkServices["voiceTurn"]>, execute: Parameters<typeof useTalk>[2]) {
+async function open(voiceTurn: NonNullable<TalkServices["voiceTurn"]>, execute: Parameters<typeof useTalk>[1]) {
   const api = {
     prepare: vi.fn(async () => {}), openChat: vi.fn(async () => ({ id: "hidden" })),
     closeChat: vi.fn(async () => {}), voiceTurn,
     recognize: vi.fn(async () => ({ text: "이 파일을 고쳐 주세요", language: "ko" })),
     onSpeaking: () => () => {}, speak: vi.fn(async () => {}), stopVoice: vi.fn(async () => {}),
   };
-  const hook = renderHook(() => useTalk(api, 1, execute, false));
+  const hook = renderHook(() => useTalk(api, execute));
   await act(() => hook.result.current.toggle());
   const receive = vi.mocked(microphone).mock.lastCall![1];
   function utterance() {
@@ -28,9 +28,9 @@ async function open(voiceTurn: NonNullable<TalkServices["voiceTurn"]>, execute: 
 }
 
 it("speaks acceptance after dispatch, keeps talking during project work, and summarizes the completed result", async () => {
-  let callbacks!: Parameters<Parameters<typeof useTalk>[2]>[1];
+  let callbacks!: Parameters<Parameters<typeof useTalk>[1]>[1];
   let finish!: (ok: boolean) => void;
-  const execute = vi.fn<Parameters<typeof useTalk>[2]>((_text, events) => {
+  const execute = vi.fn<Parameters<typeof useTalk>[1]>((_text, events) => {
     callbacks = events;
     return new Promise(resolve => { finish = resolve; });
   });
@@ -84,7 +84,7 @@ function services() {
 it("reports a missing provider without attempting to prepare speech", async () => {
   const api = services();
   api.openChat.mockRejectedValue(new Error("voice subscription unavailable"));
-  const { result } = renderHook(() => useTalk(api, 0, async () => false, false));
+  const { result } = renderHook(() => useTalk(api, async () => false));
   await act(() => result.current.toggle());
   expect(result.current.phase).toBeNull();
   expect(result.current.error).toBe("provider");
@@ -97,7 +97,7 @@ it("ends stalled startup and closes a voice session that arrives late", async ()
     const api = services();
     let finish!: (value: { id: string }) => void;
     api.openChat.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-    const { result } = renderHook(() => useTalk(api, 0, async () => false, false));
+    const { result } = renderHook(() => useTalk(api, async () => false));
     act(() => { void result.current.toggle(); });
     expect(result.current.phase).toBe("preparing");
     act(() => { vi.advanceTimersByTime(15000); });

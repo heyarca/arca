@@ -68,7 +68,6 @@ const reactions: ChatThread = { id: "reactions", title: ko ? "반응" : "Reactio
 const threads = [main, work, reactions];
 const data = fixtureData({
   copyMarkdownCode: async (text) => { sessionStorage.setItem("chatPolishCopy", text); },
-  talk: { prepare: async () => {}, recognize: async () => ({ text: "", language: "en" }), speak: async () => {}, stopVoice: async () => {}, onSpeaking: () => () => {} },
   listChatThreads: async () => threads.map((thread) => ({ ...thread, messages: [] })), readChatThread: async (id) => threads.find((thread) => thread.id === id)!,
   listProjects: async () => [{ id: "p", title: "beta-site", workspaceRoot: "/work/beta-site", canWorktree: true }],
   threadMap: async () => map, startCaptainSplit: async () => { throw new Error("fixture"); },

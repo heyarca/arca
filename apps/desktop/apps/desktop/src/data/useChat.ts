@@ -302,7 +302,7 @@ export function useChat(data: DesktopData, showing = true) {
 
   const send = useCallback(async (text: string, selection?: ChatSelection, onDelta?: (delta: string) => void,
     options?: {
-      onAccepted?: () => void; onDispatched?: () => void; onCompleted?: (reply: string) => void;
+      onAccepted?: () => void;
       /** The id the server stores the message under; the same id on a retry never posts it twice. */
       messageId?: string;
       /** Where it was typed, fixed at submit: this thread, else a new chat in this project and workspace. */
@@ -404,13 +404,13 @@ export function useChat(data: DesktopData, showing = true) {
       if (currentView()) {
         setMessages((existing) => upsert(Array.isArray(existing) ? existing : [], outgoingMessage(messageId, trimmed, uploads)));
       }
-      const onReply = selection?.talkTurn || onDelta ? undefined : (message: ChatMessage) => {
+      const onReply = onDelta ? undefined : (message: ChatMessage) => {
         save();
         if (currentView() && message.markdown) {
           setPending((current) => current ? { ...current, replies: upsert(current.replies, message) } : current);
         }
       };
-      const result = await data.sendChatMessage(threadId, trimmed, (delta) => {
+      await data.sendChatMessage(threadId, trimmed, (delta) => {
         // A streamed reply proves the server took the user turn even if its dispatch
         // callback was delayed. The composer must not wait for the model to finish.
         save();
@@ -423,9 +423,8 @@ export function useChat(data: DesktopData, showing = true) {
         if (currentView()) {
           setPending((current) => current ? { ...current, activity: upsert(current.activity, row) } : current);
         }
-      }, () => { save(); if (currentView()) options?.onDispatched?.(); }, messageId, uploads.length ? uploads : undefined, onReply);
+      }, save, messageId, uploads.length ? uploads : undefined, onReply);
       save();
-      if (currentView()) options?.onCompleted?.(result.markdown);
       // The stored thread is the truth once the reply is persisted.
       if (currentView() && selectedRef.current === threadId) {
         await refresh(threadId);

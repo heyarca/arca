@@ -30,7 +30,6 @@ const icons = {
   insights: <g><path d="M9 18h6M10 21h4" /><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.4 1.1 2.2V16h5v-.1c0-.8.4-1.6 1.1-2.2A6 6 0 0 0 12 3Z" /></g>,
   calendar: <g><rect x="3.5" y="5" width="17" height="15.5" rx="2.5" /><path d="M3.5 9.5h17M8 2.8v4.2M16 2.8v4.2" /></g>,
   star: <path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9Z" fill="currentColor" />,
-  wave: <g><path d="M3 10v4M7 7v10M11 4v16M15 7v10M19 10v4" strokeLinecap="round" /></g>,
   pin: <path d="M9 4h6l-1 6 3 3v1H7v-1l3-3ZM12 14v6" />,
   sidebarRight: <g><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M15 4v16" /></g>,
   terminal: <g><rect x="3" y="4" width="18" height="16" rx="3" /><path d="m7 9 3 3-3 3M12 15h5" /></g>,

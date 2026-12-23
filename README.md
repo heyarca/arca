@@ -97,7 +97,7 @@ transcript to your selected AI provider. For a transcript only, turn off
 - **Agent Skills** (`/agent-skills`) previews project skills in
   `.agents/skills` and links selected ones into `.claude/skills`. Existing
   files stay in place. This is separate from searching conversations.
-- **Talk** uses local speech recognition. A remote model can generate the reply.
+- **Talk**, in the notch, uses local speech recognition. A remote model can generate the reply.
 
 ## Build and develop
 
