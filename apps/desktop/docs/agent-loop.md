@@ -58,7 +58,7 @@ Every message to the main chat, from the Mac or the iPhone, gets a block of cont
 - what Memory finds for its words, the other threads, and the projects
 - the rules of this chat: answer directly if a short reply settles it, hand off everything heavier, make offers as plain sentences
 
-The context is removed again wherever the message is shown. There are no buttons in this chat. If the model still adds an `arca-choice` block, it becomes plain text.
+The context is removed again wherever the message is shown or searched. There are no buttons in this chat. If the model still adds an `arca-choice` block, it becomes plain text.
 
 A reply hands work off with a block like this, at most three times:
 
@@ -121,6 +121,7 @@ Paths are below `crates/arca-harnessd/src/desktop_chat`.
 | `agent_loop/blocks.rs`, `tasks.rs`, `models.rs` | The blocks, handing work off, the table of models |
 | `agent_loop/main_chat.rs` | Which thread is the main chat, and how it is shown |
 | `captain.rs` | The saved work, starting and finishing it, splits, notes between threads |
+| `search.rs` | Search over what the chats show, with Arca's own messages and without the context |
 | `briefing/` | Settings, the event queue, clock and quiet hours, to-dos, weather and pages |
 
 | State in the profile | What is in it |

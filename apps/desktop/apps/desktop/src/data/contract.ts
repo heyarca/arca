@@ -87,7 +87,7 @@ export type SplitTaskInput = { title: string; task: string; projectId: string; k
 /** Why Arca started a message itself. */
 export type ArcaReason = { kind: "recording" | "morning" | "deadline" | "task"; title?: string; outcome?: "notes" | "transcript" | "done" | "failed" };
 /** A thread whose message text matches a search (the engine's bounded thread search). */
-export type ThreadSearchHit = { threadId: string; snippet: string; source?: "user" | "assistant" };
+export type ThreadSearchHit = { threadId: string; title?: string; snippet: string; source?: "user" | "assistant" };
 export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null; delivery?: "sending" | "queued" | "steered"; attachments?: ChatAttachment[]; briefing?: BriefingMessageMeta;
   /** "arca": Arca sent this itself (the follow-up on unfinished asks), not the person. */
   sender?: "arca";

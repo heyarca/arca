@@ -179,7 +179,7 @@ pub(in crate::desktop_chat) fn forget(s: &Service, id: &str) {
 // --- How it shows ----------------------------------------------------------------------------
 
 /// The messages Arca started here, oldest first. Unreadable reads as none: the chat still opens.
-pub(super) fn messages(s: &Service, id: &str) -> Vec<ArcaMessage> {
+pub(in crate::desktop_chat) fn messages(s: &Service, id: &str) -> Vec<ArcaMessage> {
     s.briefing
         .store
         .lock()

@@ -26,6 +26,7 @@ mod projects;
 mod questions;
 mod runs;
 mod schedules;
+mod search;
 mod setup;
 mod skill_links;
 mod talk;
@@ -360,7 +361,7 @@ fn chat_router(app: App) -> Router {
         )
         .route("/v3/chat/threads/{id}/manage", post(threads::manage))
         .route("/v3/chat/archived", get(threads::archived))
-        .route("/v3/chat/search", get(threads::search))
+        .route("/v3/chat/search", get(search::search))
         .route("/v3/gestures", post(gesture))
         .route("/v3/memory/days/{day}/summary", post(brain::summarize_day))
         .route("/v3/chat/projects", get(projects::list).post(projects::add))

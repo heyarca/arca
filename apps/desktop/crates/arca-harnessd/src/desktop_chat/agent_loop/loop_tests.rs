@@ -424,37 +424,120 @@ async fn nothing_in_a_message_of_arcas_can_start_work_or_load_anything() {
     assert!(captain::load(f.dir.path()).runs.is_empty());
 }
 
-/// The engine's own database, as far as the phone's history and a marked passage read it. A message
-/// whose id starts with "e" is one the engine wrote to the agent.
-fn engine_record(f: &Fixture, rows: &[(&str, &str, &str, &str)]) {
+/// The engine's own database, as far as search, the phone's history and a marked passage read it.
+fn engine_file(f: &Fixture, messages: &[Value]) {
     let folder = f.dir.path().join("engine/userdata");
     std::fs::create_dir_all(&folder).unwrap();
     let db = rusqlite::Connection::open(folder.join("statev2.sqlite")).unwrap();
     db.execute_batch(
-        "CREATE TABLE orchestration_v2_projection_threads(thread_id UNIQUE, archived_at, deleted_at, payload_json);
+        "CREATE TABLE orchestration_v2_projection_threads(thread_id UNIQUE, archived_at, deleted_at, payload_json, title);
          CREATE TABLE orchestration_v2_projection_messages(message_id, thread_id, run_id, role, created_at, payload_json, streaming);
          CREATE TABLE orchestration_v2_projection_runs(run_id, status);",
     )
     .unwrap();
-    for (thread, id, role, text) in rows {
+    for m in messages {
+        let field = |key: &str| m[key].as_str().unwrap();
+        db.execute(
+            "INSERT OR IGNORE INTO orchestration_v2_projection_threads VALUES (?1, NULL, NULL, '{}', 'A chat')",
+            [field("threadId")],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO orchestration_v2_projection_messages VALUES (?1, ?2, NULL, ?3, ?4, ?5, 0)",
+            rusqlite::params![
+                field("id"),
+                field("threadId"),
+                field("role"),
+                field("createdAt"),
+                m.to_string()
+            ],
+        )
+        .unwrap();
+    }
+}
+/// The same from a few rows. A message whose id starts with "e" is one the engine wrote to the agent.
+fn engine_record(f: &Fixture, rows: &[(&str, &str, &str, &str)]) {
+    let row = |(thread, id, role, text): &(&str, &str, &str, &str)| {
         let at = schedule::iso_ms(NOW);
         let (by, source) = match id.starts_with('e') {
             true => ("agent", "server"),
             false => ("user", "web"),
         };
-        let message = json!({"id":id,"threadId":thread,"role":role,"text":text,"createdAt":at,"updatedAt":at,
-            "createdBy":by,"creationSource":source});
-        db.execute(
-            "INSERT OR IGNORE INTO orchestration_v2_projection_threads VALUES (?1, NULL, NULL, '{}')",
-            [thread],
-        )
-        .unwrap();
-        db.execute(
-            "INSERT INTO orchestration_v2_projection_messages VALUES (?1, ?2, NULL, ?3, ?4, ?5, 0)",
-            rusqlite::params![id, thread, role, at, message.to_string()],
-        )
-        .unwrap();
+        json!({"id":id,"threadId":thread,"role":role,"text":text,"createdAt":at,"updatedAt":at,
+            "createdBy":by,"creationSource":source})
+    };
+    engine_file(f, &rows.iter().map(row).collect::<Vec<_>>());
+}
+
+/// Everything the scripted engine holds.
+fn all_said(f: &Fixture) -> Vec<Value> {
+    let state = std::fs::read(f.dir.path().join("engine-state.json")).unwrap();
+    let state: Value = serde_json::from_slice(&state).unwrap();
+    let mut said = vec![];
+    for (thread, entry) in state["threads"].as_object().unwrap() {
+        for m in entry["messages"].as_array().unwrap() {
+            let mut m = m.clone();
+            m["threadId"] = json!(thread);
+            said.push(m);
+        }
     }
+    said
+}
+
+#[tokio::test]
+async fn a_search_finds_what_the_chats_show_and_nothing_else() {
+    let f = Fixture::new(json!([codex()]));
+    let task = "```arca-task\n{\"title\":\"견적서\",\"task\":\"Draft the estimate\"}\n```";
+    f.rules(json!([
+        {"when":"colleague of","reply":OFFER},
+        {"when":"Draft the estimate","reply":"견적서.md 에 써 뒀어요."},
+        {"when":"초안 써 줘","reply":format!("쓸게요.\n\n{task}")},
+        {"when":"고마워","reply":"네!"},
+    ]));
+    let main = f.main("codex").await;
+    f.recorded("견적 회의");
+    f.pass().await;
+    f.say(&main, "초안 써 줘", false).await;
+    f.idle().await;
+    f.say(&main, "고마워", false).await;
+    f.idle().await;
+    let work = || captain::load(f.dir.path()).runs[0].tasks[0].clone();
+    until("the work to end", || work().status == "done").await;
+    let worker = work().thread_id.unwrap();
+    engine_file(&f, &all_said(&f));
+    let find = async |query: &str| {
+        let rows = search::find(&f.s, query).await.map_err(|e| e.0).unwrap();
+        let text = |r: &Value, key: &str| r[key].as_str().unwrap().to_owned();
+        assert!(rows.iter().all(|r| r["title"] == "A chat"));
+        let row = |r: &Value| (text(r, "threadId"), text(r, "source"), text(r, "snippet"));
+        rows.iter().map(row).collect::<Vec<_>>()
+    };
+    let hit = |thread: &str, who: &str, said: &str| (thread.to_owned(), who.into(), said.into());
+
+    // The rules and lists before a message, the ground rules of a task and its block are nobody's words.
+    for hidden in ["one long conversation", "arca-task", "spend money"] {
+        assert!(
+            all_said(&f)
+                .iter()
+                .any(|m| m["text"].as_str().unwrap().contains(hidden))
+        );
+        assert_eq!(find(hidden).await, [], "{hidden}");
+    }
+    // Both messages carry a list that names the recording; the person's words are in the older one.
+    assert_eq!(find("초안 써").await, [hit(&main, "user", "초안 써 줘")]);
+    // What Arca wrote first is not in the engine at all.
+    let own = find("목요일까지").await;
+    assert_eq!(
+        (own.len(), &own[0].0, own[0].1.as_str()),
+        (1, &main, "assistant")
+    );
+    assert!(own[0].2.contains("목요일까지 보내야 해요."), "{}", own[0].2);
+    // A task's thread shows its instructions.
+    assert_eq!(
+        find("draft the ESTIMATE").await,
+        [hit(&worker, "user", "Draft the estimate")]
+    );
+    assert_eq!(find("없는 말").await, []);
 }
 
 #[tokio::test]

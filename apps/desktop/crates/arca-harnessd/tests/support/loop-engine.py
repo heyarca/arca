@@ -233,6 +233,18 @@ def launch(payload):
     save()
 
 
+def matches(query):
+    """The newest message of each thread with these words, in the whole stored text like the real one."""
+    words = query.lower().split()
+    rows = []
+    for thread_id, entry in threads.items():
+        said = (m for m in reversed(entry["messages"]) if all(w in m["text"].lower() for w in words))
+        for m in list(said)[:1]:
+            rows.append({"threadId": thread_id, "messageId": m["id"], "source": m["role"],
+                         "snippet": m["text"][:238], "messageCreatedAt": m["createdAt"]})
+    return rows
+
+
 def shell_row(entry):
     runs, messages = entry["runs"], entry["messages"]
     last = runs[-1] if runs else None
@@ -364,6 +376,8 @@ class Handler(BaseHTTPRequestHandler):
                 succeed({"projectId": "scratch"})
             elif tag == "server.getConfig":
                 succeed({"providers": fixture()["providers"], "settings": {}})
+            elif tag == "orchestration.searchThreads":
+                succeed({"matches": matches(payload["query"])})
             elif tag == "orchestration.launchThread":
                 launch(payload)
                 succeed({"threadId": payload["threadId"], "resumed": False,

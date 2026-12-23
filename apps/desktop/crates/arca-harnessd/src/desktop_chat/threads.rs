@@ -215,50 +215,6 @@ pub(super) async fn archived(State(s): State<App>) -> Result<Json<Value>> {
     Ok(Json(json!(shell_rows(&v, &s.hidden())?)))
 }
 
-#[derive(Deserialize)]
-pub(super) struct SearchQuery {
-    #[serde(default)]
-    q: String,
-}
-
-/// Message text search through the engine's bounded thread search.
-pub(super) async fn search(
-    State(s): State<App>,
-    axum::extract::Query(q): axum::extract::Query<SearchQuery>,
-) -> Result<Json<Value>> {
-    let query = q.q.trim().chars().take(200).collect::<String>();
-    if query.chars().count() < 2 {
-        return Ok(Json(json!([])));
-    }
-    let rpc = s.rpc().await?;
-    Ok(Json(search_threads(&rpc, &query, &s.hidden()).await?))
-}
-
-pub(super) async fn search_threads(
-    rpc: &T3Client,
-    query: &str,
-    hidden: &[String],
-) -> Result<Value> {
-    let v = rpc
-        .unary(
-            "orchestration.searchThreads",
-            &json!({"query":query,"limit":50}),
-        )
-        .await?;
-    let rows = v["matches"]
-        .as_array()
-        .ok_or(Failure("invalid search result"))?
-        .iter()
-        .filter(|m| {
-            m["threadId"]
-                .as_str()
-                .is_some_and(|id| !hidden.iter().any(|h| h == id))
-        })
-        .map(|m| json!({"threadId":m["threadId"],"snippet":m["snippet"],"source":m["source"]}))
-        .collect::<Vec<_>>();
-    Ok(json!(rows))
-}
-
 /// "default" or "plan" from a turn's selection; absent keeps the thread's mode.
 pub(super) fn interaction_mode(sel: &Selection) -> Result<Option<&'static str>> {
     match sel.interaction.as_deref() {
@@ -592,34 +548,6 @@ mod tests {
             conn.next_request_within(Duration::from_millis(300))
                 .await
                 .is_none()
-        );
-    }
-
-    #[tokio::test]
-    async fn search_reads_message_matches_and_hides_the_memory_thread() {
-        let (_server, rpc, conn) = engine().await;
-        let task = tokio::spawn(async move {
-            search_threads(&rpc, "release notes", &["memory".into()])
-                .await
-                .unwrap()
-        });
-        let request = conn.next_request().await;
-        assert_eq!(request["tag"], "orchestration.searchThreads");
-        assert_eq!(
-            request["payload"],
-            json!({"query":"release notes","limit":50})
-        );
-        conn.send_exit(
-            request["id"].as_str().unwrap(),
-            json!({"matches":[
-                {"threadId":"a","projectId":"p","source":"assistant","snippet":"…the release notes…","messageCreatedAt":null},
-                {"threadId":"memory","projectId":"p","source":"user","snippet":"hidden","messageCreatedAt":null}
-            ]}),
-        )
-        .await;
-        assert_eq!(
-            task.await.unwrap(),
-            json!([{"threadId":"a","snippet":"…the release notes…","source":"assistant"}])
         );
     }
 }
