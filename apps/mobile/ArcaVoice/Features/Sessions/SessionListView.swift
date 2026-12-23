@@ -218,6 +218,9 @@ struct SessionListView: View {
         if selection?.persistentModelID == session.persistentModelID { selection = nil }
         try? FileManager.default.removeItem(at: SessionPaths.directory(for: session.directoryName))
         modelContext.delete(session)
+        // The audio is already gone. Until the store saves by itself, some seconds
+        // later, closing the app would bring the row back with nothing behind it.
+        try? modelContext.save()
     }
 
     /// The compact renderer projects the whole summary before the row's line cap.
