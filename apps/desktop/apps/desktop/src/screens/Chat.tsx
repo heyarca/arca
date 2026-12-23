@@ -387,11 +387,13 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
     ? { id: loadedThread.current.id, title: loadedThread.current.title || t("newChat"), main: isMainThread(loadedThread.current), messages: live }
     : undefined;
   // Arca writes first on the model picked here, so a pick counts before the next message goes out on it. A lost
-  // one is told again with that message.
+  // one is told again with that message. One goes out after the other: the last pick is the one that stays.
   const { pickMainModel } = data;
   const picksMain = isMain || chat.startingMain;
-  const onPicked = useMemo(() => picksMain && pickMainModel
-    ? (pick: Parameters<typeof pickMainModel>[0]) => { void pickMainModel(pick).catch(() => undefined); } : undefined, [picksMain, pickMainModel]);
+  const lastPick = useRef<Promise<void>>(Promise.resolve());
+  const onPicked = useMemo(() => picksMain && pickMainModel ? (pick: Parameters<typeof pickMainModel>[0]) => {
+    lastPick.current = lastPick.current.then(() => pickMainModel(pick)).catch(() => undefined);
+  } : undefined, [picksMain, pickMainModel]);
   const mood = streaming ? "thinking" : "idle";
   const { name: characterName } = useCharacterName();
   // This window had a main chat before and the list is not read yet, so the welcome of a first start would be wrong.
