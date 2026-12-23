@@ -66,7 +66,12 @@ impl Recording {
             .active
             .as_ref()
             .map_or(0, |active| active.part.frames());
+        let over = matches!(
+            self.lifecycle.phase(),
+            Phase::Stopping | Phase::Finished | Phase::Failed
+        );
         let system_audio = match (&self.system_audio, &self.active) {
+            _ if over => false,
             (_, Some(active)) if active.microphone_only => false,
             (Some(system), _) => system.delivering(),
             (None, _) => false,

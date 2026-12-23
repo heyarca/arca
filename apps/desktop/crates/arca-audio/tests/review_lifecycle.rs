@@ -98,8 +98,10 @@ fn silence_is_capture_and_a_stalled_microphone_interrupts_even_while_system_audi
     clock.advance(Duration::from_secs(10));
     assert_eq!(r.poll().unwrap_err().kind(), io::ErrorKind::TimedOut);
     assert_eq!(r.snapshot().phase, Phase::Recovering);
+    assert!(r.snapshot().system_audio, "it was arriving until now");
     let elapsed = r.snapshot().elapsed;
     let artifacts = r.stop().unwrap();
+    assert!(!r.snapshot().system_audio, "nothing arrives after the end");
     assert_eq!(
         artifacts.duration(Channel::Microphone),
         Duration::from_millis(1)
