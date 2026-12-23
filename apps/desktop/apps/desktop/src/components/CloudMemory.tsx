@@ -105,9 +105,14 @@ export function CloudSettings({ api, account }: { api: CloudMemoryData; account:
   const [prompt, setPrompt] = useState<Prompt>();
   const reason = status?.reason;
   const active = status?.on && !status.erasing;
-  const canManage = !failed && !status?.erasing && reason !== "signedOut" && reason !== "otherMac" && (active || reason === "full");
-  const canMove = !failed && !status?.erasing && reason === "otherMac";
-  const promptAllowed = prompt === "moveQuestion" ? canMove : canManage;
+  // What is on the server can be read and deleted from here whoever put it there, also while this is off.
+  const canManage = Boolean(status) && !failed && !status?.erasing && reason !== "signedOut";
+  const canMove = canManage && reason === "otherMac";
+  const hasCopy = active || canMove || reason === "full";
+  // A question is about the copy it was asked about. It closes when another Mac took over or this was turned off.
+  const subject = `${Boolean(active)} ${canMove}`;
+  const [asked, setAsked] = useState("");
+  const promptAllowed = canManage && asked === subject;
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<"failed" | "saved">();
   const title = useId();
@@ -132,6 +137,7 @@ export function CloudSettings({ api, account }: { api: CloudMemoryData; account:
   function open(kind: Prompt, button: HTMLButtonElement) {
     opener.current = button;
     setNotice(undefined);
+    setAsked(subject);
     setPrompt(kind);
   }
   async function change(action: "enable" | "takeover" | "copy" | "everything" | MemoryExport["format"]) {
@@ -183,19 +189,20 @@ export function CloudSettings({ api, account }: { api: CloudMemoryData; account:
         {t(reason === "signedOut" ? "cloudMemory.relink" : reason === "offline" && !active ? "cloudMemory.offlineOff" : `cloudMemory.${reason}`)}
       </p>}
       {failed && <p className="settings-note">{t("loadError")}</p>}
-      {notice && <p className="settings-note">{t(`cloudMemory.${notice}`)}</p>}
+      {notice && !(notice === "failed" && reason) && <p className="settings-note">{t(`cloudMemory.${notice}`)}</p>}
     </div>
     <div className="sa-actions cloud-actions">
       {failed ? <button className="button" type="button" onClick={refresh}>{t("tryAgain")}</button>
         : reason === "signedOut" ? <button type="button" className="button" onClick={() => requestSettingsSection("account")}>{t("cloudMemory.account")}</button>
-          : status && !status.erasing && (canMove
-            ? <button type="button" className="button" disabled={busy} onClick={e => open("moveQuestion", e.currentTarget)}>{t("cloudMemory.takeover")}</button>
-            : canManage ? <>
-              {(["export", "reads"] as const).map(kind => <button key={kind} type="button" className="button" disabled={busy}
-                onClick={e => open(kind, e.currentTarget)}>{t(`cloudMemory.${kind}`)}</button>)}
-              <button type="button" className="button" disabled={busy} onClick={e => open("question", e.currentTarget)}>{t(reason === "full" ? "cloudMemory.clear" : "cloudMemory.disable")}</button>
-            </> : <button type="button" className="button primary" disabled={busy} onClick={() => void change("enable")}>{t("cloudMemory.enable")}</button>)}
+          : canMove ? <button type="button" className="button" disabled={busy} onClick={e => open("moveQuestion", e.currentTarget)}>{t("cloudMemory.takeover")}</button>
+            : canManage && !hasCopy && <button type="button" className="button primary" disabled={busy} onClick={() => void change("enable")}>{t("cloudMemory.enable")}</button>}
     </div>
+    {canManage && !hasCopy && <p className="settings-note">{t("cloudMemory.phoneKept")}</p>}
+    {canManage && <div className="sa-actions cloud-actions">
+      {(["export", "reads"] as const).map(kind => <button key={kind} type="button" className="button" disabled={busy}
+        onClick={e => open(kind, e.currentTarget)}>{t(`cloudMemory.${kind}`)}</button>)}
+      <button type="button" className="button" disabled={busy} onClick={e => open("question", e.currentTarget)}>{t(active ? "cloudMemory.disable" : "cloudMemory.clear")}</button>
+    </div>}
     {prompt && <dialog ref={dialog} aria-labelledby={title} className="dialog dialog-form cloud-dialog"
       onKeyDown={event => { if (event.key === "Escape") event.stopPropagation(); }}
       onCancel={event => { event.preventDefault(); if (!busy) dismiss(); }}>
@@ -207,7 +214,7 @@ export function CloudSettings({ api, account }: { api: CloudMemoryData; account:
           : prompt === "moveQuestion" ? <>
             <p>{t("cloudMemory.moveHelp")}</p>
             <button className="button" type="button" disabled={busy} onClick={() => void change("takeover")}>{t("cloudMemory.takeover")}</button>
-          </> : (["copy", "everything"] as const).map(kind => <div className="cloud-choice" key={kind}>
+          </> : (hasCopy ? ["copy", "everything"] as const : ["everything"] as const).map(kind => <div className="cloud-choice" key={kind}>
             <button className="button danger" type="button" aria-describedby={title + kind} disabled={busy}
               onClick={() => void change(kind)}>{t(`cloudMemory.${kind}`)}</button>
             <p id={title + kind}>{t(`cloudMemory.${kind}Help`)}</p>
@@ -225,8 +232,15 @@ export function DeviceOnly({ cloud, save, id, initial }: {
   useEffect(() => setOn(initial), [initial]);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!busy) return;
+    const timer = setTimeout(() => setSlow(true), 1500);
+    return () => { clearTimeout(timer); setSlow(false); };
+  }, [busy]);
   const help = useId();
-  if (!on && !busy && (!status?.on || status.erasing)) return null;
+  // Also before cloud memory is on: a recording can be left out before anything is sent.
+  if (!on && !busy && (!status || status.reason === "signedOut")) return null;
   return <div className="auto-exclusion">
     <label className="sa-row"><span>{t("cloudMemory.deviceOnly")}<small id={help}>{t("cloudMemory.deviceHelp")}</small></span>
       <input role="switch" type="checkbox" aria-label={t("cloudMemory.deviceOnly")} aria-describedby={help}
@@ -239,6 +253,6 @@ export function DeviceOnly({ cloud, save, id, initial }: {
           finally { setBusy(false); }
         }} />
     </label>
-    <div role="status">{failed && <small>{t("cloudMemory.deviceFailed")}</small>}</div>
+    <div role="status">{slow && <small>{t("cloudMemory.deviceSaving")}</small>}{failed && <small>{t("cloudMemory.deviceFailed")}</small>}</div>
   </div>;
 }

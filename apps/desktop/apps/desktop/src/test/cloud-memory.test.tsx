@@ -91,6 +91,23 @@ it.each(["copy", "everything"] as const)("confirms %s and waits for actual delet
   expect(screen.queryByText(en["cloudMemory.erasing"])).toBeNull();
 });
 
+it("deletes from the server without turning on or moving first", async () => {
+  const api = fixture();
+  const view = render(settings(api));
+  fireEvent.click(await screen.findByText(en["cloudMemory.clear"]));
+  // This Mac has no copy there, so only the whole is offered.
+  expect(within(screen.getByRole("dialog")).queryByText(en["cloudMemory.copy"])).toBeNull();
+  fireEvent.click(button(en["cloudMemory.everything"]));
+  await waitFor(() => expect(api.disable).toHaveBeenCalledExactlyOnceWith(true));
+  view.unmount();
+  const other = fixture({ ...off, reason: "otherMac" });
+  render(settings(other));
+  fireEvent.click(await screen.findByText(en["cloudMemory.clear"]));
+  fireEvent.click(button(en["cloudMemory.copy"]));
+  await waitFor(() => expect(other.disable).toHaveBeenCalledExactlyOnceWith(false));
+  expect(api.enable.mock.calls.length + other.enable.mock.calls.length).toBe(0);
+});
+
 it("explains takeover and sends it only after confirmation", async () => {
   const api = fixture({ ...off, reason: "otherMac" });
   render(settings(api));
@@ -121,6 +138,8 @@ it("refreshes the local reason after a failed enable and does not claim success"
   fireEvent.click(await screen.findByText(en["cloudMemory.enable"]));
   await screen.findByText(en["cloudMemory.otherMac"]);
   expect(screen.queryByText(en["cloudMemory.on"])).toBeNull();
+  // Trying the same again would not help; the reason says what does.
+  expect(screen.queryByText(en["cloudMemory.failed"])).toBeNull();
 });
 
 it("opens the read log on request and returns focus on close", async () => {
@@ -226,16 +245,23 @@ it("keeps the switch beside Auto Yes on the recording and rolls back a failed sa
   expect(screen.queryByText(en["cloudMemory.deviceFailed"])).toBeNull();
 });
 
-it("keeps a device-only exception editable even with cloud memory off", async () => {
-  const save = vi.fn(async () => ({ deviceOnly: false }));
-  const api = fixture();
+it("lets a recording be left out before cloud memory is on, and hides the switch while signed out", async () => {
+  const save = vi.fn(async (_: string, deviceOnly: boolean) => ({ deviceOnly }));
+  const api = fixture({ ...off, reason: "signedOut" });
   const view = render(<DeviceOnly cloud={api} save={save} id="a" initial={false} />);
   await act(async () => {});
   expect(screen.queryByRole("switch")).toBeNull();
-  view.rerender(<DeviceOnly key="b" cloud={api} save={save} id="b" initial />);
-  fireEvent.click(screen.getByRole("switch"));
-  await waitFor(() => expect(screen.queryByRole("switch")).toBeNull());
-  expect(save).toHaveBeenCalledExactlyOnceWith("b", false);
+  view.rerender(<DeviceOnly key="b" cloud={fixture()} save={save} id="b" initial={false} />);
+  fireEvent.click(await screen.findByRole("switch"));
+  await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith("b", true));
+  expect(api.enable).not.toHaveBeenCalled();
+});
+
+it("says why the switch waits while a recording is being transcribed", async () => {
+  render(<DeviceOnly cloud={fixture(on)} save={() => new Promise(() => {})} id="a" initial={false} />);
+  fireEvent.click(await screen.findByRole("switch"));
+  expect(screen.queryByText(en["cloudMemory.deviceSaving"])).toBeNull();
+  await screen.findByText(en["cloudMemory.deviceSaving"], {}, { timeout: 3000 });
 });
 
 it("retires an open deletion question if the writer has changed", async () => {
