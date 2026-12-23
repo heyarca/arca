@@ -175,6 +175,7 @@ enum Origin {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Meeting {
+    /// Nothing from it goes to Arca's server. The person's own iPhone still has it.
     #[serde(default)]
     device_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1321,7 +1322,10 @@ mod tests {
         assert!(!s.get(m.id).unwrap().device_only);
         let _ = change(None).await.unwrap();
         let reloaded = service(dir.path());
-        assert!(reloaded.get(m.id).unwrap().device_only);
+        let kept = reloaded.get(m.id).unwrap();
+        assert!(kept.device_only);
+        // It is about the server. Refusing the person's own iPhone made every sync a conflict.
+        assert!(sync::index(&reloaded, &kept).is_some());
         let detail = detail(State(reloaded), Path(m.id)).await.unwrap();
         assert_eq!(detail.0["meeting"]["deviceOnly"], true);
     }
