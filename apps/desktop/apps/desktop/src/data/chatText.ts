@@ -10,8 +10,8 @@ const ARCA_BLOCK = /\n*```arca-[\w-]+\n[\s\S]*?```\s*/g;
 export function chatAsText(thread: Pick<ChatThread, "title" | "messages">, t: Translate): string {
   const turns = thread.messages.flatMap((message) => {
     const said = message.markdown.replace(ARCA_BLOCK, "\n").trim();
-    // A follow-up Arca sent itself, or a note from another chat, is stored as a user turn.
-    const mine = message.role === "user" && !message.sender && !message.note;
+    // A follow-up Arca sent itself, work it handed over, or a note from another chat is stored as a user turn.
+    const mine = message.role === "user" && !message.sender && !message.note && !message.handedOff;
     return said ? [`**${t(mine ? "me" : "product")}:** ${said}`] : [];
   });
   const text = [`# ${thread.title || t("newChat")}`, ...turns, `— ${t("threadTextFrom")}`].join("\n\n");

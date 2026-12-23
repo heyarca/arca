@@ -67,7 +67,7 @@ export function ThreadMenu({ chat, menu, rowState }: { chat: Chat; menu: Menu; r
   const { ref, onKeyDown } = useMenu(rowState.setMenu);
   const [mode, setMode] = useState<"main" | "snooze">("main");
   const [custom, setCustom] = useState(() => localInput(new Date(Date.now() + 3_600_000)));
-  const [handover, setHandover] = useState<"busy" | "failed" | null>(null);
+  const [handover, setHandover] = useState<"busy" | "threadTextFailed" | "clipboardUnavailable" | "recordingToolsShareFailed" | null>(null);
   const thread = (Array.isArray(chat.threads) ? chat.threads : []).find(({ id }) => id === menu.id)
     ?? (Array.isArray(chat.archived) ? chat.archived : []).find(({ id }) => id === menu.id);
   if (!thread) return null;
@@ -78,10 +78,10 @@ export function ThreadMenu({ chat, menu, rowState }: { chat: Chat; menu: Menu; r
   const snoozed = isSnoozed(thread);
   const act = (action: ThreadAction, undo?: { label: UndoLabel; inverse: ThreadAction }) => rowState.act(thread, action, undo);
   // The list holds no messages, so the chat is read first; the menu closes once the text is handed over.
-  const asText = (to: (text: string) => Promise<void>) => () => {
+  const asText = (to: (text: string) => Promise<void>, refused: "clipboardUnavailable" | "recordingToolsShareFailed") => () => {
     if (handover === "busy") return;
     setHandover("busy");
-    void chat.readThread(thread.id).then((full) => to(chatAsText(full, t))).then(close, () => setHandover("failed"));
+    void chat.readThread(thread.id).then((full) => to(chatAsText(full, t)).then(close, () => setHandover(refused)), () => setHandover("threadTextFailed"));
   };
   const runId = thread.latestRun?.id;
   const items: Item[] = thread.archived
@@ -105,8 +105,8 @@ export function ThreadMenu({ chat, menu, rowState }: { chat: Chat; menu: Menu; r
         : { key: "threadAutoSettleNever", run: () => act({ action: "auto_settle", enabled: false }) },
       "divider",
       { key: "threadRegenerateTitle", run: () => act({ action: "regenerate_title" }) },
-      { key: "threadCopyText", run: asText(chat.copyText), stay: true },
-      ...(chat.shareText ? [{ key: "threadShareText" as const, run: asText(chat.shareText), stay: true }] : []),
+      { key: "threadCopyText", run: asText(chat.copyText, "clipboardUnavailable"), stay: true },
+      ...(chat.shareText ? [{ key: "threadShareText" as const, run: asText(chat.shareText, "recordingToolsShareFailed"), stay: true }] : []),
       { key: "threadCopyId", run: () => clip(thread.id) },
       ...(thread.branch ? [{ key: "threadCopyBranch" as const, run: () => clip(thread.branch!) }] : []),
       ...(folder ? [{ key: "threadCopyPath" as const, run: () => clip(folder) }] : []),
@@ -137,7 +137,7 @@ export function ThreadMenu({ chat, menu, rowState }: { chat: Chat; menu: Menu; r
   return <div ref={ref} className="thread-menu" role="menu" aria-label={label} onKeyDown={onKeyDown} style={style}>
     {items.map((item, i) => item === "divider" ? <hr key={i} role="separator" />
       : <button key={item.key} type="button" role="menuitem" onClick={item.stay ? item.run : pick(item.run)}>{t(item.key)}</button>)}
-    {handover === "failed" && <p role="alert">{t("threadTextFailed")}</p>}
+    {handover && handover !== "busy" && <p role="alert">{t(handover)}</p>}
     <button type="button" role="menuitem" data-danger="true" onClick={pick(() => rowState.setConfirming(thread.id))}>{t("threadDelete")}</button>
   </div>;
 }

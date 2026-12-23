@@ -16,11 +16,12 @@ const chat = {
     { id: "2", role: "assistant", markdown: "Here is a draft.\n\n```arca-choice\n{\"question\":\"Ship it?\"}\n```", createdAt: at },
     { id: "3", role: "user", markdown: "Two asks are still open.", createdAt: at, sender: "arca" },
     { id: "4", role: "user", markdown: "", createdAt: at },
+    { id: "5", role: "user", markdown: "Check every link.", createdAt: at, handedOff: true },
   ],
 } as ChatThread;
 
 it("writes a chat as text: the title, then who said what, without Arca's own blocks", () => {
-  expect(chatAsText(chat, t)).toBe("# Release notes\n\n**Me:** Draft the notes.\n\n**Arca:** Here is a draft.\n\n**Arca:** Two asks are still open.\n\n— From Arca");
+  expect(chatAsText(chat, t)).toBe("# Release notes\n\n**Me:** Draft the notes.\n\n**Arca:** Here is a draft.\n\n**Arca:** Two asks are still open.\n\n**Arca:** Check every link.\n\n— From Arca");
   const long = { ...chat, messages: [{ ...chat.messages[0]!, markdown: "x".repeat(200_000) }] };
   expect(chatAsText(long, t)).toHaveLength(100_000);
 });
@@ -54,4 +55,13 @@ it("says so when the chat cannot be read, and lets the person try again", async 
   expect(copy).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("menuitem", { name: labels.threadCopyText }));
   await waitFor(() => expect(copy).toHaveBeenCalledOnce());
+});
+
+it.each([
+  ["threadCopyText", { copyMarkdownCode: async () => { throw new Error("denied"); } }, "clipboardUnavailable"],
+  ["threadShareText", { shareText: async () => { throw new Error("too long"); } }, "recordingToolsShareFailed"],
+] as const)("tells a chat that was read but not handed over apart from one that was not (%s)", async (item, refused, why) => {
+  await openMenu(refused);
+  fireEvent.click(screen.getByRole("menuitem", { name: labels[item] }));
+  expect((await screen.findByRole("alert")).textContent).toBe(labels[why]);
 });
