@@ -1,6 +1,6 @@
 /* The Wiki side of the Notetaker, in Library's two columns: same list column, same reading column.
    Orange only on what is overdue. */
-.memory-segments { display: flex; flex: none; flex-wrap: wrap balance; gap: 2px; }
+.memory-segments { display: flex; flex: none; flex-wrap: wrap; flex-wrap: wrap balance; gap: 2px; }
 .memory-segments[data-hidden] { opacity: .45; }
 .memory-segments button { flex: none; min-height: 28px; padding: 4px 9px; border: 0; border-radius: 8px; background: transparent; font: 500 13px/20px var(--font); color: var(--mute); white-space: nowrap; }
 .memory-segments button:hover { color: var(--ink); }
