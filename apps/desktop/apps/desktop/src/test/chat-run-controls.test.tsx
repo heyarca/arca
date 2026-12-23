@@ -9,14 +9,17 @@ const labels = catalogs.en;
 const at = "2026-12-03T12:00:00Z";
 const user = (id: string, runId: string, markdown: string, delivery?: "queued") => ({ id, runId, role: "user" as const, markdown, createdAt: at, ...(delivery ? { delivery } : {}) });
 
-it("copies the person's own message from under its bubble", async () => {
+it("keeps Copy with the reaction under a delivered user bubble", async () => {
   const thread: ChatThread = { id: "t", title: "Status check", status: "idle", createdAt: at, updatedAt: at, messages: [user("q", "r", "status")] };
   const copyMarkdownCode = vi.fn(async () => {});
   render(<Chat data={fixtureData({ copyMarkdownCode, listChatThreads: async () => [thread], readChatThread: async () => thread })} />);
   fireEvent.click(await screen.findByRole("button", { name: thread.title }));
   const row = (await screen.findByText("status")).closest("li")!;
   const actions = within(row).getByRole("group", { name: labels.messageActions });
-  expect(row.querySelector(".chat-bubble")!.nextElementSibling).toBe(actions);
+  const badge = within(row).getByRole("img", { name: labels.chatReacted.replace("{reaction}", labels.reactionEyes) });
+  const footer = row.querySelector(".chat-bubble")!.nextElementSibling;
+  expect(footer?.contains(badge)).toBe(true);
+  expect(footer?.contains(actions)).toBe(true);
   fireEvent.click(within(actions).getByRole("button", { name: labels.copyMessage }));
   expect(copyMarkdownCode).toHaveBeenCalledExactlyOnceWith("status");
 });

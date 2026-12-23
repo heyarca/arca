@@ -1,7 +1,8 @@
 // Visual proof fixture for the chat: everything that can stand between and under its messages.
-// Params: view=main (the main chat with the work it handed off and a split it proposes) or view=work
-// (a project chat with its work log, changed files, and what waits on the person), running, lang=en|ko,
-// theme=light|dark, character=<id>, chatColor=<id>. Served by vite with e2e/polish-1204.vite.config.ts.
+// Params: view=main (the main chat with the work it handed off and a split it proposes), view=work
+// (a project chat with its work log, changed files, and what waits on the person) or view=reactions (every
+// reaction Arca has), running, lang=en|ko, theme=light|dark, character=<id>, chatColor=<id>.
+// Served by vite with e2e/polish-1204.vite.config.ts.
 import { createRoot } from "react-dom/client";
 import { App } from "../src/App";
 import type { CaptainTask, ChatActivity, ChatThread, ThreadMap } from "../src/data/contract";
@@ -59,7 +60,12 @@ const work: ChatThread = { id: "work", title: ko ? "다운로드 버튼이 지�
     pendingQuestions: [{ requestId: "q", questions: [{ id: "q1", header: "Release", question: ko ? "어느 채널을 따라갈까요?" : "Which channel should it follow?", multiSelect: false,
       options: [{ label: "Stable", description: "The build everyone gets" }, { label: "Beta", description: "The build the design team tries" }] }] }],
   }) };
-const threads = [main, work];
+// One message for each of Arca's reactions, in the order of data/reaction.ts, and one that none fits.
+const reactions: ChatThread = { id: "reactions", title: ko ? "반응" : "Reactions", createdAt: at, updatedAt: at, status: "idle",
+  messages: (ko ? ["고마워요", "안녕하세요", "에러 고쳐줘", "배포 해줘", "ㅋㅋ 그러네", "완벽해요", "오늘 뭐부터 할까요?", "지금 상태 알려줘"]
+    : ["thanks!", "hello", "the build crashes with an error", "ship it", "lol", "love it", "what should I do today?", "status"])
+    .map((text, i) => say("r" + i, "user", text)) };
+const threads = [main, work, reactions];
 const data = fixtureData({
   copyMarkdownCode: async (text) => { sessionStorage.setItem("chatPolishCopy", text); },
   talk: { prepare: async () => {}, recognize: async () => ({ text: "", language: "en" }), speak: async () => {}, stopVoice: async () => {}, onSpeaking: () => () => {} },
@@ -74,7 +80,7 @@ localStorage.setItem("arcaAiSetupSeen", "dismissed");
 localStorage.setItem("arcaMemoryImportOffer", "dismissed");
 localStorage.setItem("arcaPhoneOfferDismissed", "1");
 localStorage.setItem("appLanguage", ko ? "ko" : "en");
-saveSpot({ place: "agent", wiki: false, thread: params.get("view") === "work" ? "work" : "main" });
+saveSpot({ place: "agent", wiki: false, thread: params.get("view") ?? "main" });
 if (params.get("theme")) localStorage.setItem("arcaAppearance", params.get("theme")!);
 if (params.get("character")) localStorage.setItem("arcaCharacterColor", params.get("character")!);
 if (params.get("chatColor")) localStorage.setItem("arcaChatColor", params.get("chatColor")!);

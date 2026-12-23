@@ -1,4 +1,4 @@
-/* Chat motion: typing eyes, working row, bubble entry, streaming fade, work log.
+/* Chat motion: typing eyes, working row, bubble entry, Arca's reaction, streaming fade, work log.
    Every animation sits behind prefers-reduced-motion: no-preference. */
 
 .typing-eyes { position: relative; display: inline-block; flex: 0 0 auto; }

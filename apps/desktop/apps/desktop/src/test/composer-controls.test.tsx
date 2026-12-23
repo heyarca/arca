@@ -204,7 +204,7 @@ describe("stop", () => {
 });
 
 describe("chat motion and work", () => {
-  it("shows the eyes while working and lists work rows", async () => {
+  it("reacts to the person's message, shows the eyes while working and lists work rows", async () => {
     let finish!: () => void;
     const data = fixtureData({
       listChatThreads: async () => threads,
@@ -218,6 +218,7 @@ describe("chat motion and work", () => {
     await screen.findByText("Keep the release notes short");
     fireEvent.input(screen.getByRole("textbox", { name: labels.talkToArca }), { target: { value: "yo" } });
     fireEvent.click(screen.getByRole("button", { name: labels.send }));
+    expect(await screen.findByRole("img", { name: labels.chatReacted.replace("{reaction}", labels.reactionWave) })).toBeTruthy();
     expect(await screen.findByText(labels.chatWorking)).toBeTruthy();
     expect(document.querySelector(".typing-eyes")).toBeTruthy();
     expect(await screen.findByText("ls -la")).toBeTruthy();

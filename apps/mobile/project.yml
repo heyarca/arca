@@ -151,7 +151,7 @@ targets:
       testTargets:
         - PhoneWorkStepsTests
 
-  # Arca's reaction under the person's message on the phone.
+  # Arca's reaction under the person's message on the phone: same rules as the desktop.
   PhoneReactionTests:
     type: bundle.unit-test
     platform: iOS

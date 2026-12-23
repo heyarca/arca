@@ -12,6 +12,7 @@ import { prepareImages } from "../data/imageIntake";
 import { createDrafts, stash } from "../data/promptDrafts";
 import { HighlightBar } from "../components/HighlightBar";
 import { billingOf, ModelPicker, rememberMeteredChoice } from "../components/ModelPicker";
+import { ArcaReaction } from "../components/ArcaReaction";
 import { useSmoothText, WorkingRow } from "../components/ChatMotion";
 import { ChatChoiceCard } from "../components/ChatChoiceCard";
 import { readChatChoice } from "../data/chatChoice";
@@ -30,6 +31,7 @@ import { CheckpointPanel } from "../components/CheckpointPanel";
 import { ChangedFiles } from "../components/ChangedFiles";
 import { brainLabel, buildHighlightRequestFor } from "../data/brain";
 import type { HighlightAction, HighlightSelection } from "../data/brain";
+import { arcaReaction, reactionName } from "../data/reaction";
 import { CharacterPopover } from "../components/CharacterSheet";
 import { useCharacterName } from "../design/characterPrefs";
 import { useTalk } from "../components/talk/useTalk";
@@ -835,6 +837,8 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
       <MarkdownContent source={message.markdown} variant="chat" data={data} onOpenFile={onOpenFile} />
     </div>
   </li>;
+  const reaction = !briefingThread && message.role === "user" && !message.sender && !message.handedOff &&
+    (!message.delivery || message.delivery === "sending" && !message.attachments?.length) ? arcaReaction(message.markdown) : null;
   const actions = !briefingThread && !pendingReply && message.delivery !== "sending" && message.markdown
     ? <MessageActions text={actionText} noteKey={`${threadId}\u001f${message.id}`} data={data} onFork={forkRun && onFork ? () => onFork(forkRun) : undefined} onOpenNote={onOpenNote} />
     : null;
@@ -856,11 +860,15 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
         {choice?.card && <ChatChoiceCard card={choice.card} onChoose={onChoose} disabled={choiceDisabled} />}
         {main && message.role === "assistant" && !pendingReply && <ReplyWork data={data} replyId={message.id} split={split?.split} chat={main} onOpen={openThread} />}
         {!briefingThread && message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} queue={queue} sendNow={canSteerNow} />}
-        {actions}
+        {!reaction && actions}
         {!briefingThread && message.delivery === "sending" && <small className="queue-controls">{t("chatSending")}</small>}
         {!briefingThread && message.delivery === "steered" && <small className="queue-controls">{t("queueSteered")}</small>}
         {message.sender === "arca" && <small className="queue-controls">{t("askFollowUpSent")}</small>}
         {message.handedOff && <small className="queue-controls">{t("handedOffFrom")}</small>}
+        {reaction && <div className="chat-reaction-row">
+          {actions}
+          <ArcaReaction id={reaction} fresh={fresh} label={t("chatReacted").replace("{reaction}", t(reactionName(reaction)))} />
+        </div>}
         {workingSince && <WorkingRow since={workingSince} />}
         {message.briefing && !pendingReply && <BriefingAside message={message} data={data} onAsk={briefingThread ? onAskAbout : undefined} />}
         {checkpoint}

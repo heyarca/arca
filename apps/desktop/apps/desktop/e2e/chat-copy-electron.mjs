@@ -1,7 +1,8 @@
 /* global console, getComputedStyle */
 // From desktop/, serve `pnpm --filter @arca/desktop exec vite --config e2e/polish-1204.vite.config.ts`.
 // Then: pnpm --filter @arca/electron exec electron ../desktop/e2e/chat-copy-electron.mjs [output-dir] [port]
-// Copy stays out of sight until the pointer or the keyboard is on a message, and never moves the message.
+// Copy stays out of sight until the pointer or the keyboard is on a message, and never moves the message or
+// Arca's reaction beside it.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,12 +39,12 @@ async function check() {
     await wc.executeJavaScript("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
     const boxes = await inRow(r => {
       const box = selector => r.querySelector(selector).getBoundingClientRect().toJSON();
-      return { bubble: box(".chat-bubble"), copy: box('button[aria-label="Copy message"]') };
+      return { bubble: box(".chat-bubble"), badge: box(".arca-reaction"), copy: box('button[aria-label="Copy message"]') };
     });
     states[name] = boxes;
     if (out) {
       const y = Math.floor(boxes.bubble.top) - 12;
-      const clip = { x: Math.floor(boxes.bubble.right) - 236, y, width: 260, height: Math.ceil(boxes.copy.bottom) + 8 - y };
+      const clip = { x: Math.floor(boxes.bubble.right) - 236, y, width: 260, height: Math.ceil(boxes.badge.bottom) + 8 - y };
       writeFileSync(join(out, `${name}.png`), (await wc.capturePage(clip)).toPNG());
     }
     return boxes;
@@ -57,7 +58,7 @@ async function check() {
     await wc.executeJavaScript("document.fonts.ready.then(() => true)");
     await inRow(r => r.scrollIntoView({ block: "center", behavior: "instant" }));
     await wait(r => !r.matches(":hover") && getComputedStyle(r.querySelector(".message-actions")).opacity === "0");
-    const { bubble, copy } = await capture("idle");
+    const { bubble, badge, copy } = await capture("idle");
     await move(bubble.x + bubble.width / 2, bubble.y + bubble.height / 2);
     await wait(r => r.matches(":hover") && getComputedStyle(r.querySelector(".message-actions")).opacity === "1");
     await capture("hover");
@@ -73,7 +74,9 @@ async function check() {
     await capture("copied");
     if (out) writeFileSync(join(out, "geometry.json"), JSON.stringify(states, null, 2) + "\n");
 
-    assert.ok(copy.top >= bubble.bottom && copy.right <= bubble.right, "Copy stands under the end of the bubble");
+    assert.equal(badge.top - bubble.bottom, 6, "the reaction stands under the bubble, apart from it");
+    assert.equal(bubble.right - badge.right, 10, "and near its end");
+    assert.ok(copy.right < badge.left && copy.top >= badge.top && copy.bottom <= badge.bottom, "Copy stands beside the reaction");
     for (const name of ["hover", "focus", "copied"]) assert.deepEqual(states[name], states.idle, `geometry changed on ${name}`);
     assert.equal(win.isVisible() || win.isFocused(), false);
     console.log("PASS: Copy wrote the message and all four layouts match.");
