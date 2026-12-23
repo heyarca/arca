@@ -98,10 +98,10 @@ final class PhoneMacLinkTests: XCTestCase {
         let monograms = ["Arca app": "AA", "the arca": "AR", "arca": "AR", "더존바이오 연구": "더",
                          "x-reply-guy": "XR", "Ergo v2": "EV", "": "#", "..": "#"]
         for (title, expected) in monograms { XCTAssertEqual(PhoneCard.monogram(title), expected, title) }
-        XCTAssertEqual(PhoneCard.color("proj-1"), 0xa2502f)
-        XCTAssertEqual(PhoneCard.color("arca"), 0xb9652f)
-        XCTAssertEqual(PhoneCard.color("한글프로젝트"), 0xb9652f)
-        XCTAssertEqual(PhoneCard.color("b6f0c1"), 0x2f8a68)
+        XCTAssertEqual(PhoneCard.color("proj-1"), 0xb9652f)
+        XCTAssertEqual(PhoneCard.color("arca"), 0x56658a)
+        XCTAssertEqual(PhoneCard.color("한글프로젝트"), 0x3d8a99)
+        XCTAssertEqual(PhoneCard.color("b6f0c1"), 0xa2502f)
         let now = Date(timeIntervalSince1970: 1_000_000)
         XCTAssertEqual(PhoneCard.ago(from: now.addingTimeInterval(-30), now: now), PhoneCard.ago(from: now, now: now))
         XCTAssertTrue(["7m", "7분"].contains(PhoneCard.ago(from: now.addingTimeInterval(-7 * 60), now: now)))

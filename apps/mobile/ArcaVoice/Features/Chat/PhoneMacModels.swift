@@ -82,7 +82,7 @@ enum PhoneCard {
     }
 
     /// Monogram colors for projects without an icon (AUTO_PALETTE).
-    static let palette: [UInt32] = [0xb9652f, 0x2f8a68, 0x3a6fb8, 0x7457c0, 0xb4486b, 0x3d8a99, 0x8a6a2f, 0x56658a, 0xa2502f, 0x4c8a3c]
+    static let palette: [UInt32] = [0xb9652f, 0x3a6fb8, 0x7457c0, 0xb4486b, 0x3d8a99, 0x8a6a2f, 0x56658a, 0xa2502f]
 
     /// FNV-1a over UTF-16 units, like `iconColor`: the same project id picks the same color on both screens.
     static func color(_ projectId: String) -> UInt32 {
