@@ -7,7 +7,9 @@ type EngineProvider = {
   auth: { status: ChatProvider["authStatus"]; type?: string; claudeSubscriptionRoute?: "subscription" | "customServer" | "other" }; status: string; availability?: string; unavailableReason?: string;
   usageLimits?: unknown;
   versionAdvisory?: { canUpdate?: boolean; currentVersion?: string | null; latestVersion?: string | null; status?: string };
-  message?: string; modelsRetained?: boolean; subscription?: boolean; meetingGateway?: boolean; meetingSubscription?: boolean; models: EngineModel[]; supportedRuntimeModes?: string[]; setup?: ChatProvider["setup"];
+  message?: string; modelsRetained?: boolean;
+  /** Null while the engine is still finding out how the sign-in is paid for. */
+  subscription?: boolean | null; meetingGateway?: boolean; meetingSubscription?: boolean | null; models: EngineModel[]; supportedRuntimeModes?: string[]; setup?: ChatProvider["setup"];
 };
 export type ProviderCatalog = { providers: EngineProvider[]; defaultRuntimeMode: string };
 const runtimeModes = ["approval-required", "auto-accept-edits", "auto", "full-access"];
@@ -47,7 +49,7 @@ export function normalizeCatalog(catalog: ProviderCatalog): ChatProvider[] {
     const state = !p.enabled || p.status === "disabled" ? "disabled"
       : p.auth.status === "unknown" && (p.status === "checking" || (!p.installed && p.status === "warning")) ? "checking"
       : !p.installed ? "install"
-      : p.auth.status === "unauthenticated" ? "signIn" : available ? "ready" : "attention";
+      : p.auth.status === "unauthenticated" ? "signIn" : p.subscription === null ? "checking" : available ? "ready" : "attention";
     const windows = p.enabled && p.installed && p.auth.status === "authenticated" ? usageWindows(p.usageLimits) : [];
     return { id: p.instanceId, ...(windows.length ? { usageWindows: windows } : {}), driver: p.driver, name: p.displayName ?? p.driver, available, state, setup: p.setup,
       customClaudeServer: p.driver === "claudeAgent" && (p.auth.claudeSubscriptionRoute === "customServer"

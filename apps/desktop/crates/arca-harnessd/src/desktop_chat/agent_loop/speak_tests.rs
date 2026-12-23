@@ -79,6 +79,12 @@ fn a_provider_the_engine_still_checks_is_waited_for() {
     assert!(!checked(&rows, None));
     assert!(!checked(&json!({"providers":[]}), None));
     assert!(checked(&json!({"providers":[codex()]}), None));
+    // What the engine saved before it stopped says who is signed in, but not that it is a subscription.
+    let mut saved = codex();
+    saved["auth"] = json!({"status":"authenticated","type":"chatgpt"});
+    assert!(!checked(&json!({"providers":[saved]}), None));
+    saved["usageLimits"] = json!({"windows":[]});
+    assert!(checked(&json!({"providers":[saved]}), None));
 }
 
 fn cleaned(reply: &str) -> Option<String> {

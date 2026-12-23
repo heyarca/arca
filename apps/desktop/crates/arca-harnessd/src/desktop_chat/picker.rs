@@ -50,6 +50,23 @@ pub(super) fn subscription(p: &Value) -> bool {
     subscription_with_gateway_header(p, headers.as_deref().or(settings.as_deref()))
 }
 
+/// Whether the engine has yet to say how a ChatGPT sign-in is paid for. After a start it first shows
+/// what it saved, which has the sign-in without its limits, and only the limits tell a plan from a
+/// custom route. Until then it is neither a subscription nor billed by use.
+pub(super) fn undecided(p: &Value) -> bool {
+    let auth = &p["auth"];
+    p["driver"] == "codex"
+        && p["enabled"] == true
+        && p["installed"] == true
+        && auth["status"] == "authenticated"
+        && auth["type"]
+            .as_str()
+            .is_some_and(|kind| kind.eq_ignore_ascii_case("chatgpt"))
+        && auth["endpoint"].is_null()
+        && auth["subscriptionSharing"] != true
+        && p["usageLimits"].is_null()
+}
+
 /// Custom endpoints are not subscriptions for meeting notes, even when general chat
 /// allows a loopback gateway marked subscription-only.
 pub(super) fn meeting_subscription(p: &Value) -> bool {
@@ -163,13 +180,15 @@ pub(super) fn metered_model(model: &Value) -> bool {
         .is_some_and(|(_, route)| route.trim().eq_ignore_ascii_case("API"))
 }
 
-/// Adds the engine-authenticated subscription status to each provider.
+/// Adds the engine-authenticated subscription status to each provider, null while it is undecided.
 pub(super) fn mark_subscriptions(rows: &Value) -> Value {
     let mut rows = rows.clone();
     for p in rows.as_array_mut().into_iter().flatten() {
-        let yes = subscription(p);
+        let known = !undecided(p);
+        let (chat, notes) = (subscription(p), meeting_subscription(p));
         if let Some(fields) = p.as_object_mut() {
-            fields.insert("subscription".into(), json!(yes));
+            fields.insert("subscription".into(), json!(known.then_some(chat)));
+            fields.insert("meetingSubscription".into(), json!(known.then_some(notes)));
         }
     }
     rows
@@ -347,5 +366,36 @@ mod tests {
         let marked = mark_subscriptions(&rows);
         assert_eq!(marked[0]["subscription"], true);
         assert_eq!(marked[1]["subscription"], false);
+    }
+    #[test]
+    fn a_saved_chatgpt_sign_in_is_undecided_until_its_limits_are_there() {
+        let marks = |change: Value| {
+            let mut p = json!({"driver":"codex","enabled":true,"installed":true,"status":"ready",
+                "auth":{"status":"authenticated","type":"chatgpt"}});
+            for (key, value) in change.as_object().unwrap() {
+                p[key] = value.clone();
+            }
+            let row = &mark_subscriptions(&json!([p]))[0];
+            (
+                row["subscription"].as_bool(),
+                row["meetingSubscription"].as_bool(),
+            )
+        };
+        assert_eq!(marks(json!({})), (None, None));
+        let yes = (Some(true), Some(true));
+        assert_eq!(marks(json!({"usageLimits":{"windows":[]}})), yes);
+        // Limits that could not be read are an answer too, and so is a route that has none.
+        let without = |why: &str| marks(json!({"usageLimits":{"unavailable":{"reason":why}}}));
+        assert_eq!(without("probeFailed"), yes);
+        assert_eq!(without("unsupported"), (Some(false), Some(false)));
+        let auth = |auth: Value| marks(json!({ "auth": auth }));
+        assert_eq!(
+            auth(json!({"status":"authenticated","type":"apiKey"})),
+            (Some(false), Some(false))
+        );
+        assert_eq!(
+            auth(json!({"status":"authenticated","type":"chatgpt","subscriptionSharing":true})),
+            yes
+        );
     }
 }

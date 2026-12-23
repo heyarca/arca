@@ -1034,13 +1034,7 @@ async fn catalog(rpc: &T3Client) -> Result<Value> {
     if !cfg["providers"].is_array() {
         return Err(Failure("invalid provider catalog"));
     }
-    let mut providers = picker::mark_subscriptions(&cfg["providers"]);
-    for provider in providers.as_array_mut().into_iter().flatten() {
-        let meeting_subscription = picker::meeting_subscription(provider);
-        if let Some(fields) = provider.as_object_mut() {
-            fields.insert("meetingSubscription".into(), json!(meeting_subscription));
-        }
-    }
+    let providers = picker::mark_subscriptions(&cfg["providers"]);
     Ok(json!({"providers":providers,"defaultRuntimeMode":cfg["settings"]["defaultRuntimeMode"]}))
 }
 /// Marks the providers and models that meeting notes can reach through the configured gateway.
@@ -1166,8 +1160,9 @@ impl Selection {
 async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
     let mut ps = catalog(rpc).await?;
     let permits_metered = sel.permits_metered();
-    // The pin starts background provider probes. Wait only on explicit chat actions.
-    for _ in 0..12 {
+    // The pin starts background provider probes. Wait only on explicit chat actions, and longer for a
+    // sign-in it is still looking at: its own look ends after 20 seconds.
+    for tries in 1.. {
         for p in ps["providers"].as_array().unwrap().iter().filter(|p| {
             picker::can_run(p)
                 && (permits_metered
@@ -1205,6 +1200,16 @@ async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
                 )?;
                 return Ok((picker::selection(p, m, sel)?, mode));
             }
+        }
+        let open = ps["providers"].as_array().unwrap().iter().any(|p| {
+            picker::undecided(p)
+                && sel
+                    .provider
+                    .as_ref()
+                    .is_none_or(|id| p["instanceId"] == **id)
+        });
+        if tries >= if open { 80 } else { 12 } {
+            break;
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
         ps = catalog(rpc).await?;

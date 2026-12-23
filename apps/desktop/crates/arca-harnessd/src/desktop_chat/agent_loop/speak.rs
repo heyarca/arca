@@ -54,8 +54,9 @@ pub(super) fn checked(catalog: &Value, model: Option<(&str, &str)>) -> bool {
     rows.peek().is_some()
         && rows.all(|p| {
             let signed = p["auth"]["status"].as_str();
-            matches!(signed, Some("authenticated" | "unauthenticated"))
-                || matches!(p["status"].as_str(), Some("ready" | "error" | "disabled"))
+            !picker::undecided(p)
+                && (matches!(signed, Some("authenticated" | "unauthenticated"))
+                    || matches!(p["status"].as_str(), Some("ready" | "error" | "disabled")))
         })
 }
 

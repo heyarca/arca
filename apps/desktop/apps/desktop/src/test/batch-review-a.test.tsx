@@ -61,6 +61,22 @@ describe("1 · the queued first message and the chip say which AI and how it is 
     expect(sendChatMessage.mock.calls[0]?.[3]).toMatchObject({ provider: "codex", model: "gpt", allowMetered: true });
   });
 
+  it("does not call a sign-in unpaid or unknown while the engine is still looking, and asks again by itself", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      // The first answer after a start: signed in, and no word yet on how that is paid for.
+      let row = ai("ready", { state: "checking" });
+      render(<App data={fixtureData({ providerAction: async () => null, listChatProviders: async () => [row] })} />);
+      await screen.findByRole("button", { name: new RegExp(`^${labels.modelPicker}: GPT-6.2 Sol`) });
+      expect(screen.queryByText(labels.modelBillingUnknownShort)).toBeNull();
+      expect(screen.queryByText(labels.chatPickBilling)).toBeNull();
+      expect(screen.queryByRole("region", { name: labels.firstRunTitle })).toBeNull();
+      row = ai("ready", { subscription: true });
+      await act(async () => { await vi.advanceTimersByTimeAsync(4100); });
+      expect(screen.getByRole("button", { name: `${labels.modelPicker}: GPT-6.2 Sol · ChatGPT · ${labels.modelBillingSubscription}` })).toBeTruthy();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("identifies a Claude custom endpoint as Gateway and explains possible usage charges", async () => {
     render(<App data={fixtureData({ listChatProviders: async () => [
       ai("ready", { id: "claude", driver: "claudeAgent", name: "Claude", customClaudeServer: true, subscription: false }),

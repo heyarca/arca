@@ -294,7 +294,7 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
         aria-label={`${t("modelPicker")}: ${spoken}`} title={usageRoute ? `${spoken}. ${usageTooltip}` : spoken} onClick={() => onOpenChange(!open)}>
         <ProviderLogo mark={selected?.provider.mark ?? null} size={14} />
         <span className="model-picker-summary">{summary}</span>
-        {resolved && billing !== "subscription" && <span className="model-picker-billing">{t(billing === "api" ? "modelBillingMeteredShort" : billing ? BILLING_KEYS[billing] : "modelBillingUnknownShort")}</span>}
+        {resolved && billing !== "subscription" && (billing || resolved.provider.state !== "checking") && <span className="model-picker-billing">{t(billing === "api" ? "modelBillingMeteredShort" : billing ? BILLING_KEYS[billing] : "modelBillingUnknownShort")}</span>}
         <span className="model-picker-caret" aria-hidden="true"><Icon name="chevron" /></span>
       </button>
       {effortNote && <span className="usage-chip" role="status">{t("modelEffortNow").replace("{level}", effortNote)}</span>}
