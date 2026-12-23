@@ -308,10 +308,20 @@ describe("the model Arca writes first on", () => {
     await waitFor(() => expect(told.mock.calls).toEqual([[picked("codex")]]));
   });
 
-  it("counts for a main chat that does not exist yet", async () => {
-    const told = setup([]);
+  it("counts for a main chat that does not exist yet, and stays picked in the one Arca then starts", async () => {
+    let threads: ChatThread[] = [];
+    let changed: ((id: string) => void) | undefined;
+    const pickMainModel = vi.fn<NonNullable<DesktopData["pickMainModel"]>>(async () => {});
+    open([], { pickMainModel, listChatProviders: async () => [provider("codex")], claimMainChat: async () => ({ threadId: null }),
+      listChatThreads: async () => threads, readChatThread: async (id) => structuredClone(threads.find((row) => row.id === id)!),
+      chatAlerts: { enabled: async () => true, setEnabled: async () => {}, onOpen: () => () => {}, onQuestionsChanged: (listener) => { changed = listener; return () => {}; } } });
     await screen.findByText(labels.chatPickBilling);
     await pick("codex");
-    await waitFor(() => expect(told.mock.calls).toEqual([[picked("codex")]]));
+    await waitFor(() => expect(pickMainModel.mock.calls).toEqual([[picked("codex")]]));
+    threads = [chat(MAIN, "Arca", [say("m", "Your recording is ready")], { isMain: true, provider: "codex", model: "codex-m" })];
+    await act(async () => changed!(MAIN));
+    expect(await screen.findByText("Your recording is ready")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: new RegExp(`^${labels.modelPicker}: codex model`) })).toBeTruthy();
+    expect(screen.queryByText(labels.chatPickBilling)).toBeNull();
   });
 });

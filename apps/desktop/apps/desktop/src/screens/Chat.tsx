@@ -228,6 +228,8 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
   // Arca wrote first: its message shows here at once. What is being typed stays, and goes to the same chat when it is sent.
   const { startedMain, openThread: openStarted } = chat;
   const composing = attachments.length > 0 || talk.phase !== null || queued !== null;
+  // It wrote on the model picked here, so that pick is the new chat's too.
+  useEffect(() => { if (startedMain) rememberMeteredChoice(startedMain, selection, owner); }, [startedMain, selection, owner]);
   useEffect(() => {
     if (startedMain && !composing && !draftStore.get(draftScope).trim()) void openStarted(startedMain);
   }, [startedMain, openStarted, composing, draftStore, draftScope]);
