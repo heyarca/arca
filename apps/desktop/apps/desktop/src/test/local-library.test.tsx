@@ -175,3 +175,18 @@ it("starts a finished recording with its to-dos and summary, and names what wrot
   expect(options.textContent).toContain(labels.meetingScribeStatusLocal);
   expect(options.textContent).toContain("GPT-6.2 Sol");
 });
+
+it("says 0 seconds for a finished recording without sound, and no length while it is not known", async () => {
+  const row = { id: "r", title: "Planning", tldr: null, createdAt: 0, durationMs: 0, provider: null, model: null };
+  const show = async (phase: "complete" | "transcribing") => {
+    const api = apiWith(async () => ({ meetings: [{ ...row, phase }], promises: [] }));
+    api.detail = async () => ({ downloaded: 0, total: 0, meeting: { ...row, phase, transcriptionMs: 0, notesMs: 0, error: null, notes: null, segments: [] } });
+    const view = render(<LocalLibrary data={wikiData} api={api} chrome={null} query="" />);
+    const heading = await within(await screen.findByRole("article")).findByRole("heading", { name: /Planning/ });
+    const texts = [screen.getByRole("button", { name: /Planning/ }).textContent, heading.nextElementSibling!.textContent];
+    view.unmount();
+    return texts;
+  };
+  for (const text of await show("complete")) expect(text).toMatch(/ · 0 sec/);
+  for (const text of await show("transcribing")) expect(text).not.toMatch(/ · 0/);
+});

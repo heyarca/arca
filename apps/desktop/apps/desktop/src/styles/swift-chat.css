@@ -81,7 +81,7 @@
 /* Composer controls live below the writing field. */
 .composer .composer-round { display: inline-grid; place-items: center; width: 34px; height: 34px; flex: 0 0 34px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--dim); transition: background-color .18s ease, transform .18s cubic-bezier(.34, 1.56, .64, 1); }
 .composer .composer-round:hover { background: var(--surface); color: var(--ink); }
-.composer :is(.composer-round, .composer-talk):active { transform: scale(.92); }
+.composer .composer-round:active { transform: scale(.92); }
 .composer .composer-round[aria-expanded="true"] { background: var(--surface3); color: var(--ink); }
 .composer .composer-round .icon { width: 19px; height: 19px; }
 .attach-menu { position: relative; }
@@ -97,7 +97,7 @@
 .chat-notice { padding-inline: 4px; color: var(--mute); font: 400 13px/18px var(--font); }
 .chat-notice--failed { color: var(--o1); }
 .chat-canvas .gesture-highlight-layer { position: fixed; }
-@media (prefers-reduced-motion: reduce) { .composer :is(.composer-round, .composer-talk) { transition: none; } .composer :is(.composer-round, .composer-talk):active { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .composer .composer-round { transition: none; } .composer .composer-round:active { transform: none; } }
 
 .queue-controls { justify-self: end; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--mute); font: 400 12px/18px var(--font); }
 .queue-controls button { border: 0; background: transparent; color: var(--ink); cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 3px; }

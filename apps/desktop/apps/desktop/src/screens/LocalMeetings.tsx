@@ -441,7 +441,7 @@ export function LocalLibrary({
               <button type="button" className="swiftLib-row" aria-current={id === row.id} onClick={() => select(row.id)} {...rowTools.rowProps(row)}>
                 <span className="swiftLib-rowMain"><span className="swiftLib-rowTitle">{row.title || t("meetingUntitled")}</span>
                   <span className="swiftLib-rowMeta">{[new Date(row.createdAt).toLocaleTimeString(lang, { hour: "numeric", minute: "2-digit" }),
-                    row.durationMs ? duration(row.durationMs / 1000, lang) : null, row.phase === "complete" ? null : t(phases[row.phase])].filter(Boolean).join(t("actionsUi.separator"))}</span>
+                    row.durationMs || (row.durationMs === 0 && row.phase === "complete") ? duration(row.durationMs / 1000, lang) : null, row.phase === "complete" ? null : t(phases[row.phase])].filter(Boolean).join(t("actionsUi.separator"))}</span>
                 </span>
               </button>
             </li>)}</ul>
@@ -552,7 +552,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
       <header className="swiftLib-noteHeading">
         <h2 className="swiftLib-noteTitle">{title}</h2>
         <p className="swiftLib-noteDate">
-          {[dateAndTime(new Date(m.createdAt).toISOString(), lang), m.durationMs ? duration(m.durationMs / 1000, lang) : null].filter(Boolean).join(t("actionsUi.separator"))}
+          {[dateAndTime(new Date(m.createdAt).toISOString(), lang), m.durationMs || m.phase === "complete" ? duration(m.durationMs / 1000, lang) : null].filter(Boolean).join(t("actionsUi.separator"))}
         </p>
       </header>
       <MeetingPeople api={api} detail={value} {...edits} people={people} onOpenPerson={onOpenPerson} open={open} />

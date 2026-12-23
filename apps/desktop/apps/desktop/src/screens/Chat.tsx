@@ -34,8 +34,6 @@ import type { HighlightAction, HighlightSelection } from "../data/brain";
 import { arcaReaction, reactionName } from "../data/reaction";
 import { CharacterPopover } from "../components/CharacterSheet";
 import { useCharacterName } from "../design/characterPrefs";
-import { useTalk } from "../components/talk/useTalk";
-import { TalkButton } from "../components/TalkButton";
 import { Composer } from "../components/Composer";
 import { AgentSessions } from "../components/AgentSessions";
 import { MemoryImportOffer } from "../components/MemoryImport";
@@ -136,14 +134,6 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
   const setSelection = useCallback((selection: ChatSelection | undefined) => {
     setPicked({ threadId: chat.selectedId, selection });
   }, [chat.selectedId]);
-  const savedEffort = chat.detail?.options?.find(option => /effort|reasoning/i.test(option.id))?.value;
-  const fallback = useMemo(() => chat.detail ? {
-    provider: chat.detail.provider, model: chat.detail.model,
-    reasoningLevel: typeof savedEffort === "string" ? savedEffort : undefined,
-  } : selection, [chat.detail, savedEffort, selection]);
-  const talk = useTalk(data.talk, chat.viewGeneration, (text, callbacks) =>
-    chat.send(text, { ...(chat.selectedId ? {} : selection), subscriptionOnly: true, talkTurn: true }, undefined, callbacks),
-    chat.busy, fallback);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const selected = chat.selectedId && Array.isArray(chat.threads) ? chat.threads.find(({ id }) => id === chat.selectedId) : undefined;
   const draftScope = JSON.stringify([owner, ...(chat.selectedId ? ["thread", chat.selectedId] : ["new", chat.target.projectId, chat.target.workspace])]);
@@ -227,7 +217,7 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
   }, [canAttach, chat.selectedId, attach]);
   // Arca wrote first: its message shows here at once. What is being typed stays, and goes to the same chat when it is sent.
   const { startedMain, openThread: openStarted } = chat;
-  const composing = attachments.length > 0 || talk.phase !== null || queued !== null;
+  const composing = attachments.length > 0 || queued !== null;
   // It wrote on the model picked here, so that pick is the new chat's too.
   useEffect(() => { if (startedMain) rememberMeteredChoice(startedMain, selection, owner); }, [startedMain, selection, owner]);
   useEffect(() => {
@@ -397,11 +387,13 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
     ? { id: loadedThread.current.id, title: loadedThread.current.title || t("newChat"), main: isMainThread(loadedThread.current), messages: live }
     : undefined;
   // Arca writes first on the model picked here, so a pick counts before the next message goes out on it. A lost
-  // one is told again with that message.
+  // one is told again with that message. One goes out after the other: the last pick is the one that stays.
   const { pickMainModel } = data;
   const picksMain = isMain || chat.startingMain;
-  const onPicked = useMemo(() => picksMain && pickMainModel
-    ? (pick: Parameters<typeof pickMainModel>[0]) => { void pickMainModel(pick).catch(() => undefined); } : undefined, [picksMain, pickMainModel]);
+  const lastPick = useRef<Promise<void>>(Promise.resolve());
+  const onPicked = useMemo(() => picksMain && pickMainModel ? (pick: Parameters<typeof pickMainModel>[0]) => {
+    lastPick.current = lastPick.current.then(() => pickMainModel(pick)).catch(() => undefined);
+  } : undefined, [picksMain, pickMainModel]);
   const mood = streaming ? "thinking" : "idle";
   const { name: characterName } = useCharacterName();
   // This window had a main chat before and the list is not read yet, so the welcome of a first start would be wrong.
@@ -645,7 +637,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
     },
   };
   return (<>
-    <section className="chat-canvas" data-talk-phase={talk.phase ?? undefined} aria-label={t("chat")} data-detail={Boolean(thread)} data-dropping={dropping || undefined}
+    <section className="chat-canvas" aria-label={t("chat")} data-detail={Boolean(thread)} data-dropping={dropping || undefined}
       onDragOver={canAttach ? (event) => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); event.dataTransfer.dropEffect = "copy"; setDropping(true); } : undefined}
       onDragLeave={canAttach ? (event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false); } : undefined}
       onDrop={canAttach ? (event) => { if (!event.dataTransfer.types.includes("Files")) return; event.preventDefault(); setDropping(false); attach([...event.dataTransfer.files]); } : undefined}>
@@ -736,7 +728,6 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           onCancel={() => { setQueued(null); setFailedQueueId(null); }}
           onReplace={() => replacement?.resolve(true)} onKeep={() => replacement?.resolve(false)} />}
         {ai.ready === true && ai.providers.length > 0 && !chipSelection && !selection?.allowMetered && <p className="chat-notice" role="status">{t("chatPickBilling")}</p>}
-        {talk.error && <p role="alert" className="chat-send-error">{t(({ mic: "talkMicError", voice: "talkVoiceError", provider: "talkProviderError", timeout: "talkTimeout" } as const)[talk.error])}</p>}
         {chat.selectedId && chat.detail?.id === chat.selectedId && chat.detail.limitHit && !chat.busy && <LimitBanner hit={chat.detail.limitHit} />}
         {chat.selectedId && chat.detail?.id === chat.selectedId && <RunBanners data={data} thread={chat.detail} onChanged={() => { void chat.refresh(chat.selectedId!).catch(() => {}); }} />}
         {autoWorktree && autoWorktree === chat.selectedId && <p className="overlap-note" role="status">{t("autoWorktreeNotice")}</p>}
@@ -766,16 +757,15 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
             const current = draftStore.get(draftScope);
             draftStore.set(draftScope, current ? current + "\n" + text : text);
           }} attachments={attachments} menu={composerMenu}
-          onAttach={canAttach ? attach : undefined} onRemoveAttachment={removeAttachment} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} clearOnSubmit={!waitingForRoute || chat.busy} followUp={chat.busy && Boolean(data.sendFollowUp)}
+          onAttach={canAttach ? attach : undefined} onRemoveAttachment={removeAttachment} onSend={submitDraft} clearOnSubmit={!waitingForRoute || chat.busy} followUp={chat.busy && Boolean(data.sendFollowUp)}
           disabled={Boolean(chat.selectedId && !chat.detail) || (chat.busy && !data.sendFollowUp)}
           leading={<><AttachMenu onFiles={canAttach ? attach : undefined} plan={planMode} onPlan={togglePlanMode} terminal={terminal} onTerminal={() => setTerminal(!terminal)} />
             <ModelPicker data={data} owner={owner} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} onPicked={onPicked} />
             {planMode && <button type="button" className="plan-toggle" aria-pressed="true" title={`${t("planModeHint")} (⇧Tab)`} onClick={togglePlanMode}>{t("planMode")}<Icon name="close" /></button>}</>}
           trailing={<UsageMeter provider={ai.providers.find(p => p.id === (chat.selectedId ? chat.detail?.provider : selection?.provider))} thread={chat.selectedId ? chat.detail : null} />}
-          dictate={data.talk} talk={data.talk && <TalkButton talk={talk} disabled={chat.busy} />}
           stop={chat.busy && chat.stop ? () => { void chat.stop!(); } : undefined} />
         {chat.followUpError && <p role="alert" className="chat-send-error">{t("queueSendError")}</p>}
-        {!talk.error && chat.pending?.failed && !(queued && queueFailed) && <p className="chat-send-error" role="alert">{t(chat.pending.creationFailed ? "chatCreateError" : "chatSendError")}</p>}
+        {chat.pending?.failed && !(queued && queueFailed) && <p className="chat-send-error" role="alert">{t(chat.pending.creationFailed ? "chatCreateError" : "chatSendError")}</p>}
       </div>}
       {terminal && <Suspense fallback={null}><TerminalPanel key={terminalContext} owner={owner} data={data} threadId={terminalId} onPreview={openPreview} onClose={() => setTerminal(false)} onSendOutput={briefing ? undefined : appendDraft}
         folder={waitingForWorktree ? null : chat.detail?.worktreePath ?? project?.workspaceRoot ?? null} /></Suspense>}

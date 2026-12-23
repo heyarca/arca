@@ -274,8 +274,8 @@ describe("the model Arca writes first on", () => {
     open(threads, { pickMainModel, listChatProviders: async () => [provider("codex"), provider("claude")], claimMainChat: async (threadId) => ({ threadId }) });
     return pickMainModel;
   };
-  const pick = async (id: string) => {
-    fireEvent.click(await screen.findByRole("button", { name: `${labels.modelPicker}: ${labels.modelPickerNone}` }));
+  const pick = async (id: string, from = labels.modelPickerNone) => {
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${labels.modelPicker}: ${from}`) }));
     fireEvent.click(await screen.findByRole("button", { name: id }));
     fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${id} model`) }));
   };
@@ -288,6 +288,22 @@ describe("the model Arca writes first on", () => {
     expect(told).not.toHaveBeenCalled();
     await pick("claude");
     await waitFor(() => expect(told.mock.calls).toEqual([[picked("claude")]]));
+  });
+
+  it("is the last one picked, also when the daemon takes longer over the one before", async () => {
+    let answer = () => {};
+    let kept = "";
+    const pickMainModel = async (pick: { provider: string }) => {
+      if (pick.provider === "codex") await new Promise<void>((resolve) => { answer = resolve; });
+      kept = pick.provider;
+    };
+    open([chat(MAIN, "Arca", [say("m", "Hi")], { isMain: true, provider: "codex", model: "codex-m" })],
+      { pickMainModel, listChatProviders: async () => [provider("codex"), provider("claude")] });
+    await pick("codex");
+    await pick("claude", "codex model");
+    await screen.findByRole("button", { name: new RegExp(`^${labels.modelPicker}: claude model`) });
+    await act(async () => { answer(); });
+    await waitFor(() => expect(kept).toBe("claude"));
   });
 
   it("is never the one picked in another chat", async () => {
@@ -306,6 +322,15 @@ describe("the model Arca writes first on", () => {
     localStorage.setItem(`arcaThreadModel:${MAIN}`, JSON.stringify({ ...picked("codex"), allowedBy: "local" }));
     const told = setup([chat(MAIN, "Arca", [say("m", "Hi")], { isMain: true, provider: "codex", model: "codex-m" })]);
     await waitFor(() => expect(told.mock.calls).toEqual([[picked("codex")]]));
+  });
+
+  it("counts for the main chat that starts here, also after a plain new chat was on view", async () => {
+    const told = setup([]);
+    await screen.findByText(labels.chatPickBilling);
+    fireEvent.click(within(screen.getByRole("region", { name: labels.recentChats })).getByRole("button", { name: labels.newChat }));
+    fireEvent.click(screen.getByRole("button", { name: labels.agent }));
+    await pick("claude");
+    await waitFor(() => expect(told.mock.calls).toEqual([[picked("claude")]]));
   });
 
   it("counts for a main chat that does not exist yet, and stays picked in the one Arca then starts", async () => {

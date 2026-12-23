@@ -370,12 +370,7 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     // picked there, and a message that names one is such a pick.
     let main = agent_loop::is_main(&s.state, id);
     let picked = agent_loop::Picked::of(&requested).filter(|_| main);
-    let nameless = requested.provider.is_none() && requested.model.is_none();
-    if main
-        && nameless
-        && !requested.subscription_only
-        && let Some(theirs) = captain::load(&s.state).picked
-    {
+    if let Some(theirs) = agent_loop::pick_for(&s.state, id, Some(&requested)) {
         theirs.choose(&mut requested);
     }
     requested.allow_metered = requested.permits_metered();

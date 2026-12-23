@@ -38,7 +38,6 @@ const messages: ChatThread["messages"] = [
 const thread: ChatThread = { id: "polish", title: "Move projects", createdAt: at, updatedAt: at, status: params.has("running") ? "running" : "idle", messages };
 const other: ChatThread = { id: "other", title: "Help me plan today. Ask me what's on my plate first, then give me a short plan.", createdAt: at, updatedAt: at, status: "idle", messages: [] };
 const data = fixtureData({
-  talk: { prepare: async () => {}, recognize: async () => ({ text: "", language: "en" }), speak: async () => {}, stopVoice: async () => {}, onSpeaking: () => () => {} },
   listChatThreads: async () => [{ ...thread, messages: [] }, { ...other }], readChatThread: async () => thread,
   stopChatRun: async () => {}, sendFollowUp: async () => {},
 });

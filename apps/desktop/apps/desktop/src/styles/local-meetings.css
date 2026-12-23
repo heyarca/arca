@@ -209,6 +209,7 @@ article.meeting-document {
 .meeting-todo-row { overflow-wrap: anywhere; }
 .meeting-todo-row + .meeting-todo-row { margin-top: 6px; }
 .meeting-todo-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; color: var(--mute); font: 400 13px/20px var(--font); }
+.meeting-due-corrected { color: var(--ink); }
 .meeting-promise-actions { display: contents; }
 .meeting-todo-meta button:not(.button) { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-variant-numeric: tabular-nums; }
 .meeting-todo-meta button:not(.button):hover { color: var(--ink); text-decoration: underline; }

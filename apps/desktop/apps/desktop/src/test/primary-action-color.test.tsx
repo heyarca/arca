@@ -11,7 +11,7 @@ import { LanguageProvider } from "../strings/language";
 import { readFileSync } from "node:fs";
 
 const sourceStyles = ["../design/tokens.css", "../design/base.css", "../styles/swift-shell.css",
-  "../styles/swift-chat.css", "../styles/chat-motion.css", "../styles/thread-list.css", "../styles/talk.css"]
+  "../styles/swift-chat.css", "../styles/chat-motion.css", "../styles/thread-list.css"]
   .map((path) => readFileSync(new URL(path, import.meta.url), "utf8")).join("\n");
 
 const root = document.documentElement;
@@ -44,7 +44,6 @@ function renderControls() {
     <RecordControl variant="sidebar" controller={controller("recording")} />
     <Composer initialDraft="Synthetic draft" onSend={() => {}} />
     <button type="button" className="changed-action git-primary">Commit changes</button>
-    <button type="button" className="composer-talk" data-live="true">Stop talking</button>
     <div className="thread-confirm"><button type="button" className="button danger">Delete chat</button></div>
   </AppearanceProvider></LanguageProvider>);
 }
@@ -74,11 +73,10 @@ describe("primary action chat color", () => {
     const record = screen.getByRole("button", { name: "Record" });
     const send = screen.getByRole("button", { name: "Send" });
     const commit = screen.getByRole("button", { name: "Commit changes" });
-    const talk = screen.getByRole("button", { name: "Stop talking" });
     const semanticTokens = ["--rec", "--recording", "--o1", "--ember"].map(token);
 
     // jsdom preserves var() references, so check the control rules and root values separately.
-    for (const action of [record, send, commit, talk]) {
+    for (const action of [record, send, commit]) {
       expect(getComputedStyle(action).background).toBe("var(--primaryButton)");
       expect(getComputedStyle(action).color).toBe("var(--primaryGlyph)");
     }

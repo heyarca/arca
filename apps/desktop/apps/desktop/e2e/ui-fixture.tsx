@@ -40,10 +40,6 @@ function fixture() {
     data.sendFollowUp = async () => {};
     data.stopChatRun = async () => { finish?.(); };
   }
-  data.talk = {
-    prepare: async () => {}, recognize: async () => ({ text: "", language: "en" }),
-    speak: async () => {}, stopVoice: async () => {}, onSpeaking: () => () => {},
-  };
   // `?worktree-picker`: one project with local branches, for the new-chat base-branch picker.
   if (new URLSearchParams(window.location.search).has("worktree-picker")) {
     const lang = new URLSearchParams(window.location.search).get("lang");

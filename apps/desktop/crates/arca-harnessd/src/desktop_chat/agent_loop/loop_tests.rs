@@ -777,6 +777,31 @@ async fn a_signed_out_provider_stays_silent_says_why_and_speaks_once_it_is_back(
     assert_eq!(state["silent"], Value::Null);
 }
 
+#[tokio::test]
+async fn a_sign_in_the_engine_still_looks_at_is_looked_at_again_without_a_window() {
+    let f = Fixture::new(json!([codex()]));
+    f.rules(says(OFFER));
+    // Nobody allowed this chat to cost money.
+    let on_codex = json!({"provider":"codex","model":"gpt-6.2-sol"});
+    open_main(&f.s, serde_json::from_value(on_codex).unwrap())
+        .await
+        .unwrap();
+    // What the engine saved before it stopped does not say yet how the sign-in is paid for.
+    let mut saved = codex();
+    saved["auth"] = json!({"status":"authenticated","type":"chatgpt"});
+    f.set("providers", json!([saved]));
+    f.rows().await;
+    f.recorded("견적 회의");
+    for _ in 0..=LOOKS {
+        f.pass().await;
+    }
+    assert!(f.prompts().is_empty());
+    assert_eq!(silent(&f.s), None, "nothing the person could do about it");
+    f.set("providers", json!([codex()]));
+    f.pass().await;
+    assert_eq!(f.messages().len(), 1);
+}
+
 // --- On, off, and the first start ----------------------------------------------------------------
 
 #[tokio::test]
@@ -966,6 +991,33 @@ async fn a_main_chat_that_starts_to_bill_waits_for_a_pick_and_writes_on_it_befor
     assert!(from_phone().await.is_ok());
     f.idle().await;
     assert_eq!(f.view(&main).await["provider"], "claude");
+}
+
+#[tokio::test]
+async fn a_main_chat_that_only_the_phone_had_goes_on_with_the_pick() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let f = Fixture::new(json!([api_key(), own_endpoint()]));
+    f.rules(says(OFFER));
+    let main = "a".repeat(64);
+    let part = json!({"thread":main,"id":uuid::Uuid::new_v4().to_string(),"role":"user",
+        "at":schedule::iso_ms(NOW),"offset":0,"bytes":STANDARD.encode("안녕"),"last":true});
+    let page = serde_json::from_value(json!({"cursor":null,"part":part})).unwrap();
+    let synced = chat_sync::exchange_page(f.s.clone(), page);
+    assert!(synced.is_ok());
+    let claim = serde_json::from_value(json!({ "threadId": main })).unwrap();
+    let claimed = claim_main(State(f.s.clone()), Json(claim)).await;
+    assert_eq!(claimed.0["threadId"], main.as_str());
+
+    let opus = json!({"instanceId":"claude","model":"claude-opus-5-5"});
+    let _ = pick_model(State(f.s.clone()), choice("claude", "claude-opus-5-5")).await;
+    f.say(&main, "오늘 뭐 있어?", true).await;
+    f.idle().await;
+    let made = f.requests("orchestration.launchThread");
+    assert_eq!(made.len(), 1);
+    assert_eq!(
+        (&made[0]["threadId"], &made[0]["modelSelection"]),
+        (&json!(main), &opus)
+    );
 }
 
 // --- Mornings and deadlines ------------------------------------------------------------------------

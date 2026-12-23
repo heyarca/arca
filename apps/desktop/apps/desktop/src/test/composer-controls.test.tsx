@@ -91,23 +91,27 @@ describe("composer controls", () => {
     expect(speed.getByRole("radio", { name: catalogs.ko.modelSpeedFast })).toBeTruthy();
   });
 
-  it("keeps the model's full name accessible, says how a turn is paid for unless it is a subscription, and has one microphone", async () => {
-    const data = withProviders({ talk: {
-      prepare: async () => {}, recognize: async () => ({ text: "", language: "en" }),
-      speak: async () => {}, stopVoice: async () => {}, onSpeaking: () => () => {},
-    } });
-    render(<App data={data} />);
+  it("keeps the model's full name accessible and says how a turn is paid for unless it is a subscription", async () => {
+    render(<App data={withProviders()} />);
     const model = await screen.findByRole("button", { name: new RegExp(`^${labels.modelPicker}: Fable 5.2 Medium · Claude · ${labels.modelBillingUnknown}$`) });
     expect(model.getAttribute("title")).toContain("Fable 5.2 Medium");
     expect(screen.getByText(labels.modelBillingUnknownShort)).toBeTruthy();
-    const composer = within(screen.getByRole("textbox", { name: labels.talkToArca }).closest(".composer") as HTMLElement);
-    // Recording starts from the sidebar; the composer only talks.
-    expect(composer.queryByRole("button", { name: labels.record })).toBeNull();
-    const talk = composer.getByRole("button", { name: labels.talkStart });
-    // Icon-only: the label lives in aria-label and the tooltip, not as visible text.
-    expect(talk.getAttribute("title")).toContain(labels.talkStart);
-    expect(talk.querySelector(".visually-hidden")?.textContent).toBe(labels.talkStart);
-    expect(talk.querySelector("svg")).not.toBeNull();
+  });
+
+  it("is for writing only: nothing in it listens, on a Mac with voice either", async () => {
+    const openChat = vi.fn(async () => ({ id: "voice" }));
+    render(<App data={withProviders({ talk: {
+      openChat, closeChat: async () => {}, prepare: async () => {}, recognize: async () => ({ text: "", language: "en" }),
+      speak: async () => {}, stopVoice: async () => {}, onSpeaking: () => () => {},
+    } })} />);
+    const model = await screen.findByRole("button", { name: new RegExp(`^${labels.modelPicker}: Fable`) });
+    const composer = model.closest(".composer") as HTMLElement;
+    // Recording starts from the sidebar, and Talk from the notch.
+    expect(within(composer).getAllByRole("button")).toEqual([
+      within(composer).getByRole("button", { name: labels.attachMenu }), model, within(composer).getByRole("button", { name: labels.send }),
+    ]);
+    fireEvent.keyDown(window, { key: " ", code: "Space", altKey: true });
+    expect(openChat).not.toHaveBeenCalled();
   });
 
   it("keeps terminal's pressed state in the plus menu and keyboard shortcut", async () => {
@@ -305,6 +309,34 @@ describe("projects", () => {
     const calls = listProjects.mock.calls.length;
     await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     expect(listProjects).toHaveBeenCalledTimes(calls);
+  });
+
+  it("asks again about a project added elsewhere while an earlier request was under way", async () => {
+    vi.useFakeTimers();
+    const rows: ChatThread[] = [];
+    const projects = [{ id: "a", title: "Alpha", workspaceRoot: "/a" }];
+    let answer = () => {};
+    const listProjects = vi.fn(async () => {
+      const read = [...projects];
+      if (rows.length === 1) await new Promise<void>((resolve) => { answer = resolve; });
+      return read;
+    });
+    render(<App data={fixtureData({ listChatThreads: async () => structuredClone(rows), listProjects })} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    // The poll finds a chat of no project, so the list is read. The answer takes a while.
+    rows.push({ ...threads[0]!, projectId: "scratch" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(listProjects).toHaveBeenCalledTimes(2);
+    projects.push({ id: "b", title: "Beta", workspaceRoot: "/b" });
+    rows.push({ ...threads[0]!, id: "phone", title: "From the phone", projectId: "b" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(listProjects).toHaveBeenCalledTimes(2);
+    answer();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    fireEvent.click(screen.getByRole("button", { name: labels.projects }));
+    expect(screen.getByRole("menuitem", { name: "Beta" })).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(listProjects).toHaveBeenCalledTimes(3);
   });
 
   it("learns a project added elsewhere with the first chat in it, and asks only once about a chat without one", async () => {
