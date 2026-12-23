@@ -35,7 +35,8 @@
   margin: auto;
   color: var(--mute);
 }
-.meeting-document {
+/* 680 of text between its own margins; the element name outranks .swiftLib-noteInner, whose 680 has none. */
+article.meeting-document {
   max-width: 744px;
   width: 100%;
   overflow-y: auto;
