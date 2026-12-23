@@ -16,7 +16,7 @@ chat without copying the entire conversation.
 
 [Watch the demo (MP4)](docs/demo/agent-sessions.mp4) · [View the draft](docs/demo/draft.png)
 
-![Arca workspace on macOS with chat, memory, and tracked requests](docs/demo/workspace.png)
+![Arca on macOS: Arca says a recording is ready and offers a draft, the answer is "yes, keep it short", a task runs, and Arca reports the finished file](docs/demo/workspace.png)
 
 Arca is a local-first Mac app for searching agent conversations, turning
 [meeting transcripts into action items](#turn-meeting-transcripts-into-action-items),
@@ -39,7 +39,7 @@ the composer and select **Agent Sessions**.
 ![Agent Sessions showing local matches from Pickle, Prime, Codex and Claude](docs/demo/agent-sessions.png)
 
 The screenshots and recording use synthetic conversations in a local Mac build.
-No messages were sent.
+A script stands in for the model, and nothing left the Mac.
 
 The reader ships with Arca. No Python environment, separate skill install,
 or provider configuration changes are needed. **Check for updates** checks
@@ -68,14 +68,14 @@ discussion and list what the team agreed on.
 
 ![Arca meeting notes showing two to-dos with owners, deadlines, and transcript links, followed by a summary and the team's decision](docs/demo/meeting-notes.png)
 
-In the [Mac source build](#desktop), select **Record** or go to
-**Memory → Recordings** and choose **Import WAV**. Open a recording to switch between
+The [Mac source build](#desktop) opens on the **Notetaker**. Select **Record**, or
+choose **Import WAV** above the list of recordings. Open a recording to switch between
 **Notes** and **Transcript**. If the audio is available, select a line in
 the transcript to jump to that point in the recording.
 
 - **Add to calendar** opens an event draft for you to review before saving.
-- **Arca it** turns an eligible task into a draft request with the meeting
-  summary and deadline. Starting the task requires a connected worker.
+- **Arca it** puts an eligible task in the agent's message box with the
+  deadline and the meeting summary. Nothing is sent until you send it.
 
 Transcription runs on your Mac by default. Generating notes sends the
 transcript to your selected AI provider. For a transcript only, turn off
@@ -83,9 +83,15 @@ transcript to your selected AI provider. For a transcript only, turn off
 
 ## More ways to use Arca
 
-- **Memory** connects people, decisions, projects, and promises to their sources.
-  Open the source when you need to check what someone said.
-- **Chat** tracks requests separately from the conversation. A model checks
+- **Wiki**, beside your recordings in the Notetaker, connects people, decisions,
+  projects, and promises to their sources. Open the source when you need to check
+  what someone said.
+- **Agent** is one ongoing conversation, with your other chats listed below it.
+  Arca writes there first when a recording is ready, a promise is due, or work
+  it handed off is done. Answer in your own words. Longer work runs in its own
+  thread, and Arca comes back with the result. Turn this off, or set the
+  morning message and quiet hours, in **Settings → Arca writes first**.
+- **Quests** tracks requests separately from the conversation. A model checks
   the response and available work for missing steps. Review the evidence
   before relying on an external outcome.
 - **Agent Skills** (`/agent-skills`) previews project skills in
