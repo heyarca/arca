@@ -120,19 +120,18 @@ pub(in crate::desktop_chat) fn visible_commitments(
         if !open || p.promisor_id == memory.arca || reviews.contains(&p.id) {
             continue;
         }
-        let event = memory
-            .store
-            .get_event(&p.source_event_id)
-            .map_err(|_| FAILED)?;
+        // A row that cannot be read is left out; the rest still count.
+        let Ok(event) = memory.store.get_event(&p.source_event_id) else {
+            continue;
+        };
         let recording = event.channel == arca_brain::EventChannel::Recording
             || event.source_ref["meetingId"].is_string();
         let (who, mine) = if p.promisor_id == memory.owner {
             (String::new(), Some(true))
         } else {
-            let entity = memory
-                .store
-                .get_entity(&p.promisor_id)
-                .map_err(|_| FAILED)?;
+            let Ok(entity) = memory.store.get_entity(&p.promisor_id) else {
+                continue;
+            };
             let name = entity.display_name;
             let mine = if recording {
                 Some(false)

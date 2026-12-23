@@ -200,6 +200,15 @@ pub(super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
 pub(in super::super) fn library(s: &MeetingsApp, all: bool) {
     let app = s.clone();
     tokio::spawn(async move {
+        if all {
+            let _guard = app.worker.lock().await;
+            if let Err(e) = ownership::backfill(&app) {
+                eprintln!(
+                    "Arca meetings: could not classify promise ownership ({})",
+                    e.0
+                );
+            }
+        }
         for id in app.ids().unwrap_or_default() {
             let _guard = app.worker.lock().await;
             let Ok(mut m) = app.get(id) else { continue };

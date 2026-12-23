@@ -57,6 +57,17 @@ impl BrainStore {
         })
     }
 
+    /// Whether the person answered this question, or it was taken back.
+    pub fn review_resolved(&self, kind: &str, target_id: &str) -> Result<bool, BrainError> {
+        self.with_tx(|tx, _| {
+            Ok(tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM review_candidates WHERE kind = ?1 AND target_id = ?2 AND resolved_seq IS NOT NULL)",
+                params![kind, target_id],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
     pub fn resolve_review(&self, commit: &Commit, review_id: &str) -> Result<bool, BrainError> {
         self.with_tx(|tx, context| {
             let existing: Option<String> = tx

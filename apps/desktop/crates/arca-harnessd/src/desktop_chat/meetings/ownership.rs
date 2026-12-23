@@ -306,18 +306,31 @@ pub(super) fn backfill(s: &Meetings) -> super::Result<()> {
         let Ok(id) = super::Uuid::parse_str(id) else {
             continue;
         };
-        let Ok(meeting) = s.get(id) else {
-            complete = false;
-            continue;
-        };
-        if meeting.is_swift_import() || !super::sync::locally_authored(&meeting) {
-            continue;
-        }
         let Ok(person) = brain.get_entity(&p.promisor_id) else {
             complete = false;
             continue;
         };
         if person.kind != EntityKind::Person || !candidate(&person.display_name, &names) {
+            continue;
+        }
+        // An answer that names somebody with the owner's name is still the answer.
+        match brain.review_resolved(KIND, &p.id) {
+            Ok(false) => (),
+            Ok(true) => continue,
+            Err(_) => {
+                complete = false;
+                continue;
+            }
+        }
+        // A deleted recording leaves its promises, and nothing to judge them by.
+        if matches!(s.folder(id).join("meeting.json").try_exists(), Ok(false)) {
+            continue;
+        }
+        let Ok(meeting) = s.get(id) else {
+            complete = false;
+            continue;
+        };
+        if meeting.is_swift_import() || !super::sync::locally_authored(&meeting) {
             continue;
         }
         let lines: Vec<_> = meeting.segments.iter().map(Line::from).collect();
@@ -424,6 +437,9 @@ pub(super) fn decide(
 ) -> Decision {
     if who.trim().is_empty() || !candidate(who, owner_names) {
         return Decision::Ask("the promise names someone else");
+    }
+    if !crate::desktop_chat::agent_loop::only_owner(who, owner_names) {
+        return Decision::Ask("the promise names several people");
     }
     let Some(cited) = cited else {
         return Decision::Ask("the promise has no cited line");
@@ -615,6 +631,22 @@ mod tests {
             decide("Dana", &names(), Some(echoed[20]), &echoed, None),
             Decision::Ask(_)
         ));
+    }
+
+    #[test]
+    fn a_shared_promise_is_not_the_owners_alone() {
+        let lines = call_lines();
+        for who in ["Dana Lee, Sam", "Dana and Sam", "나, 지현"] {
+            assert_eq!(
+                decide(who, &names(), Some(lines[20]), &lines, Some(true)),
+                Decision::Ask("the promise names several people"),
+                "{who}"
+            );
+        }
+        assert_eq!(
+            decide("Me", &names(), Some(lines[20]), &lines, None),
+            Decision::Mine
+        );
     }
 
     #[test]

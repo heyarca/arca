@@ -337,3 +337,59 @@ async fn the_one_it_was_owed_to_can_be_the_one_who_owes_it() {
     let to = s.brain().get_entity(&row.beneficiary_id).unwrap();
     assert_eq!(to.display_name, "Meeting participants");
 }
+
+/// The recording's first promise and who owes it.
+fn owed_by(s: &MeetingsApp, m: &Meeting) -> (String, String) {
+    let receipt = m.notes.as_ref().unwrap().promises[0].receipt.clone();
+    let receipt = receipt.unwrap();
+    let rows = s.brain().list_promises(None).unwrap();
+    let row = rows.into_iter().find(|p| p.id == receipt).unwrap();
+    (receipt, row.promisor_id)
+}
+
+#[test]
+fn backfill_finishes_without_a_deleted_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = app(dir.path());
+    let gone = save(&s);
+    let kept = save(&s);
+    owner(&s);
+    fs::remove_dir_all(s.folder(gone.id)).unwrap();
+    ownership::backfill(&s).unwrap();
+    assert!(s.dir.join("promise-ownership-v1.json").exists());
+    let open = s.brain().list_open_reviews(Some(ownership::KIND)).unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].target_id, owed_by(&s, &kept).0);
+}
+
+#[test]
+fn backfill_keeps_an_answer_that_names_somebody_with_the_owners_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = app(dir.path());
+    let m = save(&s);
+    let (receipt, namesake) = owed_by(&s, &m);
+    ownership::ask(s.brain(), &receipt, "test").unwrap();
+    s.brain()
+        .answer_promise_reviews(
+            &notes::commit("answer", "test"),
+            std::slice::from_ref(&receipt),
+            Some(&namesake),
+            None,
+        )
+        .unwrap();
+    owner(&s);
+    // Enough distinct words on the other side to prove a call, so the rule alone would say "mine".
+    let mut call = s.get(m.id).unwrap();
+    call.segments[0].channel = Some("microphone".into());
+    for i in 0..20 {
+        let mut line = call.segments[0].clone();
+        line.channel = Some("system".into());
+        line.text = format!("The other side says sentence number {i}");
+        (line.start_ms, line.end_ms) = (60_000 + i * 1_000, 60_900 + i * 1_000);
+        call.segments.push(line);
+    }
+    s.save(&call).unwrap();
+    ownership::backfill(&s).unwrap();
+    assert_eq!(owed_by(&s, &m).1, namesake);
+    assert!(s.dir.join("promise-ownership-v1.json").exists());
+}

@@ -823,8 +823,6 @@ async fn set_settings(
     }
     write(&s.dir.join("preferences.json"), &merged)?;
     if merged.owner_name.is_some() && merged.owner_name != known_name {
-        let _guard = s.worker.lock().await;
-        ownership::backfill(&s)?;
         sync::filing::library(&s, true);
     }
     Ok(Json(merged))
