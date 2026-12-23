@@ -6,15 +6,13 @@ import { BUILTIN_ORDER, detectTrigger, hasMention, isNavigationCommand, isStanda
 import { useLanguage } from "../strings/language";
 import { AttachmentStrip } from "./Attachments";
 import { ComposerMenuList, useComposerMenu, workspaceOf, type ComposerMenuItem, type ComposerMenuSource } from "./ComposerMenu";
-import { DictateButton } from "./DictateButton";
 import { Icon } from "./Icon";
 import { SeasonalEdge } from "./SeasonalEdge";
-import { useDictation } from "./talk/useDictation";
 
 /** Pasted text this long becomes a file (T3 folds long pastes the same way). */
 export const FOLD_PASTE_CHARS = 32 * 1024;
 
-export function Composer({ onSend, history, onStash, onToggleMode, initialDraft = "", disabled = false, followUp = false, clearOnSubmit = false, voiceDraft, dictate, talk, leading, trailing, stop, attachments = [], onAttach, onRemoveAttachment, menu, onDraftChange, onDetachedDraft }: {
+export function Composer({ onSend, history, onStash, onToggleMode, initialDraft = "", disabled = false, followUp = false, clearOnSubmit = false, voiceDraft, leading, trailing, stop, attachments = [], onAttach, onRemoveAttachment, menu, onDraftChange, onDetachedDraft }: {
   onSend: (text: string, queue?: boolean) => void | boolean | Promise<void | boolean>;
   /** Earlier prompts of this chat, oldest first; ↑ and ↓ step through them when the caret is at the edge. */
   history?: string[];
@@ -28,12 +26,7 @@ export function Composer({ onSend, history, onStash, onToggleMode, initialDraft 
   followUp?: boolean;
   clearOnSubmit?: boolean;
   disabled?: boolean;
-  /** What Talk hears, while it is on. */
   voiceDraft?: string;
-  /** Turns speech into text on this Mac; without it there is no microphone here. */
-  dictate?: Parameters<typeof useDictation>[0];
-  /** The button that starts Talk. */
-  talk?: ReactNode;
   /** Controls in the lower toolbar, before and after the flexible spacer. */
   leading?: ReactNode;
   trailing?: ReactNode;
@@ -99,35 +92,17 @@ export function Composer({ onSend, history, onStash, onToggleMode, initialDraft 
     if (voiceEditor.current) grow(voiceEditor.current);
   }, [initialDraft, voiceDraft]);
 
-  function write(field: HTMLTextAreaElement, value: string, cursor: number, focus = true) {
+  function write(field: HTMLTextAreaElement, value: string, cursor: number) {
     editRevision.current++;
     field.value = value;
     onDraftChange?.(value);
     grow(field);
     field.setSelectionRange(cursor, cursor);
-    if (focus) field.focus();
+    field.focus();
     setHasDraft(value.trim().length > 0);
     setMentions((list) => list.filter((m) => hasMention(value, m.path)));
     track(field);
   }
-
-  /** Phrases that were said while a syllable was being typed. They go in when it is done. */
-  const said = useRef<string[]>([]);
-  /** Writes what was said where the caret is, apart from the words around it. The focus stays where it is. */
-  function writeSaid() {
-    const field = editor.current;
-    if (!field || composing.current || !said.current.length) return;
-    const before = field.value.slice(0, field.selectionStart), after = field.value.slice(field.selectionEnd);
-    const words = (/\S$/.test(before) ? " " : "") + said.current.splice(0).join(" ") + (/^\S/.test(after) ? " " : "");
-    recalling.current = null;
-    write(field, before + words + after, before.length + words.length, false);
-    if (!after) field.scrollTop = field.scrollHeight;
-  }
-  const dictation = useDictation(dictate, (text) => { said.current.push(text); writeSaid(); });
-  // Talk takes the microphone over.
-  const talking = voiceDraft !== undefined;
-  const { finish: endDictation } = dictation;
-  useEffect(() => { if (talking) endDictation(); }, [talking, endDictation]);
 
   function pick(item: ComposerMenuItem) {
     const field = editor.current;
@@ -163,8 +138,6 @@ export function Composer({ onSend, history, onStash, onToggleMode, initialDraft 
   function send(queue = false) {
     const field = editor.current;
     if (!field || disabled || submitting.current) return;
-    // Nothing goes out unread: with words still on their way, this only ends the dictation.
-    if (!endDictation()) return;
     if (composing.current) field.blur();
     const raw = field.value;
     if (!raw.trim() && attachments.length === 0) return;
@@ -302,15 +275,13 @@ export function Composer({ onSend, history, onStash, onToggleMode, initialDraft 
         setUnsent(items => items.filter(failed => failed.id !== item.id));
       }}>{t("restoreUnsent")}</button>
     </div>)}
-    {dictation.slow && <p className="chat-notice" role="status">{t("dictatePreparing")}</p>}
-    {dictation.error && <p className="chat-send-error" role="alert">{t(dictation.error === "mic" ? "dictateMicError" : "dictateError")}</p>}
     <div className="composer">
       <SeasonalEdge />
       {open && <ComposerMenuList id={listId} items={suggestions.items} active={current} status={suggestions.status} truncated={suggestions.truncated}
         onHover={setActive} onPick={pick} />}
       <div className="composer-writing-row">
-        {talking && <textarea ref={voiceEditor} aria-label={t("talkToArca")} value={voiceDraft} readOnly rows={1} placeholder={t("talkToArca")} />}
-        <textarea hidden={talking} style={talking ? { display: "none" } : undefined}
+        {voiceDraft !== undefined && <textarea ref={voiceEditor} aria-label={t("talkToArca")} value={voiceDraft} readOnly rows={1} placeholder={t("talkToArca")} />}
+        <textarea hidden={voiceDraft !== undefined} style={voiceDraft === undefined ? undefined : { display: "none" }}
         ref={editor}
         aria-label={t("talkToArca")}
         placeholder={t("talkToArca")}
@@ -341,7 +312,6 @@ export function Composer({ onSend, history, onStash, onToggleMode, initialDraft 
           composing.current = false;
           clearBoundary();
           commitFrame.current = requestAnimationFrame(() => { commitFrame.current = null; });
-          if (said.current.length) requestAnimationFrame(writeSaid);
           track(event.currentTarget);
         }}
         onKeyDown={keyDown}
@@ -354,10 +324,8 @@ export function Composer({ onSend, history, onStash, onToggleMode, initialDraft 
       <div className="composer-tools">
         <div className="composer-tools-left">{leading}</div>
         <div className="composer-tools-right">{trailing}
-          {dictate && <DictateButton dictation={dictation} disabled={disabled || talking} onStart={() => editor.current?.focus()} />}
-          {talk}
           {stop && <button type="button" className="composer-stop-task" onClick={stop} title={t("chatStopTask")} aria-label={t("chatStopTask")}><Icon name="stop" /></button>}
-          {(!stop || followUp) && <button type="button" className="button primary send-button" disabled={disabled || talking || !canSend} onClick={() => send()} title={followUp ? t("queueShortcut") : t("send")}>
+          {(!stop || followUp) && <button type="button" className="button primary send-button" disabled={disabled || voiceDraft !== undefined || !canSend} onClick={() => send()} title={followUp ? t("queueShortcut") : t("send")}>
             <Icon name="arrow" /><span className="visually-hidden">{t("send")}</span>
           </button>}
         </div>
