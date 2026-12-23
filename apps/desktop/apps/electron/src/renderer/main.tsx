@@ -19,10 +19,14 @@ import "./shell.css";
 const root = document.getElementById("root");
 if (!root) throw new Error("The application root is missing.");
 
+// The Notetaker is what opens first. Its code loads beside the data stack and the empty frame waits for it.
+const notetaker = import("@arca/desktop/src/screens/Library").catch(() => undefined);
+
 let electron: ElectronRuntime | undefined;
 if (isElectronRuntime() && window.arca) {
   electron = await createElectronRuntime();
 }
+await notetaker;
 
 // index.html paints an empty frame before any of this loads; the first render takes its place.
 const bootFrame = document.getElementById("boot-frame");
