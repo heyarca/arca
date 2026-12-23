@@ -4,7 +4,6 @@
   border-radius: 8px; background: transparent; color: var(--dim); font: 500 13px/20px var(--font); cursor: pointer; }
 .memory-new-note:hover { background: var(--surface); color: var(--ink); }
 .memory-new-note .icon { width: 15px; height: 15px; }
-.memory-notes-bar { align-items: center; }
 
 .note-editor { position: relative; display: flex; flex-direction: column; min-height: 100%; }
 .note-editor-top { display: flex; justify-content: flex-end; min-height: 28px; padding: 10px 24px 0; }

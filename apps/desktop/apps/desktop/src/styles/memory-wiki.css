@@ -94,5 +94,5 @@
 .memory-notes-text p { margin: 0; font: 400 13px/18px var(--font); color: var(--mute); }
 .memory-notes-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .memory-notes-actions .button { max-width: 100%; overflow-wrap: anywhere; }
-.memory-notes-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 10px 12px 0 24px; font: 400 13px/18px var(--font); color: var(--mute); }
+.memory-notes-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 8px 12px 0 24px; font: 400 13px/18px var(--font); color: var(--mute); }
 .memory-more { margin: 8px 10px 0; }
