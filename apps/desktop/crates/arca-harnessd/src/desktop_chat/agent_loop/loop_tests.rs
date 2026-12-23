@@ -993,6 +993,33 @@ async fn a_main_chat_that_starts_to_bill_waits_for_a_pick_and_writes_on_it_befor
     assert_eq!(f.view(&main).await["provider"], "claude");
 }
 
+#[tokio::test]
+async fn a_main_chat_that_only_the_phone_had_goes_on_with_the_pick() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let f = Fixture::new(json!([api_key(), own_endpoint()]));
+    f.rules(says(OFFER));
+    let main = "a".repeat(64);
+    let part = json!({"thread":main,"id":uuid::Uuid::new_v4().to_string(),"role":"user",
+        "at":schedule::iso_ms(NOW),"offset":0,"bytes":STANDARD.encode("안녕"),"last":true});
+    let page = serde_json::from_value(json!({"cursor":null,"part":part})).unwrap();
+    let synced = chat_sync::exchange_page(f.s.clone(), page);
+    assert!(synced.is_ok());
+    let claim = serde_json::from_value(json!({ "threadId": main })).unwrap();
+    let claimed = claim_main(State(f.s.clone()), Json(claim)).await;
+    assert_eq!(claimed.0["threadId"], main.as_str());
+
+    let opus = json!({"instanceId":"claude","model":"claude-opus-5-5"});
+    let _ = pick_model(State(f.s.clone()), choice("claude", "claude-opus-5-5")).await;
+    f.say(&main, "오늘 뭐 있어?", true).await;
+    f.idle().await;
+    let made = f.requests("orchestration.launchThread");
+    assert_eq!(made.len(), 1);
+    assert_eq!(
+        (&made[0]["threadId"], &made[0]["modelSelection"]),
+        (&json!(main), &opus)
+    );
+}
+
 // --- Mornings and deadlines ------------------------------------------------------------------------
 
 #[tokio::test]

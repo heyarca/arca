@@ -69,6 +69,19 @@ pub(in crate::desktop_chat) fn pick(state: &std::path::Path, picked: Picked) -> 
     new
 }
 
+/// The pick a message in this chat runs on when it names no model itself, as one from the phone.
+pub(in crate::desktop_chat) fn pick_for(
+    state: &std::path::Path,
+    id: &str,
+    sel: Option<&Selection>,
+) -> Option<Picked> {
+    let named =
+        sel.is_some_and(|s| s.provider.is_some() || s.model.is_some() || s.subscription_only);
+    let book = captain::load(state);
+    let main = book.main.as_deref() == Some(id);
+    book.picked.filter(|_| main && !named)
+}
+
 /// `POST /v3/chat/main/model`: the person picked this model for the main chat. Their next message
 /// says so too, but Arca may have something to say before that.
 pub(in crate::desktop_chat) async fn pick_model(

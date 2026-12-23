@@ -289,8 +289,15 @@ pub(super) async fn prepare_continuation(
         return Ok(());
     };
     let rpc = s.rpc().await?;
-    let defaults = Selection::default();
-    let (model, mode) = choose(&rpc, selection.unwrap_or(&defaults)).await?;
+    let mut own = Selection::default();
+    let wanted = match agent_loop::pick_for(&s.state, id, selection) {
+        Some(theirs) => {
+            theirs.choose(&mut own);
+            &own
+        }
+        None => selection.unwrap_or(&own),
+    };
+    let (model, mode) = choose(&rpc, wanted).await?;
     let project = rpc.unary("projects.ensureScratch", &json!({})).await?;
     let title: String = first["markdown"]
         .as_str()

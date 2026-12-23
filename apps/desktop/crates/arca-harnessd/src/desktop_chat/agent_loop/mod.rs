@@ -28,7 +28,7 @@ pub(super) use blocks::{Kind, choices_as_text, task_blocks, visible};
 pub(super) use context::context;
 pub(super) use main_chat::{
     Picked, claim_main, forget, is_main, messages, model as main_model, one_line, open_main,
-    own_message, pick, pick_model, show_main, show_row,
+    own_message, pick, pick_for, pick_model, show_main, show_row,
 };
 pub(super) use owner::is_owner;
 pub(super) use tasks::{
