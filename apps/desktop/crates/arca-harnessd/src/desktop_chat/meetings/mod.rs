@@ -24,6 +24,7 @@ mod inference;
 mod language;
 mod live;
 mod notes;
+mod ownership;
 mod participants;
 use participants::Participant;
 mod promises;
@@ -568,6 +569,12 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
     }
     // The saved audio-retention policy applies on its own, like the Swift app's janitor.
     sync::filing::library(&app, false);
+    if let Err(error) = ownership::backfill(&app) {
+        eprintln!(
+            "Arca meetings: could not classify existing promise ownership ({})",
+            error.0
+        );
+    }
     retention::autorun(&app);
     gmail::autorun(&app);
     let gmail = gmail::router(app.clone());

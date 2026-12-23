@@ -143,3 +143,5 @@ pnpm --filter @arca/desktop test src/test/main-chat.test.tsx
 ```
 
 The scripted engine does not show how a real model words things, so try a change to a prompt with a real one. Use a temporary profile and made-up recordings, never the profile of an installed app. The loop writes what it does to the daemon's log, in lines that start with `Arca loop:`.
+
+Meeting promises with uncertain ownership stay out of owner briefings until the person answers the recording's ownership question. A cited microphone line is accepted only when the recording has enough distinct system-channel evidence and is not an echo. Phone items require a single voice.

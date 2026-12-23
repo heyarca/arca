@@ -119,6 +119,15 @@ pub(in crate::desktop_chat) fn commitments(
             let mine = mine(&name, names);
             (name, mine)
         };
+        if memory
+            .store
+            .list_open_reviews(Some("promise_owner"))
+            .unwrap_or_default()
+            .iter()
+            .any(|review| review.target_id == p.id)
+        {
+            continue;
+        }
         let row = memory.promise_json(&p);
         // A to-do the person typed has no source but itself.
         let from = row["source"]["title"].as_str().map(|t| clip(t, 80));

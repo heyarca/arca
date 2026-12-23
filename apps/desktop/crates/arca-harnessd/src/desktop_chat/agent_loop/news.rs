@@ -90,7 +90,13 @@ impl Ledger {
                     let saved = Saved {
                         open: matches!(p.status, PromiseStatus::Open | PromiseStatus::Snoozed),
                         due: due.or(p.due_local_date),
-                        theirs: p.promisor_id == memory.owner,
+                        theirs: p.promisor_id == memory.owner
+                            && memory
+                                .store
+                                .list_open_reviews(Some("promise_owner"))
+                                .unwrap_or_default()
+                                .iter()
+                                .all(|review| review.target_id != p.id),
                     };
                     (p.id, saved)
                 })
