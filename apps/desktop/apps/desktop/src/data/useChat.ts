@@ -100,9 +100,10 @@ export function useChat(data: DesktopData, showing = true) {
   // The daemon can also start the main chat itself, when it has something to say first.
   const main = Array.isArray(threads) ? threads.find((row) => row.isMain && !row.archived)?.id : undefined;
   useEffect(() => { if (main && main !== mainThreadId()) setSidebarPrefs({ mainThread: main }); }, [main]);
-  /// The project ids asked about so far; null until the list has been read, which the poll below repeats while the
-  /// engine is still starting.
+  /// The project ids asked about so far; null until the list has been read once.
   const projectsRead = useRef<Set<string> | null>(null);
+  /// The list has to be read (again). The poll below repeats it until that worked, also while the engine is still starting.
+  const projectsDue = useRef(true);
   const projectRequest = useRef<{ controller: AbortController; done: Promise<void> } | null>(null);
   const loadProjects = useCallback(() => {
     if (!data.listProjects) return Promise.resolve();
@@ -116,6 +117,7 @@ export function useChat(data: DesktopData, showing = true) {
         try {
           const value = await list(signal);
           if (!signal.aborted) {
+            projectsDue.current = false;
             projectsRead.current = new Set([...(projectsRead.current ?? []), ...value.map((project) => project.id)]);
             setProjects(value);
             setTarget((current) => current.workspace === "worktree" &&
@@ -146,7 +148,7 @@ export function useChat(data: DesktopData, showing = true) {
   // The sidebar follows the engine: status, unread and the order change while a run works elsewhere.
   useEffect(() => pollWhileVisible(() => {
     void loadThreads();
-    if (!projectsRead.current) void loadProjects();
+    if (projectsDue.current) void loadProjects();
   }, LIST_POLL_MS, false), [loadThreads, loadProjects]);
   // A project added elsewhere (the phone, another window, an agent) shows up with the first chat in it.
   useEffect(() => {
@@ -156,6 +158,7 @@ export function useChat(data: DesktopData, showing = true) {
     if (!fresh.length) return;
     // Asked once: a chat without a project belongs to one the list never names.
     for (const id of fresh) known.add(id);
+    projectsDue.current = true;
     void loadProjects();
   }, [threads, loadProjects]);
   const addProject = useCallback(async () => {
@@ -210,6 +213,7 @@ export function useChat(data: DesktopData, showing = true) {
     projectRequest.current?.controller.abort();
     projectRequest.current = null;
     projectsRead.current = null;
+    projectsDue.current = true;
     setProjects([]);
     setTarget({ projectId: null, workspace: "folder", baseRef: null });
     void loadProjects();

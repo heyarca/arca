@@ -285,6 +285,28 @@ describe("projects", () => {
     expect(signals.map((signal) => signal.aborted)).toEqual(reason === "unmount" ? [true] : [true, false]);
   });
 
+  it("asks again about a project added elsewhere when reading the list failed", async () => {
+    vi.useFakeTimers();
+    const rows: ChatThread[] = [];
+    let down = false;
+    const listProjects = vi.fn(async () => { if (down) throw new Error("engine starting"); return rows.length ? [{ id: "b", title: "Beta", workspaceRoot: "/b" }] : []; });
+    render(<App data={fixtureData({ listChatThreads: async () => structuredClone(rows), listProjects })} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    down = true;
+    rows.push({ ...threads[0]!, id: "phone", title: "From the phone", projectId: "b" });
+    // The poll that finds the chat, and every try of the look it starts.
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
+    expect(listProjects.mock.calls.length).toBeGreaterThanOrEqual(4);
+    down = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    fireEvent.click(screen.getByRole("button", { name: labels.projects }));
+    expect(screen.getByRole("menuitem", { name: "Beta" })).toBeTruthy();
+    const calls = listProjects.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(listProjects).toHaveBeenCalledTimes(calls);
+  });
+
   it("learns a project added elsewhere with the first chat in it, and asks only once about a chat without one", async () => {
     vi.useFakeTimers();
     const rows: ChatThread[] = [{ ...threads[0]!, projectId: "scratch" }];
