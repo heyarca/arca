@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
-import { buildSection, dossierOf, promiseGroups, searchIndex, sortedDecisions } from "../data/memory";
-import type { MemoryDay, MemoryDecision, MemoryIndex, MemoryPage, MemoryPromise } from "../data/memory";
+import { buildSection, promiseGroups, searchIndex, sortedDecisions } from "../data/memory";
+import type { MemoryClaim, MemoryDay, MemoryDecision, MemoryIndex, MemoryPage, MemoryPromise } from "../data/memory";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
 
@@ -78,23 +78,6 @@ describe("Memory data mapping", () => {
     expect(searchIndex(index(), "friday").decisions.map((d) => d.id)).toEqual(["d-new"]);
     expect(searchIndex(index(), "Billing").others.map((e) => e.id)).toEqual(["topic"]);
   });
-
-  it("maps a Brain person page onto the Living Dossier with chat links and both promise directions", () => {
-    const page: MemoryPage = {
-      entity: { id: "late", kind: "person", name: "Late Lee" },
-      facts: [{ ...decision("c1", "Designer", at(-20)), predicate: "role", subjectId: "late" }],
-      history: [],
-      owedBy: [promise("p-late", "late", "me", at(-1)), promise("third", "late", "other", at(2))],
-      owedTo: [promise("p-later", "me", "late", at(9))],
-      events: [{ eventId: "e1", channel: "t3", occurredAt: at(-1), threadId: "thread-1", title: "Pilot planning" }],
-      links: [{ id: "acme", kind: "org", name: "Acme" }],
-    };
-    const dossier = dossierOf(page, "me", { name: "Acme" });
-    expect(dossier.person).toMatchObject({ displayName: "Late Lee", affiliation: "Acme", openPromises: 2 });
-    expect(dossier.promises.map((p) => [p.id, p.direction])).toEqual([["p-late", "owedToMe"], ["p-later", "owedByMe"]]);
-    expect(dossier.conversations[0]).toMatchObject({ threadId: "thread-1", title: "Pilot planning" });
-    expect(dossier.facts[0]).toMatchObject({ predicate: "role", value: "Designer", source: "ai" });
-  });
 });
 
 function memoryData(state: { index: MemoryIndex }) {
@@ -111,7 +94,12 @@ function memoryData(state: { index: MemoryIndex }) {
 // The app opens on the Notetaker; the Wiki is its other side.
 const openWiki = async () => fireEvent.click(await screen.findByRole("button", { name: labels.libraryUiWiki }));
 
+// Dates leave out the current year, so these stand still in one.
+const inDecember = () => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(NOW); };
+
 describe("the Wiki side", () => {
+  beforeEach(inDecember);
+
   it("says the memory cannot be read instead of inventing pages", async () => {
     render(<App data={fixtureData()} />);
     await openWiki();
@@ -137,9 +125,7 @@ describe("the Wiki side", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Pilot/ }));
     fireEvent.click(await within(screen.getByRole("article")).findByRole("button", { name: /launch on Monday/ }));
     const page = screen.getByRole("article");
-    const declaration = page.querySelector(".memory-declaration")!;
-    expect(declaration.textContent).toBe("We decided to launch on Monday.");
-    expect(declaration.getAttribute("data-struck")).toBe("true");
+    expect(within(page).getByRole("heading", { name: "We decided to launch on Monday." }).getAttribute("data-struck")).toBe("true");
     expect(within(page).getByRole("heading", { name: labels.memoryHistory })).toBeTruthy();
     fireEvent.click(within(page).getByRole("button", { name: labels.memoryReplacedBy }));
     expect(await within(page).findByText("Why: QA needs two more days")).toBeTruthy();
@@ -181,6 +167,8 @@ describe("the Wiki side", () => {
 });
 
 describe("Memory spec 2026-12-01", () => {
+  beforeEach(inDecember);
+
   const meetings = {
     list: async () => ({ meetings: [
       { id: "m3", createdAt: at(-1), phase: "complete" as const, title: "Pilot planning", tldr: null, durationMs: 32 * 60_000, provider: null, model: null },
@@ -236,11 +224,11 @@ describe("Memory spec 2026-12-01", () => {
     fireEvent.click(await list.findByRole("button", { name: labels.memoryEarlier }));
     // The last page is in, so nothing earlier is offered.
     await waitFor(() => expect(rows()).toEqual([
-      ["Monday, November 30, 2026", "Pilot planning · Tax filing"], ["Sunday, November 29, 2026", "Quiet day."], ["Friday, October 2, 2026", "Pilot planning"],
+      ["Monday, November 30", "Pilot planning · Tax filing"], ["Sunday, November 29", "Quiet day."], ["Friday, October 2", "Pilot planning"],
     ]));
     fireEvent.click(list.getByRole("button", { name: /November 30/ }));
     const page = within(screen.getByRole("article"));
-    expect(page.getByText("We decided to launch on Friday.").className).toContain("memory-declaration");
+    expect(page.getByRole("button", { name: "We decided to launch on Friday." })).toBeTruthy();
     expect(page.getByRole("button", { name: /Tax filing/ })).toBeTruthy();
     fireEvent.click(page.getByRole("button", { name: "Late Lee" }));
     expect(await page.findByRole("heading", { name: "Late Lee" })).toBeTruthy();
@@ -257,10 +245,83 @@ describe("Memory spec 2026-12-01", () => {
     await openWiki();
     fireEvent.click(await screen.findByRole("button", { name: /^Late Lee/ }));
     const page = screen.getByRole("article");
-    expect(await within(page).findByRole("heading", { name: "Episodes" })).toBeTruthy();
+    expect(await within(page).findByRole("heading", { name: labels.memoryHappened })).toBeTruthy();
     const episodes = within(page).getAllByRole("button", { name: /Pilot planning|Estimate follow-up/ });
     expect(episodes[0]!.textContent).toContain("Pilot planning");
     fireEvent.click(episodes[0]!);
     expect(await screen.findByText(labels.meetingImport)).toBeTruthy();
+  });
+});
+
+describe("a page in the Wiki", () => {
+  beforeEach(inDecember);
+  const recording = { ...source, eventId: "e2", channel: "recording" as const, threadId: null, meetingId: "m3", title: "Pilot planning", quote: "", before: "", after: "" };
+  const role = (id: string, value: string, extra: Partial<MemoryClaim> = {}): MemoryClaim =>
+    ({ ...decision(id, value, at(-20)), subjectId: "late", slotKey: "late\u001frole", predicate: "role", ...extra });
+  const late: MemoryPage = {
+    entity: { id: "late", kind: "person", name: "Late Lee" },
+    facts: [role("r3", "Design lead", { validFrom: at(-3) }), { ...role("n1", "Late Lee prefers evening calls"), slotKey: "n", predicate: "note" }],
+    // Correcting the role closed its old row twice: what Arca believed, and what was true until then.
+    history: [role("r1", "Designer", { superseded: true }), role("r2", "Designer", { validTo: at(-3) })],
+    owedBy: [promise("p-late", "late", "me", at(-1)), promise("p-other", "late", "soon", at(3))],
+    owedTo: [promise("p-later", "me", "late", at(9))],
+    events: [{ eventId: "e2", channel: "recording", occurredAt: at(-1), threadId: null, meetingId: "m3", title: "Pilot planning", tldr: "- Agreed the **scope**.\n- Friday it is." },
+      { eventId: "e1", channel: "t3", occurredAt: Date.parse("2025-12-30T09:00:00Z"), threadId: "thread-1", title: "Estimate" }],
+    links: [{ id: "acme", kind: "org", name: "Acme" }, { id: "proj", kind: "project", name: "Pilot" }],
+  };
+  const open = async (data: ReturnType<typeof memoryData>, name: RegExp) => {
+    render(<App data={data} />);
+    await openWiki();
+    fireEvent.click(await screen.findByRole("button", { name }));
+    return within(screen.getByRole("article"));
+  };
+  const lines = (page: ReturnType<typeof within>, title: string) =>
+    [...page.getByRole("heading", { name: title }).closest("section")!.querySelectorAll("li")].map((row) => [...row.querySelectorAll("span")].map((part) => part.textContent));
+
+  it("says who someone is, what is open between you, and what happened, each said once", async () => {
+    const page = await open({ ...memoryData({ index: index() }), memoryEntity: async () => late }, /^Late Lee/);
+    expect(await page.findByRole("button", { name: "Acme" })).toBeTruthy();
+    expect(page.getByRole("button", { name: "Pilot" })).toBeTruthy();
+    expect(page.getByText("Designer until Nov 28")).toBeTruthy();
+    expect(page.getAllByText(/Designer until/)).toHaveLength(1);
+    expect(lines(page, labels.memoryOpenPromises)).toEqual([
+      ["Action p-late", "Owed to me · Overdue · Due Nov 30"], ["Action p-other", "Late Lee → Soon Seo · Due Dec 4"], ["Action p-later", "I owe · Due Dec 10"],
+    ]);
+    expect(lines(page, labels.memoryRemembered)).toEqual([["Late Lee prefers evening calls", "Chat · Nov 30"]]);
+    // A summary is Markdown; the row has its words. Last year's day names its year.
+    expect(lines(page, labels.memoryHappened)).toEqual([["Pilot planning", "Recording · Nov 30", "Agreed the scope. Friday it is."], ["Estimate", "Chat · Dec 30, 2025"]]);
+  });
+
+  it("opens the recording a promise was made in", async () => {
+    const state = index();
+    state.promises = [{ ...promise("p-late", "late", "me", at(2)), source: recording }];
+    const page = await open({ ...memoryData({ index: state }), memoryEntity: async () => ({ ...late, owedBy: state.promises, owedTo: [] }), localMeetings: {
+      list: async () => ({ meetings: [{ id: "m3", createdAt: at(-1), phase: "complete", title: "Pilot planning", tldr: null, provider: null, model: null }], promises: [] }),
+      detail: async () => { throw new Error("not used"); }, import: async () => "", retry: async () => "", automatic: async () => true, setAutomatic: async (v: boolean) => v,
+    } }, /^Late Lee/);
+    fireEvent.click(await page.findByRole("button", { name: /Action p-late/ }));
+    expect(page.getByText(/Pilot planning · Nov 30/)).toBeTruthy();
+    fireEvent.click(page.getByRole("button", { name: labels.memoryOpenRecording }));
+    expect(await screen.findByText(labels.meetingImport)).toBeTruthy();
+  });
+
+  it("knows the person using Arca by more than one name", async () => {
+    const state = index();
+    state.entries.push({ id: "said-me", kind: "person", name: "Me", lastAt: at(0), role: null, org: null });
+    state.promises = [promise("p-said", "said-me", "late", at(2))];
+    const page = await open({ ...memoryData({ index: state }), memoryEntity: async () => ({ ...late, owedBy: [], owedTo: state.promises }) }, /^Late Lee/);
+    expect(await page.findByText("I owe · Due Dec 3")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Me" })).toBeNull();
+    expect(searchIndex(state, "me").people.map((p) => p.id)).not.toContain("said-me");
+  });
+
+  it("says when a page could not be read, under its name, and reads it again", async () => {
+    let down = true;
+    const page = await open({ ...memoryData({ index: index() }), memoryEntity: async () => { if (down) throw new Error("offline"); return late; } }, /^Late Lee/);
+    expect((await page.findByRole("alert")).textContent).toBe(labels.loadError);
+    expect(page.getByRole("heading", { name: "Late Lee" })).toBeTruthy();
+    down = false;
+    fireEvent.click(page.getByRole("button", { name: labels.tryAgain }));
+    expect(await page.findByText("Designer until Nov 28")).toBeTruthy();
   });
 });

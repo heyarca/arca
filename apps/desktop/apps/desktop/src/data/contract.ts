@@ -124,7 +124,6 @@ export type ChatThread = Omit<NativeChatThread, "messages"> & {
   limitHit?: { runId: string; message?: string | null; resetAt?: string | null } | null;
   /** The run that ignored Stop; Force stop is offered for it. */
   stopUnresponsive?: string | null;
-  reactions?: Record<string, import("./brain").ReactionEmoji>;
   missingChanges?: boolean;
   checkpointTurns?: { runId: string; ordinal: number }[];
   projectId?: string;

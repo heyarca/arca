@@ -71,8 +71,8 @@ describe("Memory with an Obsidian vault", () => {
   it("lists daily notes in Biography, also on days Arca knows nothing about, and opens them", async () => {
     await act(async () => { render(<MemoryWiki data={data(notesApi(connected))} />); });
     await act(async () => { fireEvent.click(screen.getByRole("tab", { name: labels.memoryBiography })); });
-    fireEvent.click(await screen.findByRole("button", { name: /November 24, 2026/ }));
-    expect(await screen.findByRole("heading", { name: /November 24, 2026/ })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: /November 24/ }));
+    expect(await screen.findByRole("heading", { name: /November 24/ })).toBeTruthy();
     await act(async () => { fireEvent.click(within(screen.getByRole("article")).getByRole("button", { name: new RegExp(labels.memoryDailyNote) })); });
     expect(await screen.findByRole("heading", { name: "Daily/2026-11-24.md" })).toBeTruthy();
   });

@@ -6,10 +6,9 @@ import { HighlightBar } from "../components/HighlightBar";
 import {
   BRAIN_LABELS,
   buildHighlightRequestFor,
-  buildReactionRequest,
   highlightByteRange,
 } from "../data/brain";
-import type { HighlightAction, HighlightSelection, MessageRef } from "../data/brain";
+import type { HighlightAction, HighlightSelection } from "../data/brain";
 
 const en = (key: keyof typeof BRAIN_LABELS) => BRAIN_LABELS[key].en;
 
@@ -104,12 +103,4 @@ it("hides the bar for selections outside a message and on Escape", () => {
   fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.queryByRole("toolbar", { name: en("highlightBar") })).toBeNull();
   expect(onGesture).not.toHaveBeenCalled();
-});
-
-it("still builds the reaction wire request the engine accepts", () => {
-  const message: MessageRef = { threadId: "thread-01", messageId: "msg-42", sourceRevision: "3" };
-  expect(buildReactionRequest(message, "🧠", "add", { collectionId: "personal-01", commandId: "cmd-r1" })).toMatchObject({
-    kind: "reaction", collectionId: "personal-01", commandId: "cmd-r1", emoji: "🧠", operation: "add",
-    target: { threadId: "thread-01", messageId: "msg-42", sourceRevision: "3" },
-  });
 });

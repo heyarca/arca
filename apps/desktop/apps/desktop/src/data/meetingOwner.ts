@@ -13,6 +13,11 @@ const titles = new Set([
 const separators = [" and ", " 및 ", "&", "/", "·", "+", ";", "，", "、", "／", "＆"];
 const compoundSurnames = new Set(["남궁", "제갈", "선우", "황보", "독고", "사공", "서문", "동방"]);
 
+/** A name that is only a word for oneself, like "Me" or "나". */
+export function isSelfWord(name: string): boolean {
+  return selfWords.has(normalize(name));
+}
+
 /** The owner's items: named after them, "me", or nobody in particular. */
 export function isMeetingOwner(assignee: string | null | undefined, ownerName: string): boolean {
   const raw = (assignee ?? "").trim();

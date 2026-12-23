@@ -19,5 +19,4 @@
 .gesture-highlight-action:hover { background: var(--surface3); }
 .gesture-highlight-action .gesture-emoji { font-size: 15px; }
 
-.gesture-highlight-action:focus-visible,
-.dossier-cite-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.gesture-highlight-action:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }

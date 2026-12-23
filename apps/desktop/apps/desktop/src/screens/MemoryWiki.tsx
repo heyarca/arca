@@ -1,16 +1,17 @@
 import { pollWhileVisible } from "../data/visiblePolling";
-import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
-import { ArcaPet } from "../components/ArcaPet";
+import { parse, toPlainText } from "@arca/markdown/core";
+import { createContext, Fragment, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import type { ContextType, ReactNode } from "react";
 import { Icon } from "../components/Icon";
 import { SearchField } from "../components/SearchField";
-import { PREDICATE_LABELS } from "../data/brain";
+import { CHANNEL_LABELS, PREDICATE_LABELS } from "../data/brain";
 import type { DesktopData } from "../data/contract";
 import { MeetingHandoffContext } from "../data/meetingHandoff";
+import { isSelfWord } from "../data/meetingOwner";
 import {
-  buildSection, decisionHistory, entityName, hasMemory, isOverdue, isOwnersPromise, liveBrain, searchIndex, sortedDecisions, timezoneOffset,
+  buildSection, comparePromises, decisionHistory, earlierValues, entityName, hasMemory, isListed, isOverdue, isOwner, isOwnersPromise, searchIndex, sortedDecisions, timezoneOffset,
 } from "../data/memory";
-import type { MemoryClaim, MemoryData, MemoryDay, MemoryDecision, MemoryIndex, MemoryPage, MemoryPromise, MemorySource, SectionRow } from "../data/memory";
+import type { MemoryClaim, MemoryData, MemoryDay, MemoryEpisode, MemoryIndex, MemoryKind, MemoryPage, MemoryPromise, MemorySource, SectionRow } from "../data/memory";
 import { prepareNoteMarkdown } from "../data/notes";
 import type { NoteRow, NotesData, NotesSnapshot } from "../data/notes";
 import { useMemoryIndex } from "../data/useMemoryIndex";
@@ -24,8 +25,8 @@ import { ImportedGroup } from "../components/MemoryImport";
 import type { ImportedDocument } from "../data/memoryImport";
 import { locale } from "../strings/catalog";
 import type { Language, StringKey } from "../strings/catalog";
+import { dayLabel } from "../strings/format";
 import { useLanguage } from "../strings/language";
-import { Dossier } from "./Dossier";
 import "../styles/memory-wiki.css";
 
 const MarkdownPanel = lazy(() => import("../components/MarkdownPanel").then((m) => ({ default: m.MarkdownPanel })));
@@ -51,20 +52,43 @@ const SEGMENTS: { id: MemorySegment; label: StringKey }[] = [
   { id: "notes", label: "memoryMine" },
 ];
 const REFRESH_MS = 3000;
-/** Opens one of the person's own notes from an episode row (Biography, a person or project page). */
-const OpenMyNote = createContext<((id: string) => void) | null>(null);
+/** Opens what an entry came from: the person's own note, a recording or a chat. Undefined when it cannot. */
+const OpenSource = createContext<(source: { threadId: string | null; meetingId?: string | null; noteId?: string | null } | null | undefined) => (() => void) | undefined>(() => undefined);
 
 function fill(template: string, values: Record<string, string>) {
   return template.replace(/\{(\w+)\}/g, (whole, key: string) => values[key] ?? whole);
 }
+/** "Dec 18", with the year when it is not this one. */
 function day(ms: number, lang: Language) {
-  return new Intl.DateTimeFormat(locale[lang], { month: "short", day: "numeric", year: "numeric" }).format(new Date(ms));
+  const at = new Date(ms);
+  return new Intl.DateTimeFormat(locale[lang], { month: "short", day: "numeric", ...(at.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) }).format(at);
 }
+/** When a promise is due; null when nobody said. */
 function dueLabel(p: MemoryPromise, lang: Language, t: (key: StringKey) => string) {
-  if (p.dueAt !== null) return fill(t("memoryDue"), { date: day(p.dueAt, lang) });
-  if (p.dueLocalDate) return fill(t("memoryDue"), { date: day(Date.parse(`${p.dueLocalDate}T12:00:00`), lang) });
-  return t("memoryNoDue");
+  const date = p.dueAt !== null ? day(p.dueAt, lang) : p.dueLocalDate ? dayLabel(p.dueLocalDate, lang) : null;
+  if (!date) return null;
+  return (isOverdue(p) ? `${t("memoryOverdue")} · ` : "") + fill(t("memoryDue"), { date });
 }
+/** What a promise is to the person using Arca, and who else is in it: who owes it first when it is between two others. */
+function sides(index: MemoryIndex, p: MemoryPromise, ownerName: string | null) {
+  const mine = isOwnersPromise(index, p, ownerName);
+  const forMe = !mine && isOwner(index, p.beneficiaryId, ownerName);
+  // A side nobody named is a topic, not someone.
+  const others = [...(mine ? [] : [p.promisorId]), ...(forMe ? [] : [p.beneficiaryId])]
+    .flatMap((id) => index.entries.filter((e) => e.id === id && e.kind !== "topic" && isListed(index, e)));
+  return { label: mine ? "memoryIOwe" as const : forMe ? "memoryOwedToMe" as const : null, others };
+}
+/** A promise's grey line: "I owe · Hana Kim · Due Dec 25". Hana's own page leaves her name out, unless it says who owes whom. */
+function usePromiseLine(index: MemoryIndex) {
+  const { t, lang } = useLanguage();
+  const ownerName = useContext(MeetingHandoffContext)?.ownerName ?? null;
+  return (p: MemoryPromise, pageId?: string) => {
+    const { label, others } = sides(index, p, ownerName);
+    return [label && t(label), others.filter((e) => others.length > 1 || e.id !== pageId).map((e) => e.name).join(" → "), dueLabel(p, lang, t)].filter(Boolean).join(" · ");
+  };
+}
+/** Notes are Markdown; a row says only their words. */
+const plain = (markdown: string) => toPlainText(parse(markdown, { profile: "arca" }), "search");
 function countLabel(count: number, t: (key: StringKey) => string) {
   return count === 1 ? t("memoryPromiseCountOne") : fill(t("memoryPromiseCount"), { count: String(count) });
 }
@@ -148,7 +172,7 @@ export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, 
   const unavailable = !memory || (failed && !index);
   const brainEmpty = unavailable || !index || index.entries.length === 0;
   const onNew = mineApi ? startNote : undefined;
-  const banner = snap ? <NotesBanner snap={snap} brainEmpty={brainEmpty} onConnect={connect} onDisconnect={disconnect} onNew={onNew} />
+  const banner = snap ? <NotesBanner snap={snap} offer={!selection} brainEmpty={brainEmpty} onConnect={connect} onDisconnect={disconnect} onNew={onNew} />
     : onNew ? <div className="memory-notes-bar"><NewNoteButton onNew={onNew} /></div> : null;
   const people = (index?.entries ?? []).filter((e) => e.kind === "person").map((e) => ({ id: e.id, name: e.name }));
   const minePage = (selected: Selection) => mineApi && selected?.kind === "mynote"
@@ -168,13 +192,16 @@ export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, 
       noteRows={noteRows.filter((n) => n.section === segment)} snap={snap} selection={selection} onOpen={open} />);
   const page = minePage(selection) ?? (selection?.kind === "note" && notesApi ? <NotePage key={selection.id} data={data} api={notesApi} id={selection.id}
     title={noteRows.find((n) => n.id === selection.id)?.title} onOpen={open} />
-    : selection?.kind === "biography" ? <BiographyPage day={biography.days?.find((d) => d.key === selection.id)} index={index} snap={snap}
-      onOpen={open} onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />
-    : index && memory && selection ? <Detail key={`${selection.kind}:${selection.id}`} memory={memory} index={index} selection={selection} onOpen={open} onForgot={rescan}
-      onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />
+    : selection?.kind === "biography" ? <BiographyPage day={biography.days?.find((d) => d.key === selection.id)} index={index} snap={snap} onOpen={open} />
+    : index && memory && selection ? <Detail key={`${selection.kind}:${selection.id}`} memory={memory} index={index} selection={selection} onOpen={open} onForgot={rescan} />
     : <p className="memory-pick">{t("memoryPick")}</p>);
-  const openMyNote = mineApi ? (id: string) => { setSegment("notes"); setQuery(""); setSelection({ kind: "mynote", id }); } : null;
-  return <OpenMyNote.Provider value={openMyNote}><div className="swiftLib memory-lib" data-detail={selection ? "open" : undefined}>
+  const openSource: ContextType<typeof OpenSource> = (source) => {
+    const { noteId, meetingId, threadId } = source ?? {};
+    if (noteId && mineApi) return () => { setSegment("notes"); setQuery(""); setSelection({ kind: "mynote", id: noteId }); };
+    if (meetingId && onOpenLibrary) return () => onOpenLibrary(meetingId);
+    return threadId && onOpenChat ? () => onOpenChat(threadId) : undefined;
+  };
+  return <OpenSource.Provider value={openSource}><div className="swiftLib memory-lib" data-detail={selection ? "open" : undefined}>
     <aside className="swiftLib-list">
       {chrome}
       <MemoryControls query={query} setQuery={setQuery} segment={segment} searching={searching} onSegment={onSegment} mine={Boolean(mineApi)} />
@@ -185,7 +212,7 @@ export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, 
       {selection && <button type="button" className="memory-back" onClick={() => setSelection(null)}><Icon name="back" />{t("memoryBack")}</button>}
       {page}
     </article>
-  </div></OpenMyNote.Provider>;
+  </div></OpenSource.Provider>;
 }
 
 function MemoryControls({ query, setQuery, segment, searching, onSegment, mine }: {
@@ -205,11 +232,11 @@ function MemoryControls({ query, setQuery, segment, searching, onSegment, mine }
 }
 
 function Empty({ text }: { text: string }) {
-  return <div className="memory-empty"><ArcaPet size="empty" /><p>{text}</p></div>;
+  return <p className="memory-empty">{text}</p>;
 }
 
-function Group({ title, accent, children }: { title?: string; accent?: boolean; children: ReactNode }) {
-  return <section className="memory-group" data-accent={accent || undefined}>
+function Group({ title, children }: { title?: string; children: ReactNode }) {
+  return <section className="memory-group">
     {title && <h2>{title}</h2>}
     <ul>{children}</ul>
   </section>;
@@ -244,7 +271,7 @@ function SegmentList({ memory, index, segment, noteRows, snap, selection, onOpen
     const { needsYou, rest } = buildSection(index, segment === "people" ? "person" : "project");
     if (needsYou.length + rest.length + noteRows.length === 0) return <Empty text={t(segment === "people" ? "memoryEmptyPeople" : "memoryEmptyProjects")} />;
     return <>
-      {needsYou.length > 0 && <Group title={t("memoryNeedsYou")} accent><EntityRows rows={needsYou} selection={selection} onOpen={onOpen} /></Group>}
+      {needsYou.length > 0 && <Group title={t("memoryNeedsYou")}><EntityRows rows={needsYou} selection={selection} onOpen={onOpen} /></Group>}
       {rest.length > 0 && <Group title={needsYou.length > 0 ? t(segment === "people" ? "memoryEveryoneElse" : "memoryOtherProjects") : undefined}>
         <EntityRows rows={rest} selection={selection} onOpen={onOpen} /></Group>}
       <NoteGroup rows={noteRows} snap={snap} selection={selection} onOpen={onOpen} />
@@ -278,8 +305,9 @@ function NewNoteButton({ onNew }: { onNew: () => void }) {
     <Icon name="edit" /><span>{t("noteNew")}</span></button>;
 }
 
-function NotesBanner({ snap, brainEmpty, onConnect, onDisconnect, onNew }: {
-  snap: NotesSnapshot; brainEmpty: boolean; onConnect: (vaultId?: string) => void; onDisconnect: () => void; onNew?: () => void;
+function NotesBanner({ snap, offer, brainEmpty, onConnect, onDisconnect, onNew }: {
+  /** Nothing is open: the place to offer connecting a vault. */
+  snap: NotesSnapshot; offer: boolean; brainEmpty: boolean; onConnect: (vaultId?: string) => void; onDisconnect: () => void; onNew?: () => void;
 }) {
   const { t } = useLanguage();
   const { vault } = snap;
@@ -293,7 +321,7 @@ function NotesBanner({ snap, brainEmpty, onConnect, onDisconnect, onNew }: {
   }
   const first = snap.detected[0];
   const bar = onNew ? <div className="memory-notes-bar"><NewNoteButton onNew={onNew} /></div> : null;
-  if (!first && !brainEmpty) return bar;
+  if (!offer || (!first && !brainEmpty)) return bar;
   return <>{bar}<section className="memory-notes-connect" aria-label={t("memoryObsidianTitle")}>
     <div className="memory-notes-text">
       <h2>{t("memoryObsidianTitle")}</h2>
@@ -360,18 +388,10 @@ function WritingsList({ memory, noteRows, snap, selection, onOpen }: {
   </>;
 }
 
-function counterparty(index: MemoryIndex, p: MemoryPromise, t: (key: StringKey) => string) {
-  const other = p.promisorId === index.ownerId ? p.beneficiaryId : p.promisorId;
-  return other === index.ownerId ? t("memoryMe") : entityName(index, other) ?? "";
-}
-
 function PromiseRows({ index, rows, selection, onOpen }: { index: MemoryIndex; rows: MemoryPromise[]; selection: Selection; onOpen: (s: Selection) => void }) {
-  const { t, lang } = useLanguage();
-  return <>{rows.map((p) => {
-    const overdue = isOverdue(p);
-    return <Row key={p.id} selected={selection?.kind === "promise" && selection.id === p.id} onClick={() => onOpen({ kind: "promise", id: p.id })}
-      title={p.action} overdue={overdue} detail={[counterparty(index, p, t), overdue ? t("memoryOverdue") : dueLabel(p, lang, t)].filter(Boolean).join(" · ")} />;
-  })}</>;
+  const line = usePromiseLine(index);
+  return <>{rows.map((p) => <Row key={p.id} selected={selection?.kind === "promise" && selection.id === p.id} onClick={() => onOpen({ kind: "promise", id: p.id })}
+    title={p.action} overdue={isOverdue(p)} detail={line(p)} />)}</>;
 }
 
 function SearchList({ index, query, notes, noteHits, imported = [], mine = [], snap, selection, onOpen }: {
@@ -400,32 +420,68 @@ function SearchList({ index, query, notes, noteHits, imported = [], mine = [], s
   </>;
 }
 
-function Detail({ memory, index, selection, onOpen, onOpenChat, onOpenLibrary, onForgot }: {
+function Detail({ memory, index, selection, onOpen, onForgot }: {
   memory: MemoryData; index: MemoryIndex; selection: NonNullable<Selection>; onOpen: (s: Selection) => void;
-  onOpenChat?: (threadId: string) => void; onOpenLibrary?: (meetingId: string | null) => void;
   /** A forget ran (either way): the notes list rescans so a removed mirror leaves it. */
   onForgot: () => void;
 }) {
-  const brain = useMemo(() => liveBrain(memory, index.ownerId), [memory, index.ownerId]);
-  if (selection.kind === "writing") return <WritingPage memory={memory} id={selection.id} onOpenChat={onOpenChat} onForgot={onForgot} />;
+  if (selection.kind === "writing") return <WritingPage memory={memory} id={selection.id} onForgot={onForgot} />;
   if (selection.kind === "promise") {
     const promise = index.promises.find((p) => p.id === selection.id);
-    return promise ? <PromisePage index={index} promise={promise} onOpen={onOpen} onOpenChat={onOpenChat} /> : null;
+    return promise ? <PromisePage index={index} promise={promise} onOpen={onOpen} /> : null;
   }
   if (selection.kind === "decision") {
     const decision = index.decisions.find((d) => d.id === selection.id);
-    return decision ? <DecisionPage index={index} decision={decision} onOpen={onOpen} onOpenChat={onOpenChat} /> : null;
+    return decision ? <DecisionPage index={index} decision={decision} onOpen={onOpen} /> : null;
   }
-  const entry = index.entries.find((e) => e.id === selection.id);
-  if (entry?.kind === "person") {
-    return <div className="memory-dossier"><Dossier brain={brain} personId={entry.id} onBack={() => onOpen(null)}
-      onOpenEntity={(id) => onOpen({ kind: "entity", id })} onOpenThread={onOpenChat} onOpenMeeting={onOpenLibrary ?? undefined} /></div>;
-  }
-  return <EntityPage memory={memory} index={index} id={selection.id} onOpen={onOpen} onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />;
+  return <EntityPage memory={memory} index={index} id={selection.id} onOpen={onOpen} />;
 }
 
-function WritingPage({ memory, id, onOpenChat, onForgot }: { memory: MemoryData; id: string; onOpenChat?: (threadId: string) => void; onForgot: () => void }) {
+/** One line on a page: what it says, a grey line about it, and a press when there is something to open. */
+function PageRow({ title, detail, text, struck, overdue, onOpen }: {
+  title: string; detail?: string; text?: string; struck?: boolean; overdue?: boolean; onOpen?: () => void;
+}) {
+  const body = <>
+    <span className="memory-plain-title" data-struck={struck || undefined}>{title}</span>
+    {detail && <span className="memory-row-detail" data-overdue={overdue || undefined}>{detail}</span>}
+    {text && <span className="memory-plain-text">{text}</span>}
+  </>;
+  return <li>{onOpen ? <button type="button" className="memory-plain-row" onClick={onOpen}>{body}</button> : <div className="memory-plain-row">{body}</div>}</li>;
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return <section className="memory-section"><h3>{title}</h3><ul className="memory-plain">{children}</ul></section>;
+}
+
+const LINKED: [MemoryKind, StringKey][] = [["org", "memoryCompany"], ["person", "memoryPeople"], ["project", "memoryProjects"], ["topic", "memoryLinked"]];
+/** Names that open their own page, a line for each kind, then what else is known in the same two columns. */
+function Links({ entries, onOpen, children }: { entries: { id: string; kind: MemoryKind; name: string }[]; onOpen: (s: Selection) => void; children?: ReactNode }) {
+  const { t } = useLanguage();
+  const kinds = LINKED.map(([kind, label]) => ({ label, some: entries.filter((e) => e.kind === kind && !isSelfWord(e.name)) })).filter(({ some }) => some.length > 0);
+  if (kinds.length === 0 && !children) return null;
+  return <dl className="memory-facts">
+    {kinds.map(({ label, some }) => <div key={label}><dt>{t(label)}</dt>
+      <dd>{some.map((e) => <button key={e.id} type="button" className="memory-link" onClick={() => onOpen({ kind: "entity", id: e.id })}>{e.name}</button>)}</dd></div>)}
+    {children}
+  </dl>;
+}
+
+/** Where something was said: the words when they are kept, then the chat or recording and a way to open it.
+ * `said` is what the page shows already, so it is not shown twice. */
+function Source({ source, said }: { source: MemorySource | null | undefined; said: string }) {
   const { t, lang } = useLanguage();
+  const open = useContext(OpenSource)(source);
+  if (!source) return null;
+  const from = source.title && !said.startsWith(source.title) ? source.title : CHANNEL_LABELS[source.channel][lang];
+  return <div className="memory-source">
+    {source.quote && source.quote !== said && <blockquote className="memory-quote">{source.before}<mark>{source.quote}</mark>{source.after}</blockquote>}
+    <p className="memory-meta">{[from, day(source.occurredAt, lang)].join(" · ")}
+      {open && <> <button type="button" className="memory-source-link" onClick={open}>{t(source.meetingId ? "memoryOpenRecording" : "memoryOpenSource")}</button></>}</p>
+  </div>;
+}
+
+function WritingPage({ memory, id, onForgot }: { memory: MemoryData; id: string; onForgot: () => void }) {
+  const { t } = useLanguage();
   const groups = useWritings(memory);
   // Once a forget starts the page stays, so a failed mirror cleanup can be retried here.
   const [kept, setKept] = useState<{ writing: MemoryClaim; inWritings: boolean } | null>(null);
@@ -434,9 +490,9 @@ function WritingPage({ memory, id, onOpenChat, onForgot }: { memory: MemoryData;
   if (!writing) return null;
   const inWritings = listed ? groups!.writings.some((c) => c.id === id) : kept!.inWritings;
   return <div className="memory-page">
-    <p className="memory-eyebrow">{t(inWritings ? "memoryWritings" : "memorySavedHighlights")}</p>
+    {!inWritings && <p className="memory-meta">{t("memorySavedHighlights")}</p>}
     <p className="memory-writing">{writing.value}</p>
-    <p className="memory-meta">{day(writing.validFrom, lang)}{" "}<SourceLink source={writing.evidence[0] ?? null} onOpenChat={onOpenChat} /></p>
+    <Source source={writing.evidence[0]} said={writing.value} />
     <ForgetWriting memory={memory} writing={writing} onStart={() => setKept({ writing, inWritings })} onSettled={onForgot} />
   </div>;
 }
@@ -455,7 +511,7 @@ function ForgetWriting({ memory, writing, onStart, onSettled }: {
   if (stage === "confirm" || stage === "busy") return <div className="memory-forget" role="group" aria-label={t("memoryForget")}>
     <p className="memory-forget-question">{t("memoryForgetQuestion")}</p>
     <div className="memory-forget-actions">
-      <button type="button" className="memory-forget-confirm" disabled={stage === "busy"} onClick={async () => {
+      <button type="button" className="button danger" disabled={stage === "busy"} onClick={async () => {
         if (writing.revision === undefined) { setStage("failed"); return; }
         setStage("busy");
         onStart();
@@ -468,29 +524,22 @@ function ForgetWriting({ memory, writing, onStart, onSettled }: {
         }
         onSettled();
       }}>{t("memoryForget")}</button>
-      <button type="button" disabled={stage === "busy"} onClick={() => setStage("idle")}>{t("cancel")}</button>
+      <button type="button" className="button" disabled={stage === "busy"} onClick={() => setStage("idle")}>{t("cancel")}</button>
     </div>
   </div>;
   return <div className="memory-forget-actions">
-    <button type="button" className="memory-forget-start" onClick={() => setStage("confirm")}>{t("memoryForget")}</button>
+    <button type="button" className="button danger" onClick={() => setStage("confirm")}>{t("memoryForget")}</button>
     {(stage === "failed" || stage === "cleanupFailed") && <p className="memory-forget-note" role="alert">{t(stage === "failed" ? "memoryForgetFailed" : "memoryForgetCleanupFailed")}</p>}
   </div>;
 }
 
-function EpisodeButton({ episode, onOpenChat, onOpenLibrary }: {
-  episode: MemoryDay["episodes"][number]; onOpenChat?: (threadId: string) => void; onOpenLibrary?: (meetingId: string | null) => void;
-}) {
+/** Something that happened, opened where it is kept. A page about one day says the time, any other page the day. */
+function EpisodeRow({ episode, onDay }: { episode: MemoryEpisode; onDay?: boolean }) {
   const { t, lang } = useLanguage();
-  const openNote = useContext(OpenMyNote);
-  const meeting = episode.meetingId;
-  const thread = episode.threadId;
-  const note = episode.noteId;
-  const open = note && openNote ? () => openNote(note) : meeting && onOpenLibrary ? () => onOpenLibrary(meeting) : thread && onOpenChat ? () => onOpenChat(thread) : undefined;
-  const time = new Intl.DateTimeFormat(locale[lang], { hour: "numeric", minute: "2-digit" }).format(new Date(episode.occurredAt));
-  return <button type="button" className="memory-plain-row" disabled={!open} onClick={open}>
-    <span>{episode.title || t(meeting ? "meetingUntitled" : "memoryOpenSource")}</span>
-    <span className="memory-row-detail">{[t(note ? "memoryMyNote" : meeting ? "memoryMeeting" : "memoryChat"), time].join(" · ")}</span>
-  </button>;
+  const what = episode.noteId ? t("memoryMyNote") : CHANNEL_LABELS[episode.channel][lang];
+  const when = onDay ? new Intl.DateTimeFormat(locale[lang], { hour: "numeric", minute: "2-digit" }).format(new Date(episode.occurredAt)) : day(episode.occurredAt, lang);
+  return <PageRow title={episode.title || (episode.meetingId ? t("meetingUntitled") : what)} detail={`${what} · ${when}`}
+    text={episode.tldr ? plain(episode.tldr) : undefined} onOpen={useContext(OpenSource)(episode)} />;
 }
 
 /** One Biography entry: a day the Brain knows, the daily notes on it, or both. */
@@ -537,7 +586,9 @@ function useBiography(memory: MemoryData | null, notes: NoteRow[] | undefined, o
 }
 
 function dayTitle(key: string, lang: Language) {
-  return new Intl.DateTimeFormat(locale[lang], { dateStyle: "full", timeZone: "UTC" }).format(new Date(`${key}T12:00:00Z`));
+  const at = new Date(`${key}T12:00:00Z`);
+  return new Intl.DateTimeFormat(locale[lang], { weekday: "long", month: "long", day: "numeric", timeZone: "UTC",
+    ...(at.getUTCFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) }).format(at);
 }
 const dailyNoteTitle = (note: NoteRow, t: (key: StringKey) => string) => note.title === note.date ? t("memoryDailyNote") : note.title;
 
@@ -554,139 +605,122 @@ function BiographyList({ days, earlier, selection, onOpen }: ReturnType<typeof u
   </>;
 }
 
-function BiographyPage({ day, index, snap, onOpen, onOpenChat, onOpenLibrary }: {
+function BiographyPage({ day, index, snap, onOpen }: {
   day: BiographyDay | undefined; index: MemoryIndex | null; snap: NotesSnapshot | null; onOpen: (s: Selection) => void;
-  onOpenChat?: (threadId: string) => void; onOpenLibrary?: (meetingId: string | null) => void;
 }) {
   const { lang, t } = useLanguage();
+  const line = usePromiseLine(index ?? EMPTY_INDEX);
   if (!day) return null;
   const { brain, notes } = day;
-  return <div className="memory-page memory-recap">
-    <p className="memory-eyebrow">{t("memoryRecap")}</p>
+  const promises = brain?.promises.filter((p) => p.status !== "discarded") ?? [];
+  return <div className="memory-page">
     <h2 className="memory-title">{dayTitle(day.key, lang)}</h2>
-    {brain && <>
-      {brain.summary && <p className="memory-day-summary">{brain.summary}</p>}
-      {brain.people.length > 0 && <section className="memory-section"><h3>{t("memoryMet")}</h3>
-        <ul className="memory-chips">{brain.people.map((p) => <li key={p.id}><button type="button" className="memory-chip" onClick={() => onOpen({ kind: "entity", id: p.id })}>{p.name}</button></li>)}</ul></section>}
-      {brain.decisions.length > 0 && <section className="memory-section"><h3>{t("memoryDecisions")}</h3>
-        <ul className="memory-plain">{brain.decisions.map((d) => <li key={d.id}><Declaration decision={d} /><SourceLink source={d.evidence[0] ?? null} onOpenChat={onOpenChat} /></li>)}</ul></section>}
-      {brain.episodes.length > 0 && <section className="memory-section"><h3>{t("memoryHappened")}</h3>
-        <ul className="memory-plain">{brain.episodes.map((e) => <li key={e.eventId}><EpisodeButton episode={e} onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} />{e.tldr && <p className="memory-meta">{e.tldr}</p>}</li>)}</ul></section>}
-    </>}
-    {notes.length > 0 && <section className="memory-section"><h3>{t("memoryNotes")}</h3>
-      <ul className="memory-plain">{notes.map((n) => <li key={n.id}><button type="button" className="memory-plain-row" onClick={() => onOpen({ kind: "note", id: n.id })}>
-        <span>{dailyNoteTitle(n, t)}</span><span className="memory-row-detail">{n.source === "arca" ? t("memoryArcaMemories") : snap?.vault?.name ?? t("memoryVaultFallback")}</span></button></li>)}</ul></section>}
-    {index && brain && brain.promises.length > 0 && <section className="memory-section"><h3>{t("memoryPromises")}</h3>
-      {brain.promises.map((p) => <p key={p.id} className="memory-meta">{`${p.action} · ${counterparty(index, p, t)}`}</p>)}</section>}
+    {brain && <Links entries={brain.people.map((p) => ({ ...p, kind: "person" }))} onOpen={onOpen} />}
+    {brain?.summary && <p className="memory-day-summary">{brain.summary}</p>}
+    {brain && brain.episodes.length > 0 && <Section title={t("memoryHappened")}>{brain.episodes.map((e) => <EpisodeRow key={e.eventId} episode={e} onDay />)}</Section>}
+    {brain && brain.decisions.length > 0 && <Section title={t("memoryDecisions")}>{brain.decisions.map((d) => <PageRow key={d.id} title={d.value} struck={d.replacedBy !== null}
+      onOpen={() => onOpen({ kind: "decision", id: d.id })} />)}</Section>}
+    {promises.length > 0 && <Section title={t("memoryPromises")}>{promises.map((p) => <PageRow key={p.id} title={p.action} struck={p.status === "done"} detail={line(p)} overdue={isOverdue(p)}
+      onOpen={index?.promises.some((open) => open.id === p.id) ? () => onOpen({ kind: "promise", id: p.id }) : undefined} />)}</Section>}
+    {notes.length > 0 && <Section title={t("memoryNotes")}>{notes.map((n) => <PageRow key={n.id} title={dailyNoteTitle(n, t)}
+      detail={n.source === "arca" ? t("memoryArcaMemories") : snap?.vault?.name ?? t("memoryVaultFallback")} onOpen={() => onOpen({ kind: "note", id: n.id })} />)}</Section>}
   </div>;
 }
 
-function SourceLink({ source, onOpenChat }: { source: MemorySource | null; onOpenChat?: (threadId: string) => void }) {
-  const { t } = useLanguage();
-  const thread = source?.threadId;
-  if (!thread || !onOpenChat) return null;
-  return <button type="button" className="memory-source-link" onClick={() => onOpenChat(thread)}>{t("memoryOpenSource")}</button>;
-}
-
-function Quote({ source, onOpenChat }: { source: MemorySource; onOpenChat?: (threadId: string) => void }) {
+function PromisePage({ index, promise, onOpen }: { index: MemoryIndex; promise: MemoryPromise; onOpen: (s: Selection) => void }) {
   const { t, lang } = useLanguage();
-  return <figure className="memory-quote">
-    <blockquote>{source.before && <span className="memory-quote-context">{source.before}</span>}
-      <mark>{source.quote}</mark>{source.after && <span className="memory-quote-context">{source.after}</span>}</blockquote>
-    <figcaption>{[source.title, day(source.occurredAt, lang)].filter(Boolean).join(" · ")}
-      {" "}<SourceLink source={source} onOpenChat={onOpenChat} /></figcaption>
-    <span className="visually-hidden">{t("memorySource")}</span>
-  </figure>;
-}
-
-function PromisePage({ index, promise, onOpen, onOpenChat }: { index: MemoryIndex; promise: MemoryPromise; onOpen: (s: Selection) => void; onOpenChat?: (threadId: string) => void }) {
-  const { t, lang } = useLanguage();
-  const mine = isOwnersPromise(index, promise, useContext(MeetingHandoffContext)?.ownerName ?? null);
-  const other = mine ? promise.beneficiaryId : promise.promisorId;
-  const overdue = isOverdue(promise);
+  const { label, others } = sides(index, promise, useContext(MeetingHandoffContext)?.ownerName ?? null);
+  const due = dueLabel(promise, lang, t);
+  const parts = [
+    label && t(label),
+    others.length > 0 && others.map((e, i) => <Fragment key={e.id}>{i > 0 && " → "}
+      <button type="button" className="memory-inline-link" onClick={() => onOpen({ kind: "entity", id: e.id })}>{e.name}</button></Fragment>),
+    due && <span data-overdue={isOverdue(promise) || undefined}>{due}</span>,
+  ].filter(Boolean);
   return <div className="memory-page">
-    <p className="memory-eyebrow">{t(mine ? "memoryIOwe" : "memoryOwedToMe")}</p>
-    <h2 className="memory-title">{promise.action}</h2>
-    <p className="memory-meta">
-      <button type="button" className="memory-inline-link" onClick={() => onOpen({ kind: "entity", id: other })}>{entityName(index, other) ?? t("memoryMe")}</button>
-      <span className="memory-dot" aria-hidden="true" />
-      <span data-overdue={overdue || undefined}>{overdue ? `${t("memoryOverdue")} · ${dueLabel(promise, lang, t)}` : dueLabel(promise, lang, t)}</span>
-    </p>
-    {promise.source && promise.source.quote && <Quote source={promise.source} onOpenChat={onOpenChat} />}
+    <div className="memory-heading"><h2 className="memory-title">{promise.action}</h2>
+      {parts.length > 0 && <p className="memory-meta">{parts.map((part, i) => <Fragment key={i}>{i > 0 && " · "}{part}</Fragment>)}</p>}</div>
+    <Source source={promise.source} said={promise.action} />
   </div>;
 }
 
 function decidedBy(d: MemoryClaim, t: (key: StringKey) => string) {
   if (!d.decidedBy) return null;
-  return ["me", "나", "i"].includes(d.decidedBy.toLowerCase()) ? t("memoryDecidedByMe") : fill(t("memoryDecidedBy"), { name: d.decidedBy });
+  return isSelfWord(d.decidedBy) || d.decidedBy.toLowerCase() === "i" ? t("memoryDecidedByMe") : fill(t("memoryDecidedBy"), { name: d.decidedBy });
 }
 
-function DecisionPage({ index, decision, onOpen, onOpenChat }: { index: MemoryIndex; decision: MemoryDecision; onOpen: (s: Selection) => void; onOpenChat?: (threadId: string) => void }) {
+function DecisionPage({ index, decision, onOpen }: { index: MemoryIndex; decision: MemoryIndex["decisions"][number]; onOpen: (s: Selection) => void }) {
   const { t, lang } = useLanguage();
   const history = decisionHistory(index, decision);
-  const source = decision.evidence[0] ?? null;
-  const project = decision.subjectId === index.ownerId ? null : index.entries.find((e) => e.id === decision.subjectId);
   return <div className="memory-page">
-    {project && <button type="button" className="memory-eyebrow memory-inline-link" onClick={() => onOpen({ kind: "entity", id: project.id })}>{project.name}</button>}
-    <Declaration decision={decision} />
-    <p className="memory-meta">{[day(decision.validFrom, lang), decidedBy(decision, t)].filter(Boolean).join(" · ")}
-      {" "}<SourceLink source={source} onOpenChat={onOpenChat} /></p>
+    <div className="memory-heading"><h2 className="memory-title" data-struck={decision.replacedBy !== null || undefined}>{decision.value}</h2>
+      <p className="memory-meta">{[day(decision.validFrom, lang), decidedBy(decision, t)].filter(Boolean).join(" · ")}</p></div>
+    <Links entries={index.entries.filter((e) => e.id === decision.subjectId)} onOpen={onOpen} />
     {decision.why && <p className="memory-why">{fill(t("memoryWhy"), { why: decision.why })}</p>}
     {decision.replacedBy && <button type="button" className="memory-inline-link" onClick={() => onOpen({ kind: "decision", id: decision.replacedBy! })}>{t("memoryReplacedBy")}</button>}
-    {history.length > 1 && <section className="memory-section"><h3>{t("memoryHistory")}</h3>
-      <ol className="memory-history">{history.map((d) => <li key={d.id}><button type="button" className="memory-history-row" aria-current={d.id === decision.id || undefined}
-        data-struck={d.replacedBy !== null || undefined} onClick={() => onOpen({ kind: "decision", id: d.id })}>
-        <span>{d.value}</span><span className="memory-row-detail">{day(d.validFrom, lang)}</span></button></li>)}</ol></section>}
+    <Source source={decision.evidence[0]} said={decision.value} />
+    {history.length > 1 && <Section title={t("memoryHistory")}>{history.map((d) => <PageRow key={d.id} title={d.value} struck={d.replacedBy !== null} detail={day(d.validFrom, lang)}
+      onOpen={d.id === decision.id ? undefined : () => onOpen({ kind: "decision", id: d.id })} />)}</Section>}
   </div>;
 }
 
-function Declaration({ decision }: { decision: MemoryDecision | MemoryClaim }) {
-  const struck = "replacedBy" in decision ? decision.replacedBy !== null : decision.validTo !== null;
-  return <p className="memory-declaration" data-struck={struck || undefined}>{decision.value}</p>;
+/** Something Arca knows, what it was before, and where it was said (the words are in the tooltip). */
+function Fact({ fact, earlier }: { fact: MemoryClaim; earlier: MemoryClaim[] }) {
+  const { t, lang } = useLanguage();
+  const source = fact.evidence.filter((e) => e.polarity !== "contradicts").at(-1);
+  const open = useContext(OpenSource)(source);
+  const from = source && `${CHANNEL_LABELS[source.channel][lang]} · ${day(source.occurredAt, lang)}`;
+  return <div><dt>{PREDICATE_LABELS[fact.predicate][lang]}</dt><dd>{fact.value}
+    {earlier.map((c) => <small key={c.id}>{fill(t("memoryUntil"), { value: c.value, date: day(c.validTo!, lang) })}</small>)}
+    {source && <small title={source.quote || undefined}>{open ? <button type="button" onClick={open}>{from}</button> : from}</small>}
+  </dd></div>;
 }
 
-function EntityPage({ memory, index, id, onOpen, onOpenChat, onOpenLibrary }: {
-  memory: MemoryData; index: MemoryIndex; id: string; onOpen: (s: Selection) => void;
-  onOpenChat?: (threadId: string) => void; onOpenLibrary?: (meetingId: string | null) => void;
-}) {
+const KIND_NAME: Partial<Record<MemoryKind, StringKey>> = { project: "noteKindProject", org: "memoryCompany" };
+/** Not listed as facts: the page has a place of its own for each. */
+const ELSEWHERE = new Set<string>(["decision", "note", "preference", "works_at", "works_on"]);
+
+/** A person, a project, a company or a topic: who and what it belongs with, what is open, what happened. */
+function EntityPage({ memory, index, id, onOpen }: { memory: MemoryData; index: MemoryIndex; id: string; onOpen: (s: Selection) => void }) {
   const { t, lang } = useLanguage();
+  const line = usePromiseLine(index);
   const [page, setPage] = useState<MemoryPage | null>(null);
-  const seq = useRef(0);
-  const decisionsKey = index.decisions.length + index.promises.length;
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  // The index is read again when the Brain changed, and the page with it. What is on screen stays until then.
   useEffect(() => {
     let current = true;
-    const read = ++seq.current;
-    memory.memoryEntity(id).then((value) => { if (current && read === seq.current) setPage(value); }, () => undefined);
+    memory.memoryEntity(id).then((value) => { if (current) { setPage(value); setFailed(false); } }, () => { if (current) setFailed(true); });
     return () => { current = false; };
-  }, [memory, id, decisionsKey]);
-  if (!page) return null;
-  const kind = page.entity.kind;
-  const decisions = index.decisions.filter((d) => d.subjectId === id);
-  const notes = page.facts.filter((c) => c.predicate === "note" || c.predicate === "preference");
-  const facts = page.facts.filter((c) => !["decision", "note", "preference", "works_at", "works_on"].includes(c.predicate));
-  const people = page.links.filter((l) => l.kind === "person");
-  const others = page.links.filter((l) => l.kind !== "person");
-  const promises = kind === "project" ? index.promises.filter((p) => p.status === "open" && p.projectIds.includes(id)) : [...page.owedBy, ...page.owedTo];
-  const eyebrow: StringKey = kind === "project" ? "memoryProjects" : kind === "org" ? "memoryCompany" : "memoryOthers";
-  return <div className="memory-page">
-    <p className="memory-eyebrow">{t(eyebrow)}</p>
-    <h2 className="memory-title">{page.entity.name}</h2>
-    {facts.length > 0 && <dl className="memory-facts">{facts.map((c) => <div key={c.id}><dt>{PREDICATE_LABELS[c.predicate][lang]}</dt><dd>{c.value}</dd></div>)}</dl>}
-    {decisions.length > 0 && <section className="memory-section"><h3>{t("memoryDecisions")}</h3>
-      <ul className="memory-plain">{sortedDecisions({ ...index, decisions }).map((d) => <li key={d.id}>
-        <button type="button" className="memory-plain-row" onClick={() => onOpen({ kind: "decision", id: d.id })}>
-          <Declaration decision={d} /><span className="memory-row-detail">{day(d.validFrom, lang)}</span></button></li>)}</ul></section>}
-    {people.length > 0 && <section className="memory-section"><h3>{t(kind === "org" ? "memoryPeopleAtOrg" : "memoryPeopleOnProject")}</h3>
-      <ul className="memory-chips">{people.map((l) => <li key={l.id}><button type="button" className="memory-chip" onClick={() => onOpen({ kind: "entity", id: l.id })}>{l.name}</button></li>)}</ul></section>}
-    {promises.length > 0 && <section className="memory-section"><h3>{t("memoryOpenPromises")}</h3>
-      <ul className="memory-plain">{promises.map((p) => <li key={p.id}><button type="button" className="memory-plain-row" onClick={() => onOpen({ kind: "promise", id: p.id })}>
-        <span>{p.action}</span><span className="memory-row-detail" data-overdue={isOverdue(p) || undefined}>{`${counterparty(index, p, t)} · ${isOverdue(p) ? t("memoryOverdue") : dueLabel(p, lang, t)}`}</span></button></li>)}</ul></section>}
-    {notes.length > 0 && <section className="memory-section"><h3>{t("memoryRemembered")}</h3>
-      <ul className="memory-plain">{notes.map((c) => <li key={c.id} className="memory-note">{c.value}</li>)}</ul></section>}
-    {page.events.length > 0 && <section className="memory-section"><h3>{t("memoryEpisodes")}</h3>
-      <ul className="memory-plain">{page.events.map((e) => <li key={e.eventId}>
-        <EpisodeButton episode={e} onOpenChat={onOpenChat} onOpenLibrary={onOpenLibrary} /></li>)}</ul></section>}
-    {others.length > 0 && <section className="memory-section"><h3>{t("memoryLinked")}</h3>
-      <ul className="memory-chips">{others.map((l) => <li key={l.id}><button type="button" className="memory-chip" onClick={() => onOpen({ kind: "entity", id: l.id })}>{l.name}</button></li>)}</ul></section>}
+  }, [memory, id, index, attempt]);
+  const name = page?.entity.name ?? index.entries.find((e) => e.id === id)?.name;
+  if (!page) return <div className="memory-page">
+    {name && <h2 className="memory-title">{name}</h2>}
+    {failed && <><p role="alert">{t("loadError")}</p><button type="button" className="button" onClick={() => setAttempt(attempt + 1)}>{t("tryAgain")}</button></>}
   </div>;
+  const kind = KIND_NAME[page.entity.kind];
+  const decisions = sortedDecisions({ ...index, decisions: index.decisions.filter((d) => d.subjectId === id) });
+  const facts = page.facts.filter((c) => !ELSEWHERE.has(c.predicate));
+  const remembered = page.facts.filter((c) => c.predicate === "note" || c.predicate === "preference");
+  const promises = (page.entity.kind === "project" ? index.promises.filter((p) => p.status === "open" && p.projectIds.includes(id)) : [...page.owedBy, ...page.owedTo])
+    .sort((a, b) => comparePromises(a, b));
+  const empty = [decisions, facts, remembered, promises, page.events, page.links].every((part) => part.length === 0);
+  return <div className="memory-page">
+    <div className="memory-heading"><h2 className="memory-title">{name}</h2>{kind && <p className="memory-meta">{t(kind)}</p>}</div>
+    <Links entries={page.links} onOpen={onOpen}>{facts.length > 0 && facts.map((c) => <Fact key={c.id} fact={c} earlier={earlierValues(page, c)} />)}</Links>
+    {promises.length > 0 && <Section title={t("memoryOpenPromises")}>{promises.map((p) => <PageRow key={p.id} title={p.action} detail={line(p, id)} overdue={isOverdue(p)}
+      onOpen={() => onOpen({ kind: "promise", id: p.id })} />)}</Section>}
+    {decisions.length > 0 && <Section title={t("memoryDecisions")}>{decisions.map((d) => <PageRow key={d.id} title={d.value} struck={d.replacedBy !== null} detail={day(d.validFrom, lang)}
+      onOpen={() => onOpen({ kind: "decision", id: d.id })} />)}</Section>}
+    {remembered.length > 0 && <Section title={t("memoryRemembered")}>{remembered.map((c) => <Remembered key={c.id} claim={c} />)}</Section>}
+    {page.events.length > 0 && <Section title={t("memoryHappened")}>{page.events.map((e) => <EpisodeRow key={e.eventId} episode={e} />)}</Section>}
+    {empty && <p className="memory-meta">{t("memoryEmptyPage")}</p>}
+  </div>;
+}
+
+function Remembered({ claim }: { claim: MemoryClaim }) {
+  const { lang } = useLanguage();
+  const source = claim.evidence[0];
+  return <PageRow title={claim.value} detail={[source && CHANNEL_LABELS[source.channel][lang], day(source?.occurredAt ?? claim.validFrom, lang)].filter(Boolean).join(" · ")}
+    onOpen={useContext(OpenSource)(source)} />;
 }

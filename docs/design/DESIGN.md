@@ -99,6 +99,8 @@ Tracking is zero or slightly negative. Numbers that change or line up use `tabul
 
 **Notetaker.** A list of 300 (240 to 560 by dragging) beside the page. A row is the title, the time and the length. A recording reads from the top: title, people, Notes or Transcript, to-dos, summary, what was agreed, topics, the person's own notes, and sharing. What leaves this Mac and what wrote the note are in the fold at the end.
 
+**Wiki.** The same list and the same reading column as a recording. A person, a project, a company and a day are one kind of page: the title, a table of names and facts, then parts with a row for each thing. A row says what it is, then in grey where it stands, and opens the recording, chat or page it came from. Orange marks only what is overdue. Whoever uses Arca is not listed among the people.
+
 **Chat.** The main chat is headed by the character and its name, any other chat by its title and the way back. Messages scroll under the header. What Arca says first is an ordinary bubble with the reason in grey beside the time. It offers in words and the person answers in words. Work it hands off is a card under that reply: emoji, title, state, and it opens the thread. Steps, copying and forking are grey and stay out of the way until the pointer or the keyboard is on the message.
 
 **Composer.** One outline, the text, and one row of tools: add, the model, talk, send. Plan, the terminal and files are behind the plus; Plan shows as a chip while it is on. How a turn is paid for shows only when it is not a subscription. Send is grey until there is something to send.
