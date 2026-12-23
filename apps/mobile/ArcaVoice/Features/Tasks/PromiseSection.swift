@@ -15,7 +15,12 @@ private extension MemoryCopy.Promise {
     }
 
     var deadline: String {
-        if let day { return day }
+        // A day is the same day everywhere, whatever zone it was written in.
+        if let day, let date = try? Date(day, strategy: .iso8601.year().month().day()) {
+            var style = Date.FormatStyle.dateTime.month().day().locale(ArcaLanguageResolver.formatterLocale)
+            style.timeZone = .gmt
+            return date.formatted(style)
+        }
         guard let due else { return L("날짜 미정", "No date set") }
         return due.formatted(.dateTime.month().day().hour().minute().locale(ArcaLanguageResolver.formatterLocale))
     }
@@ -159,11 +164,12 @@ struct PromiseUndo: View {
                     Button {
                         do { try copy.undo(id) } catch { failed = true }
                     } label: {
-                        Text(failed ? L("다시 시도하기", "Try again") : L("실행 취소", "Undo"))
+                        Text(failed ? L("다시 시도하기", "Try again") : L("답했어요 · 실행 취소", "Answered · Undo"))
                             .arcaTypography(size: 15, lineHeight: 22, weight: .semibold)
                             .foregroundStyle(ArcaTheme.ink)
                             .padding(.horizontal, 24).padding(.vertical, 14)
-                            .background(ArcaTheme.surface2, in: Capsule())
+                            .background(ArcaTheme.surface3, in: Capsule())
+                            .padding(.bottom, 8)
                     }
                     .accessibilityIdentifier("promise.undo")
                 }

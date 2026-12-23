@@ -360,6 +360,45 @@ async fn a_replayed_answer_after_another_snooze_and_a_refusal_are_acknowledged()
 }
 
 #[tokio::test]
+async fn the_copy_names_the_owner_and_nobody_with_their_name() {
+    let (dir, c, f) = fixture().await;
+    let folder = dir.path().join("meetings");
+    std::fs::create_dir_all(&folder).unwrap();
+    save(
+        &folder.join("preferences.json"),
+        &json!({"ownerName":"Dana Lee"}),
+    )
+    .unwrap();
+    let m = &c.briefing.memory;
+    // `promise` owes everything to somebody else.
+    let own = promise(m, None, "Send it", None, chat("A"));
+    let twin = promise(m, Some("Dana Lee"), "Call back", None, chat("A"));
+    let theirs = promise(m, Some("Mira"), "Reply", None, chat("A"));
+    let word = promise(
+        m,
+        Some("Me"),
+        "Said by somebody",
+        None,
+        json!({"meetingId":"gone"}),
+    );
+    start(&c).await;
+    let f = f.lock().unwrap();
+    let from = |p: &arca_brain::Promise| {
+        f.rows
+            .get(&format!("promise:{}", p.id))
+            .map(|r| r["body"]["promisor"].clone())
+    };
+    assert_eq!(from(&own), Some(json!("me")));
+    assert_eq!(from(&twin), Some(json!("me")));
+    assert_eq!(from(&theirs), Some(json!(theirs.promisor_id)));
+    assert_eq!(from(&word), None);
+    assert_eq!(f.rows["person:me"]["body"]["name"], "Me");
+    assert!(!f.rows.contains_key(&format!("person:{}", m.owner)));
+    let to = &f.rows[&format!("promise:{}", own.id)]["body"]["beneficiary"];
+    assert_eq!(to, &json!(own.beneficiary_id));
+}
+
+#[tokio::test]
 async fn a_recording_that_cannot_be_read_right_now_is_not_a_deleted_one() {
     let (dir, c, f) = fixture().await;
     let id = uuid::Uuid::new_v4().to_string();

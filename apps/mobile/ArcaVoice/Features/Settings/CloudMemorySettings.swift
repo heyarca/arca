@@ -33,30 +33,27 @@ private struct CloudMemorySettings: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    Button(L("기억 내보내기", "Export memory")) {
-                        perform {
-                            let data = try await copy.export()
-                            let url = URL.temporaryDirectory.appending(path: "Arca-\(UUID().uuidString).md")
-                            try data.write(to: url, options: [.atomic, .completeFileProtection])
-                            share = Export(id: url)
-                        }
-                    }.accessibilityIdentifier("memory.export")
-                    NavigationLink(L("기억을 읽은 기록", "Memory read history")) { MemoryReads() }
-                        .accessibilityIdentifier("memory.reads")
+                    history
                 }
                 Section {
                     Button(L("서버 사본 지우기", "Delete server copy"), role: .destructive) {
                         everything = false
                         confirm = true
                     }.accessibilityIdentifier("memory.copy")
-                    Button(L("전부 지우기", "Delete everything"), role: .destructive) {
-                        everything = true
-                        confirm = true
-                    }.accessibilityIdentifier("memory.delete")
+                    deleteAll
                 }
             } else if copy.status?.on == false {
-                Text(L("맥의 Arca 앱에서 클라우드 기억을 켤 수 있어요.", "You can turn on cloud memory in Arca on your Mac."))
-                    .accessibilityIdentifier("memory.off")
+                Section {
+                    Text(L("맥의 Arca 앱에서 클라우드 기억을 켤 수 있어요.", "You can turn on cloud memory in Arca on your Mac."))
+                        .accessibilityIdentifier("memory.off")
+                }
+                // What this phone saved on its own is there whether or not the Mac's copy is.
+                Section {
+                    history
+                    deleteAll
+                } footer: {
+                    Text(L("폰에서 따로 저장한 기억은 서버에 있을 수 있어요.", "Memory this phone saved separately may still be on the server."))
+                }
             }
             if busy || (copy.status == nil && !copy.unavailable) { ProgressView() }
             if failed || copy.unavailable {
@@ -86,6 +83,26 @@ private struct CloudMemorySettings: View {
                  : L("맥에서 올린 서버 사본과 보낼 답변을 지워요. 맥의 기억과 이 폰이 예전에 서버에 저장한 기억은 남아요.",
                      "This removes the server copy and waiting answers. Your Mac keeps its own memory. Memory this phone previously saved on the server stays there."))
         }
+    }
+
+    @ViewBuilder private var history: some View {
+        Button(L("기억 내보내기", "Export memory")) {
+            perform {
+                let data = try await copy.export()
+                let url = URL.temporaryDirectory.appending(path: "Arca-\(UUID().uuidString).md")
+                try data.write(to: url, options: [.atomic, .completeFileProtection])
+                share = Export(id: url)
+            }
+        }.accessibilityIdentifier("memory.export")
+        NavigationLink(L("기억을 읽은 기록", "Memory read history")) { MemoryReads() }
+            .accessibilityIdentifier("memory.reads")
+    }
+
+    private var deleteAll: some View {
+        Button(L("전부 지우기", "Delete everything"), role: .destructive) {
+            everything = true
+            confirm = true
+        }.accessibilityIdentifier("memory.delete")
     }
 
     private func perform(_ operation: @escaping @MainActor () async throws -> Void) {

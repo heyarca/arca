@@ -50,13 +50,15 @@ import XCTest
 
     func testFiveAndAll() throws {
         launch("five", dark: true)
-        _ = button("promise.item-4")
-        XCTAssertFalse(app.buttons["promise.item-5"].exists)
+        _ = button("promise.item-5")
+        // Five fit. The one without a date comes last, on the page with all of them.
+        XCTAssertFalse(app.buttons["promise.item-1"].exists)
         try shot("04-five-dark")
         let all = button("promises.all")
         if !all.isHittable { app.swipeUp() }
         all.tap()
-        XCTAssertTrue(app.buttons["promise.item-5"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["promise.item-1"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["promise.item-1"].label.contains("날짜 미정"))
         try shot("05-all-dark")
     }
 
@@ -129,8 +131,11 @@ import XCTest
     func testSettingsOff() throws {
         settings("off")
         XCTAssertTrue(app.staticTexts["memory.off"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["memory.delete"].exists)
+        XCTAssertFalse(app.buttons["memory.copy"].exists)
+        _ = button("memory.export")
         try shot("16-settings-off")
+        button("memory.delete").tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 4))
     }
 }
 #endif

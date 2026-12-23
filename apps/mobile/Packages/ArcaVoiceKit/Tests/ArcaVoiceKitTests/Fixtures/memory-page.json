@@ -2,7 +2,7 @@
   "records": [
     {
       "kind": "person",
-      "id": "owner",
+      "id": "me",
       "revision": 1,
       "body": {
         "name": "Me",
@@ -29,7 +29,7 @@
       "wakeAt": "2027-01-04T00:00:00.000Z",
       "body": {
         "action": "DeliverFixture",
-        "promisor": "owner",
+        "promisor": "me",
         "beneficiary": "friend",
         "status": "open",
         "due": {

@@ -27,8 +27,12 @@ public final class MemoryCopy {
         fileprivate let revision: Int
         fileprivate let epoch: String
 
+        fileprivate let snoozed: Bool
+
+        /// The Mac meant to bring it up and has not, or its date is near. Most promises have no date.
         public func dueNow(_ now: Date) -> Bool {
-            guard let wake, wake <= now, let due else { return false }
+            if let wake, wake <= now { return true }
+            guard !snoozed, let due else { return false }
             return (-7 * 86400 ... 86400).contains(due.timeIntervalSince(now))
         }
     }
@@ -270,7 +274,7 @@ public final class MemoryCopy {
         }
         let listed = Set(openItems.map(normalized))
         let pending = Set(cache.pending.map(\.promiseId))
-        func me(_ id: String) -> Bool { id == "me" || cache.people[id] == "Me" }
+        func me(_ id: String) -> Bool { id == "me" }
         let rows = cache.promises.values.compactMap { record -> Promise? in
             guard let body = record.body, let action = body.action, let from = body.promisor,
                   body.status == "open" || body.status == "snoozed",
@@ -280,7 +284,8 @@ public final class MemoryCopy {
                                  to: body.beneficiary.flatMap { me($0) ? nil : cache.people[$0] },
                                  quote: body.quote, title: body.source?.title, due: body.due?.date,
                                  recorded: body.source?.at, wake: record.wakeAt, day: body.due?.day,
-                                 mine: me(from), revision: record.revision, epoch: epoch)
+                                 mine: me(from), revision: record.revision, epoch: epoch,
+                                 snoozed: body.status == "snoozed")
             return all || result.dueNow(time) ? result : nil
         }.sorted { ($0.due ?? .distantFuture, $0.id) < ($1.due ?? .distantFuture, $1.id) }
         return all ? rows : Array(rows.prefix(5))

@@ -28,6 +28,8 @@ use std::{
 use tokio::sync::Mutex;
 
 const BASE: &str = "https://arca-the-zone-bio.vercel.app/api/memory";
+/// The owner in every uploaded record.
+const ME: &str = "me";
 const MIB: usize = 1024 * 1024;
 type Records = BTreeMap<String, Value>;
 type Result<T> = std::result::Result<T, Issue>;
@@ -217,6 +219,17 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<(Records, BTreeSe
     let promises = db.list_promises(None)?;
     let open = records::visible_commitments(m, &names, i64::MAX, &promises, &reviews, |_| None)
         .map_err(|_| Issue::Offline)?;
+    // The phone cannot tell which page is the person's own: names repeat, and "Me" can be anybody's word.
+    let mine: HashSet<_> = open
+        .iter()
+        .filter(|c| c.mine == Some(true))
+        .map(|c| c.id.clone())
+        .collect();
+    let owed: HashSet<_> = open
+        .iter()
+        .filter(|c| c.mine == Some(false) && c.counterpart.is_some())
+        .map(|c| c.id.clone())
+        .collect();
     let snoozes = promises
         .iter()
         .filter_map(|p| Some((p.id.clone(), p.snooze_until?)))
@@ -247,9 +260,18 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<(Records, BTreeSe
             skipped.set(skipped.get() + 1);
             continue;
         }
-        let mut body = json!({"action":action,"promisor":p.promisor_id,"status":p.status.as_str()});
-        if p.beneficiary_id != m.arca {
-            body["beneficiary"] = json!(p.beneficiary_id);
+        let who = |id: &str, own: bool| {
+            if own || id == m.owner {
+                ME.into()
+            } else {
+                id.to_owned()
+            }
+        };
+        let from = who(&p.promisor_id, mine.contains(&p.id));
+        let to = who(&p.beneficiary_id, owed.contains(&p.id));
+        let mut body = json!({"action":action,"promisor":from,"status":p.status.as_str()});
+        if p.beneficiary_id != m.arca && to != from {
+            body["beneficiary"] = json!(to);
         }
         if let Some(at) = p.due_at {
             if instant(&json!(at)).is_none() {
@@ -318,7 +340,8 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<(Records, BTreeSe
                 skipped.set(skipped.get() + 1);
                 continue;
             }
-            let mut body = json!({"subject":e.id,"text":value});
+            let subject = if e.id == m.owner { ME } else { &e.id };
+            let mut body = json!({"subject":subject,"text":value});
             if let Some(at) = instant(&json!(c.valid_from)) {
                 body["validFrom"] = json!(at);
             }
@@ -365,7 +388,12 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<(Records, BTreeSe
         };
         person["name"] = json!(name);
         person["aliases"] = json!(aliases.into_iter().take(32).collect::<Vec<_>>());
-        put("person", &e.id, person, None);
+        put(
+            "person",
+            if e.id == m.owner { ME } else { &e.id },
+            person,
+            None,
+        );
     }
     let skipped = skipped.get();
     if skipped > 0 {

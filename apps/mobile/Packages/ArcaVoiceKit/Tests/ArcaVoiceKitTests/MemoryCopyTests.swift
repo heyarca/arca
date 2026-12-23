@@ -64,7 +64,7 @@ import Testing
             var first = try #require(JSONSerialization.jsonObject(with: page) as? [String: Any])
             first["more"] = true
             pages[0] = try JSONSerialization.data(withJSONObject: first)
-            pages[6] = Data(#"{"change":7,"more":false,"records":[{"id":"q","kind":"promise","revision":4,"wakeAt":"2027-01-03T11:00:00Z","body":{"action":"Call","promisor":"friend","beneficiary":"owner","status":"snoozed","due":{"at":1799053200000}}}]}"#.utf8)
+            pages[6] = Data(#"{"change":7,"more":false,"records":[{"id":"q","kind":"promise","revision":4,"wakeAt":"2027-01-03T11:00:00Z","body":{"action":"Call","promisor":"friend","beneficiary":"me","status":"snoozed","due":{"at":1799053200000}}}]}"#.utf8)
         }
     }
 
@@ -88,13 +88,38 @@ import Testing
         let first = try #require(rows.first)
         #expect(!first.dueNow(server.time.addingTimeInterval(-86401)))
         #expect(first.dueNow(server.time.addingTimeInterval(7 * 86400 + 3600)))
-        #expect(!first.dueNow(server.time.addingTimeInterval(7 * 86400 + 3601)))
         #expect(copy.promises(openItems: [], at: .distantPast).isEmpty)
         #expect(copy.promises(openItems: [], all: true, at: .distantPast).count == 2)
         server.pages[7] = Data(#"{"change":8,"more":false,"records":[{"id":"p","kind":"promise","revision":3,"deleted":true}]}"#.utf8)
         server.time.addTimeInterval(61)
         await copy.refresh()
         #expect(copy.promises(openItems: [], all: true).map(\.id) == ["q"])
+    }
+
+    @Test func whatIsDueWithAndWithoutADate() async throws {
+        let server = try Server()
+        let day: Int64 = 86_400_000, now = Int64(server.time.timeIntervalSince1970) * 1000
+        func row(_ id: String, _ status: String = "open", wake: Int64? = nil, due: Int64? = nil) -> [String: Any] {
+            var body: [String: Any] = ["action": id, "promisor": "me", "status": status]
+            if let due { body["due"] = ["at": now + due] }
+            var row: [String: Any] = ["id": id, "kind": "promise", "revision": 1, "body": body]
+            if let wake { row["wakeAt"] = now + wake }
+            return row
+        }
+        let page: [String: Any] = ["change": 9, "more": false, "records": [
+            row("undated, asked", wake: -1000), row("undated, later", wake: 1000), row("undated, quiet"),
+            row("due soon, told", due: day - 1000), row("due later", due: day + 1000),
+            row("a week late", due: -7 * day + 1000), row("long past", due: -7 * day - 1000),
+            row("long past, asked", wake: -1000, due: -20 * day),
+            row("tomorrow again", "snoozed", wake: day, due: 1000), row("tomorrow came", "snoozed", wake: -1000, due: 1000)
+        ]]
+        server.pages[0] = try JSONSerialization.data(withJSONObject: page)
+        let copy = server.client()
+        await copy.refresh()
+        #expect(copy.promises(openItems: [], all: true).count == 10)
+        let shown = copy.promises(openItems: [], all: true).filter { $0.dueNow(server.time) }.map(\.id)
+        #expect(Set(shown) == ["undated, asked", "due soon, told", "a week late", "long past, asked", "tomorrow came"])
+        #expect(shown.last == "undated, asked")
     }
 
     @Test func restartAccountEpochAndOff() async throws {

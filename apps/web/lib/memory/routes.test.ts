@@ -582,7 +582,9 @@ function relay(t: import("node:test").TestContext, accept: (account: string) => 
 
 test("wake requires both secrets and a URL, waits twenty minutes and expires old times without a body read", async t => {
   const requests = relay(t, async () => 202);
-  await sync(await enable(), [due(19), due(2900, "old")]);
+  const epoch = await enable();
+  const old = due(481, "old");
+  await sync(epoch, [due(19), old]);
   await runWake("", 401);
   await runWake("wrong", 401);
   delete process.env.CRON_SECRET;
@@ -598,6 +600,9 @@ test("wake requires both secrets and a URL, waits twenty minutes and expires old
   await runWake();
   assert.deepEqual([...(await pg.client`select id from memory_records where wake_at is not null`)], [{ id: "p" }]);
   assert.equal(requests.length, 0);
+  // Too late for an alert, not too late for the phone's list.
+  const listed = (await call("records", phone.token, { epoch })).records.find((r: { id: string }) => r.id === "old");
+  assert.equal(listed.wakeAt, new Date(old.wakeAt).toISOString());
   await pg.client`update memory_records set body = 'unreadable', wake_at = now() - interval '20 minutes' where id = 'p'`;
   delete process.env.ARCA_MEMORY_KEY;
   assert.equal((await runWake()).failed, 0);
@@ -667,8 +672,8 @@ test("a later Mac wake and an account turned off during delivery survive the cro
 
 test("the iPhone fixture matches the actual records response", async () => {
   const epoch = await enable();
-  await sync(epoch, [person("owner", 1, "Me"), person("friend", 1, "Mina"),
-    { ...promise, body: { ...promise.body, promisor: "owner", beneficiary: "friend" } },
+  await sync(epoch, [person("me", 1, "Me"), person("friend", 1, "Mina"),
+    { ...promise, body: { ...promise.body, promisor: "me", beneficiary: "friend" } },
     { kind: "promise", id: "past", revision: 2, deleted: true },
     { kind: "encounter", id: "e", revision: 1, body: { at: 1234, people: ["friend"], via: "recording" } },
     { kind: "claim", id: "c", revision: 1, body: { subject: "friend", text: "Designer" } }]);

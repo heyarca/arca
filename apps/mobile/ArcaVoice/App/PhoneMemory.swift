@@ -72,13 +72,15 @@ final class PhoneMemory {
                            L("전시 일정 확정하기", "Confirm the exhibition dates"), L("포스터 시안 보내기", "Send the poster draft"),
                            L("리허설 시간 정하기", "Set a rehearsal time"), L("초대 명단 확인하기", "Check the guest list")]
             for index in 0..<count {
-                let body: [String: Any] = [
+                var body: [String: Any] = [
                     "action": actions[index], "status": "open", "promisor": index.isMultiple(of: 2) ? "me" : "friend",
                     "beneficiary": index.isMultiple(of: 2) ? "friend" : "me",
                     "quote": L("발표 자료는 제가 오늘 중으로 보내 드릴게요.", "I’ll send the presentation today."),
                     "source": ["title": L("전시 준비 회의", "Exhibition planning"), "at": Int((now - 172800) * 1000)] as [String: Any],
                     "due": ["at": Int((now + Double(index + 1) * 3600) * 1000)]
                 ]
+                // Most real promises have no date.
+                if index == 1 { body["due"] = nil }
                 records.append(["kind": "promise", "revision": 1, "id": "item-\(index)", "body": body,
                                 "wakeAt": Int((now - 3600) * 1000)])
             }

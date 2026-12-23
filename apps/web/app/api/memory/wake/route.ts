@@ -5,6 +5,10 @@ import type { DbTransaction } from "@/lib/db/lock";
 
 export const maxDuration = 180;
 
+// The Mac picks a morning. Later that day the phone still lists the promise, but an alert held up by a
+// failure must not come in the middle of the night.
+const STALE = "8 hours";
+
 function reply(status: number, value = {}) {
   return Response.json(value, { status, headers: { "cache-control": "no-store" } });
 }
@@ -19,7 +23,7 @@ async function wake(tx: DbTransaction, owner: string, url: string, key: string) 
       json_agg(json_build_object('id', r.id, 'at', r.wake_at, 'change', r.change))::text as due
     from memory_keys k join memory_records r using (owner)
     where k.owner = ${owner} and r.kind = 'promise' and r.deleted_at is null
-      and r.wake_at between now() - interval '2 days' and now() - interval '20 minutes'
+      and r.wake_at between now() - ${STALE}::interval and now() - interval '20 minutes'
       and (k.last_wake_at is null or k.last_wake_at <= now() - interval '20 hours')
     group by k.owner`);
   if (!snapshot) return;
@@ -55,13 +59,13 @@ export async function GET(request: Request) {
     const accounts = await database.execute<{ owner: string }>(sql`
       select owner from memory_records join memory_keys using (owner)
       where kind = 'promise' and deleted_at is null and wake_at <= now() - interval '20 minutes'
-        and (wake_at < now() - interval '2 days' or last_wake_at is null or last_wake_at <= now() - interval '20 hours')
+        and (wake_at < now() - ${STALE}::interval or last_wake_at is null or last_wake_at <= now() - interval '20 hours')
       group by owner order by min(wake_at), owner limit 24`);
     let failed = 0;
     for (const { owner } of accounts) {
       try {
-        await database.execute(sql`update memory_records set wake_at = null
-          where owner = ${owner} and kind = 'promise' and deleted_at is null and wake_at < now() - interval '2 days'`);
+        await database.execute(sql`update memory_records set notified_wake_at = wake_at, wake_at = null
+          where owner = ${owner} and kind = 'promise' and deleted_at is null and wake_at < now() - ${STALE}::interval`);
         await database.transaction(tx => wake(tx, owner, url, key));
       } catch { failed++; }
     }

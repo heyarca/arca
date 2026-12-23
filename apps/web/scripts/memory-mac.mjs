@@ -54,6 +54,7 @@ try {
       const page = await records.GET(new Request(base + "/records?epoch=" + epoch, { headers }));
       const promise = (await page.json()).records.find(row => row.kind === "promise");
       assert.equal(promise.body.action, "Bring a blue folder");
+      assert.equal(promise.body.promisor, "me");
       if (command === "answer") {
         assert.equal(promise.body.status, "open");
         const body = JSON.stringify({ id: "from-phone", promiseId: promise.id, action: "done" });
