@@ -87,6 +87,11 @@ enum OrphanRecovery {
                 source: files.contains(where: { $0.channel == .systemAudio }) ? .macMeeting : .voiceMemo,
                 directoryName: name,
                 createdAt: created)
+            // The choice made for it is beside the audio. Without one it was
+            // made under the current setting, which can't have changed while
+            // the app was gone.
+            record.onDeviceTranscriptionRaw = (CohereSelection.saved(in: SessionPaths.directory(for: name))
+                ?? EngineFactory.chosenLocalModel)?.rawValue
             attachAssets(files, to: record)
             record.state = .ready
             record.qualityPassPending = true

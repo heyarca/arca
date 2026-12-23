@@ -63,6 +63,13 @@ final class PassRetryScheduler {
         self.monitor = monitor
     }
 
+    /// Whether the phone itself says there is no network. Looked up each time: a
+    /// pass that starts with the app is ahead of the monitor's first answer.
+    static func isOffline() async -> Bool {
+        for await path in NWPathMonitor() { return path.status == .unsatisfied }
+        return false
+    }
+
     /// Called after Settings saves a key: the recordings that failed for "no
     /// key" are now fixable, and making the user wait for a relaunch to find
     /// that out is the kind of thing that makes a key feel like it didn't work.

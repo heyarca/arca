@@ -23,6 +23,30 @@ xcodebuild test -project ARCA.xcodeproj -scheme ArcaSidebarUITests \
 
 See the [mobile agent guide](AGENTS.md) before changing generated project files.
 
+## Transcription models on the iPhone
+
+Recordings use the cloud by default. Cohere Nano (485 MB) and Cohere 2B
+(2.19 GB) can be downloaded in Settings. Nothing downloads until someone taps
+**Get**, and only over Wi-Fi.
+
+- With "On this device", an installed model can replace Apple Speech.
+- With the cloud, an installed model stands in while the cloud is out of reach
+  or the month's minutes are used up. It reads each recording once, and the
+  recording still gets its cloud transcript later.
+
+The files come from two third-party Hugging Face repositories,
+`mmimazin/cohere-transcribe-2.0-nano-ios` (Apache-2.0) and
+`Muesli-HQ/cohere-transcribe-2.0-metal-q8q4`. The second one states no licence.
+Before a release offers Cohere 2B, get its owner's permission or publish our own
+conversion. The app pins each revision and checks every file's size and SHA-256
+before installing it
+([CohereModels.swift](Packages/ArcaVoiceKit/Sources/Transcribe/CohereModels.swift)).
+
+The models need an Apple GPU of family 9 or later and never run in the
+simulator. iOS allows the work only while Arca is in front. When the phone is
+locked, hot or short of memory, captions pause and the saved recording falls
+back to Apple Speech.
+
 ## GitHub sync in distribution builds
 
 GitHub setup is optional. A build without the public GitHub App Client ID can

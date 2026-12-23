@@ -36,3 +36,8 @@ a license grant. See the [signing procedure](cla-setup.md).
   and [Watch font notices](../apps/mobile/ArcaVoiceWatch/Fonts/) with their assets.
 - The standalone [CLA tooling](../.github/scripts/cla/NOTICE.md) retains
   AGPL-3.0-only. It is not part of the shipped app.
+- The iPhone app's optional speech models run on a modified copy of
+  [CohereMetal](../apps/mobile/Packages/ArcaVoiceKit/Vendor/README.md), which
+  is MIT-licensed. The repository and the app bundle don't contain the model
+  weights. The app downloads them when someone asks for them, and they stay
+  under [their owners' terms](../apps/mobile/README.md#transcription-models-on-the-iphone).
