@@ -32,8 +32,8 @@ pub(super) use main_chat::{
 };
 pub(super) use owner::is_owner;
 pub(super) use tasks::{
-    End, Job, follow_job, label_work, launch, open_turn, progress, settle_turn, task_text,
-    turn_ended, without_rules, working_on,
+    End, Job, ended_work, follow_job, label_work, launch, open_turn, progress, settle_turn,
+    task_text, turn_ended, without_rules, working_on,
 };
 
 use super::briefing::events::{ArcaMessage, Event, EventKind};

@@ -613,6 +613,18 @@ pub(in crate::desktop_chat) fn working_on(state: &std::path::Path, message: &str
         .any(|t| matches!(t.status.as_str(), "waiting" | "running"))
 }
 
+/// The work these messages asked for that is done.
+pub(in crate::desktop_chat) fn ended_work(
+    state: &std::path::Path,
+    messages: &[String],
+) -> Vec<captain::Task> {
+    let asked = |r: &captain::Run| r.asked_in.as_ref().is_some_and(|m| messages.contains(m));
+    let runs = captain::load(state).runs.into_iter().filter(asked);
+    runs.flat_map(|r| r.tasks)
+        .filter(|t| t.status == "done")
+        .collect()
+}
+
 #[cfg(test)]
 #[path = "tasks_tests.rs"]
 mod tests;

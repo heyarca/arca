@@ -597,6 +597,31 @@ async fn an_ask_is_judged_by_the_report_of_its_work_and_the_person_is_never_chas
     assert_eq!(sent.len(), 3, "two messages and one task");
 }
 
+#[tokio::test]
+async fn work_that_ends_before_its_ask_is_known_is_judged_by_its_report_too() {
+    let f = Fixture::new(json!([codex()]));
+    let main = f.main("codex").await;
+    let quote = "요금제 비교해 줘";
+    let ask = json!({"asks":[{"action":quote,"doneWhen":"it is there","due":null,"quote":quote}]});
+    let kept = json!({"verdicts":[{"ask":1,"state":"kept","evidence":"plans.md"}]});
+    let open = json!({"verdicts":[{"ask":1,"state":"open","missing":"everything"}]});
+    f.rules(json!([
+        {"when":"colleague of","reply":"B가 더 싸요."},
+        {"when":"<<<MESSAGE\n요금제 비교해 줘","reply":ask.to_string(),"hold":"read"},
+        {"when":"Plan B is cheaper, see plans.md\nREPLY>>>","reply":kept.to_string()},
+        {"when":"<<<ASKS","reply":open.to_string()},
+        {"when":"비교해 줘","reply":block(json!({"title":"요금제 비교","task":"Compare plans A and B"}))},
+        {"when":"Compare plans A and B","reply":"Plan B is cheaper, see plans.md"},
+    ]));
+    f.say(&main, quote, false).await;
+    f.idle().await;
+    all_ended(&f, 1).await;
+    let state = || f.s.memory.thread_asks(&main).unwrap()[0]["state"].clone();
+    assert!(state().is_null(), "nobody knows of the ask yet");
+    f.touch("read");
+    until("the verdict", || state() == "kept").await;
+}
+
 // --- Reading the engine's record ------------------------------------------------------------------
 
 #[test]

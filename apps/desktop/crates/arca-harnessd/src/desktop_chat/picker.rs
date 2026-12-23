@@ -58,6 +58,7 @@ pub(super) fn undecided(p: &Value) -> bool {
     p["driver"] == "codex"
         && p["enabled"] == true
         && p["installed"] == true
+        && p["availability"] != "unavailable"
         && auth["status"] == "authenticated"
         && auth["type"]
             .as_str()
@@ -382,6 +383,9 @@ mod tests {
             )
         };
         assert_eq!(marks(json!({})), (None, None));
+        // Nobody waits for one that cannot run.
+        let gone = marks(json!({"availability":"unavailable"}));
+        assert_eq!(gone, (Some(false), Some(false)));
         let yes = (Some(true), Some(true));
         assert_eq!(marks(json!({"usageLimits":{"windows":[]}})), yes);
         // Limits that could not be read are an answer too, and so is a route that has none.

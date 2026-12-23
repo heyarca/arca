@@ -943,9 +943,19 @@ async fn check(s: &App, thread: &str, reply: &Value) -> Result<Option<Sent>> {
     if main {
         upto.retain(|message| !agent_loop::working_on(&s.state, message));
     }
-    let reply = reply["markdown"].as_str().unwrap_or("");
+    let (mut said, mut work) = (
+        reply["markdown"].as_str().unwrap_or("").to_owned(),
+        work_summary(&p, run),
+    );
+    // Work can end before its asks have been read from the message. Then `after_task` found none.
+    if main {
+        for task in agent_loop::ended_work(&s.state, &upto) {
+            said = format!("{said}\n\n{}", task.summary.unwrap_or_default());
+            work = format!("{work}\n{}", task.work.unwrap_or_default());
+        }
+    }
     let avoid = p["thread"]["modelSelection"]["instanceId"].as_str();
-    let open = judge(s, thread, upto, reply, &work_summary(&p, run), avoid, run).await?;
+    let open = judge(s, thread, upto, &said, &work, avoid, run).await?;
     // Read again: the user may have answered or sent something while the judge ran.
     if main || open.is_empty() || !may_follow_up(&s.detail(thread).await?) {
         return Ok(None);

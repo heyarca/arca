@@ -64,7 +64,8 @@ async fn remove(s: &App, id: &str) -> Result<()> {
     let Some(thread) = threads.find(|t| t["id"] == id) else {
         return Ok(());
     };
-    // A turn that is still going (it took too long, or it acted) ends first.
+    // A turn that is still going (it took too long, or it acted) is killed first. Should that fail,
+    // deleting the thread still cancels the turn and closes its session.
     if turns::in_progress(thread) {
         let run = json!({"threadId":id,"runId":thread["latestRunId"]});
         let _ = rpc.unary("orchestration.forceStopThread", &run).await;
