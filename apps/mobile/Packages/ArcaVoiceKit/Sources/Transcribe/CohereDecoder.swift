@@ -1,3 +1,4 @@
+import ArcaVoiceCore
 import Foundation
 import Metal
 import Synchronization
@@ -147,8 +148,8 @@ public actor CohereDecoder {
         releaseWhenIdle()
     }
 
-    func decode(_ input: [Float], language: String, model: CohereModel, folder: URL,
-                allowed: @MainActor @Sendable () -> Bool) async throws -> String {
+    func decode(_ input: [Float], language: String, model: CohereModel, folder: URL, timed: Bool = false,
+                allowed: @MainActor @Sendable () -> Bool) async throws -> CohereReply {
         let ticket: CohereActivity.Ticket
         do {
             ticket = try await CohereActivity.current(allowed: allowed)
@@ -160,7 +161,13 @@ public actor CohereDecoder {
             let engine = try load(model, from: folder, ticket: ticket)
             defer { releaseWhenIdle() }
             let result = try autoreleasepool {
-                try engine.transcribe(input, mode: .verbatim, language: language).text
+                // Chinese and Japanese have no word times, and a download
+                // from before the app asked for them lacks a file.
+                let timed = timed && !["zh", "ja"].contains(language) && CohereModel.timesWords(in: folder)
+                let reply = try engine.transcribe(input, mode: .verbatim, language: language, timestamps: timed)
+                return CohereReply(text: reply.text, words: reply.words.map {
+                    SpokenWord(text: $0.text, start: $0.start, end: $0.end)
+                })
             }
             try Task.checkCancellation()
             try ticket.check()
@@ -184,9 +191,9 @@ extension CohereTranscriber {
     public init(model: CohereModel, folder: URL, language: String, resumedOffset: Double = 0,
                 previewPaused: @escaping @Sendable (Bool) -> Void = { _ in },
                 allowed: @escaping @MainActor @Sendable () -> Bool) {
-        self.init(language: language, resumedOffset: resumedOffset, previewPaused: previewPaused) { samples, code in
-            try await CohereDecoder.shared.decode(samples, language: code, model: model,
-                                                   folder: folder, allowed: allowed)
+        self.init(language: language, resumedOffset: resumedOffset, previewPaused: previewPaused) { samples, code, timed in
+            try await CohereDecoder.shared.decode(samples, language: code, model: model, folder: folder,
+                                                  timed: timed, allowed: allowed)
         }
     }
 }

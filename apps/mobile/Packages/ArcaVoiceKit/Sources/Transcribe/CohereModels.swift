@@ -66,9 +66,16 @@ public enum CohereAssetError: LocalizedError {
 }
 
 struct CohereAsset: Sendable {
+    /// Its path in the model's folder.
     let name: String
+    /// The folder it has in the repository besides that.
+    var remote = ""
     let bytes: Int
     let sha256: String
+
+    func isIn(_ folder: URL) -> Bool {
+        (try? folder.appendingPathComponent(name).resourceValues(forKeys: [.fileSizeKey]).fileSize) == bytes
+    }
 
     func verify(_ file: URL) throws {
         guard try file.resourceValues(forKeys: [.fileSizeKey]).fileSize == bytes else {
@@ -87,7 +94,15 @@ struct CohereAsset: Sendable {
     }
 }
 
-extension CohereModel {
+/// One downloadable model: where it comes from and what has to arrive.
+struct ModelFiles: Sendable {
+    let folder: URL
+    let baseURL: URL
+    let assets: [CohereAsset]
+
+    /// Only fully verified directories are published to this path.
+    var installed: Bool { assets.allSatisfy { $0.isIn(folder) } }
+
     func fits(bytesAvailable: Int64) -> Bool {
         let required = assets.reduce(0) { $0 + $1.bytes } + 512 * 1_024 * 1_024
         return bytesAvailable >= Int64(required)
@@ -99,6 +114,17 @@ extension CohereModel {
         guard let filesystem else { return false }
         return fits(bytesAvailable: filesystem)
     }
+}
+
+extension CohereModel {
+    var files: ModelFiles { ModelFiles(folder: folder, baseURL: baseURL, assets: assets + [Self.wordTimes]) }
+
+    /// What the word times need. A model without it still transcribes, so its
+    /// absence doesn't make an earlier download count as missing.
+    static let wordTimes = CohereAsset(name: "alignment.json", bytes: 599_106,
+                                       sha256: "8d9588869cf05c4244e33fd797fafb38677d30ff9fc18f27f50a805d228551f3")
+
+    static func timesWords(in folder: URL) -> Bool { wordTimes.isIn(folder) }
 
     var revision: String {
         switch self {
@@ -133,13 +159,7 @@ extension CohereModel {
         URL.applicationSupportDirectory.appending(path: "SpeechModels/\(rawValue)-\(revision)", directoryHint: .isDirectory)
     }
 
-    /// Only fully verified directories are published to this path.
-    public var installed: Bool {
-        assets.allSatisfy { asset in
-            let url = folder.appendingPathComponent(asset.name)
-            return (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) == asset.bytes
-        }
-    }
+    public var installed: Bool { ModelFiles(folder: folder, baseURL: baseURL, assets: assets).installed }
 }
 
 public actor CohereModelStore {
@@ -152,7 +172,47 @@ public actor CohereModelStore {
         guard !model.installed else { return }
         installing = true
         defer { installing = false }
+        try await install(model.files, progress: progress)
+    }
 
+    /// The speaker model, and the word times that a Cohere model from an
+    /// earlier download lacks.
+    public func installSpeakers(progress: @escaping @Sendable (Double) -> Void) async throws {
+        guard !installing else { throw CohereAssetError.busy }
+        installing = true
+        defer { installing = false }
+        for model in CohereModel.allCases where model.installed && !CohereModel.timesWords(in: model.folder) {
+            let file = model.folder.deletingLastPathComponent().appendingPathComponent(".incoming-words")
+            try? FileManager.default.removeItem(at: file)
+            defer { try? FileManager.default.removeItem(at: file) }
+            try await Self.fetch(CohereModel.wordTimes, from: model.baseURL, to: file)
+            let place = model.folder.appendingPathComponent(CohereModel.wordTimes.name)
+            try? FileManager.default.removeItem(at: place)
+            try FileManager.default.moveItem(at: file, to: place)
+        }
+        if !SpeakerModel.files.installed { try await install(SpeakerModel.files, progress: progress) }
+    }
+
+    public func removeSpeakers() throws {
+        guard !installing else { throw CohereAssetError.busy }
+        guard FileManager.default.fileExists(atPath: SpeakerModel.files.folder.path) else { return }
+        try FileManager.default.removeItem(at: SpeakerModel.files.folder)
+    }
+
+    private static func fetch(_ asset: CohereAsset, from base: URL, to file: URL,
+                              progress: (@Sendable (Double) -> Void)? = nil) async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.allowsCellularAccess = false
+        config.allowsExpensiveNetworkAccess = false
+        config.timeoutIntervalForResource = 3_600
+        try Task.checkCancellation()
+        let transfer = ModelTransfer(file: file, size: asset.bytes, progress: progress)
+        try await transfer.fetch(base.appendingPathComponent(asset.remote + asset.name), configuration: config)
+        try Task.checkCancellation()
+        try asset.verify(file)
+    }
+
+    private func install(_ model: ModelFiles, progress: @escaping @Sendable (Double) -> Void) async throws {
         let fm = FileManager.default
         var root = model.folder.deletingLastPathComponent()
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
@@ -170,19 +230,12 @@ public actor CohereModelStore {
         try fm.createDirectory(at: staging, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: staging) }
 
-        let config = URLSessionConfiguration.ephemeral
-        config.allowsCellularAccess = false
-        config.allowsExpensiveNetworkAccess = false
-        config.timeoutIntervalForResource = 3_600
+        let largest = model.assets.max { $0.bytes < $1.bytes }?.name
         for asset in model.assets {
-            try Task.checkCancellation()
-            let url = model.baseURL.appendingPathComponent(asset.name)
             let file = staging.appendingPathComponent(asset.name)
-            let transfer = ModelTransfer(file: file, size: asset.bytes,
-                                         progress: asset.name == "weights.bin" ? progress : nil)
-            try await transfer.fetch(url, configuration: config)
-            try Task.checkCancellation()
-            try asset.verify(file)
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try await Self.fetch(asset, from: model.baseURL, to: file,
+                                 progress: asset.name == largest ? progress : nil)
         }
         try Task.checkCancellation()
         if fm.fileExists(atPath: model.folder.path) {

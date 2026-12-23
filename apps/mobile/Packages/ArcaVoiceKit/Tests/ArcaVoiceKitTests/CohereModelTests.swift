@@ -27,6 +27,25 @@ struct CohereModelTests {
         }
     }
 
+    @Test func speakerModelIsPinnedAndKeepsTheFolderCoreMLExpects() {
+        let files = SpeakerModel.files
+        #expect(files.assets.allSatisfy { $0.sha256.count == 64 && $0.bytes > 0 })
+        #expect(files.assets.map(\.name).contains("Nemotron3Diarizer_c128_split_w8a8.mlmodelc/weights/weight.bin"))
+        #expect(files.baseURL.absoluteString.hasPrefix("https://huggingface.co/"))
+        #expect(files.baseURL.absoluteString.contains("/resolve/"))
+        #expect(!files.baseURL.absoluteString.contains("/main/"))
+    }
+
+    /// A model downloaded before the app asked for word times still works.
+    @Test func wordTimesAreDownloadedButNotRequired() {
+        for model in CohereModel.allCases {
+            #expect(model.files.assets.map(\.name) == model.assets.map(\.name) + ["alignment.json"])
+            #expect(model.files.folder == model.folder)
+        }
+        let empty = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        #expect(!CohereModel.timesWords(in: empty))
+    }
+
     @Test func pressureOrOverheatingStopsInferenceBeforeOpeningWeights() {
         #expect(CohereModel.nano.canStart(available: 1_500_000_000, thermal: .fair))
         #expect(!CohereModel.full.canStart(available: 1_500_000_000, thermal: .nominal))
@@ -65,17 +84,17 @@ struct CohereModelTests {
 
     @Test func volumeWithSpaceCanReportZeroForImportantUsage() {
         let sufficient: Int64 = 4_000_000_000
-        #expect(CohereModel.full.fits(important: 0, filesystem: sufficient))
-        #expect(CohereModel.full.fits(important: nil, filesystem: sufficient))
-        #expect(!CohereModel.full.fits(important: 0, filesystem: 0))
-        #expect(!CohereModel.full.fits(important: 1, filesystem: sufficient))
-        #expect(!CohereModel.full.fits(important: nil, filesystem: nil))
+        #expect(CohereModel.full.files.fits(important: 0, filesystem: sufficient))
+        #expect(CohereModel.full.files.fits(important: nil, filesystem: sufficient))
+        #expect(!CohereModel.full.files.fits(important: 0, filesystem: 0))
+        #expect(!CohereModel.full.files.fits(important: 1, filesystem: sufficient))
+        #expect(!CohereModel.full.files.fits(important: nil, filesystem: nil))
     }
 
     @Test func resourceChecksReserveSpaceForTheCompleteDownload() {
         for model in CohereModel.allCases {
-            #expect(!model.fits(bytesAvailable: Int64(model.weightsSize)))
-            #expect(model.fits(bytesAvailable: Int64(model.weightsSize + 600 * 1_024 * 1_024)))
+            #expect(!model.files.fits(bytesAvailable: Int64(model.weightsSize)))
+            #expect(model.files.fits(bytesAvailable: Int64(model.weightsSize + 600 * 1_024 * 1_024)))
         }
     }
 

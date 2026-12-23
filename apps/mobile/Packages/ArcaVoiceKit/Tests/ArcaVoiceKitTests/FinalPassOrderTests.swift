@@ -15,8 +15,10 @@ import ArcaVoiceKit
 
     private struct Words: FinalTranscriber {
         var error: OpenAITranscriptionError?
+        var after: (@Sendable () async throws -> Void)?
         func transcribe(fileURL: URL, channel: CaptureChannel, hints: TranscriptHints) async throws -> Transcript {
             if let error { throw error }
+            try await after?()
             return Transcript(channel: channel, segments: [
                 .init(text: "first person", start: 0, end: 4), .init(text: "second person", start: 5, end: 9),
             ])
@@ -33,6 +35,7 @@ import ArcaVoiceKit
 
     private struct TwoVoices: VoiceDiarizer {
         let events: Events
+        var worksAlongside = false
         func diarize(fileURL: URL) async throws -> VoiceDiarization {
             events.add("voices")
             return VoiceDiarization(segments: [.init(voice: "S1", start: 0, end: 4), .init(voice: "S2", start: 5, end: 9)],
@@ -85,6 +88,21 @@ import ArcaVoiceKit
         })
         #expect(events.all == ["stored first person second person", "voices", "notes for Speaker 1, Speaker 2"])
         #expect(output.micVoices == 2)
+        #expect(output.transcript.turns.map(\.speakerKey) == ["Speaker 1", "Speaker 2"])
+    }
+
+    /// The words here only come once the voices have been told apart, so this
+    /// ends only if both run at the same time.
+    @Test(.timeLimit(.minutes(1))) func voicesAreToldApartWhileTheWordsAreWritten() async throws {
+        let url = try audio()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let events = Events()
+        let words = Words(after: { while events.all.isEmpty { try await Task.sleep(for: .milliseconds(5)) } })
+        let pipeline = ProcessingPipeline(
+            finalTranscriber: words, summarizer: nil,
+            speakerPass: MeetingSpeakerPass(diarizer: TwoVoices(events: events, worksAlongside: true), ownerPrint: nil))
+        let output = try await pipeline.process(files: [.microphone: url], ownerName: "Me")
+        #expect(events.all == ["voices"], "once, not again afterwards")
         #expect(output.transcript.turns.map(\.speakerKey) == ["Speaker 1", "Speaker 2"])
     }
 

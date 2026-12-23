@@ -1,12 +1,39 @@
 import ArcaVoiceKit
 import SwiftUI
 
+/// One row of the section: something to download, keep or remove.
+private enum SpeechDownload: Hashable {
+    case cohere(CohereModel), speakers
+
+    var title: String {
+        switch self {
+        case .cohere(.nano): "Cohere Nano"
+        case .cohere(.full): "Cohere 2B"
+        case .speakers: L("화자 구분", "Speaker separation")
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .cohere(.nano): L("자막과 녹음 후 전사 · 485MB", "Live and saved audio · 485 MB")
+        case .cohere(.full): L("녹음 후 전사 · 2.19GB", "Saved audio · 2.19 GB")
+        case .speakers: L("8명까지 목소리로 구분 · 102MB", "Up to 8 voices · 102 MB")
+        }
+    }
+
+    var supported: Bool {
+        guard case .cohere(let model) = self else { return true }
+        return model.supported
+    }
+}
+
 /// Both entry points show the same download, even after leaving the form.
 @MainActor @Observable
 private final class SpeechModelDownloads {
     static let shared = SpeechModelDownloads()
     private(set) var installed = Set(CohereModel.allCases.filter(\.installed))
-    private(set) var active: CohereModel?
+    private(set) var speakers = SpeakerModel.installed
+    private(set) var active: SpeechDownload?
     private(set) var fraction = 0.0
     private(set) var message: String?
     private(set) var finished = false
@@ -16,13 +43,17 @@ private final class SpeechModelDownloads {
 
     func refresh() {
         installed = Set(CohereModel.allCases.filter(\.installed))
+        speakers = SpeakerModel.installed
     }
 
-    func download(_ model: CohereModel) {
+    func has(_ item: SpeechDownload) -> Bool {
+        guard case .cohere(let model) = item else { return speakers }
+        return installed.contains(model)
+    }
+
+    func download(_ item: SpeechDownload) {
         guard job == nil else { return }
         clearMessage()
-        fraction = 0
-        active = model
         job = Task {
             defer {
                 active = nil
@@ -30,12 +61,12 @@ private final class SpeechModelDownloads {
                 refresh()
             }
             do {
-                try await CohereModelStore.shared.install(model) { [weak self] value in
-                    Task { @MainActor in
-                        guard let self, self.active == model else { return }
-                        self.fraction = max(self.fraction, value)
-                    }
+                if case .cohere(let model) = item {
+                    try await CohereModelStore.shared.install(model, progress: follow(item))
+                    refresh()
                 }
+                // Words without the people who said them are half a transcript.
+                if !speakers { try await CohereModelStore.shared.installSpeakers(progress: follow(.speakers)) }
                 try Task.checkCancellation()
                 // Downloading must never override a later switch to the cloud.
                 finished = true
@@ -50,18 +81,32 @@ private final class SpeechModelDownloads {
         }
     }
 
+    private func follow(_ item: SpeechDownload) -> @Sendable (Double) -> Void {
+        fraction = 0
+        active = item
+        return { [weak self] value in
+            Task { @MainActor in
+                guard let self, self.active == item else { return }
+                self.fraction = max(self.fraction, value)
+            }
+        }
+    }
+
     func cancel() { job?.cancel() }
     func clearMessage() {
         message = nil
         finished = false
     }
 
-    func remove(_ model: CohereModel) {
+    func remove(_ item: SpeechDownload) {
         guard job == nil else { return }
         clearMessage()
         job = Task {
             defer { job = nil; refresh() }
             do {
+                guard case .cohere(let model) = item else {
+                    return try await CohereModelStore.shared.removeSpeakers()
+                }
                 try await CohereModelStore.shared.remove(model)
                 let defaults = UserDefaults.standard
                 if defaults.string(forKey: EngineFactory.localModelKey) == model.rawValue {
@@ -79,7 +124,7 @@ struct CohereModelSection: View {
     let engine: TranscriptionEngine
     @AppStorage(EngineFactory.localModelKey) private var choice = CohereSelection.apple
     @State private var downloads = SpeechModelDownloads.shared
-    @State private var removal: CohereModel?
+    @State private var removal: SpeechDownload?
 
     var body: some View {
         // A phone that can't run a model has nothing to offer a cloud user.
@@ -106,14 +151,14 @@ struct CohereModelSection: View {
                 .disabled(downloads.busy)
             }
 
-            ForEach(CohereModel.allCases, id: \.self) { model in
-                row(model)
+            ForEach(CohereModel.allCases.map(SpeechDownload.cohere) + [.speakers], id: \.self) { item in
+                row(item)
             }
 
             if let message = downloads.message {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
             } else if downloads.finished {
-                Text(engine == .localFree
+                Text(engine == .localFree && choice == .apple && !downloads.installed.isEmpty
                      ? L("설치를 마쳤어요. 위에서 사용할 모델을 고르세요.", "Installed. Choose the model above to use it.")
                      : L("설치를 마쳤어요.", "Installed."))
                     .font(.footnote).foregroundStyle(.secondary)
@@ -136,41 +181,40 @@ struct CohereModelSection: View {
         }
         .confirmationDialog(L("모델을 지울까요?", "Remove this model?"),
                             isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }),
-                            titleVisibility: .visible, presenting: removal) { model in
-            Button(L("모델 지우기", "Remove model"), role: .destructive) { downloads.remove(model) }
+                            titleVisibility: .visible, presenting: removal) { item in
+            Button(L("모델 지우기", "Remove model"), role: .destructive) { downloads.remove(item) }
         } message: { _ in
             Text(L("녹음과 받아쓰기 기록은 그대로 남아요.", "Your recordings and transcripts will stay on this device."))
         }
     }
 
     @ViewBuilder
-    private func row(_ model: CohereModel) -> some View {
-        let title = model == .nano ? "Cohere Nano" : "Cohere 2B"
+    private func row(_ item: SpeechDownload) -> some View {
+        let title = item.title
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
-                    Text(model == .nano ? L("자막과 녹음 후 전사 · 485MB", "Live and saved audio · 485 MB")
-                                        : L("녹음 후 전사 · 2.19GB", "Saved audio · 2.19 GB"))
+                    Text(item.detail)
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                if downloads.active == model {
+                if downloads.active == item {
                     Button(L("취소", "Cancel")) { downloads.cancel() }
-                } else if downloads.installed.contains(model) {
-                    Button(role: .destructive) { removal = model } label: {
+                } else if downloads.has(item) {
+                    Button(role: .destructive) { removal = item } label: {
                         Image(systemName: "trash").accessibilityLabel(L("\(title) 지우기", "Remove \(title)"))
                     }
                     .disabled(downloads.busy)
-                } else if model.supported {
-                    Button(L("받기", "Get")) { downloads.download(model) }
+                } else if item.supported {
+                    Button(L("받기", "Get")) { downloads.download(item) }
                         .accessibilityLabel(L("\(title) 받기", "Download \(title)"))
                         .disabled(downloads.busy)
                 } else {
                     Text(L("지원 안 됨", "Unavailable")).font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if downloads.active == model {
+            if downloads.active == item {
                 ProgressView(value: downloads.fraction) {
                     Text(downloads.fraction >= 1 ? L("파일 확인 중", "Verifying files")
                                                   : L("모델 받는 중", "Downloading model"))

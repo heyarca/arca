@@ -42,7 +42,16 @@ conversion. The app pins each revision and checks every file's size and SHA-256
 before installing it
 ([CohereModels.swift](Packages/ArcaVoiceKit/Sources/Transcribe/CohereModels.swift)).
 
-The models need an Apple GPU of family 9 or later and never run in the
+Speaker separation (102 MB) comes with either model or on its own. It is
+NVIDIA's Nemotron 3 Diarization in FluidAudio's Core ML conversion,
+`FluidInference/nemotron-3-diarization-coreml` (OpenMDW-1.1), pinned and checked
+the same way ([SpeakerModel.swift](Packages/ArcaVoiceKit/Sources/Transcribe/SpeakerModel.swift)).
+It tells up to eight voices apart on the Neural Engine while the words are being
+written. Cohere's word times then split a line that two people share. Chinese
+and Japanese have no word times, so there a line keeps one speaker. Without this
+model, or if it fails, the app uses its built-in voice separation.
+
+The Cohere models need an Apple GPU of family 9 or later and never run in the
 simulator. iOS allows the work only while Arca is in front. When the phone is
 locked, hot or short of memory, captions pause and the saved recording falls
 back to Apple Speech.
