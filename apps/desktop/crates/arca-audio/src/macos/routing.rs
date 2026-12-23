@@ -9,9 +9,10 @@ use std::ptr::{self, NonNull};
 pub(super) struct OutputRoute {
     default: AudioObjectID,
     pub anchor: AudioObjectID,
-    /// A headset whose microphone starts drops its output to a lower rate, and a tap opened before
-    /// that would go on under the old one.
-    rate: u64,
+    /// What the person hears through, and the clock of the tap, which is another device when the
+    /// first one also has a microphone. A headset whose microphone starts drops its output to a
+    /// lower rate, and a tap opened before that would go on under the old one.
+    rates: [u64; 2],
 }
 
 impl OutputRoute {
@@ -45,21 +46,25 @@ impl OutputRoute {
                 "No output-only clock device for the system tap",
             )
         })?;
-        let mut rate = 0f64;
-        property(anchor, kAudioDevicePropertyNominalSampleRate, &mut rate)?;
         Ok(Self {
             default,
             anchor,
-            rate: rate.to_bits(),
+            // Only the clock has to have one.
+            rates: [rate(default).unwrap_or_default(), rate(anchor)?],
         })
     }
+}
+
+fn rate(device: AudioObjectID) -> io::Result<u64> {
+    let mut rate = 0f64;
+    property(device, kAudioDevicePropertyNominalSampleRate, &mut rate)?;
+    Ok(rate.to_bits())
 }
 
 /// The microphone macOS would use now. A Mac without one answers with an unknown object, which
 /// must not be mistaken for a device.
 pub(super) fn default_input() -> io::Result<AudioObjectID> {
     read_default(kAudioHardwarePropertyDefaultInputDevice)
-        .map_err(|_| io::Error::new(io::ErrorKind::NotFound, "No default microphone"))
 }
 
 /// Whether another app holds this device for itself.

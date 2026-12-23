@@ -11,12 +11,15 @@ use crate::{CaptureGate, PcmPacket, SourceEvent};
 use std::cell::Cell;
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 
-/// About five seconds at 48 kHz in the usual 512-frame buffers. The reader asks the audio server
-/// about the route between packets, and a loaded server has taken four seconds to answer.
-const QUEUE_PACKETS: usize = 512;
+/// Five seconds. The reader asks the audio server about the route between packets, and a loaded server
+/// has taken four seconds to answer.
+const QUEUE_SECONDS: usize = 5;
+/// Room for that in buffers of only 32 frames at 48 kHz. An empty place costs no more than the header
+/// of a packet.
+const QUEUE_PACKETS: usize = 7_500;
 const ROUTE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
 const LIVE: u8 = 0;
 const LOST: u8 = 1;
@@ -24,6 +27,7 @@ const CHANGED: u8 = 2;
 
 struct PacketQueue {
     packets: Receiver<PcmPacket>,
+    waiting: Arc<AtomicUsize>,
     status: Arc<AtomicU8>,
     reported: Cell<bool>,
 }
@@ -31,6 +35,8 @@ struct PacketQueue {
 #[derive(Clone)]
 struct PacketWriter {
     packets: SyncSender<PcmPacket>,
+    /// Samples in the queue, of all channels.
+    waiting: Arc<AtomicUsize>,
     status: Arc<AtomicU8>,
     gate: CaptureGate,
 }
@@ -39,23 +45,33 @@ impl PacketQueue {
     fn new(gate: CaptureGate) -> (Self, PacketWriter) {
         let (tx, rx) = mpsc::sync_channel(QUEUE_PACKETS);
         let status = Arc::new(AtomicU8::new(LIVE));
+        let waiting = Arc::new(AtomicUsize::new(0));
         (
             Self {
                 packets: rx,
+                waiting: waiting.clone(),
                 status: status.clone(),
                 reported: Cell::new(false),
             },
             PacketWriter {
                 packets: tx,
+                waiting,
                 status,
                 gate,
             },
         )
     }
 
+    fn take(&self) -> Option<SourceEvent> {
+        let packet = self.packets.try_recv().ok()?;
+        self.waiting
+            .fetch_sub(packet.samples.len(), Ordering::AcqRel);
+        Some(SourceEvent::Pcm(packet))
+    }
+
     fn read(&self) -> io::Result<Option<SourceEvent>> {
-        if let Ok(packet) = self.packets.try_recv() {
-            return Ok(Some(SourceEvent::Pcm(packet)));
+        if let Some(packet) = self.take() {
+            return Ok(Some(packet));
         }
         let status = self.status.load(Ordering::Acquire);
         if status == LIVE || self.reported.replace(true) {
@@ -63,9 +79,9 @@ impl PacketQueue {
         }
         // Seeing the latch also makes any earlier enqueue visible. Recheck in
         // case the final pre-discontinuity packet raced the first try_recv.
-        if let Ok(packet) = self.packets.try_recv() {
+        if let Some(packet) = self.take() {
             self.reported.set(false);
-            return Ok(Some(SourceEvent::Pcm(packet)));
+            return Ok(Some(packet));
         }
         if status == LOST {
             Err(io::Error::other(
@@ -90,9 +106,19 @@ impl PacketWriter {
     }
 
     fn write(&self, packet: PcmPacket) {
-        if self.accepting()
-            && let Err(TrySendError::Full(_)) = self.packets.try_send(packet)
-        {
+        if !self.accepting() {
+            return;
+        }
+        let samples = packet.samples.len();
+        let limit = QUEUE_SECONDS * packet.sample_rate as usize * usize::from(packet.channels);
+        // Counted before it can be read, so that the reader never takes off what is not there yet.
+        let waiting = self.waiting.fetch_add(samples, Ordering::AcqRel) + samples;
+        // One packet always fits, however long a device makes it.
+        if waiting > limit.max(samples) {
+            self.waiting.fetch_sub(samples, Ordering::AcqRel);
+            self.interrupt(LOST);
+        } else if let Err(TrySendError::Full(_)) = self.packets.try_send(packet) {
+            self.waiting.fetch_sub(samples, Ordering::AcqRel);
             self.interrupt(LOST);
         }
     }
@@ -132,6 +158,30 @@ mod tests {
         assert!(peer.read().unwrap().is_none());
         writer.write(packet());
         assert!(queue.read().unwrap().is_none());
+    }
+
+    #[test]
+    fn the_queue_holds_five_seconds_whatever_the_size_of_the_buffers() {
+        for (frames, channels, fit) in [(32, 1, 7_500), (512, 1, 468), (4_096, 2, 58)] {
+            let gate = CaptureGate::default();
+            gate.open();
+            let (queue, writer) = PacketQueue::new(gate);
+            let packet = || PcmPacket {
+                sample_rate: 48_000,
+                channels,
+                samples: vec![0.5; frames * usize::from(channels)],
+            };
+            for _ in 0..fit {
+                writer.write(packet());
+            }
+            assert!(writer.accepting(), "{frames}");
+            // A packet that was read makes room for another one, and only for one.
+            assert!(matches!(queue.read().unwrap(), Some(SourceEvent::Pcm(_))));
+            writer.write(packet());
+            assert!(writer.accepting(), "{frames}");
+            writer.write(packet());
+            assert!(!writer.accepting(), "{frames}");
+        }
     }
 
     #[test]
@@ -204,5 +254,10 @@ mod tests {
             [Channel::Microphone, Channel::SystemAudio]
         );
         assert_eq!(tracks.files[0].frames, 1_200 + QUEUE_PACKETS as u64);
+        // What had arrived of the system audio is in its track, not only the silence around it.
+        let track = std::fs::read(&tracks.files[1].path).unwrap();
+        let sound = track[68..].as_chunks::<2>().0;
+        let sound = sound.iter().filter(|sample| **sample != [0, 0]).count();
+        assert!(sound >= 8, "{sound} frames of sound");
     }
 }
