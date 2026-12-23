@@ -48,6 +48,11 @@ describe("meeting formats", () => {
     const when = "2026-11-26T13:05:00Z";
     expect(dateAndTime(when, "en", "UTC")).toMatch(/1:05\sPM/);
     expect(dateAndTime(when, "ko", "UTC")).toContain("13:05");
+    // The year only when it is another one, by the calendar of that place.
+    const newYear = new Date("2026-12-31T16:00:00Z");
+    expect(dateAndTime(when, "en", "UTC", newYear)).toMatch(/^Nov 26, 1:05/);
+    expect(dateAndTime(when, "en", "Asia/Seoul", newYear)).toMatch(/^Nov 26, 2026, 10:05/);
+    expect(dateAndTime(when, "ko", "Asia/Seoul", newYear)).toBe("2026년 11월 26일 22:05");
     expect(duration(98, "en")).toBe("1 min");
     expect(duration(98, "ko")).toBe("1분");
     expect(transcriptTime(118, "ko")).toBe("1:58");
