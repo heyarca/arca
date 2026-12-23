@@ -12,12 +12,15 @@ use std::sync::Arc;
 
 // Starting values to tune after two weeks of use.
 const OVERDUE: i64 = DAY;
+/// The morning stops naming a date as due after this long.
+const LONG_OVERDUE: i64 = 7 * DAY;
 const SILENCE: i64 = 7 * DAY;
 const FADE: i64 = 14 * DAY;
 const MAX_AGE: i64 = 60 * DAY;
 const FOLD: i64 = 7 * DAY;
 const WITH_THEM: usize = 4;
-const PER_LIST: usize = 3;
+/// Items one message has room for. More would count as told without being said.
+const PER_MORNING: usize = 3;
 
 #[derive(Default)]
 pub(super) struct Signals {
@@ -144,9 +147,15 @@ impl Signals {
             .iter()
             .filter_map(|c| Some((self.last_signal(c)?, c)))
             .collect();
-        candidates.sort_by_key(|(signal, _)| *signal);
+        candidates.retain(|(_, c)| c.occurred_at.max(c.at.unwrap_or(0)) >= now - MAX_AGE);
+        // What others owe comes first, then the longest quiet. The rest waits for another morning.
+        candidates.sort_by_key(|(signal, c)| (c.mine != Some(false), *signal));
+        let room = PER_MORNING.saturating_sub(news.checked.len());
         let (mut waiting, mut fading) = (vec![], vec![]);
         for (signal, c) in candidates {
+            if news.told.signals.len() == room {
+                break;
+            }
             if news.checked.iter().any(|(id, _)| *id == c.id) {
                 continue;
             }
@@ -158,15 +167,14 @@ impl Signals {
             {
                 (&mut waiting, format!("silence:{signal}"))
             } else if c.mine == Some(true)
-                && undated
+                && (undated || c.at.is_some_and(|at| at <= now - LONG_OVERDUE))
                 && signal <= now - FADE
-                && c.occurred_at >= now - MAX_AGE
             {
                 (&mut fading, format!("fade:{signal}"))
             } else {
                 continue;
             };
-            if list.len() >= PER_LIST || store.dedup_seen(&c.id, &key).unwrap_or(true) {
+            if store.dedup_seen(&c.id, &key).unwrap_or(true) {
                 continue;
             }
             let mut item = self.evidence(c, tz);

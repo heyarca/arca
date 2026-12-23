@@ -470,7 +470,7 @@ async fn morning_thresholds_include_the_boundary_and_reject_self_words_and_open_
         Some(NOW + HOUR),
         src(),
     );
-    owed(&f, me, &alex, "old", NOW - 60 * DAY, None, src());
+    owed(&f, me, &alex, "old", NOW - 1 - 60 * DAY, None, src());
     owed(&f, me, &alex, "fade", NOW - 14 * DAY, None, src());
     for word in ["Me", "나", "I", "Other"] {
         owed(
@@ -500,7 +500,7 @@ async fn morning_thresholds_include_the_boundary_and_reject_self_words_and_open_
     assert_eq!(actions(&before.data[0], "maybeDone"), ["old"]);
     let at = morning_at(&f, NOW).await;
     assert_eq!(actions(&at.data[0], "waitingFor"), ["overdue", "quiet"]);
-    assert_eq!(actions(&at.data[0], "maybeDone"), ["old", "fade"]);
+    assert_eq!(actions(&at.data[0], "maybeDone"), ["fade"]);
     let after = morning_at(&f, NOW + 1).await;
     assert_eq!(actions(&after.data[0], "waitingFor"), ["overdue", "quiet"]);
     assert_eq!(actions(&after.data[0], "maybeDone"), ["fade"]);
@@ -508,7 +508,7 @@ async fn morning_thresholds_include_the_boundary_and_reject_self_words_and_open_
 }
 
 #[tokio::test]
-async fn oldest_signals_win_and_each_morning_list_is_bounded_even_when_events_coincide() {
+async fn a_morning_brings_no_more_than_it_can_say_and_the_rest_comes_later() {
     let f = Fixture::new(json!([codex()]));
     let me = &f.s.memory.owner;
     let alex = person(&f, "Alex");
@@ -545,16 +545,60 @@ async fn oldest_signals_win_and_each_morning_list_is_bounded_even_when_events_co
     let b = super::super::ask_morning(&f.s.briefing, "b").unwrap();
     let news = evidence(&f, &[a, b], NOW).await;
     assert_eq!(news.data.len(), 1);
-    assert_eq!(
-        actions(&news.data[0], "waitingFor"),
-        ["in 40", "in 35", "in 28"]
-    );
-    assert_eq!(
-        actions(&news.data[0], "maybeDone"),
-        ["out 40", "out 35", "out 28"]
-    );
     assert_eq!(news.told.deadlines[0].0, p.id);
-    assert_eq!(news.checked.len(), 7);
+    assert_eq!(news.checked.len(), 3);
+    let mut told = vec![];
+    let mut news = news;
+    for day in 0..4 {
+        let said = |key| actions(&news.data[0], key).join(", ");
+        told.push([said("waitingFor"), said("maybeDone")]);
+        let mut store = f.s.briefing.store.lock().unwrap();
+        store.note_told(&news.told, "message", NOW + day).unwrap();
+        drop(store);
+        news = morning_at(&f, NOW + day + 1).await;
+    }
+    assert_eq!(
+        told,
+        [
+            ["in 40, in 35", ""],
+            ["in 28, in 20, in 17", ""],
+            ["", "out 40, out 35, out 28"],
+            ["", "out 20, out 17"],
+        ]
+    );
+    assert!(news.data.is_empty());
+}
+
+#[tokio::test]
+async fn a_date_long_past_is_asked_about_once_and_ancient_promises_stay_quiet() {
+    let f = Fixture::new(json!([codex()]));
+    let me = &f.s.memory.owner;
+    let alex = person(&f, "Alex");
+    let past = |days: i64| Some(NOW - days * DAY);
+    owed(&f, me, &alex, "missed", NOW - 20 * DAY, past(7), chat("A"));
+    owed(
+        &f,
+        me,
+        &alex,
+        "ancient",
+        NOW - 90 * DAY,
+        past(61),
+        chat("B"),
+    );
+    owed(&f, &alex, me, "forgotten", NOW - 61 * DAY, None, chat("C"));
+    owed(&f, &alex, me, "late", NOW - 90 * DAY, past(10), chat("D"));
+    // A moment earlier the date is still news of its own.
+    let before = morning_at(&f, NOW - 1).await;
+    assert_eq!(before.data[0]["due"].as_array().unwrap().len(), 1);
+    assert_eq!(actions(&before.data[0], "maybeDone"), Vec::<&str>::new());
+    let news = morning_at(&f, NOW).await;
+    assert_eq!(news.data[0]["due"], json!([]));
+    assert_eq!(actions(&news.data[0], "maybeDone"), ["missed"]);
+    assert_eq!(actions(&news.data[0], "waitingFor"), ["late"]);
+    let mut store = f.s.briefing.store.lock().unwrap();
+    store.note_told(&news.told, "message", NOW).unwrap();
+    drop(store);
+    assert!(morning_at(&f, NOW + 1).await.data.is_empty());
 }
 
 #[tokio::test]
