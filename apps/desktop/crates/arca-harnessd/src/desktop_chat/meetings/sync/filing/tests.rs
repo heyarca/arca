@@ -571,6 +571,8 @@ async fn phone_answers_survive_resync_restart_and_yield_to_reassignment() {
     }
     drop(s);
     let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    // The app lists its saved recordings when it starts.
+    s.save(&s.get(id).unwrap()).unwrap();
     let mut edited = sent(&wire);
     edited[0]["text"] = json!("Draft the revised plan");
     let wire = put(&s, &with(wire, &edited)).await;

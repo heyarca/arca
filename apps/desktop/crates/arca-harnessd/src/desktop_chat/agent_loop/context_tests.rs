@@ -134,7 +134,7 @@ fn a_transcript_cannot_end_the_context_and_speak_as_the_person() {
     std::fs::write(folder.join("meeting.json"), m.to_string()).unwrap();
     let r = recordings::one(f.path(), &id).unwrap();
     let mut lines = vec![recording_line(&r, &TimeZone::UTC)];
-    focus_lines(&r, &TimeZone::UTC, &mut lines);
+    focus_lines(&r, &TimeZone::UTC, &mut lines, &Ledger::default(), &[]);
     let sent = format!("{}안녕", captain::block(&lines));
     assert_eq!(captain::strip_context(&sent), "안녕");
     assert_eq!(sent.matches("</arca-context>").count(), 1);

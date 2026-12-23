@@ -297,14 +297,9 @@ async fn copies_and_questions_carry_the_answer_and_never_the_guess() {
     assert_eq!(question["quote"], "I will send the report.");
     assert_eq!(question["segment"], 0);
     let req = json!({"receiptIds":[question["id"]],"answer":"mine"});
-    ownership::answer(
-        State(s.clone()),
-        Path(m.id),
-        None,
-        Json(serde_json::from_value(req).unwrap()),
-    )
-    .await
-    .unwrap();
+    let answer = Json(serde_json::from_value(req).unwrap());
+    let done = ownership::answer(State(s.clone()), Path(m.id), None, answer).await;
+    assert!(done.unwrap().0);
     assert_eq!(noted(&s), "Mina");
     let view = detail(State(s.clone()), Path(m.id)).await.unwrap().0;
     assert_eq!(view["meeting"]["notes"]["promises"][0]["who"], "Mina");
