@@ -171,7 +171,9 @@ button.swiftLib-row:hover { background: var(--surface); }
   font-variant-numeric: tabular-nums;
 }
 
-.swiftLib-processing { color: var(--mute); font: 400 .8125rem/1.3846 var(--font); }
+.swiftLib-processing { display: flex; align-items: center; gap: 6px; color: var(--mute); font: 400 .8125rem/1.3846 var(--font); }
+.swiftLib-processingDot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--mute); }
+@media (prefers-reduced-motion: no-preference) { .swiftLib-processingDot { animation: thread-breathe 1.8s ease-in-out infinite; } }
 
 .swiftLib-liveTitle {
   display: flex;

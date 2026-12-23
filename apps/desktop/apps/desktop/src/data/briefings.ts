@@ -40,7 +40,7 @@ const WHY = { deleted: "briefingWhyDeleted", late: "briefingWhyLate", off: "brie
 export function eventReason(event: ArcaEvent, t: Translate): string | null {
   if (!event.reason) return null;
   if (event.status === "waiting") return t("briefingWhyRetry");
-  return event.reason in WHY ? t(WHY[event.reason as keyof typeof WHY]) : null;
+  return Object.hasOwn(WHY, event.reason) ? t(WHY[event.reason as keyof typeof WHY]) : null;
 }
 
 export const SILENT_KEYS = { signedOut: "briefingSilentSignedOut", cannotRun: "briefingSilentCannotRun", pickModel: "briefingSilentPickModel" } as const satisfies Record<NonNullable<BriefingState["silent"]>, StringKey>;

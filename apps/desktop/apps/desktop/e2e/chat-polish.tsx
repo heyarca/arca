@@ -73,6 +73,7 @@ const data = fixtureData({
   listChatThreads: async () => threads.map((thread) => ({ ...thread, messages: [] })), readChatThread: async (id) => threads.find((thread) => thread.id === id)!,
   listProjects: async () => [{ id: "p", title: "beta-site", workspaceRoot: "/work/beta-site", canWorktree: true }],
   threadMap: async () => map, startCaptainSplit: async () => { throw new Error("fixture"); },
+  workOutput: async () => ({ output: "✓ download.test.ts (3 tests)", exitCode: 0 }),
   threadDiff: async () => ({ diff: "", repositories: [] }), openInEditor: async () => {}, revealInFinder: async () => {}, listFiles: async () => ({ entries: [], truncated: false }),
   actOnAsk: async () => {}, respondApproval: async () => {}, answerQuestion: async () => {}, dismissQuestion: async () => {},
   stopChatRun: async () => {}, sendFollowUp: async () => {}, forkChatThread: async () => ({ id: "work" }),

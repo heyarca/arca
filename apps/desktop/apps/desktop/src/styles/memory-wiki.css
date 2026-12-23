@@ -23,7 +23,7 @@
 .memory-detail { position: relative; overflow-y: auto; min-width: 0; }
 .memory-back { display: none; }
 /* An empty list has nothing to pick. */
-.memory-lib:has(.memory-list > .memory-empty) .memory-pick { display: none; }
+.memory-lib:has(.memory-list > .memory-empty) .memory-pick:not([role="alert"]) { display: none; }
 .memory-pick { width: 100%; max-width: 744px; margin-inline: auto; padding: 8px 32px; color: var(--mute); font: 400 15px/22px var(--font); }
 /* One page: a title, a grey line, names that open their pages, then parts. The column is the recordings' own. */
 .memory-page { display: grid; align-content: start; gap: 20px; width: 100%; max-width: 744px; margin-inline: auto; padding: 8px 32px 56px; }

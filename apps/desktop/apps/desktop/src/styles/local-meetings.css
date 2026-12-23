@@ -172,6 +172,7 @@ article.meeting-document {
   text-decoration: line-through;
 }
 .meeting-correction-change [data-after] {
+  color: var(--ink);
   font-weight: 550;
 }
 .meeting-people {

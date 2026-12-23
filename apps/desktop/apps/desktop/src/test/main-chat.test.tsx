@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { TaskCard } from "../components/Captain";
-import { reasonLine } from "../data/briefings";
+import { eventReason, reasonLine } from "../data/briefings";
 import type { ArcaReason, CaptainRun, CaptainTask, ChatMessage, ChatProvider, ChatThread, DesktopData, ThreadMap } from "../data/contract";
 import { catalogs } from "../strings/catalog";
 import type { StringKey } from "../strings/catalog";
@@ -65,6 +65,13 @@ describe("a message Arca starts", () => {
       .toBe(`${titled("arcaWhyDoneTitled", "Plans")} · ${titled("arcaWhyFailedTitled", "Site")}`);
     expect(reasonLine([{ kind: "morning" }, { kind: "recording", title: "A" }, { kind: "recording", title: "B" }, { kind: "task" }], t))
       .toBe(`${labels.arcaWhyMorning} · ${titled("arcaWhyRecordingTitled", "A")} · ${labels.arcaWhyMore.replace("{count}", "2")}`);
+  });
+
+  it("explains only the reasons it knows, whatever the daemon calls them", () => {
+    const t = (key: StringKey) => labels[key];
+    const dropped = (reason: string) => eventReason({ id: "e", kind: "task", status: "dropped", reason, createdAt: at, settledAt: at, messageId: null }, t);
+    expect(dropped("late")).toBe(labels.briefingWhyLate);
+    for (const other of ["toString", "constructor", "status-503"]) expect(dropped(other)).toBeNull();
   });
 
   it("keeps a list of options as text in the main chat, while other chats still get buttons", async () => {
