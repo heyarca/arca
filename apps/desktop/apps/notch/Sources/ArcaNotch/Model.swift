@@ -17,6 +17,7 @@ final class NotchModel: ObservableObject {
     /// The message field has focus: the panel stays open and takes keys until it closes.
     @Published var typing = false
     @Published var recordFailure: RecordFailure?
+    private var failureTimer: Task<Void, Never>?
     /// Record was clicked, and neither the daemon nor the shell said yet what came of it.
     @Published private var recordRequested = false
     /// What records now, including a start that was only just asked for.
@@ -103,11 +104,12 @@ final class NotchModel: ObservableObject {
     func recordAnswered(_ failure: RecordFailure?) {
         recordRequested = false
         recordFailure = failure
+        failureTimer?.cancel()
         guard failure != nil else { return }
-        Task { [weak self] in
-            // Long enough to read where the setting is.
+        failureTimer = Task { [weak self] in
+            // Long enough to read where the setting is, also when the next try fails the same way.
             try? await Task.sleep(for: .seconds(8))
-            if self?.recordFailure == failure { self?.recordFailure = nil }
+            if !Task.isCancelled { self?.recordFailure = nil }
         }
     }
 
