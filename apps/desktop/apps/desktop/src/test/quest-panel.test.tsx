@@ -54,6 +54,21 @@ describe("Quests", () => {
     expect(await screen.findByRole("heading", { name: "Receive the estimates" })).toBeTruthy();
   });
 
+  it("moves a promise to the top once it is overdue, while the panel stays open", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-05T20:00:00Z") });
+    try {
+      // Due that day in Honolulu, where it is still morning.
+      const panel = show({ ...empty, promises: [
+        promise("room", "Book the room", { dueLocalDate: "2026-12-05", dueTimezone: "Pacific/Honolulu" }),
+        promise("agenda", "Send the agenda", { dueAt: Date.parse("2026-12-06T00:01:00Z") }),
+      ] });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      expect(titles(panel)).toEqual(["Book the room", "Send the agenda"]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(4 * 3_600_000 + 120_000); });
+      expect(titles(panel)).toEqual(["Send the agenda", "Book the room"]);
+    } finally { vi.useRealTimers(); }
+  });
+
   it.each([
     ["signed in as Dana Lee", "Dana Lee", ["Draft the announcement", "Book the demo room"]],
     ["signed out", null, ["Book the demo room"]],

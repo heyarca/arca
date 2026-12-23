@@ -36,8 +36,11 @@ export function QuestPanel({ data, onOpenChat, onOpenPromise }: {
   const memory = open && hasMemory(data) ? data : null;
   const { index, failed: memoryFailed } = useMemoryIndex(memory);
   const ownerName = useContext(MeetingHandoffContext)?.ownerName ?? null;
+  // A promise becomes overdue without a change to the index, so the order follows the clock too.
+  const [minute, setMinute] = useState(() => Date.now());
+  useEffect(() => open ? pollWhileVisible(() => setMinute(Date.now()), 60_000) : undefined, [open]);
   // Other people's promises pile up in the index, and a streaming reply renders this panel over and over.
-  const promises = useMemo(() => index ? openOwnerPromises(index, new Date(), ownerName) : [], [index, ownerName]);
+  const promises = useMemo(() => index ? openOwnerPromises(index, new Date(minute), ownerName) : [], [index, ownerName, minute]);
   const [providers, setProviders] = useState<ChatProvider[]>([]);
   const [asks, setAsks] = useState<ChatAsk[]>([]);
   // What the person asked Arca in chat and is still open, a due date first.
@@ -80,7 +83,7 @@ export function QuestPanel({ data, onOpenChat, onOpenPromise }: {
     setOpen(next);
     try { localStorage.setItem(STORAGE_KEY, next ? "open" : "closed"); } catch { /* per-viewer convenience only */ }
   }
-  const now = new Date();
+  const now = new Date(minute);
   const newHere = index && !index.entries.length && !index.promises.length && !index.decisions.length && !index.memoryCount;
   const usage = providers.filter(provider => provider.authStatus === "authenticated").flatMap(provider => {
     const windows = provider.usageWindows?.filter(window => !window.resetsAt || Date.parse(window.resetsAt) > now.getTime());
