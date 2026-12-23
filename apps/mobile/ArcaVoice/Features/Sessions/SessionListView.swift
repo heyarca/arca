@@ -288,6 +288,9 @@ struct SessionListView: View {
             .padding(.top, 3)
         }
         .padding(.vertical, 13)
+        // The empty part of a row opens it too, and brings up its menu.
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
         // Copy without opening the record — the library is where you go
         // when you already know which note you want.
         .contextMenu {
