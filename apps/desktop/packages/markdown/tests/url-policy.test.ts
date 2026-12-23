@@ -24,12 +24,15 @@ describe("Markdown link policy", () => {
   test.each([
     ["/work/plans.csv", "/work/plans.csv"], ["/work/a%20b.csv", "/work/a b.csv"], ["/work/100%.csv", "/work/100%.csv"],
     ["/src/app.ts:12", "/src/app.ts#L12"], ["/src/app.ts#L12-L20", "/src/app.ts#L12"], ["/src/app.ts#L12C3", "/src/app.ts#L12"],
+    ["/repo/Makefile", "/repo/Makefile"], ["/repo/Makefile:12", "/repo/Makefile#L12"], ["/repo/.gitignore", "/repo/.gitignore"],
+    ["/repo/Arca.xcodeproj/project.pbxproj", "/repo/Arca.xcodeproj/project.pbxproj"], ["/repo/a.entitlements", "/repo/a.entitlements"],
+    ["/repo/conf.d/app_v2.tar-old", "/repo/conf.d/app_v2.tar-old"],
   ])("reads %s as a file by its full path", (destination, path) => {
     expect(fullFilePath(destination)).toBe(path);
     expect(validateMarkdownLink(destination)).toEqual({ kind: "rejected" });
   });
 
-  test.each(["/notes", "//example.test/a.csv", "plans.csv", "../plans.csv", "file:///work/plans.csv", "/work/", "/work/a%0a.csv", "/work\\a.csv"])(
+  test.each(["/notes", "//example.test/a.csv", "plans.csv", "../plans.csv", "file:///work/plans.csv", "/work/", "/work/a/", "/work/a?b=c", "/work/a%0a.csv", "/work\\a.csv"])(
     "does not read %s as one", (destination) => { expect(fullFilePath(destination)).toBeNull(); });
 
   test("decoded entity and reference destinations are rejected while raw HTML and alt text stay inert", () => {
