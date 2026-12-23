@@ -128,6 +128,7 @@ private struct PromiseSheet: View {
                 ArcaHeaderRoundButton(symbol: "xmark", label: L("닫기", "Close")) { dismiss() }
             } center: { ArcaHeaderTitlePill(title: L("약속", "Promise")) } trailing: { EmptyView() }
                 .padding(.horizontal, 16).padding(.vertical, 8)
+                .background(ArcaTheme.bg)
         }
         .background(ArcaBackground())
         .analyticsPrivate()

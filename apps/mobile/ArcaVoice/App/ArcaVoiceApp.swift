@@ -112,6 +112,9 @@ struct ArcaVoiceApp: App {
                 // rebuild the tree. Keyed on a counter that only changes when the
                 // user actually picks a different language — never on launch.
                 .id(language.generation)
+                #if DEBUG && targetEnvironment(simulator)
+                .preferredColorScheme(SidebarFixtureMode.isActive && UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" ? .dark : nil)
+                #endif
                 .tint(ArcaTheme.emberDeep)
                 // Relative times, dates and pickers follow ARCA's language, not
                 // the phone's — a Korean ARCA on an English iPhone said "13 sec".
