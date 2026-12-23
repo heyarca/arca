@@ -113,3 +113,9 @@ it("plans the fewest key writes for a move and leaves a correct order behind", (
   expect(final.every(Boolean)).toBe(true);
   expect(planReorder(rows, "a", "a", "after", keyOf)).toEqual([]);
 });
+
+it("keeps the old briefings in History even when the list says they are empty", () => {
+  const groups = groupThreads([row("arca-briefings", { empty: true }), row("draft", { empty: true })]);
+  expect(groups.settled.map((thread) => thread.id)).toEqual(["arca-briefings"]);
+  expect(groups.cards).toEqual([]);
+});

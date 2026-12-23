@@ -43,7 +43,7 @@ export function visibleThreads(threads: ChatThread[]) {
   const unique = new Map<string, ChatThread>();
   for (const thread of [...threads].sort(newest)) {
     if (!isListed(thread)) continue;
-    if ((thread.empty !== true || isWorking(thread) || isMainThread(thread)) && !unique.has(thread.id)) unique.set(thread.id, thread);
+    if ((thread.empty !== true || isWorking(thread) || isBuiltIn(thread)) && !unique.has(thread.id)) unique.set(thread.id, thread);
   }
   return [...unique.values()];
 }
