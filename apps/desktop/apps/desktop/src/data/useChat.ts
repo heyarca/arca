@@ -112,12 +112,15 @@ export function useChat(data: DesktopData, showing = true) {
     const signal = controller.signal;
     const deadline = setTimeout(() => controller.abort(), 8000);
     const list = data.listProjects;
+    let read = false;
     const done = (async () => {
       for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
+        // Whatever makes the list due from here on may not be in this answer.
+        projectsDue.current = false;
         try {
           const value = await list(signal);
           if (!signal.aborted) {
-            projectsDue.current = false;
+            read = true;
             projectsRead.current = new Set([...(projectsRead.current ?? []), ...value.map((project) => project.id)]);
             setProjects(value);
             setTarget((current) => current.workspace === "worktree" &&
@@ -136,7 +139,9 @@ export function useChat(data: DesktopData, showing = true) {
       }
     })().finally(() => {
       clearTimeout(deadline);
-      if (projectRequest.current?.controller === controller) projectRequest.current = null;
+      if (projectRequest.current?.controller !== controller) return;
+      projectRequest.current = null;
+      if (!read) projectsDue.current = true;
     });
     projectRequest.current = { controller, done };
     return done;

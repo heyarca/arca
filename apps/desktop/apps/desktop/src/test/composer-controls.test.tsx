@@ -311,6 +311,34 @@ describe("projects", () => {
     expect(listProjects).toHaveBeenCalledTimes(calls);
   });
 
+  it("asks again about a project added elsewhere while an earlier request was under way", async () => {
+    vi.useFakeTimers();
+    const rows: ChatThread[] = [];
+    const projects = [{ id: "a", title: "Alpha", workspaceRoot: "/a" }];
+    let answer = () => {};
+    const listProjects = vi.fn(async () => {
+      const read = [...projects];
+      if (rows.length === 1) await new Promise<void>((resolve) => { answer = resolve; });
+      return read;
+    });
+    render(<App data={fixtureData({ listChatThreads: async () => structuredClone(rows), listProjects })} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    // The poll finds a chat of no project, so the list is read. The answer takes a while.
+    rows.push({ ...threads[0]!, projectId: "scratch" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(listProjects).toHaveBeenCalledTimes(2);
+    projects.push({ id: "b", title: "Beta", workspaceRoot: "/b" });
+    rows.push({ ...threads[0]!, id: "phone", title: "From the phone", projectId: "b" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(listProjects).toHaveBeenCalledTimes(2);
+    answer();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    fireEvent.click(screen.getByRole("button", { name: labels.projects }));
+    expect(screen.getByRole("menuitem", { name: "Beta" })).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(listProjects).toHaveBeenCalledTimes(3);
+  });
+
   it("learns a project added elsewhere with the first chat in it, and asks only once about a chat without one", async () => {
     vi.useFakeTimers();
     const rows: ChatThread[] = [{ ...threads[0]!, projectId: "scratch" }];
