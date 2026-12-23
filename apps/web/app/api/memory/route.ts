@@ -36,8 +36,10 @@ export const PUT = route(z.strictObject({ takeover: z.boolean().optional() }), a
   return Response.json({ epoch });
 });
 
-export const DELETE = route(z.strictObject({ confirm: z.literal("delete") }), async ({ tx, owner }) => {
+export const DELETE = route(z.strictObject({ confirm: z.enum(["copy", "delete"]) }), async ({ tx, owner }, { confirm }) => {
   await tx.delete(memoryKeys).where(eq(memoryKeys.owner, owner));
+  // Turning a Mac's copy off must not take what the phone saved here on its own.
+  if (confirm === "copy") return Response.json({ on: false });
   await tx.delete(memoryReads).where(eq(memoryReads.owner, owner));
   await eraseLegacy(tx, owner);
   return Response.json({ on: false });

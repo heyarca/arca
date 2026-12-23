@@ -5,7 +5,7 @@ import { readAnswers } from "@/lib/memory/records";
 import { syncSchema } from "@/lib/memory/schemas";
 import { seal } from "@/lib/memory/seal";
 
-// About ten times what the heaviest known account holds.
+// The heaviest account we know holds under a thousand.
 const MAX_RECORDS = 50_000;
 
 export const POST = route(syncSchema, async (ctx, { epoch, records, acked }) => {

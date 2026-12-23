@@ -471,6 +471,17 @@ test("an invite that only ever saved people is exported and erased too", async (
   assert.equal((await pg.client`SELECT * FROM people`).length + (await pg.client`SELECT * FROM encounters`).length, 0);
 });
 
+test("turning the copy off keeps what the phone saved on its own", async () => {
+  await pg.client`INSERT INTO memory_entries (owner, text) VALUES (${owner}, 'PhoneFixture')`;
+  const epoch = await enable();
+  await sync(epoch, [promise]);
+  await call("answers", phone.token, answer);
+  await call("erase", web, { confirm: "copy" });
+  assert.equal((await sync(epoch, [promise], 409)).error, "off");
+  const left = await call("export", web);
+  assert.deepEqual([left.records, left.answers, left.memory_entries.length], [[], [], 1]);
+});
+
 test("board tasks nobody else can see are personal, and only those", async () => {
   const solo = randomUUID();
   await pg.client`INSERT INTO organizations (id, name) VALUES (${solo}, 'Solo')`;
