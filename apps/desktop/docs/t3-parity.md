@@ -4,7 +4,7 @@ Goal (Minsung Park, 2026-12-03): Arca Mac must be usable for day-to-day developm
 Reference = T3 Code at the commit Arca bundles: `~/orca/projects/t3code` @ `8bbdd33`
 (`git -C ~/orca/projects/t3code show 8bbdd33:<path>`, `git -C ~/orca/projects/t3code grep -n <pat> 8bbdd33 -- <paths>`;
 user docs in `docs/user/*.md`, UI in `apps/web/src/components/*`, RPC names in `packages/contracts/src/rpc.ts`).
-Copying T3's behavior, layout logic and code is allowed (MIT). Keep Arca's look (rounded floating sidebar, pill rows, Satoshi/Pretendard, accent `#e8572a` only where earned).
+Copying T3's behavior, layout logic and code is allowed (MIT). Keep Arca's look, described in [DESIGN.md](../../../docs/design/DESIGN.md).
 
 Arca layers for every feature: UI `apps/desktop/src` → contract `data/contract.ts` → Electron adapter `apps/electron/src/data/electronData.ts`
 (+ `main.ts`/`preload.ts`/`bridge.ts` for OS things) → daemon routes `crates/arca-harnessd/src/desktop_chat/mod.rs` → pinned T3 engine via
