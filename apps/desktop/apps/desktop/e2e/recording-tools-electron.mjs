@@ -29,7 +29,9 @@ async function proof(theme) {
     check();
   })`);
   const click = selector => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
-  const named = (selector, text) => js(`[...document.querySelectorAll(${JSON.stringify(selector)})].find(node => node.textContent.trim() === ${JSON.stringify(text)}).click()`);
+  // An item that explains itself in a second line is named by its label.
+  const name = "(node.getAttribute('aria-label') ?? node.textContent).trim()";
+  const named = (selector, text) => js(`[...document.querySelectorAll(${JSON.stringify(selector)})].find(node => ${name} === ${JSON.stringify(text)}).click()`);
   const key = (name, code) => contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "rawKeyDown", key: name, code: name, windowsVirtualKeyCode: code });
   const measure = name => js(`window.recordingFixtureEvents[${JSON.stringify(name)}]`);
   const shot = async name => {
@@ -44,7 +46,7 @@ async function proof(theme) {
   const context = () => js(`(() => { const row = document.querySelector('.meeting-list button');
     const { x, y } = row.getBoundingClientRect();
     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x + 24, clientY: y + 16 })); })()`);
-  const enabled = text => wait(`[...document.querySelectorAll('[role="menuitem"]')].some(node => node.textContent.trim() === ${JSON.stringify(text)} && node.getAttribute('aria-disabled') !== 'true')`);
+  const enabled = text => wait(`[...document.querySelectorAll('[role="menuitem"]')].some(node => ${name} === ${JSON.stringify(text)} && node.getAttribute('aria-disabled') !== 'true')`);
   try {
     assert.equal(win.isVisible(), false);
     contents.debugger.attach("1.3");
