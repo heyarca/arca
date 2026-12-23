@@ -777,6 +777,31 @@ async fn a_signed_out_provider_stays_silent_says_why_and_speaks_once_it_is_back(
     assert_eq!(state["silent"], Value::Null);
 }
 
+#[tokio::test]
+async fn a_sign_in_the_engine_still_looks_at_is_looked_at_again_without_a_window() {
+    let f = Fixture::new(json!([codex()]));
+    f.rules(says(OFFER));
+    // Nobody allowed this chat to cost money.
+    let on_codex = json!({"provider":"codex","model":"gpt-6.2-sol"});
+    open_main(&f.s, serde_json::from_value(on_codex).unwrap())
+        .await
+        .unwrap();
+    // What the engine saved before it stopped does not say yet how the sign-in is paid for.
+    let mut saved = codex();
+    saved["auth"] = json!({"status":"authenticated","type":"chatgpt"});
+    f.set("providers", json!([saved]));
+    f.rows().await;
+    f.recorded("견적 회의");
+    for _ in 0..=LOOKS {
+        f.pass().await;
+    }
+    assert!(f.prompts().is_empty());
+    assert_eq!(silent(&f.s), None, "nothing the person could do about it");
+    f.set("providers", json!([codex()]));
+    f.pass().await;
+    assert_eq!(f.messages().len(), 1);
+}
+
 // --- On, off, and the first start ----------------------------------------------------------------
 
 #[tokio::test]

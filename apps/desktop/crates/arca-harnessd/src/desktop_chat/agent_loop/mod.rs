@@ -126,15 +126,12 @@ impl Drop for PersonTurn {
     }
 }
 
-/// What keeps Arca from writing in the main chat, as Settings shows it.
+/// What keeps Arca from writing in the main chat, as the last list of models has it and Settings
+/// shows it. A sign-in the engine still looks at keeps it only for a moment, so that is nothing.
 pub(super) fn silent(s: &Service) -> Option<&'static str> {
-    held_back(s).and_then(Silent::as_str)
-}
-
-/// What keeps it from writing, as the last list of models has it.
-fn held_back(s: &Service) -> Option<Silent> {
     let Some(catalog) = s.idle.catalog() else {
-        return s.briefing.conversation.mute().map(|(why, _)| why);
+        let mute = s.briefing.conversation.mute();
+        return mute.and_then(|(why, _)| why.as_str());
     };
     let own = main_chat::model(s);
     let own = own
@@ -143,7 +140,8 @@ fn held_back(s: &Service) -> Option<Silent> {
     let tool_free = turns::require_toolless(&s.binary).is_ok();
     let picked = captain::load(&s.state).picked;
     let on = own.map(|own| picked.as_ref().map_or(own, Picked::model));
-    speak::way(&catalog, on, picked.as_ref(), tool_free).err()
+    let way = speak::way(&catalog, on, picked.as_ref(), tool_free);
+    way.err().and_then(Silent::as_str)
 }
 
 // --- What happens ----------------------------------------------------------------------------
@@ -527,10 +525,10 @@ async fn tell(
     let Some(said) = b.conversation.idle() else {
         return Ok(());
     };
-    // After a few looks without a model that can write, only a list of models that has one now is
-    // a reason to start the engine again.
+    // After a few looks without a model that can write, only a list of models that has one now, or
+    // that the engine had not finished, is a reason to start the engine again.
     let tired = b.conversation.mute().is_some_and(|(_, n)| n >= LOOKS);
-    if !main_chat::known(&s.state) || tired && held_back(s).is_some() {
+    if !main_chat::known(&s.state) || tired && silent(s).is_some() {
         return Ok(());
     }
     let mut ids: Vec<String> = events.iter().map(|e| e.id.clone()).collect();
