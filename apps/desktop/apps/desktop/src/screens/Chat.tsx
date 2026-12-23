@@ -52,6 +52,7 @@ import { BriefingAside } from "../components/BriefingMessage";
 import { OverlapBanner, ReplyWork, type MainChat } from "../components/Captain";
 import { readSplit, refreshThreadMap, useThreadMap } from "../data/captain";
 import { reasonLine } from "../data/briefings";
+import { mainThreadId } from "../data/sidebarPrefs";
 import { isMainThread } from "../data/threadSections";
 import "../styles/swift-chat.css";
 import "../styles/chat-motion.css";
@@ -393,6 +394,17 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
     : undefined;
   const mood = streaming ? "thinking" : "idle";
   const { name: characterName } = useCharacterName();
+  // This window had a main chat before and the list is not read yet, so the welcome of a first start would be wrong.
+  const returning = chat.threads === null && mainThreadId() !== null;
+  // The same while the messages are still loading, so a slow start does not look like an empty chat.
+  const header = (title: string, main: boolean) => <header className="chat-canvas-header">
+    {main ? <CharacterButton size="avatar" mood={mood} />
+      : onOpenMain && <button type="button" className="icon-button subtle" aria-label={t("back")} title={t("back") + " (⌘1)"} onClick={onOpenMain}><Icon name="back" /></button>}
+    <h2 title={main ? undefined : title}>{main ? characterName || t("product") : title}</h2>
+    <ScheduleIndicator at={chat.detail?.nextScheduledAt ?? selected?.nextScheduledAt} />
+    {fileScope && project && <button type="button" className="icon-button subtle chat-files" aria-label={t("fileBrowser")} title={t("fileBrowser") + " (⌘P)"}
+      aria-pressed={files !== null} onClick={() => files ? setFiles(null) : openFiles("tree")}><Icon name="folder" /></button>}
+  </header>;
   // Work rows by run, shown above the reply of that run; the turn in flight shows its own rows.
   const byRun = useMemo(() => {
     const groups = new Map<string, ChatActivity[]>();
@@ -630,14 +642,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
       {dropping && <div className="chat-drop" aria-hidden="true"><span>{t("attachDrop")}</span></div>}
       {chat.messages === "error" ? <div className="chat-welcome" role="alert"><p>{t("loadError")}</p><button className="button" type="button" onClick={() => { if (chat.selectedId) void chat.openThread(chat.selectedId); }}>{t("tryAgain")}</button></div>
         : thread ? <article ref={threadRef} onScroll={onScroll} className="swift-chat-thread" aria-busy={streaming} data-thread-id={thread.id}>
-          <header className="chat-canvas-header">
-            {thread.main ? <CharacterButton size="avatar" mood={mood} />
-              : onOpenMain && <button type="button" className="icon-button subtle" aria-label={t("back")} title={t("back") + " (⌘1)"} onClick={onOpenMain}><Icon name="back" /></button>}
-            <h2 title={thread.main ? undefined : thread.title}>{thread.main ? characterName || t("product") : thread.title}</h2>
-            <ScheduleIndicator at={chat.detail?.nextScheduledAt ?? selected?.nextScheduledAt} />
-            {fileScope && project && <button type="button" className="icon-button subtle chat-files" aria-label={t("fileBrowser")} title={t("fileBrowser") + " (⌘P)"}
-              aria-pressed={files !== null} onClick={() => files ? setFiles(null) : openFiles("tree")}><Icon name="folder" /></button>}
-          </header>
+          {header(thread.title, thread.main)}
           <ol className="thread-messages" inert={!transcriptReady || undefined}>{thread.messages.map((message, i) => {
             const previous = thread.messages[i - 1];
             const showTime = !previous || new Date(message.createdAt).getTime() - new Date(previous.createdAt).getTime() >= 30 * 60 * 1000
@@ -691,7 +696,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
               const block = quote.split("\n").map(line => `> ${line}`).join("\n") + "\n\n";
               seedDraft(typed ? typed.replace(/\s*$/, "\n\n") + block : block);
             }} />}
-        </article> : (!chat.selectedId || (Array.isArray(chat.messages) && chat.messages.length === 0)) ? <div className="chat-welcome">
+        </article> : (chat.selectedId ? Array.isArray(chat.messages) && chat.messages.length === 0 : !returning) ? <div className="chat-welcome">
           <CharacterButton size="hero" mood={mood} />
           <div className="chat-greeting"><h1>{t(greeting(new Date().getHours()))}</h1><p>{t("chatWelcomeDetail")}</p></div>
           {ai.ready === true ? <>
@@ -706,7 +711,10 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           </> : <FirstRunConnect data={data} ai={ai} onConnect={(target) => setQueued(current => current
             ? { ...current, driver: target?.driver, provider: target?.provider } : current)} />}
           <MemoryImportOffer data={data} />
-        </div> : <div className="chat-transcript-loading" role="status" aria-label={t("loading")} />}
+        </div> : <div className="chat-transcript-loading">
+          {selected && header(selected.title || t("newChat"), isMain)}
+          <p role="status" aria-label={t("loading")}>{t("loading")}</p>
+        </div>}
       {!briefing && <div className="chat-composer-area" ref={chrome}>
         {restore?.thread === chat.selectedId && restore.type === "notice" && <p className="chat-notice" role="status">{t(restore.key)}</p>}
         {restore?.thread === chat.selectedId && restore.type === "pending" && <p className="chat-notice" role="status">{t("undoPending")}</p>}

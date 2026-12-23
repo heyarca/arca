@@ -281,7 +281,8 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
     window.addEventListener("pointerdown", onPointer);
     return () => { window.removeEventListener("keydown", onKey, true); window.removeEventListener("pointerdown", onPointer); };
   });
-  const summary = resolved ? baseName(resolved.model.name) : t("modelPickerNone");
+  // The list is read from the engine, which may still have to start.
+  const summary = resolved ? baseName(resolved.model.name) : t(providers === null ? "loading" : "modelPickerNone");
   const billing = resolved ? billingOf(resolved.provider, resolved.model.name) : null;
   // The model, then which AI runs it and how it is paid for. The button itself says so only when it is not a subscription.
   const spoken = resolved ? [summary, resolved.reasoning && optionLabel(resolved.reasoning, t),

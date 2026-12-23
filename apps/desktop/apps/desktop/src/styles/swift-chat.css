@@ -179,9 +179,11 @@
 .mention-chip button { display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--dim); }
 .mention-chip button:hover { background: var(--surface3); color: var(--ink); }
 
-/* While a selected conversation loads, hold the transcript's space so the
-   composer stays at the bottom instead of floating. */
-.chat-transcript-loading { flex: 1 1 auto; }
+/* While a selected conversation loads, hold the transcript's space so the composer stays at the bottom
+   instead of floating. The word appears only when it takes a moment, as when the engine has to start. */
+.chat-transcript-loading { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; padding-inline: 24px; }
+.chat-transcript-loading > p { margin: auto; color: var(--mute); font: 400 14px/20px var(--font); animation: loading-word .2s .6s ease-out both; }
+@keyframes loading-word { from { opacity: 0; } }
 
 .chat-phone-offer:empty { display: none; }
 .image-preview-save { position: absolute; left: 10px; bottom: 10px; padding: 6px 12px; border-radius: 999px; color: #fff; background: rgb(0 0 0 / 50%); text-decoration: none; font: 500 13px/18px var(--font); }

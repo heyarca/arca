@@ -87,7 +87,7 @@ Tracking is zero or slightly negative. Numbers that change or line up use `tabul
 
 **Menus.** Title, an optional grey line that explains it, and the shortcut at the end. A tool that is on shows a check there.
 
-**Empty and loading.** One sentence that says what will appear here. Never a sample, and never "nothing" when the read failed.
+**Empty and loading.** One sentence that says what will appear here. Never a sample, and never "nothing" when the read failed or is still going: a chat that loads already shows whose it is.
 
 ## Screens
 
