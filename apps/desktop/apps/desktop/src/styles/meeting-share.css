@@ -49,7 +49,7 @@ button.meeting-share-chip { min-height: 30px; padding-inline-end: 10px; border: 
 .meeting-share-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .meeting-share-list li { display: flex; justify-content: space-between; gap: 12px; font: 400 14px/20px var(--font); overflow-wrap: anywhere; }
 .meeting-share-list small { flex: 0 1 auto; text-align: end; color: var(--mute); }
-.meeting-share-list li[data-state="failed"] small { color: var(--rec); }
+.meeting-share-list li[data-state="failed"] small { color: var(--o1); }
 
 /* The meeting as a PDF attachment: a file chip that opens the preview. */
 .meeting-pdf { display: grid; gap: 6px; }

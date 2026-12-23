@@ -29,10 +29,11 @@
 .settings-pane .ai-setup header .arca-pet { width: 40px; height: 40px; }
 .settings-pane .ai-setup li { min-width: 0; }
 .settings-pane .ai-setup li div { min-width: 0; flex-wrap: wrap; }
-.settings-pane .meeting-setting { margin: 0; }
-.settings-pane .meeting-setting label { display: flex; align-items: flex-start; gap: 8px; font: 400 15px/20px var(--font); }
-.settings-pane .meeting-setting input:is([type="checkbox"], [type="radio"]), .settings-toggle input { margin: 2px 0 0; }
-.settings-pane .meeting-setting small { padding-left: 24px; font: 400 13px/18px var(--font); }
+.settings-pane [role="alert"] { color: var(--o1); }
+/* What is rarely needed is folded, under the same quiet line on every page. */
+.settings-pane summary { width: fit-content; color: var(--mute); font: 400 14px/20px var(--font); cursor: pointer; }
+.settings-pane summary:hover { color: var(--ink); }
+.settings-pane details[open] > summary { margin-bottom: 12px; }
 .settings-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; font: 400 15px/20px var(--font); cursor: pointer; }
 
 .settings-row { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 18px; border: 0; border-radius: var(--radius-lg); background: var(--surface); color: var(--ink); font: 400 15px/20px var(--font); text-align: start; cursor: pointer; }

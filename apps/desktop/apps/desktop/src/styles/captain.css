@@ -30,7 +30,7 @@ button.task-card:hover { background: color-mix(in srgb, var(--surface) 60%, tran
 .split-card ol { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; counter-reset: part; }
 .split-card li { display: grid; gap: 2px; padding-inline-start: 24px; position: relative; counter-increment: part; }
 .split-card li::before { content: counter(part); position: absolute; inset: 0 auto auto 0; color: var(--mute); font: 500 14px/20px var(--font); font-variant-numeric: tabular-nums; }
-.split-card li[data-status="failed"] .split-status { color: var(--rec); }
+.split-card li[data-status="failed"] .split-status { color: var(--o1); }
 .split-part-head { display: flex; align-items: baseline; gap: 8px; }
 .split-status { color: var(--mute); font-size: 12px; }
 .split-card li p { margin: 0; color: var(--dim); font-size: 13px; overflow-wrap: anywhere; }

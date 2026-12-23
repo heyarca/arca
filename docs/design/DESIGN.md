@@ -40,8 +40,8 @@ Tokens live in [tokens.css](../../apps/desktop/apps/desktop/src/design/tokens.cs
 | `--mute` | `#5f636c` | `#9d9ea3` | Times, labels, placeholders, quiet buttons |
 | `--accent` | `#e8572a` | `#e8572a` | The one primary button (`--primaryButton`), the focus ring |
 | `--ember` | `#e8590c` | `#ff7a2e` | The dot that is for the person |
-| `--o1` | `#b8400c` | `#ff914e` | Overdue, and words about a problem |
-| `--rec` | `#ff4a1c` | `#ff4a1c` | Recording, failure, deleting |
+| `--o1` | `#b8400c` | `#ff914e` | Overdue, words about a problem, the name of an action that deletes |
+| `--rec` | `#ff4a1c` | `#ff4a1c` | The mark of a recording or a failure. Never text: it is 3.4:1 on white |
 | `--link` | `#2a5fc4` | `#82a8f8` | Links |
 
 There is no color for success. Green appears only where it is not Arca's own: added lines in a diff viewer, strings in code, a passed check on a pull request, and a color the person picked.

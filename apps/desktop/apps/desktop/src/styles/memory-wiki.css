@@ -73,7 +73,7 @@
 .memory-forget-actions { display: flex; align-items: center; gap: 8px; justify-self: start; }
 .memory-forget-start, .memory-forget-confirm { padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--dim); font: 500 13px/18px var(--font); cursor: pointer; }
 .memory-forget-start:hover, .memory-forget-confirm:hover { background: var(--surface); color: var(--ink); }
-.memory-forget-confirm { color: var(--danger, #c0392b); }
+.memory-forget-confirm { color: var(--o1); }
 .memory-forget-note { margin: 0; font: 400 14px/20px var(--font); color: var(--mute); }
 
 /* Biography: a list of days, and one day read as a page. */

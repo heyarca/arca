@@ -12,7 +12,7 @@
 .mi-detail { font: 400 13px/18px var(--font); color: var(--mute); overflow-wrap: anywhere; word-break: keep-all; }
 .mi-side { flex: none; }
 .mi-note { margin: 0; color: var(--dim); font: 400 13px/18px var(--font); word-break: keep-all; overflow-wrap: anywhere; }
-.mi-error { margin: 0; color: var(--rec); font: 500 13px/18px var(--font); }
+.mi-error { margin: 0; color: var(--o1); font: 500 13px/18px var(--font); }
 .mi-line { margin: 0; color: var(--ink); font: 500 14px/20px var(--font); word-break: keep-all; overflow-wrap: anywhere; }
 .mi-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
 .mi-primary { min-height: 36px; padding: 0 18px; border: 0; border-radius: 999px; background: var(--primaryButton); color: var(--primaryGlyph); font: 600 14px/18px var(--font); transition: transform .16s cubic-bezier(.2, .8, .2, 1), opacity .16s; }
@@ -40,4 +40,3 @@
 .gmail-choice input { margin-top: 2px; }
 .gmail-excerpt { display: grid; min-width: 0; gap: 3px; color: var(--dim); overflow-wrap: anywhere; font: 400 13px/18px var(--font); }
 .gmail-excerpt strong { font: 600 14px/20px var(--font); color: var(--ink); }
-.gmail-memory [role="alert"] { color: var(--rec); }

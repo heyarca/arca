@@ -22,6 +22,6 @@
 .ask-edit { flex: 1; display: flex; gap: 8px; align-items: center; min-width: 0; }
 .ask-edit input { flex: 1; min-width: 0; border: 1px solid var(--line2); border-radius: 6px; padding: 3px 8px; background: var(--control); color: var(--ink); font: inherit; }
 .ask-undo, .ask-error { margin: 0; display: flex; gap: 8px; color: var(--mute); }
-.ask-error { color: var(--rec); }
+.ask-error { color: var(--o1); }
 @media (hover: none) { .ask-actions { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .ask-actions { transition: none; } }
