@@ -57,7 +57,8 @@ export type ArcaBridge = {
   shareText(text: string): Promise<void>;
   // Prints one self-contained HTML document to an A4 PDF in an offscreen, script-free window.
   printPdf(html: string): Promise<{ base64: string; pages: number; bytes: number }>;
-  saveRecordingTranscript: NonNullable<import("../../desktop/src/data/localMeetings").LocalMeetings["saveTranscript"]>;
+  saveRecordingTranscript(request: import("../../desktop/src/data/localMeetings").RecordingExport
+    | import("../../desktop/src/data/cloudMemory").MemoryExport): Promise<"saved" | "cancelled">;
   // The log folder, start at login and updates (Settings).
   system: import("../../desktop/src/data/admin").SystemData;
   // Fires when the browser hands back `arca-mac://linked` after Google sign-in.

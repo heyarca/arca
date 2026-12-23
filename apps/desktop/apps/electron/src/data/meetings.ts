@@ -31,6 +31,7 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
     list: () => client.json("GET", base),
     library: (query) => client.json("GET", base + "/library" + (query ? "?" + new URLSearchParams({ q: query }) : "")),
     detail: (id) => client.json("GET", base + "/" + encodeURIComponent(id)),
+    deviceOnly: (id, on) => client.json("POST", `${base}/${encodeURIComponent(id)}/device-only`, { on }),
     answerOwnership: (id, input) => client.json("POST", `${base}/${encodeURIComponent(id)}/ownership`, input),
     ...(baseUrl ? { getAudio: async (id: string, signal?: AbortSignal): Promise<LocalMeetingAudio | null> => {
       const path = `${base}/${encodeURIComponent(id)}/audio`;

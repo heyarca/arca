@@ -2,6 +2,7 @@ export type MeetingPhase = "queued" | "downloading" | "transcribing" | "transcri
 export interface MeetingRow { people?: string[]; projects?: string[]; id: string; createdAt: number; phase: MeetingPhase; title: string | null; tldr: string | null; durationMs?: number; provider: string | null; model: string | null }
 export interface Commitment { receipt?: string | null; who: string; what: string; due: string | null; segment: number; beneficiary: string | null; unclearWhose?: boolean; ownerConfirmed?: boolean }
 export interface LocalMeeting extends Pick<MeetingRow, "id" | "createdAt" | "phase" | "provider" | "model"> {
+  deviceOnly?: boolean;
   participants?: { name: string; email: string | null; source: "calendar" | "transcript" | "legacy"; personId: string | null; confirmed?: boolean }[];
   segments: { startMs: number; endMs: number; text: string; channel: string | null; speaker?: string; speakerNumber?: number }[];
   notes: { title: string; tldr: string; topics: { title: string; body: string }[]; decisions: string[]; promises: Commitment[] } | null;
@@ -113,6 +114,7 @@ export interface MeetingDeviceTransfer {
   allowOnce(input: { meeting: string; kind: PrivateTransferKind; id: string }): Promise<{ queued: boolean }>;
 }
 export interface LocalMeetings {
+  deviceOnly?(id: string, on: boolean): Promise<{ deviceOnly: boolean }>;
   deviceTransfer?: MeetingDeviceTransfer;
   autoYes?: import("./autoYes").AutoYesApi;
   model?(): Promise<MeetingModel | null>;

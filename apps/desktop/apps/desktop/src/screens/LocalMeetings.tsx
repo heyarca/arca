@@ -1,4 +1,5 @@
 import { TransferOnce } from "../components/settings/TransferDevices";
+import { DeviceOnly } from "../components/CloudMemory";
 import { RecordingExclusion } from "../components/settings/AutoYes";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
@@ -49,7 +50,7 @@ const diagramCopy = {
   en: { title: "At a glance", draw: "Draw diagram", redraw: "Redraw", drawing: "Drawing…", footer: "Meeting notes written by Arca." },
   ko: { title: "한눈에 보기", draw: "그림 만들기", redraw: "다시 그리기", drawing: "그리는 중…", footer: "Arca가 정리한 회의록이에요." },
 };
-type NoteData = Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink" | "printPdf" | "shareText"> & Partial<Pick<DesktopData, "memoryIndex">>;
+type NoteData = Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink" | "printPdf" | "shareText"> & Partial<Pick<DesktopData, "memoryIndex" | "cloudMemory">>;
 
 /** Scrolls to the part of the note a diagram node points at and marks it briefly. */
 function showNoteRef(ref: string) {
@@ -729,22 +730,24 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
           {notes && !value.localOnly && api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={sent} pdf={pdf} openLink={data.openMarkdownLink} />}
         </>
       )}
-      <RecordingOptions api={api} id={id} meeting={m} localOnly={value.localOnly} />
+      <RecordingOptions api={api} cloud={data.cloudMemory} id={id} meeting={m} localOnly={value.localOnly} />
     </article>}
     </RecordingDetailTools>
   );
 }
 
 /** What is rarely needed, folded under the recording: what leaves this Mac, and what wrote the text. */
-function RecordingOptions({ api, id, meeting, localOnly }: { api: LocalMeetings; id: string; meeting: LocalMeeting; localOnly?: boolean }) {
+function RecordingOptions({ api, cloud, id, meeting, localOnly }: { api: LocalMeetings; cloud?: DesktopData["cloudMemory"]; id: string; meeting: LocalMeeting; localOnly?: boolean }) {
   const { t } = useLanguage();
   const exclusion = !localOnly && api.autoYes;
   const transfer = !localOnly && api.deviceTransfer;
   const mark = meeting.provider ? agentMark({ provider: meeting.provider, model: meeting.model }) : null;
-  if (!exclusion && !transfer && !meeting.transcription && !meeting.provider) return null;
+  const deviceOnly = api.deviceOnly;
+  if (!deviceOnly && !exclusion && !transfer && !meeting.transcription && !meeting.provider) return null;
   return <details className="meeting-options">
     <summary><Icon name="chevron" />{t("meetingOptions")}</summary>
     {exclusion && <RecordingExclusion api={exclusion} id={id} />}
+    {deviceOnly && <DeviceOnly cloud={cloud} save={deviceOnly} id={id} initial={Boolean(meeting.deviceOnly)} />}
     {transfer && <TransferOnce api={api} meetingId={id} />}
     {meeting.transcription && <small>{t(({ local: "meetingScribeStatusLocal", elevenLabs: "meetingScribeStatusCloud", mixed: "meetingScribeStatusMixed" } as const)[meeting.transcription])}</small>}
     {meeting.provider && <small className="meeting-model">{mark ? <><ProviderLogo mark={mark} size={14} />{modelDisplay(meeting.provider, meeting.model)}</>
