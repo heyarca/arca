@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { MeetingPromiseAction } from "../components/MeetingPromiseAction";
 import type { PrintedPdf } from "../data/contract";
 import type { LocalDetail, LocalMeetings } from "../data/localMeetings";
@@ -9,6 +9,8 @@ import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
 
 const en = catalogs.en;
+// A date leaves out the current year, so these stand still in one.
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-10T09:00:00Z")); });
 const detail: LocalDetail = {
   downloaded: 0, total: 0, actionRevision: "rev1",
   meeting: {
