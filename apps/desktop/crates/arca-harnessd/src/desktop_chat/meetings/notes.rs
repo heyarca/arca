@@ -573,29 +573,7 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     let mut people = directory(s)?;
     resolve_participants(s, m, &event.id, &mut people)?;
     let notes = m.notes.as_mut().ok_or(Failure("missing notes"))?;
-    let line_data: Vec<(String, Option<String>, i64)> = m
-        .segments
-        .iter()
-        .map(|segment| {
-            (
-                segment.text.clone(),
-                segment.channel.clone(),
-                segment.start_ms,
-            )
-        })
-        .collect();
-    let lines: Vec<_> = line_data
-        .iter()
-        .map(|(text, channel, at_ms)| ownership::Line {
-            text,
-            channel: match channel.as_deref() {
-                Some("mic" | "microphone") => ownership::Channel::Microphone,
-                Some("system") => ownership::Channel::System,
-                _ => ownership::Channel::Other,
-            },
-            at_ms: *at_ms,
-        })
-        .collect();
+    let lines: Vec<_> = m.segments.iter().map(ownership::Line::from).collect();
     // Promises this meeting already wrote, by commitment key. The ledger is
     // the durable record, so this holds even when the receipt never reached
     // meeting.json (a crash between the Brain write and the meeting save).
@@ -627,10 +605,7 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
             continue;
         }
         let source = m.segments.get(p.segment);
-        let evidence_available = m.segments.iter().any(|segment| segment.channel.is_some());
-        let (who, ask_reason) = if !evidence_available {
-            (person(brain, &mut people, p.who.trim())?, None)
-        } else if ownership::candidate(&p.who, &owner_names) {
+        let (who, ask_reason) = if ownership::candidate(&p.who, &owner_names) {
             match ownership::decide(
                 p.who.trim(),
                 &owner_names,
@@ -645,13 +620,6 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
             (person(brain, &mut people, p.who.trim())?, None)
         };
         let named = match p.beneficiary.as_deref().map(str::trim) {
-            Some(name)
-                if evidence_available
-                    && !name.is_empty()
-                    && ownership::candidate(name, &owner_names) =>
-            {
-                Some(owner.clone())
-            }
             Some(name) if !name.is_empty() => Some(person(brain, &mut people, name)?),
             _ => None,
         };

@@ -30,7 +30,7 @@ pub(super) use main_chat::{
     Picked, claim_main, forget, is_main, messages, model as main_model, one_line, open_main,
     own_message, pick, pick_model, show_main, show_row,
 };
-pub(super) use owner::is_owner;
+pub(super) use owner::{is_owner, only_owner};
 pub(super) use tasks::{
     End, Job, ended_work, follow_job, label_work, launch, open_turn, progress, settle_turn,
     task_text, turn_ended, without_rules, working_on,

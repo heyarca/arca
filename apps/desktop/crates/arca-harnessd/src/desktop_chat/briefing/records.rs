@@ -98,50 +98,64 @@ pub(in crate::desktop_chat) fn commitments(
     names: &[String],
     now_ms: i64,
 ) -> Result<Vec<Commitment>, super::Failure> {
+    let reviews = memory.review_ids().ok_or(FAILED)?;
+    let promises = memory.store.list_promises(None).map_err(|_| FAILED)?;
+    visible_commitments(memory, names, now_ms, &promises, &reviews)
+}
+
+pub(in crate::desktop_chat) fn visible_commitments(
+    memory: &super::brain::Memory,
+    names: &[String],
+    now_ms: i64,
+    promises: &[Promise],
+    reviews: &std::collections::HashSet<String>,
+) -> Result<Vec<Commitment>, super::Failure> {
     let mut rows = vec![];
-    for p in memory.store.list_promises(None).map_err(|_| FAILED)? {
+    for p in promises {
         let open = match p.status {
             PromiseStatus::Open => true,
             PromiseStatus::Snoozed => p.snooze_until.is_some_and(|until| until <= now_ms),
             _ => false,
         };
-        if !open || p.promisor_id == memory.arca {
+        if !open || p.promisor_id == memory.arca || reviews.contains(&p.id) {
             continue;
         }
+        let event = memory
+            .store
+            .get_event(&p.source_event_id)
+            .map_err(|_| FAILED)?;
+        let recording = event.channel == arca_brain::EventChannel::Recording
+            || event.source_ref["meetingId"].is_string();
         let (who, mine) = if p.promisor_id == memory.owner {
             (String::new(), Some(true))
         } else {
-            let name = memory
+            let entity = memory
                 .store
                 .get_entity(&p.promisor_id)
-                .map(|e| e.display_name)
-                .unwrap_or_default();
-            let mine = mine(&name, names);
+                .map_err(|_| FAILED)?;
+            let name = entity.display_name;
+            let mine = if recording {
+                Some(false)
+            } else {
+                mine(&name, names)
+            };
             (name, mine)
         };
-        if memory
-            .store
-            .list_open_reviews(Some("promise_owner"))
-            .unwrap_or_default()
-            .iter()
-            .any(|review| review.target_id == p.id)
-        {
-            continue;
-        }
-        let row = memory.promise_json(&p);
-        // A to-do the person typed has no source but itself.
-        let from = row["source"]["title"].as_str().map(|t| clip(t, 80));
-        let from = from.filter(|t| !t.is_empty() && row["todo"] != true);
+        let source = memory.source(&p.source_event_id, &p.source_span);
+        let from = source["title"]
+            .as_str()
+            .map(|t| clip(t, 80))
+            .filter(|t| !t.is_empty() && !crate::desktop_chat::todos::is_todo_event(&event));
         rows.push(Commitment {
-            revision: due_revision(&p),
-            at: due_instant(&p),
+            revision: due_revision(p),
+            at: due_instant(p),
             day: p
                 .due_at
                 .is_none()
                 .then(|| p.due_local_date.clone())
                 .flatten(),
             what: clip(&p.action, EXCERPT_CHARS),
-            id: p.id,
+            id: p.id.clone(),
             who,
             mine,
             from,

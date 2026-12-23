@@ -107,7 +107,7 @@ pub(crate) fn list_promises_tx(
 /// evidence. `due_override` replaces the due fields when a deadline edit
 /// travels with the transition.
 #[allow(clippy::too_many_arguments)]
-fn insert_history_row_tx(
+pub(crate) fn insert_history_row_tx(
     tx: &Transaction<'_>,
     promise_id: &str,
     seq: i64,

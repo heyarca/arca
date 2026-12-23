@@ -77,54 +77,111 @@ struct Saved {
     due: Option<String>,
     /// The person owes it, by whatever name the recording has for them.
     theirs: bool,
+    unclear: bool,
+    person: Option<String>,
 }
-struct Ledger(HashMap<String, Saved>);
+#[derive(Default)]
+pub(super) struct Ledger(HashMap<String, Saved>);
 
 impl Ledger {
-    fn read(memory: &Memory, tz: &TimeZone) -> Self {
-        let rows = memory.store.list_promises(None).unwrap_or_default();
-        Self(
-            rows.into_iter()
-                .map(|p| {
-                    let due = p.due_at.map(|at| when(at, tz));
-                    let saved = Saved {
-                        open: matches!(p.status, PromiseStatus::Open | PromiseStatus::Snoozed),
-                        due: due.or(p.due_local_date),
-                        theirs: p.promisor_id == memory.owner
-                            && memory
-                                .store
-                                .list_open_reviews(Some("promise_owner"))
-                                .unwrap_or_default()
-                                .iter()
-                                .all(|review| review.target_id != p.id),
-                    };
-                    (p.id, saved)
-                })
-                .collect(),
-        )
+    pub(super) fn read(
+        memory: &Memory,
+        names: &[String],
+        now: i64,
+        tz: &TimeZone,
+    ) -> Result<(Vec<Commitment>, Self)> {
+        let rows = memory
+            .store
+            .list_promises(None)
+            .map_err(|_| Failure("could not read promises"))?;
+        let reviews = memory.review_ids();
+        let open = match reviews.as_ref() {
+            Some(ids) => records::visible_commitments(memory, names, now, &rows, ids)?,
+            None => vec![],
+        };
+        let mut ledger = Self::default();
+        for p in rows {
+            let theirs = p.promisor_id == memory.owner;
+            let person = if theirs {
+                None
+            } else {
+                memory
+                    .store
+                    .get_entity(&p.promisor_id)
+                    .ok()
+                    .filter(|e| e.kind == arca_brain::EntityKind::Person)
+                    .map(|e| e.display_name)
+            };
+            ledger.0.insert(
+                p.id.clone(),
+                Saved {
+                    open: matches!(p.status, PromiseStatus::Open | PromiseStatus::Snoozed),
+                    due: p.due_at.map(|at| when(at, tz)).or(p.due_local_date),
+                    theirs,
+                    unclear: reviews.as_ref().is_none_or(|ids| ids.contains(&p.id))
+                        || (!theirs && person.is_none()),
+                    person,
+                },
+            );
+        }
+        Ok((open, ledger))
+    }
+
+    /// Both the recording announcement and a later chat turn use the answer,
+    /// even when the original extraction still says "Me".
+    pub(super) fn action<'a>(
+        &'a self,
+        a: &'a recordings::Action,
+        names: &[String],
+    ) -> Option<(&'a str, Option<&'a str>)> {
+        let Some(saved) = a.receipt.as_ref().and_then(|id| self.0.get(id)) else {
+            let who = if a.receipt.is_some() || records::mine(&a.who, names) == Some(true) {
+                ""
+            } else {
+                &a.who
+            };
+            return Some((who, a.due.as_deref()));
+        };
+        if !saved.open {
+            return None;
+        }
+        let who = if saved.unclear {
+            ""
+        } else if saved.theirs {
+            "the owner"
+        } else {
+            saved.person.as_deref().unwrap_or(&a.who)
+        };
+        Some((who, saved.due.as_deref()))
     }
 }
 
 fn recording(r: &Recording, names: &[String], ledger: &Ledger, tz: &TimeZone) -> Value {
-    let (mut mine, mut others) = (vec![], vec![]);
+    let (mut mine, mut others, mut unclear) = (vec![], vec![], vec![]);
     for a in &r.actions {
-        let saved = a.receipt.as_ref().and_then(|id| ledger.0.get(id));
-        if saved.is_some_and(|s| !s.open) {
+        let Some((who, due)) = ledger.action(a, names) else {
             continue;
-        }
-        let due = saved.map_or(a.due.clone(), |s| s.due.clone());
+        };
         let mut item = json!({"what":clip(&a.what, 200),"due":due});
-        if saved.is_some_and(|s| s.theirs) || records::mine(&a.who, names) == Some(true) {
+        if who.is_empty() {
+            unclear.push(item);
+        } else if a
+            .receipt
+            .as_ref()
+            .and_then(|id| ledger.0.get(id))
+            .is_some_and(|s| s.theirs)
+        {
             mine.push(item);
         } else {
-            item["who"] = json!(a.who);
+            item["who"] = json!(who);
             others.push(item);
         }
     }
+    unclear.truncate(6);
     mine.truncate(6);
     others.truncate(4);
     let mut row = json!({"title":r.title,"recordedAt":when(r.created_at, tz),"theirToDos":mine,
-        "otherPeoplesToDos":others,"minutes":(r.duration_ms + 30_000) / 60_000});
+        "otherPeoplesToDos":others,"unclearWhose":unclear,"minutes":(r.duration_ms + 30_000) / 60_000});
     if r.has_notes {
         let decisions = r.decisions.iter().take(4).map(|d| clip(d, 160));
         row["event"] = json!("a recording finished and its notes are ready");
@@ -379,8 +436,7 @@ pub(super) async fn gather(
     let (s, settings, events) = (s.clone(), settings.clone(), events.to_vec());
     let read = move || {
         let names = records::owner_names(&s.state, &s.memory, &settings);
-        let open = records::commitments(&s.memory, &names, now)?;
-        let ledger = Ledger::read(&s.memory, &tz);
+        let (open, ledger) = Ledger::read(&s.memory, &names, now, &tz)?;
         let book = captain::load(&s.state);
         let store = s.briefing.store.lock().map_err(|_| FAILED)?;
         let mut news = News::default();

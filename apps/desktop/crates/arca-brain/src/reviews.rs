@@ -1,7 +1,7 @@
 use rusqlite::{OptionalExtension, params};
 
 use crate::error::BrainError;
-use crate::model::{Commit, Promise, WriteOutcome};
+use crate::model::{Commit, Promise, PromiseStatus, WriteOutcome};
 use crate::promises::fetch_promise_tx;
 use crate::store::BrainStore;
 
@@ -29,13 +29,13 @@ impl BrainStore {
         }
         let id = format!("review/{kind}/{target_id}");
         self.with_tx(|tx, context| {
-            let existing: Option<(String, String, String, Option<i64>)> = tx.query_row(
-                "SELECT id, kind, target_id, resolved_seq FROM review_candidates WHERE id = ?1",
+            let existing: Option<(String, String, String, String, Option<i64>)> = tx.query_row(
+                "SELECT id, kind, target_id, reason, resolved_seq FROM review_candidates WHERE id = ?1",
                 params![id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
             ).optional()?;
-            if let Some((id, kind, target_id, resolved_seq)) = existing {
-                return Ok(WriteOutcome::existing(ReviewCandidate { id, kind, target_id, reason: reason.into(), resolved: resolved_seq.is_some() }));
+            if let Some((id, kind, target_id, reason, resolved_seq)) = existing {
+                return Ok(WriteOutcome::existing(ReviewCandidate { id, kind, target_id, reason, resolved: resolved_seq.is_some() }));
             }
             let receipt = self.record_commit_tx(tx, context, commit)?;
             if receipt.replayed {
@@ -90,6 +90,7 @@ impl BrainStore {
         self.with_tx(|tx, context| {
             let current = fetch_promise_tx(tx, promise_id)?
                 .ok_or_else(|| BrainError::NotFound(format!("promise {promise_id}")))?;
+            validate_promisor(tx, &current, promisor_id)?;
             let receipt = self.record_commit_tx(tx, context, commit)?;
             if receipt.replayed {
                 return Ok(WriteOutcome::existing(current));
@@ -105,4 +106,78 @@ impl BrainStore {
             Ok(WriteOutcome::fresh(updated))
         })
     }
+
+    /// A typed answer can create a person. Check the original request before
+    /// doing so, including after the caller lost the response.
+    pub fn review_answer_replayed(&self, commit: &Commit) -> Result<bool, BrainError> {
+        self.with_tx(|tx, _| {
+            Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM commits WHERE device_id = ?1 AND command_id = ?2 AND request_hash = ?3)",
+                params![commit.device_id, commit.command_id, commit.request_hash], |row| row.get(0))?)
+        })
+    }
+
+    /// Resolve exactly the questions the person saw, or none of them. A repeated
+    /// request reuses its commit even when the first response was lost.
+    pub fn answer_promise_reviews(
+        &self,
+        commit: &Commit,
+        promise_ids: &[String],
+        promisor: Option<&str>,
+    ) -> Result<(), BrainError> {
+        self.with_tx(|tx, context| {
+            let receipt = self.record_commit_tx(tx, context, commit)?;
+            if receipt.replayed { return Ok(()); }
+            for id in promise_ids {
+                let current = fetch_promise_tx(tx, id)?
+                    .ok_or_else(|| BrainError::NotFound(format!("promise {id}")))?;
+                if !matches!(current.status, PromiseStatus::Open | PromiseStatus::Snoozed) {
+                    return Err(BrainError::InvalidTransition("promise is closed".into()));
+                }
+                let changed = tx.execute(
+                    "UPDATE review_candidates SET resolved_seq = ?1 WHERE target_id = ?2 AND kind = 'promise_owner' AND resolved_seq IS NULL",
+                    params![receipt.seq, id],
+                )?;
+                if changed != 1 {
+                    return Err(BrainError::InvalidTransition("ownership question is closed".into()));
+                }
+                if let Some(person) = promisor {
+                    validate_promisor(tx, &current, person)?;
+                    tx.execute("UPDATE promises SET promisor_id = ?1 WHERE id = ?2", params![person, id])?;
+                    context.touch(person);
+                } else {
+                    crate::promises::insert_history_row_tx(tx, id, receipt.seq, PromiseStatus::Discarded, Some(&current), None, None, None)?;
+                }
+                context.touch(&current.promisor_id);
+                context.touch(&current.beneficiary_id);
+            }
+            Ok(())
+        })
+    }
+}
+
+fn validate_promisor(
+    tx: &rusqlite::Transaction<'_>,
+    current: &Promise,
+    promisor_id: &str,
+) -> Result<(), BrainError> {
+    if !matches!(current.status, PromiseStatus::Open | PromiseStatus::Snoozed) {
+        return Err(BrainError::InvalidTransition(format!(
+            "promise is already {}",
+            current.status.as_str()
+        )));
+    }
+    if current.beneficiary_id == promisor_id {
+        return Err(BrainError::Invalid(
+            "promisor and beneficiary cannot be the same entity".into(),
+        ));
+    }
+    let entity_exists: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM entities WHERE id = ?1)",
+        params![promisor_id],
+        |row| row.get(0),
+    )?;
+    if !entity_exists {
+        return Err(BrainError::NotFound(format!("entity {promisor_id}")));
+    }
+    Ok(())
 }

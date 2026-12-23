@@ -1,0 +1,279 @@
+use super::tests::{fixture, service_with};
+use super::*;
+use arca_brain::{PromiseState, PromiseStatus};
+
+fn app(dir: &FsPath) -> MeetingsApp {
+    service_with(dir, share::Share::new(Arc::new(share::Offline)))
+}
+
+fn owner(s: &Meetings) {
+    write(
+        &s.dir.join("preferences.json"),
+        &json!({"ownerName":"Mina"}),
+    )
+    .unwrap();
+}
+
+fn save(s: &MeetingsApp) -> Meeting {
+    let mut m = fixture(s);
+    m.phase = Phase::Complete;
+    notes::persist(s, &mut m).unwrap();
+    s.save(&m).unwrap();
+    m
+}
+
+#[tokio::test]
+async fn no_channels_named_owner_requires_review_and_answer_survives_new_summary_and_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = app(dir.path());
+    owner(&s);
+    let m = save(&s);
+    let id = m.id;
+    // Keep automatic diagrams from racing the scripted summary call.
+    let action = s.recording_action.lock().await;
+    let view = detail(State(s.clone()), Path(id)).await.unwrap().0;
+    drop(action);
+    assert_eq!(view["ownership"].as_array().unwrap().len(), 1);
+    assert!(view["ownership"][0]["reason"].is_string());
+    assert_eq!(
+        view["meeting"]["notes"]["promises"][0]["unclearWhose"],
+        true
+    );
+    assert!(
+        s.brain()
+            .list_people()
+            .unwrap()
+            .iter()
+            .all(|p| p.display_name != "Mina")
+    );
+    assert!(ownership::candidate("Mina", &ownership::names(&s)));
+    let req =
+        json!({"receiptIds":[view["ownership"][0]["id"]],"answer":"named","personName":"Casey"});
+    let answer = || Json(serde_json::from_value(req.clone()).unwrap());
+    assert!(
+        ownership::answer(State(s.clone()), Path(id), None, answer())
+            .await
+            .unwrap()
+            .0
+    );
+    let seq = s.brain().current_seq().unwrap();
+    assert!(
+        ownership::answer(State(s.clone()), Path(id), None, answer())
+            .await
+            .unwrap()
+            .0
+    );
+    assert_eq!(seq, s.brain().current_seq().unwrap());
+    let tag = arca_hashline::tag(1, &m.notes.as_ref().unwrap().tldr);
+    s.set_model_call(move |_| Ok(json!({"summary":[{"op":"replace","pos":tag,"lines":["Updated notes."]}],"decisions":[]}).to_string()));
+    let input = json!({"expectedRevision":actions::revision(&m).unwrap(),"expectedNoteModel":null});
+    assert!(
+        actions::resummarize(
+            State(s.clone()),
+            Path(id),
+            None,
+            Json(serde_json::from_value(input).unwrap())
+        )
+        .await
+        .unwrap()
+        .0
+    );
+    drop(s);
+    let s = app(dir.path());
+    ownership::backfill(&s).unwrap();
+    let view = detail(State(s.clone()), Path(id)).await.unwrap().0;
+    assert_eq!(view["meeting"]["notes"]["tldr"], "Updated notes.");
+    assert_eq!(view["meeting"]["notes"]["promises"][0]["who"], "Casey");
+    assert_eq!(view["ownership"], json!([]));
+    assert_eq!(s.brain().list_promises(None).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn route_rejects_foreign_closed_and_phone_answers_before_changing_anything() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = app(dir.path());
+    owner(&s);
+    let a = save(&s);
+    let b = save(&s);
+    let receipt = &a.notes.as_ref().unwrap().promises[0].receipt;
+    let row = s
+        .brain()
+        .list_promises(None)
+        .unwrap()
+        .into_iter()
+        .find(|p| Some(&p.id) == receipt.as_ref())
+        .unwrap();
+    let question = format!("review/promise_owner/{}", row.id);
+    let answer =
+        || Json(serde_json::from_value(json!({"receiptIds":[question],"answer":"mine"})).unwrap());
+    assert!(
+        ownership::answer(State(s.clone()), Path(b.id), None, answer())
+            .await
+            .is_err()
+    );
+    assert!(
+        ownership::answer(
+            State(s.clone()),
+            Path(a.id),
+            Some(Extension(super::super::idle::FromPhone)),
+            answer()
+        )
+        .await
+        .is_err()
+    );
+    for bad in ["not-an-entity", &row.beneficiary_id] {
+        assert!(
+            s.brain()
+                .change_promisor(&notes::commit("bad", bad), &row.id, bad)
+                .is_err()
+        );
+    }
+    s.brain()
+        .discard_promise(&notes::commit("drop", "one"), &row.id, row.seq)
+        .unwrap();
+    let before = s.brain().current_seq().unwrap();
+    assert!(
+        ownership::answer(State(s.clone()), Path(a.id), None, answer())
+            .await
+            .is_err()
+    );
+    assert!(
+        s.brain()
+            .change_promisor(
+                &notes::commit("closed", "one"),
+                &row.id,
+                &s.chat.memory.owner
+            )
+            .is_err()
+    );
+    assert_eq!(before, s.brain().current_seq().unwrap());
+}
+
+#[test]
+fn backfill_retries_bad_row_without_blocking_snoozed_then_runs_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = app(dir.path());
+    let a = save(&s);
+    let b = save(&s);
+    let c = save(&s);
+    let marker = s.dir.join("promise-ownership-v1.json");
+    ownership::backfill(&s).unwrap();
+    assert!(!marker.exists());
+    for (m, close) in [(&b, false), (&c, true)] {
+        let receipt = m.notes.as_ref().unwrap().promises[0]
+            .receipt
+            .as_ref()
+            .unwrap();
+        let row = s
+            .brain()
+            .list_promises(None)
+            .unwrap()
+            .into_iter()
+            .find(|p| &p.id == receipt)
+            .unwrap();
+        let command = notes::commit(receipt, "test");
+        if close {
+            s.brain()
+                .discard_promise(&command, receipt, row.seq)
+                .unwrap();
+        } else {
+            s.brain()
+                .set_promise_state(
+                    &command,
+                    receipt,
+                    row.seq,
+                    PromiseState::Snoozed {
+                        until: now() + 60000,
+                    },
+                )
+                .unwrap();
+        }
+    }
+    owner(&s);
+    fs::write(s.folder(a.id).join("meeting.json"), b"broken").unwrap();
+    ownership::backfill(&s).unwrap();
+    assert!(!marker.exists());
+    let open = s.brain().list_open_reviews(Some(ownership::KIND)).unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(
+        Some(&open[0].target_id),
+        b.notes.as_ref().unwrap().promises[0].receipt.as_ref()
+    );
+    s.save(&a).unwrap();
+    ownership::backfill(&s).unwrap();
+    assert!(marker.exists());
+    let seq = s.brain().current_seq().unwrap();
+    ownership::backfill(&s).unwrap();
+    assert_eq!(s.brain().current_seq().unwrap(), seq);
+    assert_eq!(
+        s.brain()
+            .list_open_reviews(Some(ownership::KIND))
+            .unwrap()
+            .len(),
+        2
+    );
+    let closed = s
+        .brain()
+        .list_promises(None)
+        .unwrap()
+        .into_iter()
+        .find(|p| p.status == PromiseStatus::Discarded)
+        .unwrap();
+    assert_eq!(
+        s.brain()
+            .get_entity(&closed.promisor_id)
+            .unwrap()
+            .display_name,
+        "Mina"
+    );
+}
+
+#[tokio::test]
+async fn all_mine_is_atomic_and_updates_the_ledger_and_detail_immediately() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = app(dir.path());
+    owner(&s);
+    let mut m = fixture(&s);
+    m.phase = Phase::Complete;
+    let items = &mut m.notes.as_mut().unwrap().promises;
+    let mut second = items[0].clone();
+    second.what = "Review the plan".into();
+    items.push(second);
+    notes::persist(&s, &mut m).unwrap();
+    s.save(&m).unwrap();
+    let _action = s.recording_action.lock().await;
+    let ids: Vec<_> = s
+        .brain()
+        .list_open_reviews(Some(ownership::KIND))
+        .unwrap()
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(ids.len(), 2);
+    let req = json!({"receiptIds":ids,"answer":"mine"});
+    for _ in 0..2 {
+        assert!(
+            ownership::answer(
+                State(s.clone()),
+                Path(m.id),
+                None,
+                Json(serde_json::from_value(req.clone()).unwrap())
+            )
+            .await
+            .unwrap()
+            .0
+        );
+    }
+    let view = detail(State(s.clone()), Path(m.id)).await.unwrap().0;
+    assert_eq!(view["ownership"], json!([]));
+    assert!(
+        view["meeting"]["notes"]["promises"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["ownerConfirmed"] == true)
+    );
+    let open = super::super::briefing::records::commitments(&s.chat.memory, &[], now()).unwrap();
+    assert_eq!(open.len(), 2);
+    assert!(open.iter().all(|p| p.mine == Some(true)));
+}

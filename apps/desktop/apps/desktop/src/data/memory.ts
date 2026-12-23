@@ -45,6 +45,7 @@ export type MemoryPromise = {
   source: MemorySource | null;
   /** A to-do typed in Actions; only these offer discard and reopen. */
   todo?: boolean;
+  unclearWhose?: boolean;
 };
 
 export type MemoryClaim = {
@@ -194,6 +195,8 @@ export function isOwner(index: MemoryIndex, id: string, ownerName: string | null
 
 /** A promise the owner made. */
 export function isOwnersPromise(index: MemoryIndex, promise: MemoryPromise, ownerName: string | null): boolean {
+  if (promise.unclearWhose) return false;
+  if (promise.source?.meetingId || promise.source?.channel === "recording") return promise.promisorId === index.ownerId;
   return isOwner(index, promise.promisorId, ownerName);
 }
 
@@ -201,7 +204,9 @@ export function isOwnersPromise(index: MemoryIndex, promise: MemoryPromise, owne
 export function openOwnerPromises(index: MemoryIndex, now: Date = new Date(), ownerName: string | null = null): MemoryPromise[] {
   const owner = new Set([index.ownerId, ...index.entries.filter((entry) => isOwner(index, entry.id, ownerName)).map(({ id }) => id)]);
   return index.promises
-    .filter(p => p.status === "open" && (owner.has(p.beneficiaryId) || owner.has(p.promisorId)))
+    .filter(p => p.status === "open" && !p.unclearWhose && (p.source?.meetingId || p.source?.channel === "recording"
+      ? p.beneficiaryId === index.ownerId || p.promisorId === index.ownerId
+      : owner.has(p.beneficiaryId) || owner.has(p.promisorId)))
     .sort((a, b) => comparePromises(a, b, now));
 }
 

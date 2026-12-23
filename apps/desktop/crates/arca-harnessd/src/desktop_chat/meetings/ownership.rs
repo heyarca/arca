@@ -1,10 +1,187 @@
 //! Conservative ownership decisions for meeting promises.
 
+use super::super::idle::FromPhone;
 use super::{Meetings, Segment, notes};
-use crate::desktop_chat::{agent_loop::is_owner, briefing::records};
+use crate::desktop_chat::briefing::records;
 use arca_brain::{BrainStore, EntityKind, PromiseStatus, SourceSpan};
+use axum::{
+    Extension, Json,
+    extract::{Path, State},
+};
+use notes::{directory, person};
+use serde::{Deserialize, Serialize};
 
 pub(in crate::desktop_chat) const KIND: &str = "promise_owner";
+
+/// Review ids are separate from promise ids so a stale page cannot silently
+/// accept new questions added to a recording while it was open.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AnswerRequest {
+    receipt_ids: Vec<String>,
+    #[serde(flatten)]
+    answer: Answer,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(
+    tag = "answer",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum Answer {
+    Mine,
+    Person { person_id: String },
+    Named { person_name: String },
+    NotTodo,
+}
+
+pub(super) async fn answer(
+    State(s): State<super::MeetingsApp>,
+    Path(id): Path<super::Uuid>,
+    phone: Option<Extension<FromPhone>>,
+    Json(mut input): Json<AnswerRequest>,
+) -> super::Result<Json<bool>> {
+    super::actions::local_only(phone)?;
+    let _guard = s.worker.lock().await;
+    let m = s.get(id)?;
+    if m.id != id {
+        return Err(super::Failure("wrong recording"));
+    }
+    input.receipt_ids.sort();
+    let foreign = super::Failure("choose open questions from this recording");
+    if input.receipt_ids.is_empty() || input.receipt_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(foreign);
+    }
+    let ids: Vec<_> = input
+        .receipt_ids
+        .iter()
+        .map(|review| {
+            let promise = review
+                .strip_prefix("review/promise_owner/")
+                .ok_or(super::Failure("invalid ownership question"))?;
+            if !super::promises::receipts(&m).any(|p| p == promise) {
+                return Err(super::Failure("question belongs to another recording"));
+            }
+            Ok(promise.to_owned())
+        })
+        .collect::<super::Result<_>>()?;
+    let payload = serde_json::to_string(&input).map_err(|_| foreign)?;
+    let command = notes::commit(
+        &format!("{id}/ownership/{}", input.receipt_ids.join(",")),
+        &payload,
+    );
+    let brain = s.brain();
+    let person_id = match input.answer {
+        Answer::Mine => Some(s.chat.memory.owner.clone()),
+        Answer::NotTodo => None,
+        Answer::Person { person_id } => {
+            let entity = brain.get_entity(&person_id).map_err(notes::brain_error)?;
+            if entity.kind != EntityKind::Person
+                || person_id == s.chat.memory.owner
+                || person_id == s.chat.memory.arca
+            {
+                return Err(super::Failure("choose another person"));
+            }
+            Some(person_id)
+        }
+        Answer::Named { person_name } => {
+            let name = person_name.trim();
+            if name.is_empty()
+                || name.chars().count() > 160
+                || name.contains(char::is_control)
+                || candidate(name, &names(&s))
+            {
+                return Err(super::Failure("enter another person's name"));
+            }
+            // Reject stale requests before creating a person page. The transaction
+            // below also checks every row, and recognizes a lost response.
+            if brain
+                .review_answer_replayed(&command)
+                .map_err(notes::brain_error)?
+            {
+                return Ok(Json(true));
+            }
+            let heads = super::promises::heads(&s, &m)?;
+            let open = brain
+                .list_open_reviews(Some(KIND))
+                .map_err(notes::brain_error)?;
+            if ids.iter().any(|id| {
+                !open.iter().any(|r| r.target_id == *id)
+                    || !heads
+                        .get(id)
+                        .is_some_and(|head| matches!(head.status.as_str(), "open" | "snoozed"))
+            }) {
+                return Err(super::Failure("ownership question is closed"));
+            }
+            let mut people = directory(&s)?;
+            Some(person(brain, &mut people, name)?)
+        }
+    };
+    brain
+        .answer_promise_reviews(&command, &ids, person_id.as_deref())
+        .map_err(notes::brain_error)?;
+    Ok(Json(true))
+}
+
+/// The note is provenance. Project the current ledger answer onto the local
+/// view without altering the phone's wire document or a saved extraction.
+pub(super) fn project(
+    s: &Meetings,
+    heads: &super::promises::Heads,
+    meeting: &mut serde_json::Value,
+) -> serde_json::Value {
+    use serde_json::json;
+    let reviews = s.brain().list_open_reviews(Some(KIND));
+    let mut questions = vec![];
+    for action in meeting["notes"]["promises"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+    {
+        let Some(id) = action["receipt"].as_str().map(str::to_owned) else {
+            action["ownerConfirmed"] = json!(false);
+            continue;
+        };
+        let Some(head) = heads.get(&id) else {
+            action["unclearWhose"] = json!(true);
+            action["who"] = json!("");
+            continue;
+        };
+        let review = reviews
+            .as_ref()
+            .ok()
+            .and_then(|rows| rows.iter().find(|r| r.target_id == id));
+        let mine = head.promisor == s.chat.memory.owner;
+        let promisor = if mine {
+            None
+        } else {
+            s.brain().get_entity(&head.promisor).ok()
+        };
+        let unclear = reviews.is_err()
+            || review.is_some()
+            || (!mine
+                && promisor
+                    .as_ref()
+                    .is_none_or(|e| e.kind != EntityKind::Person));
+        action["unclearWhose"] = json!(unclear);
+        action["ownerConfirmed"] = json!(mine && !unclear);
+        if unclear {
+            action["who"] = json!("");
+        } else if let Some(person) = promisor {
+            action["who"] = json!(person.display_name);
+        } else {
+            action["who"] = json!("Me");
+        }
+        if let Some(r) = review
+            && matches!(head.status.as_str(), "open" | "snoozed")
+        {
+            questions
+                .push(json!({"id":r.id,"promiseId":id,"reason":r.reason,"action":action["what"]}));
+        }
+    }
+    json!(questions)
+}
 
 pub(super) fn names(s: &Meetings) -> Vec<String> {
     let settings = s
@@ -17,7 +194,7 @@ pub(super) fn names(s: &Meetings) -> Vec<String> {
 }
 
 pub(super) fn candidate(who: &str, names: &[String]) -> bool {
-    is_owner(who, "") || names.iter().any(|name| is_owner(who, name))
+    records::mine(who, names) == Some(true)
 }
 
 pub(super) fn unassigned(brain: &BrainStore) -> super::Result<String> {
@@ -31,7 +208,7 @@ pub(super) fn unassigned(brain: &BrainStore) -> super::Result<String> {
         .map_err(notes::brain_error)
 }
 
-pub(super) fn ask(brain: &BrainStore, promise: &str, reason: &str) -> super::Result<()> {
+pub(super) fn ask(brain: &BrainStore, promise: &str, reason: &str) -> super::Result<bool> {
     brain
         .open_review(
             &notes::commit(&format!("ownership/{promise}/ask"), reason),
@@ -39,7 +216,7 @@ pub(super) fn ask(brain: &BrainStore, promise: &str, reason: &str) -> super::Res
             promise,
             reason,
         )
-        .map(|_| ())
+        .map(|row| !row.value.resolved)
         .map_err(notes::brain_error)
 }
 
@@ -50,8 +227,11 @@ pub(super) fn backfill(s: &Meetings) -> super::Result<()> {
         return Ok(());
     }
     let brain = s.brain();
+    let mut complete = true;
     for p in brain.list_promises(None).map_err(notes::brain_error)? {
-        if p.status != PromiseStatus::Open || p.promisor_id == s.chat.memory.owner {
+        if !matches!(p.status, PromiseStatus::Open | PromiseStatus::Snoozed)
+            || p.promisor_id == s.chat.memory.owner
+        {
             continue;
         }
         let Some((id, _)) = p.commitment_key.split_once("/promise/") else {
@@ -60,13 +240,17 @@ pub(super) fn backfill(s: &Meetings) -> super::Result<()> {
         let Ok(id) = super::Uuid::parse_str(id) else {
             continue;
         };
-        let Ok(meeting) = s.get(id) else { continue };
+        let Ok(meeting) = s.get(id) else {
+            complete = false;
+            continue;
+        };
         if meeting.is_swift_import() || !super::sync::locally_authored(&meeting) {
             continue;
         }
-        let person = brain
-            .get_entity(&p.promisor_id)
-            .map_err(notes::brain_error)?;
+        let Ok(person) = brain.get_entity(&p.promisor_id) else {
+            complete = false;
+            continue;
+        };
         if person.kind != EntityKind::Person || !candidate(&person.display_name, &names) {
             continue;
         }
@@ -85,28 +269,57 @@ pub(super) fn backfill(s: &Meetings) -> super::Result<()> {
         let who = match decide(&person.display_name, &names, cited, &lines, None) {
             Decision::Mine => s.chat.memory.owner.clone(),
             Decision::Ask(reason) => {
-                ask(brain, &p.id, reason)?;
-                unassigned(brain)?
+                match ask(brain, &p.id, reason) {
+                    Ok(true) => (),
+                    Ok(false) => continue,
+                    Err(error) => {
+                        complete = false;
+                        eprintln!(
+                            "Arca meetings: could not open ownership review for {} ({})",
+                            p.id, error.0
+                        );
+                        continue;
+                    }
+                }
+                match unassigned(brain) {
+                    Ok(id) => id,
+                    Err(error) => {
+                        complete = false;
+                        eprintln!("Arca meetings: could not create Unassigned ({})", error.0);
+                        continue;
+                    }
+                }
             }
         };
-        brain
+        if let Err(error) = brain
             .change_promisor(
                 &notes::commit(&format!("ownership/{}/backfill", p.id), &who),
                 &p.id,
                 &who,
             )
-            .map_err(notes::brain_error)?;
+            .map_err(notes::brain_error)
+        {
+            complete = false;
+            eprintln!(
+                "Arca meetings: could not backfill promise {} ({})",
+                p.id, error.0
+            );
+        }
     }
-    super::write(&marker, &true)
+    if complete {
+        super::write(&marker, &true)
+    } else {
+        Ok(())
+    }
 }
 
 impl<'a> From<&'a Segment> for Line<'a> {
     fn from(segment: &'a Segment) -> Self {
         Self {
             text: &segment.text,
-            channel: match segment.channel.as_deref() {
-                Some("mic" | "microphone") => Channel::Microphone,
-                Some("system") => Channel::System,
+            channel: match super::speakers::source(segment.channel.as_deref()) {
+                super::speakers::Fallback::Microphone => Channel::Microphone,
+                super::speakers::Fallback::System => Channel::System,
                 _ => Channel::Other,
             },
             at_ms: segment.start_ms,
@@ -150,14 +363,17 @@ pub(super) fn decide(
         return Decision::Ask("the promise has no cited line");
     };
     let normalized_citation = normalized(cited.text);
-    if cited.channel != Channel::Microphone
-        || normalized_citation.len() < 8
-        || owner_voice == Some(false)
-    {
+    if cited.channel == Channel::System || owner_voice == Some(false) {
         return Decision::Ask("the cited line does not establish the owner's voice");
     }
     if owner_voice == Some(true) {
         return Decision::Mine;
+    }
+    if cited.channel != Channel::Microphone {
+        return Decision::Ask("the cited line has no microphone channel");
+    }
+    if normalized_citation.len() < 8 {
+        return Decision::Ask("the cited line is too short to prove");
     }
     let system = lines.iter().filter(|line| line.channel == Channel::System);
     let microphone_count = lines
@@ -186,12 +402,63 @@ pub(super) fn decide(
     Decision::Mine
 }
 
-#[cfg(test)]
-pub(super) fn phone_decide(voice_count: usize) -> Decision {
-    match voice_count {
-        1 => Decision::Mine,
-        _ => Decision::Ask("the phone recording does not establish a single voice"),
+/// A phone can label every speaker with the owner's name when separation
+/// fails. Long single-label conversations often contain somebody else's words.
+const MAX_PHONE_SECONDS: f64 = 10.0 * 60.0;
+
+pub(super) fn phone_evidence(
+    wire: &serde_json::Value,
+    items: &[serde_json::Value],
+    owners: &[String],
+) -> Decision {
+    if !wire["duration"]
+        .as_f64()
+        .is_some_and(|d| (0.0..=MAX_PHONE_SECONDS).contains(&d))
+    {
+        return Decision::Ask("the phone recording is missing a duration or exceeds ten minutes");
     }
+    let mut label = None;
+    let mut speaker_name = None;
+    for turn in wire["segments"].as_array().into_iter().flatten() {
+        let Some(name) = ["speakerKey", "speakerName"]
+            .iter()
+            .find_map(|key| turn[*key].as_str().map(str::trim).filter(|s| !s.is_empty()))
+        else {
+            return Decision::Ask("a phone line has no speaker label");
+        };
+        if turn["speakerName"]
+            .as_str()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .is_some_and(|name| speaker_name.replace(name).is_some_and(|old| old != name))
+            || label.replace(name).is_some_and(|previous| previous != name)
+        {
+            return Decision::Ask("the phone recording has several speakers");
+        }
+    }
+    if label.is_none() {
+        return Decision::Ask("the phone recording has no speaker labels");
+    }
+    if (!wire["participants"].is_null() && !wire["participants"].is_array())
+        || wire["participants"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|p| {
+                p["name"].as_str().is_none_or(|name| {
+                    name.trim().is_empty()
+                        || !crate::desktop_chat::agent_loop::only_owner(name, owners)
+                })
+            })
+        || items.iter().any(|item| {
+            item["assigneeName"]
+                .as_str()
+                .is_some_and(|name| !crate::desktop_chat::agent_loop::only_owner(name, owners))
+        })
+    {
+        return Decision::Ask("the phone recording names another person");
+    }
+    Decision::Mine
 }
 
 fn normalized(text: &str) -> Vec<char> {
@@ -285,9 +552,23 @@ mod tests {
     }
 
     #[test]
-    fn phone_requires_one_voice() {
-        assert_eq!(phone_decide(1), Decision::Mine);
-        assert!(matches!(phone_decide(2), Decision::Ask(_)));
-        assert!(matches!(phone_decide(0), Decision::Ask(_)));
+    fn short_lines_require_positive_voice_evidence() {
+        let lines = call_lines();
+        let short = Line {
+            text: "yes",
+            ..lines[20]
+        };
+        assert_eq!(
+            decide("Dana", &names(), Some(short), &lines, Some(true)),
+            Decision::Mine
+        );
+        assert!(matches!(
+            decide("Dana", &names(), Some(short), &lines, None),
+            Decision::Ask(_)
+        ));
+        assert!(matches!(
+            decide("Dana", &names(), Some(lines[20]), &lines, Some(false)),
+            Decision::Ask(_)
+        ));
     }
 }

@@ -18,7 +18,16 @@ fn a_recording_brings_the_owners_items_with_the_date_the_ledger_has() {
     let tz = schedule::zone("Asia/Seoul").unwrap();
     let saved_as = |id: &str, open: bool, due: Option<&str>, theirs: bool| {
         let due = due.map(str::to_owned);
-        (id.to_owned(), Saved { open, due, theirs })
+        (
+            id.to_owned(),
+            Saved {
+                open,
+                due,
+                theirs,
+                unclear: id == "moved",
+                person: None,
+            },
+        )
     };
     let ledger = Ledger(HashMap::from([
         saved_as("moved", true, Some("2026-12-30"), false),
@@ -33,7 +42,7 @@ fn a_recording_brings_the_owners_items_with_the_date_the_ledger_has() {
     let of = |names: &[String]| recording(&saved(&m), names, &ledger, &tz);
     let mine = of(&["박민성".to_owned()]);
     assert_eq!(
-        mine["theirToDos"],
+        mine["unclearWhose"],
         json!([{"what":"견적서","due":"2026-12-30"}])
     );
     assert_eq!(
@@ -44,7 +53,8 @@ fn a_recording_brings_the_owners_items_with_the_date_the_ledger_has() {
     // Until Arca knows their name, nobody's item is called theirs.
     let unknown = of(&[]);
     assert_eq!(unknown["theirToDos"], json!([]));
-    assert_eq!(unknown["otherPeoplesToDos"][0]["who"], "민성");
+    assert_eq!(unknown["unclearWhose"], mine["unclearWhose"]);
+    assert_eq!(mine["theirToDos"], json!([]));
     // One the ledger has as theirs is, whatever the recording calls them.
     let m = json!({"createdAt":NOW,"phase":"complete","notes":{"title":"회의","promises":[
         {"who":"Speaker 1","what":"초안","due":null,"receipt":"filed"}]}});
@@ -157,4 +167,63 @@ async fn many_events_stay_small_and_a_deleted_recording_is_dropped() {
     );
     assert_eq!(news.gone.len(), 2);
     assert!(json!(news.data).to_string().len() < 16_000);
+}
+
+#[tokio::test]
+async fn open_or_unreadable_reviews_never_reach_morning_deadline_or_chat() {
+    let f = Fixture::new(json!([codex()]));
+    let main = f.main("codex").await;
+    let p = promise(
+        &f.s.memory,
+        None,
+        "Send paper",
+        Some(DueSpec::At(NOW + HOUR)),
+        json!({"meetingId":"sample"}),
+    );
+    f.s.memory
+        .store
+        .open_review(
+            &brain::commit("review", &p.id),
+            "promise_owner",
+            &p.id,
+            "one microphone",
+        )
+        .unwrap();
+    let m = json!({"createdAt":NOW,"phase":"complete","notes":{"title":"Team review","promises":[{"who":"Me","what":"Send paper","receipt":p.id}]}});
+    let recording_id = f.recording("Team review", m.clone());
+    let thread = f.s.detail(&main).await.unwrap();
+    for readable in [true, false] {
+        if !readable {
+            rusqlite::Connection::open(f.dir.path().join("brain.sqlite3"))
+                .unwrap()
+                .execute_batch("ALTER TABLE review_candidates RENAME TO unavailable")
+                .unwrap();
+        }
+        let (open, ledger) = Ledger::read(&f.s.memory, &[], NOW, &TimeZone::UTC).unwrap();
+        assert!(open.is_empty());
+        {
+            let store = f.s.briefing.store.lock().unwrap();
+            assert!(due_today(&open, &store, NOW).is_empty());
+            assert!(due_soon(&open, &store, NOW, &TimeZone::UTC).is_empty());
+        }
+        let evidence = recording(&saved(&m), &[], &ledger, &TimeZone::UTC);
+        assert_eq!(evidence["theirToDos"], json!([]));
+        assert_eq!(evidence["otherPeoplesToDos"], json!([]));
+        assert_eq!(evidence["unclearWhose"][0]["what"], "Send paper");
+        assert!(evidence["unclearWhose"][0].get("who").is_none());
+        let text = super::super::context::context(&f.s, &main, "Team review", &thread)
+            .await
+            .lines
+            .join("\n");
+        assert!(text.contains(&recording_id));
+        assert!(!text.contains("To do, Me") && !text.contains("- Send paper"));
+        assert_eq!(
+            f.s.memory.index_json().unwrap()["promises"][0]["unclearWhose"],
+            true
+        );
+        assert_eq!(
+            records::commitments(&f.s.memory, &[], NOW).is_ok(),
+            readable
+        );
+    }
 }

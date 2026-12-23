@@ -144,4 +144,8 @@ pnpm --filter @arca/desktop test src/test/main-chat.test.tsx
 
 The scripted engine does not show how a real model words things, so try a change to a prompt with a real one. Use a temporary profile and made-up recordings, never the profile of an installed app. The loop writes what it does to the daemon's log, in lines that start with `Arca loop:`.
 
-Meeting promises with uncertain ownership stay out of owner briefings until the person answers the recording's ownership question. A cited microphone line is accepted only when the recording has enough distinct system-channel evidence and is not an echo. Phone items require a single voice.
+### Who promised?
+
+The ledger counts a recording item as the owner's only when the owner entity made it. A matching name needs a cited microphone line in a call with enough distinct system speech and no echo, or a verified owner voice. On the phone a named item needs one consistent label on every line, at most ten minutes, and no other participant or assignee.
+
+An unresolved item appears under `unclearWhose` without the guessed name. It stays out of morning and deadline messages, personal Quests, hand-off and calendar actions. If the review list cannot be read, ownership remains unknown. Quests links once to each recording with questions. Choosing mine, another person or not a to-do updates the ledger for the next chat turn and survives a new summary, sync and restart. Removing or reassigning the phone item retires that promise.

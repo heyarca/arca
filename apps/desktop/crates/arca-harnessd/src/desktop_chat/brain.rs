@@ -795,7 +795,7 @@ TURN>>>"#,
 
     // ---- reads ----
 
-    fn source(&self, event_id: &str, span: &SourceSpan) -> Value {
+    pub(super) fn source(&self, event_id: &str, span: &SourceSpan) -> Value {
         let Ok(event) = self.store.get_event(event_id) else {
             return Value::Null;
         };
@@ -833,14 +833,26 @@ TURN>>>"#,
     }
 
     pub(super) fn promise_json(&self, p: &Promise) -> Value {
-        self.promise_json_cached(p, &mut std::collections::HashMap::new())
+        self.promise_json_cached(
+            p,
+            &mut std::collections::HashMap::new(),
+            self.review_ids().as_ref(),
+        )
+    }
+
+    pub(super) fn review_ids(&self) -> Option<std::collections::HashSet<String>> {
+        self.store
+            .list_open_reviews(Some("promise_owner"))
+            .ok()
+            .map(|rows| rows.into_iter().map(|row| row.target_id).collect())
     }
 
     /// Promises as page rows. Meeting transcripts are read once per call.
     fn promises_json<'a>(&self, ps: impl IntoIterator<Item = &'a Promise>) -> Vec<Value> {
         let mut transcripts = std::collections::HashMap::new();
+        let reviews = self.review_ids();
         ps.into_iter()
-            .map(|p| self.promise_json_cached(p, &mut transcripts))
+            .map(|p| self.promise_json_cached(p, &mut transcripts, reviews.as_ref()))
             .collect()
     }
 
@@ -848,6 +860,7 @@ TURN>>>"#,
         &self,
         p: &Promise,
         transcripts: &mut std::collections::HashMap<String, Option<Value>>,
+        review_ids: Option<&std::collections::HashSet<String>>,
     ) -> Value {
         let mut projects: Vec<Entity> = self
             .store
@@ -868,14 +881,12 @@ TURN>>>"#,
         }
         let projects: Vec<String> = projects.into_iter().map(|e| e.id).collect();
         // A to-do the owner typed: only these can be discarded or reopened.
-        let todo = self
-            .store
-            .get_event(&p.source_event_id)
-            .map(|e| super::todos::is_todo_event(&e))
-            .unwrap_or(false);
+        let event = self.store.get_event(&p.source_event_id);
+        let todo = event.as_ref().is_ok_and(super::todos::is_todo_event);
+        let unclear = event.is_err() || review_ids.is_none_or(|ids| ids.contains(&p.id));
         json!({"id": p.id, "projectIds": projects, "promisorId": p.promisor_id, "beneficiaryId": p.beneficiary_id, "action": p.action,
                "status": p.status.as_str(), "dueAt": p.due_at, "dueLocalDate": p.due_local_date, "dueTimezone": p.due_timezone, "snoozeUntil": p.snooze_until,
-               "todo": todo,
+               "todo": todo, "unclearWhose": unclear,
                "source": self.source(&p.source_event_id, &p.source_span)})
     }
 

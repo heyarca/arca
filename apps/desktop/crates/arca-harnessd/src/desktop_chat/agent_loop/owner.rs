@@ -55,6 +55,20 @@ pub(in crate::desktop_chat) fn is_owner(assignee: &str, owner: &str) -> bool {
         .any(|name| matches(&name, &owner))
 }
 
+/// Joint assignments are eligible for review, but cannot prove a solo memo.
+pub(in crate::desktop_chat) fn only_owner(assignee: &str, owners: &[String]) -> bool {
+    let mut names = normalize(assignee);
+    if owners.iter().any(|owner| normalize(owner) == names) {
+        return true;
+    }
+    for separator in SEPARATORS {
+        names = names.replace(separator, ",");
+    }
+    names
+        .split(',')
+        .all(|name| is_owner(name, "") || owners.iter().any(|owner| is_owner(name, owner)))
+}
+
 /// Lower case, single spaces, and composed Hangul: a decomposed 민성 is the same name.
 fn normalize(text: &str) -> String {
     compose(text)

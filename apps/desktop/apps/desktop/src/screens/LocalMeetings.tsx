@@ -26,6 +26,7 @@ import "../styles/meeting-diagram.css";
 
 import type { DesktopData } from "../data/contract";
 import type { MeetingGateway, MeetingGatewayUpdate, MeetingModel } from "../data/localMeetings";
+import { OwnershipQuestion } from "../components/OwnershipQuestion";
 import { billingOf, BILLING_KEYS } from "../components/ModelPicker";
 import { baseName } from "../data/modelFilter";
 import type { RecordingController, RecordingStatus } from "../data/recording";
@@ -534,7 +535,10 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
   const nextStep = readyToGenerate ? m.nextStep : undefined;
   const processingError = m.error && meetingActionFailureCopy({ message: m.error }, nextStep ? "meetingNotesWaiting" : "meetingFailedHelp");
   const settingsStep = nextStep && nextStep !== "tryAgain" ? noteSteps[nextStep] : undefined;
-  const todos = (notes?.promises ?? []).map((p, i) => ({ p, i })).filter(({ p }) => !(live && p.receipt && !live.has(p.receipt)));
+  const ownership = value.ownership ?? [];
+  const todos = (notes?.promises ?? []).map((p, i) => ({ p, i })).filter(({ p }) => !p.unclearWhose
+    && !ownership.some(receipt => receipt.promiseId === p.receipt)
+    && !(p.receipt && (live && !live.has(p.receipt) || ["done", "broken", "discarded"].includes(value.promiseStates?.[p.receipt]?.status ?? ""))));
   return (
     <RecordingDetailTools api={api} data={data} meeting={sent} title={title}
       ask={value.localOnly ? undefined : <MeetingChatButton api={api} data={data} meeting={m} />}
@@ -638,6 +642,10 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
         <>
           {notes && (
           <>
+            {ownership.length > 0 && api.answerOwnership && (
+              <OwnershipQuestion receipts={ownership} memory={readIndex} settling={edits.settling}
+                answer={input => api.answerOwnership!(id, input)} refresh={refreshDetail} />
+            )}
             {todos.length > 0 && (
               <section className="swiftLib-card meeting-todos" data-note-ref="todos">
                 <h3>{t("todosTitle")}</h3>
@@ -648,7 +656,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
                     <div key={i} className="meeting-todo-row" data-note-ref={"promise:" + i}>
                       <p>{p.what}</p>
                       <div className="meeting-todo-meta">
-                        <span>{p.who}</span>
+                        <span>{p.ownerConfirmed ? t("me") : p.who}</span>
                         <MeetingPromiseDue api={api} detail={value} {...edits} receipt={p.receipt} noted={p.due} />
                         {span && (
                           <button

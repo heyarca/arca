@@ -27,6 +27,8 @@ pub(super) struct DueEdit {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PromiseHead {
+    #[serde(skip)]
+    pub(super) promisor: String,
     pub seq: i64,
     pub status: String,
     pub due_at: Option<i64>,
@@ -39,6 +41,7 @@ pub(super) struct PromiseHead {
 impl PromiseHead {
     pub fn new(p: &arca_brain::Promise) -> Self {
         Self {
+            promisor: p.promisor_id.clone(),
             seq: p.seq,
             status: p.status.as_str().to_owned(),
             due_at: p.due_at,

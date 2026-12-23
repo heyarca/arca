@@ -626,6 +626,10 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .route("/v3/meetings/storage/clean", post(retention::clean))
         .route("/v3/meetings/{id}", get(detail))
         .route(
+            "/v3/meetings/{id}/ownership",
+            post(ownership::answer).layer(DefaultBodyLimit::max(64 * 1024)),
+        )
+        .route(
             "/v3/meetings/{id}/recording-text",
             get(recording_tools::text),
         )
@@ -819,6 +823,8 @@ async fn set_settings(
     }
     write(&s.dir.join("preferences.json"), &merged)?;
     if merged.owner_name.is_some() && merged.owner_name != known_name {
+        let _guard = s.worker.lock().await;
+        ownership::backfill(&s)?;
         sync::filing::library(&s, true);
     }
     Ok(Json(merged))
@@ -895,14 +901,23 @@ async fn list(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
             .into_iter()
             .map(|p| (p.id.clone(), p))
             .collect();
+        let reviews = s.chat.memory.review_ids();
         open.retain(|(receipt, _)| {
-            ledger
-                .get(receipt)
-                .is_some_and(|p| p.status == arca_brain::PromiseStatus::Open)
+            reviews.as_ref().is_some_and(|ids| !ids.contains(receipt))
+                && ledger
+                    .get(receipt)
+                    .is_some_and(|p| p.status == arca_brain::PromiseStatus::Open)
         });
         for (receipt, row) in open.iter_mut() {
             if let Some(saved) = ledger.get(receipt.as_str()) {
                 row["promise"]["due"] = json!(saved.due_local_date);
+                let mine = saved.promisor_id == s.chat.memory.owner;
+                row["promise"]["ownerConfirmed"] = json!(mine);
+                if mine {
+                    row["promise"]["who"] = json!("Me");
+                } else if let Ok(person) = s.brain().get_entity(&saved.promisor_id) {
+                    row["promise"]["who"] = json!(person.display_name);
+                }
             }
         }
     }
@@ -928,6 +943,9 @@ async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Js
         meeting["segments"] = view.segments(&m);
     }
     let mut detail = json!({"meeting":meeting,"localOnly":m.is_swift_import(),"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":heads});
+    if m.notes.is_some() {
+        detail["ownership"] = ownership::project(&s, &heads, &mut detail["meeting"]);
+    }
     // A malformed preference blocks model work, but must not hide the saved transcript.
     if let Ok(model) = s.note_model() {
         detail["noteModel"] = json!(model);
@@ -1931,6 +1949,12 @@ mod tests {
         let owner = s.chat.memory.owner.clone();
         let rows = s.brain().list_promises(None).unwrap();
         assert_eq!(rows.len(), 3);
+        let reviews = s.brain().list_open_reviews(Some(ownership::KIND)).unwrap();
+        assert_eq!(reviews.len(), 3);
+        assert!(
+            rows.iter()
+                .all(|r| reviews.iter().any(|review| review.target_id == r.id))
+        );
         assert!(
             rows.iter()
                 .all(|r| r.promisor_id != owner && r.beneficiary_id != owner)
@@ -2460,3 +2484,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod ownership_tests;

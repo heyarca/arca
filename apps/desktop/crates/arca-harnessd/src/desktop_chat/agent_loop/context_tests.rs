@@ -49,7 +49,7 @@ async fn the_meeting_this_morning_comes_with_its_notes_and_what_was_said() {
     assert!(text.contains(f.dir.path().join("meetings").to_str().unwrap()));
     assert!(text.contains("The message seems to be about \"파일럿 킥오프\""));
     assert!(text.contains("- Decided: 우리는 납품을 미루기로 했다"));
-    assert!(text.contains("- To do, 나: 계약서 초안 보내기 (due 2026-12-24)"));
+    assert!(text.contains("- To do, unclear whose: 계약서 초안 보내기 (due 2026-12-24)"));
     assert!(text.contains(&format!(
         "- 파일럿 킥오프 (2026-12-22 (Tue) 09:05) [12:34] {SAID}"
     )));

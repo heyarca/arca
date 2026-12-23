@@ -43,7 +43,7 @@ struct Speaker {
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-enum Fallback {
+pub(super) enum Fallback {
     Microphone,
     System,
     Mixed,
@@ -107,7 +107,7 @@ fn digest(value: &impl Serialize) -> String {
     )
 }
 
-fn source(channel: Option<&str>) -> Fallback {
+pub(super) fn source(channel: Option<&str>) -> Fallback {
     match channel {
         Some("mic" | "microphone") => Fallback::Microphone,
         Some("system" | "systemAudio") => Fallback::System,

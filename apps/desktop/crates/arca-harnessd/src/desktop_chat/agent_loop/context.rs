@@ -4,7 +4,7 @@
 use super::super::captain::{self, Task};
 use super::super::*;
 use super::main_chat;
-use super::news::DAY;
+use super::news::{DAY, Ledger};
 use super::recordings::{self, Recording, clip, when};
 use crate::desktop_chat::briefing::events::ArcaMessage;
 use crate::desktop_chat::briefing::records::{self, Commitment};
@@ -123,7 +123,13 @@ fn recording_line(r: &Recording, tz: &TimeZone) -> String {
     )
 }
 
-fn focus_lines(r: &Recording, tz: &TimeZone, out: &mut Vec<String>) {
+fn focus_lines(
+    r: &Recording,
+    tz: &TimeZone,
+    out: &mut Vec<String>,
+    ledger: &Ledger,
+    names: &[String],
+) {
     let name = r.title.as_deref().unwrap_or("the recording");
     out.push(format!(
         "The message seems to be about \"{}\" ({}):",
@@ -137,15 +143,13 @@ fn focus_lines(r: &Recording, tz: &TimeZone, out: &mut Vec<String>) {
         out.push(format!("- Decided: {}", clip(d, 160)));
     }
     for a in r.actions.iter().take(8) {
-        let due = a.due.as_deref();
+        let Some((who, due)) = ledger.action(a, names) else {
+            continue;
+        };
         let due = due.map_or(String::new(), |d| format!(" (due {})", clip(d, 30)));
         out.push(format!(
             "- To do, {}: {}{due}",
-            if a.who.is_empty() {
-                "nobody named"
-            } else {
-                &a.who
-            },
+            if who.is_empty() { "unclear whose" } else { who },
             clip(&a.what, 160)
         ));
     }
@@ -196,7 +200,7 @@ fn local(
         out.extend(tasks);
     }
     let names = records::owner_names(&s.state, &s.memory, settings);
-    let mut todos = records::commitments(&s.memory, &names, now).unwrap_or_default();
+    let (mut todos, ledger) = Ledger::read(&s.memory, &names, now, tz).unwrap_or_default();
     // Only some fit, and old ones must not hide what is current: first what is due from a week ago
     // on, then what has no date, then what is overdue for longer.
     todos.sort_by_key(|c| match c.at {
@@ -217,7 +221,7 @@ fn local(
         out.extend(rows.iter().take(RECORDINGS).map(|r| recording_line(r, tz)));
         let focus = recordings::focus(&rows, text, now, tz);
         if let Some(r) = &focus {
-            focus_lines(r, tz, &mut out);
+            focus_lines(r, tz, &mut out, &ledger, &names);
         }
         let mut found = recordings::passages(&rows, text, PASSAGES);
         // What was said in the recording the message is about comes first.
