@@ -1,0 +1,38 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { and, count, eq, isNull } from "drizzle-orm";
+import { z } from "zod";
+import { memoryKeys, memoryReads, memoryRecords } from "@/lib/db/schema";
+import { openKey, reject, route } from "@/lib/memory/http";
+import { eraseLegacy } from "@/lib/memory/legacy";
+import { seal } from "@/lib/memory/seal";
+
+export const GET = route(z.strictObject({}), async ({ tx, owner, device, key }) => {
+  if (!key) return Response.json({ on: false, writer: null, records: 0, updatedAt: null });
+  const [{ records }] = await tx.select({ records: count() }).from(memoryRecords)
+    .where(and(eq(memoryRecords.owner, owner), isNull(memoryRecords.deletedAt)));
+  return Response.json({
+    on: true, writer: key.writer === device ? "this" : "other", epoch: key.epoch, records, updatedAt: key.updatedAt,
+  });
+});
+
+export const PUT = route(z.strictObject({ takeover: z.boolean().optional() }), async (ctx, { takeover }) => {
+  const { tx, owner, device, key, master } = ctx;
+  if (!device) reject(403, "deviceRequired");
+  if (key?.writer === device) {
+    openKey(ctx);
+    return Response.json({ epoch: key.epoch });
+  }
+  if (key && !takeover) reject(409, "otherMac");
+  if (key) await tx.delete(memoryKeys).where(eq(memoryKeys.owner, owner));
+  const epoch = randomUUID();
+  const wrappedKey = seal(master, [owner, epoch], randomBytes(32).toString("base64"));
+  await tx.insert(memoryKeys).values({ owner, epoch, writer: device, wrappedKey });
+  return Response.json({ epoch });
+});
+
+export const DELETE = route(z.strictObject({ confirm: z.literal("delete") }), async ({ tx, owner }) => {
+  await tx.delete(memoryKeys).where(eq(memoryKeys.owner, owner));
+  await tx.delete(memoryReads).where(eq(memoryReads.owner, owner));
+  await eraseLegacy(tx, owner);
+  return Response.json({ on: false });
+});

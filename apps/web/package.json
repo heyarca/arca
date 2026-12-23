@@ -9,6 +9,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test:cla": "bun test ../../.github/tests/cla.test.mjs",
+    "test:memory": "node --experimental-strip-types --experimental-test-module-mocks --import ./scripts/test-alias.mjs --test lib/memory/*.test.ts",
     "test:brain": "node --experimental-strip-types --test lib/brain/logic.test.ts lib/brain/metrics.test.ts",
     "slack-agent:smoke": "node scripts/slack-agent-smoke.mjs",
     "slack-agent:smoke:owner-mention": "SLACK_AGENT_SMOKE_SCENARIO=owner-mention node scripts/slack-agent-smoke.mjs",
