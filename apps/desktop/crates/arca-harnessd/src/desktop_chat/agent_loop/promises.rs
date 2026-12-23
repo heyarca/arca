@@ -1,13 +1,13 @@
 //! Read-only evidence for the recording, the morning and the main chat.
 use super::super::brain::Memory;
-use super::super::briefing::{records::Commitment, store::Store};
+use super::super::briefing::{records, records::Commitment, store::Store};
 use super::context::due;
 use super::news::{DAY, News};
 use super::owner::normalize;
 use super::recordings::{Recording, when};
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 // Starting values to tune after two weeks of use.
@@ -31,7 +31,7 @@ pub(super) struct Signals {
 }
 
 impl Signals {
-    pub fn read(memory: &Memory, rows: &[Arc<Recording>]) -> Self {
+    pub fn read(memory: &Memory, names: &[String], rows: &[Arc<Recording>]) -> Self {
         let mut signals = Self::default();
         let Ok(people) = memory.store.list_people() else {
             return signals;
@@ -44,8 +44,9 @@ impl Signals {
                 .or_insert_with(|| Some(person.id.clone()));
             signals.people.insert(person.id, person.display_name);
         }
+        let owner = |name: &str| records::mine(name, names) == Some(true);
         for r in rows {
-            for (id, name) in &r.participants {
+            for (id, name) in r.participants.iter().filter(|(_, name)| !owner(name)) {
                 let Some(id) = id
                     .as_ref()
                     .filter(|id| signals.people.contains_key(*id))
@@ -53,7 +54,7 @@ impl Signals {
                 else {
                     continue;
                 };
-                if *id == memory.owner {
+                if *id == memory.owner || owner(&signals.people[id]) {
                     continue;
                 }
                 signals
@@ -80,7 +81,7 @@ impl Signals {
     }
 
     pub fn folded(&self, c: &Commitment, store: &Store, now: i64) -> bool {
-        if c.mine != Some(true) || c.revision != "none" {
+        if c.mine != Some(true) {
             return false;
         }
         let Some(signal) = self.last_signal(c) else {
@@ -102,6 +103,7 @@ impl Signals {
     pub fn with_them(
         &self,
         r: &Recording,
+        fresh: &BTreeSet<String>,
         open: &[Commitment],
         tz: &TimeZone,
         news: &mut News,
@@ -114,7 +116,7 @@ impl Signals {
             .filter(|c| {
                 c.meeting_id
                     .as_ref()
-                    .is_none_or(|id| !id.eq_ignore_ascii_case(&r.id))
+                    .is_none_or(|id| !fresh.contains(&id.to_lowercase()))
                     && !r.actions.iter().any(|a| a.receipt.as_ref() == Some(&c.id))
             })
             .filter(|c| {
@@ -139,6 +141,7 @@ impl Signals {
         &self,
         open: &[Commitment],
         store: &Store,
+        others: usize,
         now: i64,
         tz: &TimeZone,
         news: &mut News,
@@ -150,7 +153,7 @@ impl Signals {
         candidates.retain(|(_, c)| c.occurred_at.max(c.at.unwrap_or(0)) >= now - MAX_AGE);
         // What others owe comes first, then the longest quiet. The rest waits for another morning.
         candidates.sort_by_key(|(signal, c)| (c.mine != Some(false), *signal));
-        let room = PER_MORNING.saturating_sub(news.checked.len());
+        let room = PER_MORNING.saturating_sub(news.checked.len() + others);
         let (mut waiting, mut fading) = (vec![], vec![]);
         for (signal, c) in candidates {
             if news.told.signals.len() == room {

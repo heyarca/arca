@@ -377,9 +377,7 @@ impl Store {
 }
 
 fn record(tx: &rusqlite::Transaction<'_>, told: &Told, by: &str, now: i64) -> rusqlite::Result<()> {
-    // A quiet draft never asked the person whether to drop a promise.
-    let signals = told.signals.iter().filter(|_| by != "quiet");
-    for (promise, due) in told.deadlines.iter().chain(signals) {
+    for (promise, due) in told.deadlines.iter().chain(&told.signals) {
         tx.execute(
             "INSERT OR IGNORE INTO briefing_dedup (promise_id, due_revision, slot, recorded_at) VALUES (?1, ?2, ?3, ?4)",
             params![promise, due, by, now],

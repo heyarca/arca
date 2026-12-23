@@ -272,7 +272,11 @@ fn owed(
         .record_event(
             &brain::commit("source", what),
             NewEvent {
-                channel: EventChannel::Recording,
+                channel: if source["meetingId"].is_string() {
+                    EventChannel::Recording
+                } else {
+                    EventChannel::T3
+                },
                 source_account: "local".into(),
                 source_object: what.into(),
                 source_revision: "1".into(),
@@ -716,22 +720,18 @@ async fn a_fade_question_folds_only_after_a_week_and_new_contact_unfolds_it() {
     );
     let news = morning_at(&f, NOW).await;
     assert_eq!(
-        news.told.signals,
-        [(p.id.clone(), format!("fade:{}", NOW - 20 * DAY))]
+        news.told.signals[1],
+        (p.id.clone(), format!("fade:{}", NOW - 20 * DAY))
     );
+    assert_eq!(actions(&news.data[0], "maybeDone"), ["overdue", "first"]);
     f.s.briefing
         .store
         .lock()
         .unwrap()
         .note_told(&news.told, "quiet", NOW)
         .unwrap();
-    assert_eq!(morning_at(&f, NOW).await.told.signals, news.told.signals);
-    f.s.briefing
-        .store
-        .lock()
-        .unwrap()
-        .note_told(&news.told, "sent", NOW)
-        .unwrap();
+    // Not worth a message once means not asked again tomorrow, so others get their turn.
+    assert!(morning_at(&f, NOW).await.data.is_empty());
     let thread = f.s.detail(&main).await.unwrap();
     let order = async |at| {
         f.at(at);
@@ -819,6 +819,42 @@ async fn finished_or_rescheduled_while_writing_cancels_the_morning_without_spend
 }
 
 #[tokio::test]
+async fn a_page_with_the_owners_name_is_the_owner_and_not_somebody_they_met() {
+    let f = Fixture::new(json!([codex()]));
+    f.settings(|s| s.display_name = "Dana Lee".into());
+    let me = &f.s.memory.owner;
+    let twin = person(&f, "Dana Lee");
+    let alex = person(&f, "Alex");
+    // Their own promise under the second page keeps its reminder and is nobody else's.
+    let soon = Some(NOW + HOUR);
+    owed(&f, &twin, me, "own", NOW - 20 * DAY, soon, chat("A"));
+    let news = morning_at(&f, NOW).await;
+    assert_eq!(news.data[0]["due"].as_array().unwrap().len(), 1);
+    assert_eq!(actions(&news.data[0], "waitingFor"), Vec::<&str>::new());
+    let names = ["Dana Lee".to_owned()];
+    let open = records::commitments(&f.s.memory, &names, NOW).unwrap();
+    assert_eq!(open[0].mine, Some(true));
+    owed(&f, me, &twin, "to the twin", NOW - 5 * DAY, None, chat("A"));
+    let first = f.recording(
+        "One",
+        json!({"participants":[{"name":"Dana Lee"},{"name":"Alex"}]}),
+    );
+    let second = f.recording("Two", json!({"participants":[{"name":"Alex"}]}));
+    // Said in the second one: it is that recording's own item, not an old promise in the first.
+    let from = json!({"meetingId":second.to_uppercase()});
+    owed(&f, me, &alex, "just said", NOW - HOUR, None, from);
+    owed(&f, me, &alex, "earlier", NOW - 5 * DAY, None, chat("A"));
+    let mut events = vec![];
+    for id in [&first, &second] {
+        super::super::recording_finished(&f.s, id.parse().unwrap(), "notes");
+        events.push(f.event(&format!("recording:{id}:notes")));
+    }
+    let news = evidence(&f, &events, NOW).await;
+    assert_eq!(actions(&news.data[0], "stillOpenWithThem"), ["earlier"]);
+    assert_eq!(news.data[1]["stillOpenWithThem"], json!([]));
+}
+
+#[tokio::test]
 async fn due_and_waiting_win_over_the_same_items_in_a_recording() {
     let f = Fixture::new(json!([codex()]));
     let me = &f.s.memory.owner;
@@ -841,6 +877,8 @@ async fn due_and_waiting_win_over_the_same_items_in_a_recording() {
         Some(NOW - DAY),
         chat("First"),
     );
+    // No room: a date, a reply and a recording fill the message. It is not counted as told.
+    owed(&f, me, &alex, "slides", NOW - 20 * DAY, None, chat("First"));
     let id = f.recording(
         "Next",
         json!({"participants":[{"name":"Alex"}],
@@ -855,6 +893,7 @@ async fn due_and_waiting_win_over_the_same_items_in_a_recording() {
     assert_eq!(news.data.len(), 2);
     assert_eq!(news.data[0]["due"].as_array().unwrap().len(), 1);
     assert_eq!(actions(&news.data[0], "waitingFor"), ["reply"]);
+    assert_eq!(actions(&news.data[0], "maybeDone"), Vec::<&str>::new());
     assert_eq!(news.data[1]["stillOpenWithThem"], json!([]));
     assert_eq!(news.data[1]["theirToDos"], json!([]));
     assert_eq!(news.checked.len(), 2);

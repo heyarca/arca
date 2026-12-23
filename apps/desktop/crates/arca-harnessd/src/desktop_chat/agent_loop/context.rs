@@ -202,7 +202,7 @@ fn local(
     let names = records::owner_names(&s.state, &s.memory, settings);
     let rows = recordings::all(&s.state);
     let (mut todos, ledger) = Ledger::read(&s.memory, &names, now, tz, &rows).unwrap_or_default();
-    let signals = super::promises::Signals::read(&s.memory, &rows);
+    let signals = super::promises::Signals::read(&s.memory, &names, &rows);
     let mut folded = std::collections::HashSet::new();
     if let Ok(store) = s.briefing.store.lock() {
         for c in &todos {
@@ -214,8 +214,8 @@ fn local(
     // Only some fit, and old ones must not hide what is current: first what is due from a week ago
     // on, then undated, then long overdue. Unanswered fading questions come last.
     todos.sort_by_key(|c| match c.at {
+        _ if folded.contains(&c.id) => (3, 0),
         Some(at) if at >= now - 7 * DAY => (0, at),
-        None if folded.contains(&c.id) => (3, 0),
         None => (1, 0),
         Some(at) => (2, -at),
     });

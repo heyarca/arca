@@ -145,13 +145,15 @@ pub(in crate::desktop_chat) fn visible_commitments(
                 continue;
             };
             let name = entity.display_name;
-            // A self word in somebody else's speech does not identify the beneficiary.
-            let to_owner = p.beneficiary_id == memory.owner
-                || memory.store.get_entity(&p.beneficiary_id).is_ok_and(|e| {
-                    e.kind == arca_brain::EntityKind::Person
-                        && !is_owner(&e.display_name, "")
-                        && mine(&e.display_name, names) == Some(true)
-                });
+            // A second page with the owner's name owes the owner nothing. A self word in somebody
+            // else's speech does not identify the beneficiary.
+            let to_owner = mine(&name, names) != Some(true)
+                && (p.beneficiary_id == memory.owner
+                    || memory.store.get_entity(&p.beneficiary_id).is_ok_and(|e| {
+                        e.kind == arca_brain::EntityKind::Person
+                            && !is_owner(&e.display_name, "")
+                            && mine(&e.display_name, names) == Some(true)
+                    }));
             let mine = if recording || to_owner {
                 Some(false)
             } else {

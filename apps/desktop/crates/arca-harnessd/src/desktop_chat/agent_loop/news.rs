@@ -105,7 +105,7 @@ impl Ledger {
             .collect();
         let open = match reviews.as_ref() {
             Some(ids) => records::visible_commitments(memory, names, now, &rows, ids, |id| {
-                (*titles.get(id)?).clone()
+                (*titles.get(id.to_lowercase().as_str())?).clone()
             })?,
             None => vec![],
         };
@@ -311,6 +311,8 @@ struct Morning<'a> {
     external: &'a ExternalEvidence,
     recordings: &'a [Arc<Recording>],
     signals: &'a Signals,
+    /// Other events told in the same message.
+    others: usize,
 }
 
 fn morning(
@@ -324,7 +326,7 @@ fn morning(
     let (now, tz) = (m.now, m.tz);
     let due = due_items(&due_today(open, store, now), tz, &mut news.told);
     news.checked.extend_from_slice(&news.told.deadlines);
-    let (waiting, fading) = m.signals.morning(open, store, now, tz, news);
+    let (waiting, fading) = m.signals.morning(open, store, m.others, now, tz, news);
     let told_already = |id: String| {
         let event = store.event(&id).ok().flatten();
         event.is_some_and(|e| e.status == "said")
@@ -468,7 +470,7 @@ pub(super) async fn gather(
         let rows = recordings::all(&s.state);
         let (open, ledger) = Ledger::read(&s.memory, &names, now, &tz, &rows)?;
         let signals = if needs_people && !open.is_empty() {
-            Signals::read(&s.memory, &rows)
+            Signals::read(&s.memory, &names, &rows)
         } else {
             Signals::default()
         };
@@ -483,6 +485,13 @@ pub(super) async fn gather(
         let mut news = News::default();
         let (mut heard, mut tasks) = (BTreeSet::new(), 0);
         let mut morning_read = false;
+        let others = events.iter().filter(|e| e.kind != EventKind::Morning);
+        let others = others.count();
+        let fresh: BTreeSet<String> = events
+            .iter()
+            .filter(|e| e.kind == EventKind::Recording)
+            .map(|e| e.subject.to_lowercase())
+            .collect();
         for e in &events {
             match e.kind {
                 EventKind::Recording => match rows.iter().find(|r| r.id == e.subject) {
@@ -495,7 +504,7 @@ pub(super) async fn gather(
                     ),
                     Some(r) => {
                         let mut data = recording(r, &names, &ledger, &tz, &news.checked);
-                        data["stillOpenWithThem"] = json!(signals.with_them(r, &open, &tz, &mut news));
+                        data["stillOpenWithThem"] = json!(signals.with_them(r, &fresh, &open, &tz, &mut news));
                         news.add(data, e.kind, r.title.clone(), Some(if r.has_notes { "notes" } else { "transcript" }));
                     }
                 },
@@ -526,7 +535,7 @@ pub(super) async fn gather(
                 EventKind::Morning => {
                     if morning_read { continue }
                     morning_read = true;
-                    let m = Morning { now, tz: &tz, since, threads: &threads, external: &external, recordings: &rows, signals: &signals };
+                    let m = Morning { now, tz: &tz, since, threads: &threads, external: &external, recordings: &rows, signals: &signals, others };
                     match morning(&s, &settings, &open, &store, &m, &mut news) {
                         Some(data) => news.add(data, e.kind, None, None),
                         None => news.gone.push((e.id.clone(), "nothingNew")),
