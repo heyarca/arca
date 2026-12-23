@@ -193,6 +193,13 @@ struct Chunk<'a> {
     offset: i64,
 }
 
+/// Who reads the next chunk. The local engine gets audio without playback and
+/// long silences, cut at a pause. An upload is the recording as it is.
+enum Route<'a> {
+    Local(&'a mut Option<PathBuf>),
+    Cloud(&'a mut Option<Scribe>, &'a scribe::Approval),
+}
+
 impl Scribe {
     fn new(endpoint: String) -> Result<Self> {
         // Transcription holds the meetings worker, so a stalled upload must end.
@@ -249,32 +256,41 @@ impl Scribe {
     }
 }
 
-/// Try the admitted Scribe route, otherwise run this chunk on-device.
+/// Try the admitted Scribe route. `None` leaves this audio to the local engine.
+async fn upload(
+    s: &MeetingsApp,
+    m: &mut Meeting,
+    chunk: &Chunk<'_>,
+    client: &mut Option<Scribe>,
+    approval: &scribe::Approval,
+) -> Result<Option<Vec<Segment>>> {
+    let Some(speech) = client.as_ref() else {
+        return Ok(None);
+    };
+    match speech.recognize(s, m.id, approval, chunk).await {
+        Ok(Some(result)) if !result.is_empty() => {
+            scribe::record(s, approval, "completed");
+            scribe::Processing::ElevenLabs.record(m, s)?;
+            return Ok(Some(result));
+        }
+        Ok(None) => {
+            scribe::record(s, approval, "skipped");
+            *client = None;
+        }
+        Ok(Some(_)) | Err(_) => {
+            scribe::record(s, approval, "failed");
+            scribe::Processing::ElevenLabs.record(m, s)?;
+        }
+    }
+    Ok(None)
+}
+
 async fn run(
     s: &MeetingsApp,
     m: &mut Meeting,
     local: &mut Option<PathBuf>,
     chunk: Chunk<'_>,
-    client: &mut Option<Scribe>,
-    approval: &scribe::Approval,
 ) -> Result<Vec<Segment>> {
-    if let Some(speech) = client.as_ref() {
-        match speech.recognize(s, m.id, approval, &chunk).await {
-            Ok(Some(result)) if !result.is_empty() => {
-                scribe::record(s, approval, "completed");
-                scribe::Processing::ElevenLabs.record(m, s)?;
-                return Ok(result);
-            }
-            Ok(None) => {
-                scribe::record(s, approval, "skipped");
-                *client = None;
-            }
-            Ok(Some(_)) | Err(_) => {
-                scribe::record(s, approval, "failed");
-                scribe::Processing::ElevenLabs.record(m, s)?;
-            }
-        }
-    }
     scribe::Processing::Local.record(m, s)?;
     let model = match local {
         Some(model) => model,
@@ -727,16 +743,16 @@ fn rms(frame: &[i16]) -> f32 {
     (frame.iter().map(|&v| f32::from(v).powi(2)).sum::<f32>() / frame.len() as f32).sqrt()
 }
 
+/// `None` when the provider did not take this audio. It was prepared for an
+/// upload then, so the caller reads it again for the local engine.
 async fn transcribe_chunk(
     s: &MeetingsApp,
     m: &mut Meeting,
-    local: &mut Option<PathBuf>,
+    route: Route<'_>,
     chunk: Chunk<'_>,
-    client: &mut Option<Scribe>,
-    approval: &scribe::Approval,
     capture: DecoderAudio,
-) -> Result<Vec<Segment>> {
-    let on_device = matches!(approval, scribe::Approval::Local);
+) -> Result<Option<Vec<Segment>>> {
+    let on_device = matches!(route, Route::Local(_));
     let compact = on_device && chunk.channel.is_some();
     let mic = on_device && chunk.channel == Some("mic");
     // Do the multi-minute PCM work on a worker. Only the owning task
@@ -760,14 +776,19 @@ async fn transcribe_chunk(
     .await
     .map_err(|_| Failure("audio preparation failed"))??
     else {
-        return Ok(Vec::new());
+        return Ok(Some(Vec::new()));
     };
     fs::write(chunk.audio, wav)?;
     let offset = chunk.offset;
     let audio = chunk.audio;
-    let result = run(s, m, local, chunk, client, approval).await;
+    let result = match route {
+        Route::Local(model) => run(s, m, model, chunk).await.map(Some),
+        Route::Cloud(client, approval) => upload(s, m, &chunk, client, approval).await,
+    };
     fs::remove_file(audio)?;
-    let mut rows = result?;
+    let Some(mut rows) = result? else {
+        return Ok(None);
+    };
     if let Some(track) = sparse {
         track.restore(&mut rows, offset);
     }
@@ -778,7 +799,7 @@ async fn transcribe_chunk(
     if mic {
         trim_mic_edges(&mut rows, &samples, offset, &capture.playback_rms);
     }
-    Ok(rows)
+    Ok(Some(rows))
 }
 
 pub(super) async fn transcribe(
@@ -786,13 +807,22 @@ pub(super) async fn transcribe(
     m: &mut Meeting,
     approval: &scribe::Approval,
 ) -> Result<()> {
-    m.phase = Phase::Downloading;
-    s.save(m)?;
-    let mut client = if matches!(approval, scribe::Approval::Local) {
+    let client = if matches!(approval, scribe::Approval::Local) {
         None
     } else {
         Scribe::new(scribe::ENDPOINT.into()).ok()
     };
+    transcribe_with(s, m, approval, client).await
+}
+
+async fn transcribe_with(
+    s: &MeetingsApp,
+    m: &mut Meeting,
+    approval: &scribe::Approval,
+    mut client: Option<Scribe>,
+) -> Result<()> {
+    m.phase = Phase::Downloading;
+    s.save(m)?;
     let mut local = if client.is_none() {
         scribe::Processing::Local.record(m, s)?;
         Some(model(&s.model_dir).await?)
@@ -805,7 +835,6 @@ pub(super) async fn transcribe(
     let folder = s.folder(m.id);
     let import = folder.join("import.wav");
     let mut segments = vec![];
-    let on_device = matches!(approval, scribe::Approval::Local);
     if import.exists() {
         let bytes = fs::read(&import)?;
         let pcm = wav_pcm(&bytes)?;
@@ -814,7 +843,9 @@ pub(super) async fn transcribe(
         // and extra bytes outside the audio range Arca accepted.
         let wav = folder.join("part.wav");
         let mut frame = 0;
+        let mut declined = false;
         while frame < pcm.len() / 2 {
+            let on_device = declined || client.is_none();
             let end = (frame + CHUNK_SAMPLES).min(pcm.len() / 2);
             let mut samples: Vec<_> = pcm[frame * 2..end * 2]
                 .as_chunks::<2>()
@@ -830,23 +861,22 @@ pub(super) async fn transcribe(
                 channel: None,
                 offset: (frame / 16) as i64,
             };
-            segments.extend(
-                transcribe_chunk(
-                    s,
-                    m,
-                    &mut local,
-                    chunk,
-                    &mut client,
-                    approval,
-                    DecoderAudio {
-                        samples,
-                        reduced_playback: false,
-                        playback_rms: Vec::new(),
-                    },
-                )
-                .await?,
-            );
-            frame += count;
+            let audio = DecoderAudio {
+                samples,
+                reduced_playback: false,
+                playback_rms: Vec::new(),
+            };
+            let route = if on_device {
+                Route::Local(&mut local)
+            } else {
+                Route::Cloud(&mut client, approval)
+            };
+            let rows = transcribe_chunk(s, m, route, chunk, audio).await?;
+            declined = rows.is_none();
+            if let Some(rows) = rows {
+                segments.extend(rows);
+                frame += count;
+            }
         }
     } else {
         let sessions = OwnerSessions::open_existing(&s.chat.state, "desktop")?;
@@ -860,7 +890,9 @@ pub(super) async fn transcribe(
                     .map_err(|_| Failure("could not read capture"))?;
                 // Bound memory for long meetings and retain sample-exact timestamps.
                 let mut frame = 0;
+                let mut declined = false;
                 while frame < pcm.total_samples() {
+                    let on_device = declined || client.is_none();
                     let len = (pcm.total_samples() - frame).min(CHUNK_SAMPLES as u64);
                     let mut captured = read_capture(&pcm, frame, len, on_device).await?;
                     let count = chunk_length(
@@ -878,11 +910,17 @@ pub(super) async fn transcribe(
                         channel: Some(channel),
                         offset: ((offset + frame) / 16) as i64,
                     };
-                    segments.extend(
-                        transcribe_chunk(s, m, &mut local, chunk, &mut client, approval, captured)
-                            .await?,
-                    );
-                    frame += count as u64;
+                    let route = if on_device {
+                        Route::Local(&mut local)
+                    } else {
+                        Route::Cloud(&mut client, approval)
+                    };
+                    let rows = transcribe_chunk(s, m, route, chunk, captured).await?;
+                    declined = rows.is_none();
+                    if let Some(rows) = rows {
+                        segments.extend(rows);
+                        frame += count as u64;
+                    }
                 }
             }
         }
@@ -1611,10 +1649,7 @@ mod tests {
 
     #[tokio::test]
     async fn failed_scribe_chunk_falls_back_and_revocation_blocks_the_next_upload() {
-        use std::{
-            os::unix::fs::PermissionsExt,
-            sync::atomic::{AtomicUsize, Ordering},
-        };
+        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let state = dir.path().join("state");
         fs::create_dir_all(&state).unwrap();
@@ -1628,77 +1663,110 @@ mod tests {
             .unwrap()
             .set_len(MODEL_BYTES)
             .unwrap();
+        // Notes how much audio it was given.
         let engine = dir.path().join("whisper/whisper-cli");
         fs::create_dir_all(engine.parent().unwrap()).unwrap();
         fs::write(
             &engine,
-            "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = -of ] && out=\"$2\"; shift; done\nprintf '{\"transcription\":[{\"offsets\":{\"from\":0,\"to\":900},\"text\":\" local words\"}]}' > \"$out.json\"\n",
+            r#"#!/bin/sh
+while [ $# -gt 0 ]; do
+  [ "$1" = -of ] && out="$2"
+  [ "$1" = -f ] && wc -c < "$2" >> "$0.heard"
+  shift
+done
+printf '{"transcription":[{"offsets":{"from":0,"to":900},"text":" local words"}]}' > "$out.json"
+"#,
         )
         .unwrap();
         fs::set_permissions(&engine, fs::Permissions::from_mode(0o755)).unwrap();
-        let hits = Arc::new(AtomicUsize::new(0));
-        let incoming = hits.clone();
+        let heard = || {
+            fs::read_to_string(engine.with_extension("heard"))
+                .unwrap_or_default()
+                .lines()
+                .map(|line| line.trim().parse::<usize>().unwrap())
+                .collect::<Vec<_>>()
+        };
+
+        // Five minutes and ten seconds: two uploads. Nobody speaks from 0:10
+        // to 4:50, and there is a pause at 4:57.
+        let sessions = OwnerSessions::open(&s.chat.state, "desktop").unwrap();
+        let capture = sessions.create(&m.id.to_string()).unwrap();
+        let mut track = super::super::live::tests::caf_header();
+        for i in 0..310 * 16_000 {
+            let quiet = [10..290, 297..298]
+                .iter()
+                .any(|r| r.contains(&(i / 16_000)));
+            let sample: i16 = if quiet {
+                0
+            } else {
+                3000 - 6000 * (i / 10 % 2) as i16
+            };
+            track.extend_from_slice(&sample.to_le_bytes());
+        }
+        fs::write(capture.path().join("microphone.caf"), track).unwrap();
+        fs::write(capture.path().join("finished"), b"arca-audio-v1\n").unwrap();
+
+        // The provider fails once, then answers.
+        let uploads = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = uploads.clone();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
+        let url = format!("http://{}/speech", listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
-            axum::serve(
-                listener,
-                Router::new().route(
-                    "/speech",
-                    post(move || async move {
-                        incoming.fetch_add(1, Ordering::SeqCst);
-                        axum::http::StatusCode::BAD_GATEWAY
-                    }),
-                ),
-            )
+            let speech = move |body: axum::body::Bytes| async move {
+                let mut seen = seen.lock().unwrap();
+                seen.push(body.len());
+                if seen.len() == 1 {
+                    return Err(axum::http::StatusCode::BAD_GATEWAY);
+                }
+                Ok(Json(
+                    json!({"words":[{"text":"cloud words","start":1.0,"end":2.0}]}),
+                ))
+            };
+            let app = Router::new()
+                .route("/speech", post(speech))
+                .layer(axum::extract::DefaultBodyLimit::disable());
+            axum::serve(listener, app).await.unwrap();
+        });
+        *s.scribe_test_key.lock().unwrap() = Some("synthetic-key".into());
+        let client = || Some(Scribe::new(url.clone()).unwrap());
+
+        let before_consent = scribe::admit(&s, m.id, &Choice::default()).unwrap();
+        transcribe_with(&s, &mut m, &before_consent, client())
             .await
             .unwrap();
-        });
-        let audio = s.folder(m.id).join("chunk.wav");
-        fs::write(&audio, encode_wav(&[0; 1600]).unwrap()).unwrap();
-        let chunk = || Chunk {
-            audio: &audio,
-            channel: Some("mic"),
-            offset: 300_000,
-        };
-        *s.scribe_test_key.lock().unwrap() = Some("synthetic-key".into());
-        let mut client = Some(Scribe::new(format!("http://{addr}/speech")).unwrap());
-        let mut local = None;
-        let before_consent = scribe::admit(&s, m.id, &Choice::default()).unwrap();
-        run(
-            &s,
-            &mut m,
-            &mut local,
-            chunk(),
-            &mut client,
-            &before_consent,
-        )
-        .await
-        .unwrap();
-        assert_eq!(hits.load(Ordering::SeqCst), 0);
+        assert!(uploads.lock().unwrap().is_empty());
+        let prepared = heard();
+        assert_eq!(prepared.len(), 2);
+
         let scope = scribe::scopes(&s).await.remove(0);
         auto_yes::allow_test(&s, scribe::KIND, &scope.id, 0);
         let approval = scribe::admit(&s, m.id, &Choice::default()).unwrap();
-        client = Some(Scribe::new(format!("http://{addr}/speech")).unwrap());
-        let segments = run(&s, &mut m, &mut local, chunk(), &mut client, &approval)
+        transcribe_with(&s, &mut m, &approval, client())
             .await
             .unwrap();
-        assert_eq!(hits.load(Ordering::SeqCst), 1);
-        assert_eq!(
-            (
-                segments[0].start_ms,
-                segments[0].end_ms,
-                segments[0].text.as_str()
-            ),
-            (300_000, 300_900, "local words")
-        );
+        // The local engine reads the failed part as if it had been first: the
+        // long silence is gone and the part ends at the pause. The next upload
+        // starts there.
+        let sent = uploads.lock().unwrap().clone();
+        assert_eq!(heard()[2..], prepared[..1]);
+        assert!(prepared[0] < 32_000 * 30, "{prepared:?}");
+        assert_eq!(sent.len(), 2);
+        assert!((300 * 32_000..301 * 32_000).contains(&sent[0]), "{sent:?}");
+        assert!((12 * 32_000..13 * 32_000).contains(&sent[1]), "{sent:?}");
+        let rows: Vec<_> = m
+            .segments
+            .iter()
+            .map(|row| (row.start_ms, row.text.as_str()))
+            .collect();
+        assert_eq!(rows, [(0, "local words"), (298_500, "cloud words")]);
+
         auto_yes::pause_test(&s);
-        let again = run(&s, &mut m, &mut local, chunk(), &mut client, &approval)
+        transcribe_with(&s, &mut m, &approval, client())
             .await
             .unwrap();
-        assert_eq!(again[0].text, "local words");
-        assert_eq!(hits.load(Ordering::SeqCst), 1);
-        assert!(client.is_none());
+        assert_eq!(uploads.lock().unwrap().len(), 2);
+        assert_eq!(heard()[3..], prepared);
+        assert!(m.segments.iter().all(|row| row.text == "local words"));
         server.abort();
     }
 }

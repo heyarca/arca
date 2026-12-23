@@ -82,6 +82,20 @@ fn relative_deadline(text: &str) -> bool {
         && !NAMED.iter().any(|named| named.is_match(text))
 }
 
+/// "오늘까지 나온 의견은 다음 주에": the day tells which comments these are.
+/// What happens to them has its own, vaguer time after the topic.
+fn names_the_topic(after: &str) -> bool {
+    static TOPIC: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"^(?:까지)?(?:\s+[^\s,]+){0,2}\s+[^\s,]+[은는]\s+",
+            r"(?:(?:이번|다음|다다음)\s*(?:주|달)|주말|[월연][초말]|[초중하]순|분기|내년)",
+            r"\s*(?:초|중|말|안)?\s*(?:에|까지|로)",
+        ))
+        .unwrap()
+    });
+    TOPIC.is_match(after)
+}
+
 fn mentions_date(text: &str) -> bool {
     RELATIVE.is_match(text) || NAMED.iter().any(|named| named.is_match(text))
 }
@@ -289,7 +303,7 @@ fn resolve(
             text.get(item.end()..day.start())
                 .is_some_and(|gap| gap.contains(char::is_alphanumeric))
         });
-        if subject && !is_due(text, item.range()) {
+        if subject && !is_due(text, item.range()) || names_the_topic(&text[item.end()..]) {
             continue;
         }
         add(match item.as_str() {
@@ -394,6 +408,32 @@ mod tests {
             ("Submit by 2025-12-02.", "2025-12-02"),
             ("목요일까지, 그러니까 내일이요.", "2025-11-06"),
             ("by the day after tomorrow", "2025-11-07"),
+        ] {
+            assert_eq!(ground(base, text, date).as_deref(), Some(date), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_day_that_only_tells_which_comments_is_not_the_deadline() {
+        let base = "2025-11-05";
+        for (text, date) in [
+            ("오늘까지 나온 의견은 다음 주에 반영할게요.", "2025-11-05"),
+            ("오늘 회의록은 이번 주 안에 보낼게요.", "2025-11-05"),
+            (
+                "내일까지 들어온 주문은 월말까지 처리하겠습니다.",
+                "2025-11-06",
+            ),
+        ] {
+            assert_eq!(ground(base, text, date), None, "{text}");
+        }
+        for (text, date) in [
+            ("내일까지 보내고 다음 주에 회의해요.", "2025-11-06"),
+            ("내일까지는 다음 주 일정을 정리할게요.", "2025-11-06"),
+            ("오늘은 다음 주에 쓸 자료를 보낼게요.", "2025-11-05"),
+            (
+                "내일까지 초안은 다음 주 발표에 맞춰 보낼게요.",
+                "2025-11-06",
+            ),
         ] {
             assert_eq!(ground(base, text, date).as_deref(), Some(date), "{text}");
         }

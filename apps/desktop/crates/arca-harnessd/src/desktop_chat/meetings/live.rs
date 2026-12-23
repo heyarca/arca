@@ -65,6 +65,9 @@ struct State {
     voices: voices::Labels,
     speaker: voices::Worker,
     lines: Vec<Line>,
+    /// Numbers people saw on lines that no longer fit. The saved transcript
+    /// covers the whole recording and keeps the same ones.
+    earlier: Vec<Label>,
     clipped: bool,
     provisional: Vec<Line>,
     active: bool,
@@ -81,6 +84,18 @@ impl Drop for LiveJob {
     fn drop(&mut self) {
         self.0.abort();
     }
+}
+
+fn numbered(voices: &voices::Labels, lines: &[Line]) -> impl Iterator<Item = Label> {
+    lines.iter().filter_map(|line| {
+        let number = voices.get(line.channel, [line.start_ms, line.end_ms])?;
+        Some(Label {
+            channel: line.channel,
+            start_ms: line.start_ms.try_into().ok()?,
+            end_ms: line.end_ms.try_into().ok()?,
+            number,
+        })
+    })
 }
 
 impl State {
@@ -119,6 +134,8 @@ impl State {
         let cut = self.lines.len().saturating_sub(keep);
         if cut > 0 {
             self.clipped = true;
+            self.earlier
+                .extend(numbered(&self.voices, &self.lines[..cut]));
             self.lines.drain(..cut);
             self.voices.retain(&self.lines);
         }
@@ -212,21 +229,9 @@ impl Shared {
                 stopped = std::mem::take(state);
             }
         });
-        stopped
-            .lines
-            .iter()
-            .filter_map(|line| {
-                let number = stopped
-                    .voices
-                    .get(line.channel, [line.start_ms, line.end_ms])?;
-                Some(Label {
-                    channel: line.channel,
-                    start_ms: line.start_ms.try_into().ok()?,
-                    end_ms: line.end_ms.try_into().ok()?,
-                    number,
-                })
-            })
-            .collect()
+        let mut labels = std::mem::take(&mut stopped.earlier);
+        labels.extend(numbered(&stopped.voices, &stopped.lines));
+        labels
     }
 
     pub(super) fn clear(&self, id: Uuid) {
@@ -677,7 +682,7 @@ fn tracks(session: &std::path::Path) -> Vec<(&'static str, Track)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -729,7 +734,15 @@ mod tests {
         assert_eq!(poll["clipped"], true);
         assert_eq!(poll["priorLines"], 1024 - STATUS_LINES);
         assert_eq!(history(id, None).await.unwrap().0.len(), 1024);
-        s.live.finish(id);
+        // The two numbered lines left the list, but their numbers were shown.
+        let labels = s.live.finish(id);
+        assert_eq!(
+            labels
+                .iter()
+                .map(|label| (label.start_ms, label.number))
+                .collect::<Vec<_>>(),
+            [(0, 1), (1000, 1)]
+        );
         assert!(history(id, None).await.is_err());
         s.live.begin(id);
         *s.capture.lock().await = None;
@@ -881,7 +894,7 @@ mod tests {
     }
 
     /// The CAF layout capture writes: a 68-byte header, then PCM16 frames.
-    pub(super) fn caf_header() -> Vec<u8> {
+    pub(in super::super) fn caf_header() -> Vec<u8> {
         let mut bytes = Vec::with_capacity(68);
         bytes.extend_from_slice(b"caff\x00\x01\x00\x00");
         bytes.extend_from_slice(b"desc");

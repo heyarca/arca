@@ -5,6 +5,7 @@ import random
 import tempfile
 import unittest
 from meeting_quality import score, distance, dominant, reference_scores, fold, baseline_speaker, evaluate
+from meeting_replay import paths
 
 def turn(a, b, name, text=""):
     return dict(startMs=a, endMs=b, who=name, text=text)
@@ -86,6 +87,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(metrics["excluded"], 1)
         self.assertNotIn("edits", metrics)
         self.assertNotIn("characters", metrics)
+
+    def test_a_headset_mix_without_ami_annotations_finds_the_baseline_of_the_replay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, spans = paths(Path("ES2002a.Mix-Headset.wav"), Path(tmp))
+            rows = [dict(startMs=0, endMs=1000, speakerNumber=1, text="hello")]
+            result.write_text(json.dumps(dict(meeting=dict(segments=rows))))
+            result.with_name("ES2002a.Mix-Headset.json").write_text(json.dumps([turn(0, 1000, "A", "hello")]))
+            spans.write_text(json.dumps([dict(startMs=0, endMs=1000, voice="1")]))
+            for partial in [False, True]:
+                self.assertEqual(evaluate(result, None, partial)["baseline"]["correct"], 1)
 
     def test_distance_matches_dynamic_programming_for_multilingual_text(self):
         rng = random.Random(1221)

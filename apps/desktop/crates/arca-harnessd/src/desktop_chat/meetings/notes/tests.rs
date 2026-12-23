@@ -220,7 +220,7 @@ async fn cancelling_a_different_topic_or_citing_an_old_chunk_cannot_drop_an_acti
             text: sentence.to_owned(),
             ..m.segments[0].clone()
         });
-        let limit = prompt(&m.segments[..1], 0, "", "", "", &[]).len() + 1;
+        let limit = prompt(&m, 0..1, "", "", &[]).len() + 1;
         let task = if sentence.starts_with("숙소") {
             "숙소 예약"
         } else {
@@ -459,7 +459,7 @@ async fn a_chunk_without_prior_context_cannot_erase_existing_items() {
     let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
     let mut m = fixture(&s);
     m.segments.push(m.segments[0].clone());
-    let limit = prompt(&m.segments[..1], 0, "", "", "", &[]).len() + 1;
+    let limit = prompt(&m, 0..1, "", "", &[]).len() + 1;
     let draft = collect(&s, &m, ("", ""), "", limit, |text, indices| async move {
         assert!(!text.contains("Earlier draft JSON"));
         let line = format!("Item {}", indices.start);
@@ -951,13 +951,18 @@ fn missing_date_requires_the_same_explicit_deadline_on_the_task_and_acceptance()
         let data = json!({"title":"촬영","tldr":"촬영 일정","topics":[],"decisions":[],
             "promises":[{"who":"화자 1","what":what,"segment":0,"due":null,"dueSegment":null},
                 {"who":"화자 1","what":what,"segment":0,"due":"2025-11-07","dueSegment":55},
-                {"who":"화자 1","what":what,"segment":0,"due":null,"dueSegment":"bad"}]});
+                {"who":"화자 1","what":what,"segment":0,"due":null,"dueSegment":"bad"},
+                {"who":"화자 1","what":what,"segment":0,"due":"null","dueSegment":"null"},
+                {"who":"화자 1","what":what,"segment":0,"due":" "}]});
         let mut draft = parse_note_text(&data.to_string(), 0..1).unwrap();
         attribution(&mut draft, &m, &[Some(1)]);
         let items = &draft.notes.promises;
-        assert_eq!(items[0].due.as_deref(), expected, "{text} / {what}");
+        // A date written as text for "none" is omitted like a real null.
+        for i in [0, 3, 4] {
+            assert_eq!(items[i].due.as_deref(), expected, "{text} / {what} / {i}");
+        }
         assert!(
-            items[1..]
+            items[1..3]
                 .iter()
                 .all(|p| p.due.is_none() && p.due_segment.is_none())
         );
@@ -1212,7 +1217,7 @@ fn two_parts(m: &mut Meeting, first: &str, second: &str) -> usize {
         ..template.clone()
     })
     .into();
-    prompt(&m.segments[..1], 0, &m.choice.date, "", "", &[]).len() + 1
+    prompt(m, 0..1, "", "", &[]).len() + 1
 }
 
 #[tokio::test]
@@ -1300,6 +1305,47 @@ async fn a_number_alone_cannot_remove_a_decision_or_topic_from_an_earlier_part()
     assert_eq!(draft.notes.topics.len(), 1);
 }
 
+#[tokio::test]
+async fn every_part_of_a_long_meeting_is_written_in_the_language_of_the_whole() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let template = m.segments[0].clone();
+    // The second part is in the other language and too long to fit in the first.
+    for (first, second, korean) in [
+        (
+            "먼저 배경을 설명하겠습니다. ",
+            "The vendor read the contract out loud in English.",
+            true,
+        ),
+        (
+            "Let me start with the background. ",
+            "네, 그 일정은 그대로 갑니다.",
+            false,
+        ),
+    ] {
+        m.segments = [first.repeat(250), second.to_owned()]
+            .map(|text| Segment {
+                text,
+                ..template.clone()
+            })
+            .into();
+        let limit = prompt(&m, 0..1, "", "", &[]).len() + 1;
+        let parts = std::cell::Cell::new(0);
+        collect(&s, &m, ("", ""), "", limit, |text, indices| {
+            parts.set(parts.get() + 1);
+            assert_eq!(text.contains(KO_GUIDE), korean, "{second} {indices:?}");
+            std::future::ready(parse_note_text(
+                r#"{"title":"Terms","tldr":"Terms","topics":[],"decisions":[],"promises":[]}"#,
+                indices,
+            ))
+        })
+        .await
+        .unwrap();
+        assert_eq!(parts.get(), 2, "{second}");
+    }
+}
+
 #[test]
 fn a_stray_korean_word_does_not_turn_an_english_note_korean() {
     let dir = tempdir().unwrap();
@@ -1339,7 +1385,7 @@ fn a_stray_korean_word_does_not_turn_an_english_note_korean() {
         attribution(&mut draft, &m, &[Some(1); 3]);
         assert_eq!(draft.notes.promises[0].who, owner);
         assert_eq!(
-            prompt(&m.segments, 0, "", "", "", &[]).contains(KO_GUIDE),
+            prompt(&m, 0..3, "", "", &[]).contains(KO_GUIDE),
             local,
             "{}",
             lines[1]

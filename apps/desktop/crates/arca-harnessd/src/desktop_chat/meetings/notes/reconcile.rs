@@ -26,6 +26,7 @@ fn keywords(text: &str) -> impl Iterator<Item = String> + '_ {
         let core = match core {
             "전달" => "공유",
             "share" => "send",
+            "book" | "booking" | "reserve" => "reservation",
             _ => core,
         };
         (core.chars().count() >= if hangul { 2 } else { 3 }
@@ -149,6 +150,7 @@ mod tests {
                 "Book venue reservation",
                 "We cancelled our bus reservation.",
             ),
+            ("Book the venue", "We cancelled the venue tour."),
             ("공장 방문 일정 조율", "협력사 방문 일정 조율"),
         ] {
             assert!(!related(a, b), "{a} vs {b}");
@@ -165,6 +167,11 @@ mod tests {
                 "Make venue reservation",
                 "We cancelled the venue reservation.",
             ),
+            (
+                "Book venue reservation",
+                "We cancelled the venue reservation.",
+            ),
+            ("Reserve the venue", "We cancelled the venue booking."),
             ("Ship on the 15th", "Ship on the 11th"),
             ("가격 비교표 공유", "가격 비교표 전달"),
         ] {

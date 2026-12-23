@@ -66,14 +66,16 @@ reads:
 | --- | --- | --- |
 | `read` | uploads | as recorded |
 | `read_for_recognition` | on-device speaker analysis | playback subtracted |
-| `read_for_decoder` | on-device transcription | playback subtracted, then leftover room tone muted and a very quiet microphone raised |
+| `read_for_decoder` | on-device transcription | playback subtracted; where that removed at least half a second and speech stands well above the room, leftover room tone is muted and a microphone that is still very quiet is raised |
 
 The filter is estimated again for every read, for delays between 1 and 384 ms,
 and only from the waveforms. It needs a clear match in consecutive 30 ms frames.
 Where it finds none, or without a system track, the samples stay as they were.
 A reply spoken over the playback should survive, because only the part that
-follows the system track is subtracted. A filter learned from one block is used
-only if it also predicts the next block better.
+follows the system track is subtracted. A filter with a few distinct echoes is
+used in the 640 ms block it was learned from. A dense one for late reflections
+could match part of a quiet reply by chance, so it is used only if it also
+predicts the next block better.
 
 The unit tests use generated signals and the measurements in
 [meeting-quality.md](../../docs/meeting-quality.md) use simulated rooms. Neither

@@ -139,10 +139,23 @@ class Tests(unittest.TestCase):
 
     def test_bad_model_is_rejected_before_starting_any_process(self):
         with TemporaryDirectory() as directory:
-            wrong = Path(directory) / "bad.bin"
-            wrong.write_bytes(b"invalid")
-            with self.assertRaises(ValueError):
-                replay.check_model(wrong)
+            root = Path(directory)
+            for name in ["daemon", "baseline", "bundle/whisper/whisper-cli",
+                         "bundle/speaker-diarizer/arca-speaker-diarizer"]:
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).touch(mode=0o700)
+            for name in ["bad.bin", "demo-mic.wav", "demo-system.wav"]:
+                (root / name).write_bytes(b"invalid")
+            for mode in [["--paired"], ["--baseline", str(root / "baseline")]]:
+                args = ["meeting_replay.py", "--daemon", str(root / "daemon"), "--bundle", str(root / "bundle"),
+                        "--model", str(root / "bad.bin"), *mode, "--out", str(root / "out"),
+                        str(root / "demo-mic.wav")]
+                with patch("sys.argv", args), patch("subprocess.Popen") as opened, patch("subprocess.run") as run:
+                    with self.assertRaisesRegex(ValueError, "pinned Whisper"):
+                        replay.main()
+                opened.assert_not_called()
+                run.assert_not_called()
+                self.assertFalse((root / "out").exists())
 
     def test_silence_is_distinguishable_from_a_broken_helper(self):
         self.assertEqual(replay.spans(b"[]"), [])

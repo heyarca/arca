@@ -254,6 +254,11 @@ pub(super) async fn correct(
             "the recording changed; try again with its latest notes",
         ));
     }
+    // Speaker numbers that arrive while the model works change the revision and
+    // make its proposal impossible to apply, so wait for them first.
+    if speakers::separating(&s, id) {
+        return Err(Failure("a meeting is processing"));
+    }
     // A correction is not a confirmed note generation, so it never spends through a gateway.
     let subscription = s.note_model()?.filter(|model| !model.allow_metered);
     let prompt = correction_prompt(&s, &m, request);
@@ -462,6 +467,42 @@ mod tests {
             .await
             .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn pending_speaker_labels_stop_a_correction_before_the_model_is_called() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        complete(&mut m);
+        s.save(&m).unwrap();
+        let count = Arc::new(AtomicUsize::new(0));
+        let calls = count.clone();
+        s.set_model_call(move |_| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(summary_edit_reply(
+                1,
+                "Release this week.",
+                "Release this month.",
+            ))
+        });
+        let propose = || {
+            correct(
+                State(s.clone()),
+                AxumPath(m.id),
+                None,
+                Json(CorrectionRequest {
+                    expected_revision: revision(&m).unwrap(),
+                    request: "say this month".into(),
+                }),
+            )
+        };
+        s.separating.lock().unwrap().insert(m.id);
+        assert!(propose().await.is_err());
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        s.separating.lock().unwrap().remove(&m.id);
+        assert_eq!(propose().await.unwrap().0.changes.len(), 1);
     }
 
     #[tokio::test]

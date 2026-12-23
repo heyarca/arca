@@ -211,19 +211,21 @@ const GUIDE: &str = include_str!("meeting-notes.txt");
 const KO_GUIDE: &str = include_str!("ko-meeting-notes.txt");
 
 fn prompt(
-    segments: &[Segment],
-    offset: usize,
-    date: &str,
+    m: &Meeting,
+    part: std::ops::Range<usize>,
     screens: &str,
     notes: &str,
     voices: &[Option<usize>],
 ) -> String {
+    let date = &m.choice.date;
     let date = if date_ok(date) { date } else { "unknown" };
-    let transcript = segments.iter().enumerate().map(|(i, seg)| {
-        let index = i + offset;
+    let transcript = part.map(|index| {
+        let seg = &m.segments[index];
         json!({"index":index,"channel":seg.channel,"speaker":voices.get(index).copied().flatten(),"text":seg.text})
     }).collect::<Vec<_>>();
-    let local = if korean(segments) { KO_GUIDE } else { "" };
+    // One part can be mostly in another language. All parts become one note,
+    // whose owner labels follow the whole meeting as well.
+    let local = if korean(&m.segments) { KO_GUIDE } else { "" };
     let mut text = format!(
         "{GUIDE}{EVIDENCE} {INSTRUCTION}\n{local}Local meeting date {date}. Transcript JSON: {}",
         json!(transcript)
@@ -455,9 +457,8 @@ fn chunk_with_voices(
     let mut end = m.segments.len();
     loop {
         let text = prompt(
-            &m.segments[offset..end],
-            offset,
-            &m.choice.date,
+            m,
+            offset..end,
             if offset == 0 { screens } else { "" },
             typed,
             voices,
@@ -598,16 +599,16 @@ pub(super) fn parse_note_text(raw: &str, indices: std::ops::Range<usize>) -> Res
         .flatten()
         .enumerate()
     {
-        if p["due"].is_null() && p["dueSegment"].is_null() {
-            undated.push(index);
-        }
-        for key in ["beneficiary", "due"] {
+        for key in ["beneficiary", "due", "dueSegment"] {
             if p[key]
                 .as_str()
                 .is_some_and(|v| v.trim().eq_ignore_ascii_case("null") || v.trim().is_empty())
             {
                 p[key] = Value::Null;
             }
+        }
+        if p["due"].is_null() && p["dueSegment"].is_null() {
+            undated.push(index);
         }
         if !p["due"].is_null() && !p["due"].as_str().is_some_and(date_ok) {
             return Err(Failure(

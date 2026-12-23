@@ -239,7 +239,9 @@ def evaluate(path, ami, partial=False, channels=None):
     reference = ami_reference(ami, key) if ami else read(path.with_name(key + ".json"))
     if not reference or not segments:
         raise ValueError(f"Missing reference or ASR segments for {key}")
-    result = reference_scores(segments, reference, read(path.with_name(key + ".old.spans")), partial)
+    # The replay always drops this ending from the baseline's name.
+    spans = read(path.with_name(stem.removesuffix(".Mix-Headset") + ".old.spans"))
+    result = reference_scores(segments, reference, spans, partial)
     if not ami and not partial:
         # Read speech with known text order. Exclude AMI's concurrent speakers from CER.
         target = fold("".join(r["text"] for r in reference))
