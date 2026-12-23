@@ -231,7 +231,9 @@ pub(super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
             None => add(s, m, id, item, text)?,
         };
         if promise.action != text && open(&promise) {
-            let change = format!("text/{}", hash(text.as_bytes()));
+            // The wording itself says whether this is done. A commit of its own each time, so that
+            // going back to an earlier wording is a change too, and the Wiki reads it.
+            let change = format!("text/{}", Uuid::new_v4());
             s.brain()
                 .correct_promise_action(&commit(m, id, &change), &promise.id, text)
                 .map_err(ledger)?;

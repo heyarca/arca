@@ -556,7 +556,9 @@ impl BrainStore {
             if current.action == action {
                 return Ok(WriteOutcome::existing(current));
             }
-            self.record_commit_tx(tx, context, commit)?;
+            if self.record_commit_tx(tx, context, commit)?.replayed {
+                return Ok(WriteOutcome::existing(current));
+            }
             tx.execute(
                 "UPDATE promises SET action = ?2 WHERE id = ?1",
                 params![promise_id, action],

@@ -998,18 +998,26 @@ fn a_corrected_wording_keeps_the_promise_and_leaves_a_closed_one_alone() {
         .value;
     let promise = typed_todo(&s, "pr-20", &owner.id, &keeper.id, "2026-12-05");
     let first = promise.action.clone();
-    // Back and forth: the same wording can return.
+    // Back and forth: the same wording can return, and every reader of the ledger learns of it.
     for (tag, wording) in [
         ("pr-21", "Send the final quote"),
         ("pr-22", first.as_str()),
-        ("pr-21", "Send the final quote"),
+        ("pr-26", "Send the final quote"),
     ] {
+        let before = s.current_seq().unwrap();
         let saved = s
             .correct_promise_action(&commit(tag), &promise.id, &format!(" {wording} "))
             .unwrap()
             .value;
         assert_eq!(saved.action, wording);
+        assert!(s.current_seq().unwrap() > before);
     }
+    // An old command that arrives again does not undo what came after it.
+    let again = s
+        .correct_promise_action(&commit("pr-22"), &promise.id, &first)
+        .unwrap()
+        .value;
+    assert_eq!(again.action, "Send the final quote");
     let rows = s.list_promises(None).unwrap();
     let expected = Promise {
         action: "Send the final quote".into(),
