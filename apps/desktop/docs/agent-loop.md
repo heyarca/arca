@@ -158,3 +158,15 @@ The scripted engine does not show how a real model words things, so try a change
 The ledger counts a recording item as the owner's only when the owner entity made it. A matching name needs a cited microphone line in a call with enough distinct system speech and no echo, or a verified owner voice. On the phone a named item needs one consistent label on every line, at most ten minutes, and no other participant or assignee.
 
 An unresolved item appears under `unclearWhose` without the guessed name. It stays out of morning and deadline messages, personal Quests, hand-off and calendar actions. If the review list cannot be read, ownership remains unknown. Quests links once to each recording with questions. Choosing mine, another person or not a to-do updates the ledger for the next chat turn and survives a new summary, sync and restart. An answer given on the Mac also stays when the phone later names the owner. Removing the phone item or giving it to someone else retires that promise. An item that never reached the ledger, such as one in an imported recording, keeps the name its note has and is nobody's to-do.
+
+## Answering a promise
+
+When the person explicitly says they finished something, want to drop it or want to postpone it, the main chat can name the item in plain words and end its reply with a hidden block.
+
+```arca-promise
+{"id":"promise-id","action":"snooze","until":"2026-12-29"}
+```
+
+Use `done` or `drop` without `until`. A snooze ends at the start of the specified day in the briefing time zone. The agent sees IDs beside open to-dos and in the evidence for `waitingFor`, `maybeDone` and `stillOpenWithThem`. Those references accompany the earlier offer on the next turn, including after a restart.
+
+The daemon reads complete trailing blocks when the same finished, person-initiated turn is checked for task handoffs. Recording text, quoted examples, partial replies and messages Arca started cannot issue a command. The reply ID and block position identify one answer. Phone answers use the same ledger operation with their own IDs. It refuses closed, missing and Arca-owned items, records the usual completion evidence and resolves a pending ownership question with the state change.

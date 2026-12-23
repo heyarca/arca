@@ -53,6 +53,8 @@ export function route<T>(schema: ZodType<T>, run: (ctx: Context, input: T) => Pr
       const owner = await resolveOwner(req);
       if (owner instanceof Response) throw owner;
       if (!owner.startsWith("user:")) reject(403, "accountRequired");
+      const expected = req.headers.get("x-arca-expected-owner");
+      if (expected !== null && owner !== "user:" + expected) reject(403, "accountChanged");
       let device = deviceIdFromRequest(req);
       const raw = req.method === "GET" ? Object.fromEntries(new URL(req.url).searchParams) : await body(req);
       const input = schema.safeParse(raw);

@@ -355,7 +355,10 @@ impl Index {
 }
 
 pub(super) fn index(s: &Meetings, m: &Meeting) -> Option<Index> {
-    if m.is_swift_import() || !matches!(m.phase, Phase::Complete | Phase::TranscriptReady) {
+    if m.device_only
+        || m.is_swift_import()
+        || !matches!(m.phase, Phase::Complete | Phase::TranscriptReady)
+    {
         return None;
     }
     Some(Index::take(m, &mut document(s, m)))
@@ -439,6 +442,7 @@ fn apply(
             .map_or(Some(true), |replica| replica.local_author),
     };
     let mut m = old.unwrap_or_else(|| Meeting {
+        device_only: false,
         origin: None,
         relay: None,
         participants: None,
@@ -705,7 +709,10 @@ pub(super) async fn exchange(
     } else {
         None
     };
-    if old.as_ref().is_some_and(Meeting::is_swift_import) {
+    if old
+        .as_ref()
+        .is_some_and(|m| m.device_only || m.is_swift_import())
+    {
         return Ok(Json(json!({"conflict":true})));
     }
     if old

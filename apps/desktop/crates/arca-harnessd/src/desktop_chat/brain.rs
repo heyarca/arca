@@ -896,7 +896,7 @@ TURN>>>"#,
     /// in a local meeting. A meeting promise cites exactly the segment it was
     /// said in; if any other segment overlaps that span, none is chosen. The
     /// saved transcript is parsed once per meeting.
-    fn meeting_words(
+    pub(super) fn meeting_words(
         &self,
         event_id: &str,
         start_ms: i64,

@@ -11,13 +11,14 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::SystemTime;
 
 #[derive(Debug, Default)]
-pub(super) struct Recording {
+pub(in crate::desktop_chat) struct Recording {
     pub id: String,
     pub created_at: i64,
     pub duration_ms: i64,
     pub phase: String,
     /// It came out of the older app's archive.
     pub imported: bool,
+    pub device_only: bool,
     /// The phone made it and sent it here.
     pub from_phone: bool,
     /// The phone may still be writing its notes.
@@ -35,7 +36,7 @@ pub(super) struct Recording {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(super) struct Action {
+pub(in crate::desktop_chat) struct Action {
     pub who: String,
     pub what: String,
     pub due: Option<String>,
@@ -104,6 +105,7 @@ impl Recording {
             duration_ms: v["durationMs"].as_i64().unwrap_or(0),
             phase: text(&v["phase"]),
             imported: !v["origin"].is_null(),
+            device_only: v["deviceOnly"].as_bool().unwrap_or(false),
             // A recording of this Mac has a `relay` too, once the phone has edited it.
             from_phone: !relay.is_null() && relay["local_author"] != true,
             waiting: !relay["announce_by"].is_null(),
@@ -192,7 +194,7 @@ pub(super) fn one(state: &Path, id: &str) -> Option<Arc<Recording>> {
 }
 
 /// Every readable recording, newest first.
-pub(super) fn all(state: &Path) -> Vec<Arc<Recording>> {
+pub(in crate::desktop_chat) fn all(state: &Path) -> Vec<Arc<Recording>> {
     let folder = folder(state);
     let mut rows: Vec<_> = std::fs::read_dir(&folder)
         .into_iter()

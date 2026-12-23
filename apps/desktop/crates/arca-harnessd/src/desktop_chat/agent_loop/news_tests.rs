@@ -895,3 +895,79 @@ async fn due_and_waiting_win_over_the_same_items_in_a_recording() {
     assert_eq!(news.data[1]["theirToDos"], json!([]));
     assert_eq!(news.checked.len(), 2);
 }
+
+#[tokio::test]
+async fn cloud_wakes_match_the_actual_morning_for_each_signal_and_respect_quiet_hours() {
+    use crate::desktop_chat::cloud_memory::project;
+    for (what, mine, age, due, day, key) in [
+        ("due soon", true, 1, Some(seoul(24, 8, 0)), 23, "due"),
+        (
+            "waiting on a date",
+            false,
+            3,
+            Some(seoul(23, 9, 0)),
+            24,
+            "waitingFor",
+        ),
+        ("waiting in silence", false, 6, None, 24, "waitingFor"),
+        (
+            "old with date",
+            true,
+            20,
+            Some(seoul(16, 9, 0)),
+            23,
+            "maybeDone",
+        ),
+        ("old without date", true, 17, None, 23, "maybeDone"),
+    ] {
+        let f = Fixture::new(json!([codex()]));
+        f.rules(json!([{"when":"colleague of","reply":"Morning update"}]));
+        let main = f.main("codex").await;
+        let me = &f.s.memory.owner;
+        let alex = person(&f, "Alex");
+        let (who, to) = if mine { (me, &alex) } else { (&alex, me) };
+        let p = owed(&f, who, to, what, NOW - age * DAY, due, chat("Project"));
+        f.settings(|s| {
+            s.enabled = false;
+            s.morning_time = "06:00".into();
+            s.quiet_end = "09:00".into();
+            s.deadline_nudges = false;
+        });
+        let wake = || {
+            project(f.dir.path(), &f.s.briefing).unwrap()[&format!("promise:{}", p.id)]["wakeAt"]
+                .as_i64()
+        };
+        assert_eq!(wake(), None);
+        f.settings(|s| s.enabled = true);
+        let at = seoul(day, 9, 0);
+        assert_eq!(wake(), Some(at), "{what}");
+        for d in 23..day {
+            f.at(seoul(d, 9, 0));
+            f.pass().await;
+        }
+        f.at(at - 1);
+        f.pass().await;
+        assert!(f.prompts().iter().all(|s| !s.contains(what)));
+        f.at(at);
+        f.pass().await;
+        let prompts = f.prompts();
+        let data: Value =
+            serde_json::from_str(prompts.last().expect(what).split_once("DATA:\n").unwrap().1)
+                .unwrap();
+        let said = &data["news"][0][key];
+        assert!(said.to_string().contains(what), "{what}: {said}");
+        if key != "due" {
+            assert_eq!(said[0]["id"], p.id);
+            let context = super::super::context::context(&f.s, &main, "done", &json!({})).await;
+            assert!(
+                context
+                    .lines
+                    .iter()
+                    .any(|line| line.contains("Promise references:") && line.contains(&p.id))
+            );
+            assert_eq!(wake(), None, "already told: {what}");
+        } else {
+            assert!(wake().is_none_or(|next| next > at + 7 * DAY));
+        }
+    }
+}

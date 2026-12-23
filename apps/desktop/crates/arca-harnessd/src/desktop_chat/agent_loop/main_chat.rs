@@ -271,7 +271,7 @@ pub(in crate::desktop_chat) fn own_message(s: &Service, thread: &str, id: &str) 
 fn row(m: &ArcaMessage) -> Value {
     let at = schedule::iso_ms(m.created_at);
     json!({"id":m.id,"role":"assistant","markdown":m.markdown,"createdAt":at,"revision":at,"runId":null,
-        "reasons":serde_json::from_str::<Value>(&m.reasons).unwrap_or_else(|_| json!([]))})
+        "reasons":serde_json::from_str::<Vec<super::blocks::Reason>>(&m.reasons).unwrap_or_default()})
 }
 
 /// The main chat's view: Arca's own messages in their place, and offers as text instead of buttons.

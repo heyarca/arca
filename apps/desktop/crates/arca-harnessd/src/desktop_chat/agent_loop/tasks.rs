@@ -124,7 +124,7 @@ struct Handed {
 
 /// What the finished reply to a person's message hands off. Nothing when nobody typed that
 /// message, or while it is not finished.
-fn handed_off(p: &Value, message: &str, notes: &[&str]) -> Vec<Handed> {
+fn replies<'a>(p: &'a Value, message: &str, notes: &[&str]) -> Vec<(&'a str, &'a str)> {
     let typed = rows(p, "messages").any(|m| {
         m["id"] == message
             && m["role"] == "user"
@@ -142,6 +142,12 @@ fn handed_off(p: &Value, message: &str, notes: &[&str]) -> Vec<Handed> {
     rows(p, "messages")
         .filter(|m| m["runId"] == run["id"] && m["role"] == "assistant")
         .filter_map(|m| Some((m["id"].as_str()?, m["text"].as_str()?)))
+        .collect()
+}
+
+fn handed_off(p: &Value, message: &str, notes: &[&str]) -> Vec<Handed> {
+    replies(p, message, notes)
+        .into_iter()
         .flat_map(|(id, text)| {
             let blocks = blocks::task_blocks(text).into_iter().enumerate();
             blocks.map(move |(index, block)| Handed {
@@ -259,6 +265,21 @@ pub(in crate::desktop_chat) async fn turn_ended(s: &App, main: &str, message: &s
                 .filter(|n| n.delivery == "steered")
                 .filter_map(|n| n.message_id.as_deref())
                 .collect();
+            let now = s.briefing.clock().now_ms();
+            if let Some(zone) = s.briefing.settings().and_then(|(_, v)| v.zone().ok()) {
+                let input = rows(&p, "messages")
+                    .find(|m| m["id"] == message)
+                    .and_then(|m| m["text"].as_str())
+                    .unwrap_or_default();
+                for (reply, text) in replies(&p, message, &notes) {
+                    for (index, answer) in blocks::answers(text, input).into_iter().enumerate() {
+                        if let Some(action) = answer.action(now, &zone) {
+                            let command = format!("chat:{reply}:{index}");
+                            let _ = s.memory.answer_promise(&command, &answer.id, &action);
+                        }
+                    }
+                }
+            }
             handed_off(&p, message, &notes)
         }
         // Still open in the book, so the next start reads the reply again.

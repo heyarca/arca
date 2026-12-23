@@ -219,14 +219,25 @@ fn recording(
 
 // --- Dates -----------------------------------------------------------------------------------
 
+pub(super) const MAX_DATES: usize = 8;
+
+pub(super) fn due_window(c: &Commitment) -> Option<(i64, i64)> {
+    let at = c.at?;
+    (c.mine != Some(false)).then(|| {
+        (
+            at.saturating_sub(DAY),
+            at.saturating_add(super::promises::LONG_OVERDUE),
+        )
+    })
+}
+
 /// What is due for the morning: theirs or unclear whose, overdue by up to a week or due within a
 /// day, and not told before with this date.
 fn due_today<'a>(open: &'a [Commitment], store: &Store, now: i64) -> Vec<&'a Commitment> {
     open.iter()
-        .filter(|c| c.mine != Some(false))
-        .filter(|c| c.at.is_some_and(|at| at > now - 7 * DAY && at <= now + DAY))
+        .filter(|c| due_window(c).is_some_and(|(start, end)| (start..end).contains(&now)))
         .filter(|c| !store.dedup_seen(&c.id, &c.revision).unwrap_or(true))
-        .take(8)
+        .take(MAX_DATES)
         .collect()
 }
 

@@ -13,7 +13,7 @@ use std::sync::Arc;
 // Starting values to tune after two weeks of use.
 const OVERDUE: i64 = DAY;
 /// The morning stops naming a date as due after this long.
-const LONG_OVERDUE: i64 = 7 * DAY;
+pub(super) const LONG_OVERDUE: i64 = 7 * DAY;
 const SILENCE: i64 = 7 * DAY;
 const FADE: i64 = 14 * DAY;
 const MAX_AGE: i64 = 60 * DAY;
@@ -23,9 +23,9 @@ const WITH_THEM: usize = 4;
 const PER_MORNING: usize = 3;
 
 #[derive(Default)]
-pub(super) struct Signals {
+pub(in crate::desktop_chat) struct Signals {
     people: HashMap<String, String>,
-    attended: HashMap<String, HashSet<String>>,
+    pub(in crate::desktop_chat) attended: HashMap<String, HashSet<String>>,
     last_met: HashMap<String, i64>,
     changes: HashMap<i64, i64>,
 }
@@ -47,8 +47,13 @@ impl Signals {
         let owner = |name: &str| records::mine(name, names) == Some(true);
         for r in rows {
             for (id, name) in r.participants.iter().filter(|(_, name)| !owner(name)) {
-                let Some(id) = id
+                let canonical = id
                     .as_ref()
+                    .filter(|id| !signals.people.contains_key(*id))
+                    .and_then(|id| memory.store.canonical_id(id).ok());
+                let Some(id) = canonical
+                    .as_ref()
+                    .or(id.as_ref())
                     .filter(|id| signals.people.contains_key(*id))
                     .or_else(|| unique.get(&normalize(name)).and_then(Option::as_ref))
                 else {
@@ -97,10 +102,10 @@ impl Signals {
         } else {
             (c.who.as_str(), Some("the owner"))
         };
-        json!({"what":c.what, "who":who, "to":to, "with":other, "due":due(c, tz), "source":c.from})
+        json!({"id":c.id,"what":c.what, "who":who, "to":to, "with":other, "due":due(c, tz), "source":c.from})
     }
 
-    pub fn with_them(
+    pub(super) fn with_them(
         &self,
         r: &Recording,
         fresh: &BTreeSet<String>,
@@ -137,7 +142,7 @@ impl Signals {
             .collect()
     }
 
-    pub fn morning(
+    pub(super) fn morning(
         &self,
         open: &[Commitment],
         store: &Store,
@@ -162,20 +167,16 @@ impl Signals {
             if news.checked.iter().any(|(id, _)| *id == c.id) {
                 continue;
             }
-            let undated = c.revision == "none";
-            let (list, key) = if c.mine == Some(false)
-                && c.counterpart.is_some()
-                && (c.at.is_some_and(|at| at <= now - OVERDUE)
-                    || (undated && signal <= now - SILENCE))
-            {
-                (&mut waiting, format!("silence:{signal}"))
-            } else if c.mine == Some(true)
-                && (undated || c.at.is_some_and(|at| at <= now - LONG_OVERDUE))
-                && signal <= now - FADE
-            {
-                (&mut fading, format!("fade:{signal}"))
-            } else {
+            let Some((at, key)) = signal_due(c, signal) else {
                 continue;
+            };
+            if now < at {
+                continue;
+            }
+            let list = if c.mine == Some(false) {
+                &mut waiting
+            } else {
+                &mut fading
             };
             if store.dedup_seen(&c.id, &key).unwrap_or(true) {
                 continue;
@@ -187,5 +188,104 @@ impl Signals {
             news.told.signals.push((c.id.clone(), key));
         }
         (waiting, fading)
+    }
+}
+
+fn signal_due(c: &Commitment, signal: i64) -> Option<(i64, String)> {
+    let undated = c.revision == "none";
+    if c.mine == Some(false) && c.counterpart.is_some() {
+        let at = if undated {
+            signal.saturating_add(SILENCE)
+        } else {
+            c.at?.saturating_add(OVERDUE)
+        };
+        Some((at, format!("silence:{signal}")))
+    } else if c.mine == Some(true) {
+        let fade = signal.saturating_add(FADE);
+        let at = if undated {
+            fade
+        } else {
+            fade.max(c.at?.saturating_add(LONG_OVERDUE))
+        };
+        Some((at, format!("fade:{signal}")))
+    } else {
+        None
+    }
+}
+
+impl Signals {
+    /// Schedule each known signal on the first available morning. Jump to the
+    /// next threshold, including distant due dates, then use the loop's ordering.
+    pub(in crate::desktop_chat) fn wakes(
+        &self,
+        open: &[Commitment],
+        store: &Store,
+        settings: &super::BriefingSettings,
+        now: i64,
+        snoozes: &HashMap<String, i64>,
+    ) -> HashMap<String, i64> {
+        let mut out = HashMap::new();
+        let mut dates = vec![];
+        let mut signals = vec![];
+        for c in open {
+            let start = snoozes
+                .get(&c.id)
+                .copied()
+                .unwrap_or(now)
+                .max(now.saturating_add(1));
+            if let Some((first, last)) = super::news::due_window(c)
+                && !store.dedup_seen(&c.id, &c.revision).unwrap_or(true)
+            {
+                dates.push((start.max(first), last, c));
+            }
+            if let Some(signal) = self.last_signal(c)
+                && let Some((first, key)) = signal_due(c, signal)
+                && !store.dedup_seen(&c.id, &key).unwrap_or(true)
+            {
+                signals.push((
+                    start.max(first),
+                    c.occurred_at.max(c.at.unwrap_or(0)).saturating_add(MAX_AGE),
+                    signal,
+                    c,
+                ));
+            }
+        }
+        signals.sort_by_key(|(_, _, signal, c)| (c.mine != Some(false), *signal));
+        let mut after = now;
+        while let Some(first) = dates
+            .iter()
+            .map(|d| d.0)
+            .chain(signals.iter().map(|s| s.0))
+            .min()
+        {
+            let Some(at) = super::next_morning(settings, after.max(first.saturating_sub(1))) else {
+                break;
+            };
+            after = at;
+            let mut used = 0;
+            dates.retain(|&(start, end, c)| {
+                if end <= at || out.contains_key(&c.id) {
+                    return false;
+                }
+                if start > at || used >= super::news::MAX_DATES {
+                    return true;
+                }
+                out.insert(c.id.clone(), at);
+                used += 1;
+                false
+            });
+            signals.retain(|&(start, end, _, c)| {
+                if end < at || out.contains_key(&c.id) {
+                    return false;
+                }
+                if start > at || used >= PER_MORNING {
+                    return true;
+                }
+                out.insert(c.id.clone(), at);
+                used += 1;
+                false
+            });
+        }
+        out
     }
 }

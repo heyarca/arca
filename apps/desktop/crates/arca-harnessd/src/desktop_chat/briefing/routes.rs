@@ -71,6 +71,7 @@ async fn update_settings(
             Err(SettingsWriteError::Invalid(message)) => return Ok(bad_request(message)),
         }
     }
+    s.briefing.cloud_changed.notify_one();
     s.briefing.notify.notify_one();
     Ok(Json(state_json(&s.briefing)?).into_response())
 }

@@ -487,6 +487,11 @@ impl BrainStore {
         })
     }
 
+    /// Resolve saved participant IDs that predate a merge.
+    pub fn canonical_id(&self, id: &str) -> Result<String, BrainError> {
+        self.with_tx(|tx, _| resolve_redirect_tx(tx, id))
+    }
+
     /// Every person entity that has not been merged away.
     pub fn list_people(&self) -> Result<Vec<Entity>, BrainError> {
         self.with_tx(|tx, _| {

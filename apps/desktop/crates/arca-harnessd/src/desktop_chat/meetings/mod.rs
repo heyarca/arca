@@ -175,6 +175,8 @@ enum Origin {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Meeting {
+    #[serde(default)]
+    device_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     origin: Option<Origin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -374,6 +376,7 @@ impl Meetings {
             .map_err(|_| Failure("could not index local meetings"))?;
         write(&self.folder(m.id).join("meeting.json"), m)?;
         rows.insert((m.created_at, m.id), IndexedMeeting::new(self, m));
+        self.chat.briefing.cloud_changed.notify_one();
         Ok(())
     }
     fn refresh_index(&self, m: &Meeting) -> Result<()> {
@@ -437,6 +440,7 @@ impl Meetings {
         approval: scribe::Approval,
     ) -> Result<()> {
         self.save(&Meeting {
+            device_only: false,
             origin: None,
             relay: None,
             participants: None,
@@ -594,6 +598,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             "/v3/meetings/{id}/exclude",
             get(auto_yes::exclusion).post(auto_yes::exclude),
         )
+        .route("/v3/meetings/{id}/device-only", post(device_only))
         .route("/v3/meetings", get(list))
         .route("/v3/meetings/sync", post(sync::exchange))
         .route(
@@ -924,6 +929,25 @@ async fn list(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
         json!({"meetings":rows,"promises":open.into_iter().map(|(_,v)|v).collect::<Vec<_>>()}),
     ))
 }
+#[derive(Deserialize)]
+struct DeviceOnly {
+    on: bool,
+}
+
+async fn device_only(
+    State(s): State<MeetingsApp>,
+    Path(id): Path<Uuid>,
+    phone: Option<Extension<super::idle::FromPhone>>,
+    Json(change): Json<DeviceOnly>,
+) -> Result<Json<Value>> {
+    require_local(phone)?;
+    let _guard = s.worker.lock().await;
+    let mut m = s.get(id)?;
+    m.device_only = change.on;
+    s.save(&m)?;
+    Ok(Json(json!({"deviceOnly":m.device_only})))
+}
+
 async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Json<Value>> {
     let m = s.get(id)?;
     let downloaded = fs::metadata(s.model_dir.join("download.part")).map_or(0, |m| m.len());
@@ -1230,6 +1254,7 @@ mod tests {
         let id = Uuid::new_v4();
         fs::create_dir(s.folder(id)).unwrap();
         Meeting {
+            device_only: false,
             origin: None,
             relay: None,
             participants: None,
@@ -1270,6 +1295,35 @@ mod tests {
             next_step: None,
             error: None,
         }
+    }
+
+    #[tokio::test]
+    async fn device_only_is_local_persistent_and_visible_in_detail() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        m.notes = None;
+        s.save(&m).unwrap();
+        let change = |phone| {
+            device_only(
+                State(s.clone()),
+                Path(m.id),
+                phone,
+                Json(DeviceOnly { on: true }),
+            )
+        };
+        assert!(
+            change(Some(Extension(super::super::idle::FromPhone)))
+                .await
+                .is_err()
+        );
+        assert!(!s.get(m.id).unwrap().device_only);
+        let _ = change(None).await.unwrap();
+        let reloaded = service(dir.path());
+        assert!(reloaded.get(m.id).unwrap().device_only);
+        let detail = detail(State(reloaded), Path(m.id)).await.unwrap();
+        assert_eq!(detail.0["meeting"]["deviceOnly"], true);
     }
 
     #[tokio::test]
