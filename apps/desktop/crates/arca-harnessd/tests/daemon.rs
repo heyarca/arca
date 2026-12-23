@@ -3078,11 +3078,14 @@ async fn the_binary_exits_non_zero_past_the_deadline_and_the_claim_redispatches(
     // The child reads the T3 secret from the real Keychain (same item as production).
     // This read is normally a silent same-binary access; the wait loop below kills the
     // child if a security agent ever blocks it in a spawned process.
+    // Its messages go to a file: nobody reads them while it runs, and macOS can leave a pipe with
+    // room for only 512 bytes, where the daemon would wait for a reader instead of exiting.
+    let stderr_path = dir.path().join("stderr.log");
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_arca-harnessd"))
         .arg("--config")
         .arg(&config_path)
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
+        .stderr(std::fs::File::create(&stderr_path).unwrap())
         .spawn()
         .unwrap();
 
@@ -3102,24 +3105,15 @@ async fn the_binary_exits_non_zero_past_the_deadline_and_the_claim_redispatches(
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    // Read the child's stderr only after it is dead: the pipe read blocks while the
-    // child is alive.
-    let read_stderr = |child: &mut std::process::Child| {
-        let mut stderr = String::new();
-        if let Some(mut stderr_pipe) = child.stderr.take() {
-            use std::io::Read;
-            let _ = stderr_pipe.read_to_string(&mut stderr);
-        }
-        stderr
-    };
+    let read_stderr = || std::fs::read_to_string(&stderr_path).unwrap_or_default();
     if early_status.is_none() && !serving {
         let _ = child.kill();
         let _ = child.wait();
-        let stderr = read_stderr(&mut child);
+        let stderr = read_stderr();
         panic!("the daemon neither served nor exited within 60s: {stderr}");
     }
     if let Some(status) = early_status {
-        let stderr = read_stderr(&mut child);
+        let stderr = read_stderr();
         assert!(status.success(), "daemon failed to start: {stderr}");
     }
     assert!(serving, "the daemon exited successfully without serving");
