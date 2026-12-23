@@ -187,8 +187,17 @@ impl Answer {
     }
 }
 
-/// Only top-level trailing directives. A Markdown quote or a nested example is data.
+/// Only top-level trailing directives. A Markdown quote or a nested example is data. Work handed off
+/// in the same reply may stand on either side.
 pub(super) fn answers(reply: &str, input: &str) -> Vec<Answer> {
+    let mut rest = String::with_capacity(reply.len());
+    let mut at = 0;
+    for (start, end, _) in spans(reply, TASK) {
+        rest.push_str(&reply[at..start]);
+        at = end;
+    }
+    rest.push_str(&reply[at..]);
+    let reply = rest.as_str();
     let mut end = reply.len();
     let mut answers = vec![];
     for (start, close, body) in spans(reply, PROMISE).into_iter().rev() {

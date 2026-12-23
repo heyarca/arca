@@ -781,6 +781,14 @@ async fn only_finished_personal_replies_can_answer_an_open_promise() {
         f.messages().last().unwrap().markdown,
         "A recording is ready."
     );
+    let task = "```arca-task\n{\"title\":\"Look\",\"task\":\"look it up\"}\n```";
+    for both in [
+        format!("Closed.\n{directive}\n{task}\n"),
+        format!("Closed.\n{task}\n{directive}"),
+    ] {
+        assert_eq!(blocks::answers(&both, "").len(), 1, "{both}");
+        assert_eq!(blocks::task_blocks(&both).len(), 1, "{both}");
+    }
     assert_eq!(f.s.memory.store.promise_history(&p.id).unwrap().len(), 1);
     for text in [
         format!("> {}", directive.replace('\n', "\n> ")),

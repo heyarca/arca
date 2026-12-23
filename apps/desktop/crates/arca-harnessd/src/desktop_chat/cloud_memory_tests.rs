@@ -3,13 +3,9 @@ use crate::desktop_chat::briefing::{
     Briefing,
     tests_support::{chat, memory_in, promise},
 };
-use std::{
-    io::{BufRead, BufReader, Write},
-    process::{Command, Stdio},
-    sync::{
-        Mutex as Lock,
-        atomic::{AtomicBool, Ordering},
-    },
+use std::sync::{
+    Mutex as Lock,
+    atomic::{AtomicBool, Ordering},
 };
 
 fn client(
@@ -46,8 +42,13 @@ fn current(c: &Client, id: &str) -> arca_brain::Promise {
         .unwrap()
 }
 
+#[cfg(feature = "memory-e2e")]
 #[tokio::test]
 async fn mac_and_phone_round_trip_with_the_memory_routes_and_postgres() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        process::{Command, Stdio},
+    };
     let mut child = Command::new("node")
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../web"))
         .args([
@@ -417,17 +418,20 @@ async fn device_only_retracts_single_source_records_and_no_request_contains_raw_
             proof(&second.source_event_id),
         )
         .unwrap();
+    // Said in a chat: it does not rest on the recording, whatever that one is called.
     let cross = promise(m, None, "Discuss Quiet harbor", None, chat("Chat"));
-    for unsafe_text in ["Send to mira@example.test", "Read /Users/min/track.wav"] {
-        promise(m, None, unsafe_text, None, chat("Chat"));
-    }
+    let addressed = [
+        "Send to mira@example.test",
+        "Read /Users/min/track.wav today",
+        "Compare A / B by 12/24",
+    ]
+    .map(|what| promise(m, None, what, None, chat("Chat")).id);
     start(&c).await;
     let keys = [
         format!("person:{}", p.promisor_id),
         format!("claim:{only}"),
         format!("promise:{}", p.id),
         format!("encounter:{id}"),
-        format!("promise:{}", cross.id),
     ];
     {
         let f = f.lock().unwrap();
@@ -437,6 +441,13 @@ async fn device_only_retracts_single_source_records_and_no_request_contains_raw_
         assert_eq!(f.rows[&keys[0]]["body"]["role"], "Editor");
         assert_eq!(f.rows[&keys[3]]["body"]["people"], json!([p.promisor_id]));
         assert_eq!(f.rows[&keys[2]]["body"]["source"]["title"], "Quiet harbor");
+        let what = addressed
+            .each_ref()
+            .map(|id| f.rows[&format!("promise:{id}")]["body"]["action"].clone());
+        assert_eq!(
+            what,
+            ["Send to …", "Read … today", "Compare A / B by 12/24"]
+        );
     }
     save_meeting(true);
     c.tick().await.unwrap();
@@ -445,12 +456,9 @@ async fn device_only_retracts_single_source_records_and_no_request_contains_raw_
         assert_eq!(f.rows[k]["deleted"], true, "{k}");
     }
     assert_eq!(f.rows[&format!("claim:{both}")]["body"]["text"], "Writer");
-    assert!(
-        !f.bodies
-            .last()
-            .unwrap()
-            .to_string()
-            .contains("Quiet harbor")
+    assert_eq!(
+        f.rows[&format!("promise:{}", cross.id)]["body"]["action"],
+        "Discuss Quiet harbor"
     );
     for body in &f.bodies {
         for secret in [
@@ -518,8 +526,15 @@ async fn a_real_extraction_keeps_only_the_citation_and_short_public_fields() {
         assert!(!body.to_string().contains("Other private words"));
         assert!(!body.to_string().contains("private-thread"));
     }
-    assert_eq!(
-        text(&"😀".repeat(130), 200, &[]).unwrap().chars().count(),
-        100
-    );
+    assert_eq!(text(&"😀".repeat(130), 200).unwrap().chars().count(), 100);
+    for (raw, sent) in [
+        ("dana@example.co.kr로 보내기", Some("…로 보내기")),
+        ("(~/Desktop/plan.md) 읽기", Some("(… 읽기")),
+        ("https://example.test/x?key=1 확인", Some("… 확인")),
+        ("C:\\Users\\me 정리", Some("… 정리")),
+        ("@준호에게 1/2 초안", Some("@준호에게 1/2 초안")),
+        ("mira@example.test", None),
+    ] {
+        assert_eq!(text(raw, 200).as_deref(), sent, "{raw}");
+    }
 }

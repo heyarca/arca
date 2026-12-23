@@ -92,25 +92,29 @@ fn valid_id(id: &str) -> bool {
         })
 }
 
-// Zod counts UTF-16 units. Reject addresses and paths before shortening a field.
-fn text(raw: &str, limit: usize, private: &[&str]) -> Option<String> {
-    static UNSAFE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
-            r"@|(?:^|[\s(])(?:[/~]|\.{1,2}/)|[A-Za-z]:\\|://|[\\]|/Users/|/home/|/tmp/",
-        )
+/// A field as the server takes it. Mail addresses, links and file paths become "…", so a promise that
+/// names one still reaches the phone. The server's limits count UTF-16 units.
+fn text(raw: &str, limit: usize) -> Option<String> {
+    static PRIVATE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+",
+            r"|[A-Za-z][A-Za-z0-9+.-]*://\S+",
+            r"|[A-Za-z]:\\\S+",
+        ))
         .unwrap()
     });
-    let raw = raw.trim();
-    if raw.is_empty()
-        || raw.contains('\0')
-        || UNSAFE.is_match(raw)
-        || private.iter().any(|title| raw.contains(title))
-    {
+    static PATH: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(^|[\s("'`\[])(?:~|\.\.?)?/[^\s/]+/\S+"#).unwrap()
+    });
+    let clean = PRIVATE.replace_all(raw.trim(), "…");
+    let clean = PATH.replace_all(&clean, "${1}…").replace('\0', "");
+    if clean.chars().all(|c| c == '…' || c.is_whitespace()) {
         return None;
     }
     let mut units = 0;
     Some(
-        raw.chars()
+        clean
+            .chars()
             .take_while(|ch| {
                 units += ch.len_utf16();
                 units <= limit
@@ -147,12 +151,6 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<Records> {
     let settings = b.settings().ok_or(Issue::Offline)?.1;
     let names = records::owner_names(state, m, &settings);
     let rows = recordings::all(state);
-    let private: Vec<_> = rows
-        .iter()
-        .filter(|r| r.device_only)
-        .filter_map(|r| r.title.as_deref())
-        .collect();
-    let field = |s: &str, n| text(s, n, &private);
     let public: HashMap<_, _> = rows
         .iter()
         .filter(|r| !r.device_only)
@@ -205,7 +203,7 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<Records> {
             "recording"
         };
         let mut body = json!({"at":r.created_at,"via":via,"people":people});
-        if let Some(title) = r.title.as_ref().and_then(|t| field(t, 240)) {
+        if let Some(title) = r.title.as_ref().and_then(|t| text(t, 240)) {
             body["title"] = json!(title);
         }
         put("encounter", &r.id, body, None);
@@ -230,7 +228,7 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<Records> {
         if p.promisor_id == m.arca || reviews.contains(&p.id) || !supports(&p.source_event_id)? {
             continue;
         }
-        let Some(action) = field(&p.action, 500) else {
+        let Some(action) = text(&p.action, 500) else {
             skipped.set(skipped.get() + 1);
             continue;
         };
@@ -249,7 +247,7 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<Records> {
             }
             body["due"] = json!({"at":at});
         } else if let Some(day) = &p.due_local_date {
-            let Some(zone) = field(p.due_timezone.as_deref().unwrap_or("UTC"), 80) else {
+            let Some(zone) = text(p.due_timezone.as_deref().unwrap_or("UTC"), 80) else {
                 skipped.set(skipped.get() + 1);
                 continue;
             };
@@ -261,13 +259,13 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<Records> {
         }
         let event = db.get_event(&p.source_event_id)?;
         if let Some(r) = meeting(&event).and_then(|id| public.get(id.as_str()))
-            && let Some(title) = r.title.as_ref().and_then(|t| field(t, 240))
+            && let Some(title) = r.title.as_ref().and_then(|t| text(t, 240))
             && let Some(at) = instant(&json!(r.created_at))
         {
             body["source"] = json!({"title":title,"at":at});
         }
         if (meeting(&event).is_some() || event.channel == EventChannel::T3)
-            && let Some(line) = quote(m, &p, &mut transcripts).and_then(|s| field(&s, 200))
+            && let Some(line) = quote(m, &p, &mut transcripts).and_then(|s| text(&s, 200))
         {
             body["quote"] = json!(line);
         }
@@ -298,7 +296,7 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<Records> {
                 skipped.set(skipped.get() + 1);
                 continue;
             }
-            let Some(value) = field(&records::claim_text(m, &c), 500) else {
+            let Some(value) = text(&records::claim_text(m, &c), 500) else {
                 skipped.set(skipped.get() + 1);
                 continue;
             };
@@ -312,8 +310,8 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<Records> {
             }
             put("claim", &c.id, body, None);
             match c.predicate {
-                ClaimPredicate::WorksAt => person["org"] = json!(field(&value, 160)),
-                ClaimPredicate::Role => person["role"] = json!(field(&value, 160)),
+                ClaimPredicate::WorksAt => person["org"] = json!(text(&value, 160)),
+                ClaimPredicate::Role => person["role"] = json!(text(&value, 160)),
                 _ => {}
             }
         }
@@ -334,7 +332,7 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<Records> {
             }
             seen = true;
             if a.kind == AliasKind::Name
-                && let Some(name) = field(&a.lookup_key, 254)
+                && let Some(name) = text(&a.lookup_key, 254)
             {
                 aliases.insert(name);
             }
@@ -342,7 +340,7 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<Records> {
         if sourced && !seen {
             continue;
         }
-        let Some(name) = field(&e.display_name, 160) else {
+        let Some(name) = text(&e.display_name, 160) else {
             skipped.set(skipped.get() + 1);
             continue;
         };
@@ -781,7 +779,8 @@ impl Rhythm {
         self.first = None;
         self.retry = match result {
             Err(Issue::Offline) => (2 * self.retry).clamp(60, 3600),
-            Err(Issue::SignedOut) => 5,
+            // The server may refuse a sign-in this Mac still has.
+            Err(Issue::SignedOut) => (2 * self.retry).clamp(5, 300),
             _ => 0,
         };
         self.next = now + if self.retry == 0 { 600 } else { self.retry };
