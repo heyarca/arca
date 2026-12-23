@@ -308,6 +308,15 @@ describe("the model Arca writes first on", () => {
     await waitFor(() => expect(told.mock.calls).toEqual([[picked("codex")]]));
   });
 
+  it("counts for the main chat that starts here, also after a plain new chat was on view", async () => {
+    const told = setup([]);
+    await screen.findByText(labels.chatPickBilling);
+    fireEvent.click(within(screen.getByRole("region", { name: labels.recentChats })).getByRole("button", { name: labels.newChat }));
+    fireEvent.click(screen.getByRole("button", { name: labels.agent }));
+    await pick("claude");
+    await waitFor(() => expect(told.mock.calls).toEqual([[picked("claude")]]));
+  });
+
   it("counts for a main chat that does not exist yet, and stays picked in the one Arca then starts", async () => {
     let threads: ChatThread[] = [];
     let changed: ((id: string) => void) | undefined;

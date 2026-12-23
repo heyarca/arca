@@ -232,9 +232,12 @@ export function useChat(data: DesktopData, showing = true) {
     await loadThreads();
   }, [data, loadThreads]);
 
+  /// The empty composer on view starts the main chat: the ref for the message that goes out, the state for what shows.
   const startingMain = useRef(false);
+  const [starting, setStarting] = useState(false);
+  const startsMain = useCallback((on: boolean) => { startingMain.current = on; setStarting(on); }, []);
   const openThread = useCallback(async (id: string) => {
-    startingMain.current = false;
+    startsMain(false);
     void visit(id, true);
     viewGeneration.current++;
     dispatchReady.current = null;
@@ -253,10 +256,10 @@ export function useChat(data: DesktopData, showing = true) {
     } catch {
       if (mounted.current && selectedRef.current === id) setMessages("error");
     }
-  }, [data, visit]);
+  }, [data, visit, startsMain]);
 
   const newChat = useCallback(() => {
-    startingMain.current = false;
+    startsMain(false);
     viewGeneration.current++;
     dispatchReady.current = null;
     setFollowUpError(false);
@@ -268,7 +271,7 @@ export function useChat(data: DesktopData, showing = true) {
     setDetail(null);
     setPending(null);
     sendingRef.current = false;
-  }, []);
+  }, [startsMain]);
 
   const loadArchived = useCallback(async () => {
     if (!data.listArchivedChatThreads) return;
@@ -394,7 +397,7 @@ export function useChat(data: DesktopData, showing = true) {
         const created = await data.createChatThread({ title: trimmed || uploads[0]!.name, ...selection, ...(asMain ? { main: true } : {}), projectId: where.projectId ?? undefined, workspace: where.workspace, ...(where.workspace === "worktree" && where.baseRef ? { baseRef: where.baseRef } : {}),
           ...(where.workspace === "worktree" && "worktreePath" in where && where.worktreePath ? { worktreePath: where.worktreePath } : {}) });
         options?.onCreated?.(created.id);
-        if (asMain) { startingMain.current = false; setSidebarPrefs({ mainThread: created.id }); }
+        if (asMain) { startsMain(false); setSidebarPrefs({ mainThread: created.id }); }
         if (!currentView()) { void loadThreads(); return false; }
         creating = false;
         open = created.id;
@@ -462,7 +465,7 @@ export function useChat(data: DesktopData, showing = true) {
         sendingRef.current = false;
       }
     }
-  }, [data, loadThreads, loadProjects, refresh, wasStored]);
+  }, [data, loadThreads, loadProjects, refresh, wasStored, startsMain]);
 
   // A run that finishes in the thread being read is seen, at once or when the person comes back to the
   // window: mark it visited once per result.
@@ -540,9 +543,9 @@ export function useChat(data: DesktopData, showing = true) {
     viewGeneration: viewGeneration.current,
     selectedId,
     /** The empty composer on view starts the main chat. */
-    startingMain: startingMain.current && !selectedId,
+    startingMain: starting && !selectedId,
     /** The main chat Arca just started itself, while the empty one was on view here. */
-    startedMain: startingMain.current && !selectedId && !pending ? main : undefined,
+    startedMain: starting && !selectedId && !pending ? main : undefined,
     openThread,
     newChat,
     messages,
@@ -582,7 +585,7 @@ export function useChat(data: DesktopData, showing = true) {
         targetRef.current = { projectId: null, workspace: "folder", baseRef: null };
         setTarget(targetRef.current);
       }
-      startingMain.current = true;
+      startsMain(true);
     },
     /// Opens a new chat in this project (null: Scratch).
     newChatIn: (projectId: string | null) => {
