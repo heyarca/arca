@@ -100,6 +100,7 @@ export function useRecording(data: RecordingData = recordingData, ownerGeneratio
       if (ownerGeneration !== undefined && payload.generation !== ownerGeneration) return false;
       if (payload.generation < generation.current) return false;
       generation.current = payload.generation;
+      if (current && payload.phase === "recording") setIssue(why => why !== null && NOT_STARTED.has(why) ? null : why);
       if (current) setState(previous =>
         previous.phase === payload.phase && previous.elapsedMs === payload.elapsedMs &&
         previous.sessionId === payload.sessionId && previous.recoverable === payload.recoverable &&
@@ -148,7 +149,7 @@ export function useRecording(data: RecordingData = recordingData, ownerGeneratio
     : { ...state, sessionId: null, recoverable: false, generation: ownerGeneration };
 
   return {
-    state: visible, issue: issue !== null && visible.phase === "recording" && NOT_STARTED.has(issue) ? null : issue, busy, isCurrent,
+    state: visible, issue, busy, isCurrent,
     /** True when something records afterwards, so not when the start was taken back. */
     start: async (transcription?: RecordingTranscription): Promise<boolean> => {
       let phase: RecordingPhase = "idle";

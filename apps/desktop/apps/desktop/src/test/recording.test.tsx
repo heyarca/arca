@@ -191,8 +191,10 @@ it.each([
   render(<RecordControl />);
   fireEvent.click(await screen.findByRole("button", { name: labels.record }));
   expect((await screen.findByRole("alert")).textContent).toBe(message);
-  // The notch, for example, got it to work in the meantime.
+  // The notch, for example, got it to work in the meantime. It does not come back when that recording ends.
   await act(async () => emit(recording()));
+  expect(screen.queryByRole("alert")).toBeNull();
+  await act(async () => emit(idle));
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
