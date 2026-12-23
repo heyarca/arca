@@ -412,6 +412,10 @@ class Handler(BaseHTTPRequestHandler):
         elif kind == "thread.delete":
             threads.pop(payload["threadId"], None)
             save()
+        elif kind == "queued-run.edit":
+            run = find(entry["runs"], "id", payload["runId"])
+            find(entry["messages"], "id", run["userMessageId"])["text"] = payload["text"]
+            save()
         elif kind == "run.interrupt":
             stop_run(payload["threadId"], payload["runId"], True)
         elif kind == "runtime-request.respond":

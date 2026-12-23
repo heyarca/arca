@@ -495,6 +495,67 @@ async fn a_message_that_steers_a_running_turn_does_not_hand_its_work_off_twice()
 }
 
 #[tokio::test]
+async fn an_edited_message_in_the_queue_keeps_its_context_which_never_counts_as_the_persons_words()
+{
+    let f = Fixture::new(json!([codex()]));
+    let main = f.main("codex").await;
+    f.rules(json!([{"when":"요금제 비교","hold":"go","reply":"B가 더 싸요."},{"when":"연간","reply":"연간도 B요."}]));
+    f.say(&main, "요금제 비교", false).await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let body = json!({"text":"월간도","messageId":id,"dispatchMode":{"type":"queue_after_active"}});
+    let body = serde_json::from_value(body).unwrap();
+    let sent = turns::send(State(f.s.clone()), Path(main.clone()), None, Json(body)).await;
+    assert_eq!(
+        sent.map_err(|e| e.0).unwrap().status(),
+        StatusCode::ACCEPTED
+    );
+
+    let p = f.s.detail(&main).await.unwrap();
+    let run = p["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == id.as_str())
+        .unwrap()["runId"]
+        .clone();
+    let edit = serde_json::from_value(json!({"type":"edit","text":"연간 가격도"})).unwrap();
+    let edited = turns::update_queued(
+        State(f.s.clone()),
+        Path((main.clone(), run.as_str().unwrap().to_owned())),
+        Json(edit),
+    )
+    .await;
+    assert!(edited.map_err(|e| e.0).unwrap().status().is_success());
+    let sent = f.commands("queued-run.edit")[0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(sent.starts_with("<arca-context>") && sent.ends_with("</arca-context>\n\n연간 가격도"));
+    f.touch("go");
+    f.idle().await;
+    let view = f.view(&main).await;
+    let shown = view["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == id.as_str())
+        .unwrap();
+    assert_eq!(shown["markdown"], "연간 가격도");
+
+    // Memory and the list of asks read the person's words alone.
+    let read = || {
+        let calls = f.requests("orchestration.toollessTurn");
+        let text = calls
+            .iter()
+            .filter_map(|c| c["text"].as_str().map(str::to_owned));
+        text.filter(|t| t.contains("연간 가격도"))
+            .collect::<Vec<_>>()
+    };
+    until("both to read it", || read().len() == 2).await;
+    assert!(read().iter().all(|t| !t.contains("one long conversation")));
+}
+
+#[tokio::test]
 async fn an_ask_is_judged_by_the_report_of_its_work_and_the_person_is_never_chased() {
     let f = Fixture::new(json!([codex()]));
     let main = f.main("codex").await;

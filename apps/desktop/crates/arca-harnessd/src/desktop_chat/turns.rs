@@ -299,7 +299,7 @@ pub(super) async fn send(
                     s.detail(&id).await.ok().and_then(|p| {
                         p["messages"].as_array()?.iter().find(|m| m["id"] == mid)?["text"]
                             .as_str()
-                            .map(str::to_owned)
+                            .map(|text| shown("user", text))
                     })
                 } else {
                     Some(text)
@@ -1830,8 +1830,16 @@ pub(super) async fn update_queued(
             if text.trim().is_empty() || text.len() > 128 * 1024 {
                 return Err(Failure("invalid chat message"));
             }
+            // The client edits the person's words. What Arca put before them stays with the message.
+            let p = s.detail(&id).await?;
+            let rows = |key: &str| p[key].as_array().into_iter().flatten();
+            let before = rows("runs")
+                .find(|r| r["id"] == run.as_str())
+                .and_then(|r| rows("messages").find(|m| m["id"] == r["userMessageId"]))
+                .and_then(|m| m["text"].as_str())
+                .map_or("", super::captain::context_of);
             command["type"] = json!("queued-run.edit");
-            command["text"] = json!(text);
+            command["text"] = json!(format!("{before}{text}"));
         }
         QueueAction::Cancel => command["type"] = json!("queued-run.cancel"),
     }

@@ -280,6 +280,11 @@ pub(super) fn strip_context(text: &str) -> &str {
     }
 }
 
+/// The context block in front of a message, or nothing.
+pub(super) fn context_of(text: &str) -> &str {
+    &text[..text.len() - strip_context(text).len()]
+}
+
 /// The lines may quote transcripts and pages, so none of them can close the block early and read
 /// as the person's own words.
 pub(super) fn block(lines: &[String]) -> String {
