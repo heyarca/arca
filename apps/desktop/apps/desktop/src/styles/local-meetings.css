@@ -248,3 +248,8 @@ article.meeting-document {
 .ownership-question button:hover { background: var(--surface2); }
 .ownership-question button:disabled { color: var(--mute); }
 .ownership-row input { flex: 1 1 200px; min-width: 0; border-radius: 10px; }
+.ownership-question .ownership-said {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  margin: -4px 0 8px; padding: 0; border: 0; border-radius: 0; background: none; color: var(--mute); text-align: left; overflow-wrap: anywhere;
+}
+.ownership-question .ownership-said:hover { background: none; color: var(--ink); text-decoration: underline; }

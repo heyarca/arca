@@ -117,18 +117,20 @@ impl BrainStore {
     }
 
     /// Resolve exactly the questions the person saw, or none of them. A repeated
-    /// request reuses its commit even when the first response was lost.
+    /// request reuses its commit even when the first response was lost. `nobody` takes the other
+    /// side of a promise that was owed to the one who turns out to owe it.
     pub fn answer_promise_reviews(
         &self,
         commit: &Commit,
         promise_ids: &[String],
         promisor: Option<&str>,
+        nobody: Option<&str>,
     ) -> Result<(), BrainError> {
         self.with_tx(|tx, context| {
             let receipt = self.record_commit_tx(tx, context, commit)?;
             if receipt.replayed { return Ok(()); }
             for id in promise_ids {
-                let current = fetch_promise_tx(tx, id)?
+                let mut current = fetch_promise_tx(tx, id)?
                     .ok_or_else(|| BrainError::NotFound(format!("promise {id}")))?;
                 if !matches!(current.status, PromiseStatus::Open | PromiseStatus::Snoozed) {
                     return Err(BrainError::InvalidTransition("promise is closed".into()));
@@ -141,6 +143,10 @@ impl BrainStore {
                     return Err(BrainError::InvalidTransition("ownership question is closed".into()));
                 }
                 if let Some(person) = promisor {
+                    if current.beneficiary_id == person && let Some(nobody) = nobody {
+                        tx.execute("UPDATE promises SET beneficiary_id = ?1 WHERE id = ?2", params![nobody, id])?;
+                        current.beneficiary_id = nobody.to_owned();
+                    }
                     validate_promisor(tx, &current, person)?;
                     tx.execute("UPDATE promises SET promisor_id = ?1 WHERE id = ?2", params![person, id])?;
                     context.touch(person);

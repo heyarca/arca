@@ -937,7 +937,8 @@ async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Js
     let mut meeting = json!(m);
     meeting.as_object_mut().unwrap().remove("origin");
     if m.notes.is_some() {
-        meeting["notes"]["promises"] = json!(sync::effective_actions(&m, &heads));
+        meeting["notes"]["promises"] =
+            json!(promises::effective_notes(&s, &m)?.map(|notes| notes.promises));
     }
     if let Some(view) = &speakers {
         meeting["segments"] = view.segments(&m);

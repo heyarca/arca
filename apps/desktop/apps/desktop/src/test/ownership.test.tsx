@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { expect, it, vi } from "vitest";
 import { App } from "../App";
 import { canCalendar, canHandOff } from "../data/meetingHandoff";
-import { openOwnerPromises } from "../data/memory";
+import { isOwnersPromise, isPromisedToOwner, openOwnerPromises } from "../data/memory";
 import en from "../strings/en.json";
 import { startOnAgent } from "./fixtures";
 import { ownershipFixture } from "./ownership-fixture";
@@ -57,4 +57,24 @@ it.each([[en.ownershipNotTodo, "notTodo"], [en.ownershipMine, "mine"]])("answers
   fireEvent.click((await screen.findAllByText(label!))[1]!);
   expect(answer).toHaveBeenCalledWith("sample-meeting", { receiptIds: ["question-task-1"], answer: choice });
   await waitFor(() => expect(screen.queryByText(en.ownershipAllMine)).toBeNull());
+});
+
+it("shows the words an item was heard in, only where the recording kept them, and opens the transcript there", async () => {
+  setup();
+  const group = within(await screen.findByRole("region", { name: en.ownershipQuestion }));
+  expect(group.getAllByText(/./, { selector: "q" })).toHaveLength(1);
+  fireEvent.click(group.getByText("I can compare the two plans by Friday."));
+  expect(screen.getByRole("tab", { name: en.transcript, selected: true })).toBeTruthy();
+});
+
+it("keeps what others promised the owner by name, and not what they promised \"me\"", () => {
+  const { index } = ownershipFixture();
+  const person = (id: string, name: string) => ({ id, kind: "person" as const, name, lastAt: null, role: null, org: null });
+  index.entries.push(person("named", "Dana"), person("speaker", "Me"));
+  const [first] = index.promises;
+  const to = (id: string, beneficiaryId: string, promisorId = "someone") => ({ ...first!, id, beneficiaryId, promisorId, unclearWhose: false });
+  index.promises = [to("by-name", "named"), to("by-word", "speaker"), to("guess", "someone", "named")];
+  expect(openOwnerPromises(index, new Date(), "Dana Lee").map(p => p.id)).toEqual(["by-name"]);
+  expect(isPromisedToOwner(index, index.promises[0]!, "Dana Lee")).toBe(true);
+  expect(isOwnersPromise(index, index.promises[2]!, "Dana Lee")).toBe(false);
 });

@@ -9,7 +9,7 @@ import type { DesktopData } from "../data/contract";
 import { MeetingHandoffContext } from "../data/meetingHandoff";
 import { isSelfWord } from "../data/meetingOwner";
 import {
-  buildSection, comparePromises, decisionHistory, earlierValues, entityName, hasMemory, isListed, isOverdue, isOwner, isOwnersPromise, searchIndex, sortedDecisions, timezoneOffset,
+  buildSection, comparePromises, decisionHistory, earlierValues, entityName, hasMemory, isListed, isOverdue, isOwnersPromise, isPromisedToOwner, searchIndex, sortedDecisions, timezoneOffset,
 } from "../data/memory";
 import type { MemoryClaim, MemoryData, MemoryDay, MemoryEpisode, MemoryIndex, MemoryKind, MemoryPage, MemoryPromise, MemorySource, SectionRow } from "../data/memory";
 import { prepareNoteMarkdown } from "../data/notes";
@@ -73,7 +73,7 @@ const useOwnerName = () => useContext(MeetingHandoffContext)?.ownerName ?? null;
 /** What a promise is to the person using Arca, and who else is in it: who owes it first when it is between two others. */
 function sides(index: MemoryIndex, p: MemoryPromise, ownerName: string | null) {
   const mine = isOwnersPromise(index, p, ownerName);
-  const forMe = !mine && isOwner(index, p.beneficiaryId, ownerName);
+  const forMe = !mine && isPromisedToOwner(index, p, ownerName);
   // A side nobody named is a topic, not someone.
   const others = [...(mine ? [] : [p.promisorId]), ...(forMe ? [] : [p.beneficiaryId])]
     .flatMap((id) => index.entries.filter((e) => e.id === id && e.kind !== "topic" && isListed(index, e, ownerName)));

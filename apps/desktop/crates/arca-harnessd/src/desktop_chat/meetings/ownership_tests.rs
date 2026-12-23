@@ -277,3 +277,68 @@ async fn all_mine_is_atomic_and_updates_the_ledger_and_detail_immediately() {
     assert_eq!(open.len(), 2);
     assert!(open.iter().all(|p| p.mine == Some(true)));
 }
+
+/// Copying, printing, sharing and asking read `effective_notes`; the page reads `detail`.
+#[tokio::test]
+async fn copies_and_questions_carry_the_answer_and_never_the_guess() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = app(dir.path());
+    owner(&s);
+    let m = save(&s);
+    let _action = s.recording_action.lock().await;
+    let noted = |s: &MeetingsApp| {
+        let notes = promises::effective_notes(s, &m).unwrap().unwrap();
+        notes.promises[0].who.clone()
+    };
+    assert_eq!(noted(&s), "");
+    assert_eq!(ownership::named(""), "unclear whose");
+    let view = detail(State(s.clone()), Path(m.id)).await.unwrap().0;
+    let question = &view["ownership"][0];
+    assert_eq!(question["quote"], "I will send the report.");
+    assert_eq!(question["segment"], 0);
+    let req = json!({"receiptIds":[question["id"]],"answer":"mine"});
+    ownership::answer(
+        State(s.clone()),
+        Path(m.id),
+        None,
+        Json(serde_json::from_value(req).unwrap()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(noted(&s), "Mina");
+    let view = detail(State(s.clone()), Path(m.id)).await.unwrap().0;
+    assert_eq!(view["meeting"]["notes"]["promises"][0]["who"], "Mina");
+    assert_eq!(
+        view["meeting"]["notes"]["promises"][0]["ownerConfirmed"],
+        true
+    );
+    // The saved note keeps what the model wrote.
+    assert_eq!(s.get(m.id).unwrap().notes.unwrap().promises[0].who, "Mina");
+}
+
+#[tokio::test]
+async fn the_one_it_was_owed_to_can_be_the_one_who_owes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = app(dir.path());
+    owner(&s);
+    // The note says Mina owes it to Alex. Alex said it.
+    let m = save(&s);
+    let row = s.brain().list_promises(None).unwrap().remove(0);
+    let alex = row.beneficiary_id.clone();
+    assert_eq!(s.brain().get_entity(&alex).unwrap().display_name, "Alex");
+    let question = format!("review/promise_owner/{}", row.id);
+    let req = json!({"receiptIds":[question],"answer":"person","personId":alex});
+    for _ in 0..2 {
+        let answer = Json(serde_json::from_value(req.clone()).unwrap());
+        assert!(
+            ownership::answer(State(s.clone()), Path(m.id), None, answer)
+                .await
+                .unwrap()
+                .0
+        );
+    }
+    let row = s.brain().list_promises(None).unwrap().remove(0);
+    assert_eq!(row.promisor_id, alex);
+    let to = s.brain().get_entity(&row.beneficiary_id).unwrap();
+    assert_eq!(to.display_name, "Meeting participants");
+}

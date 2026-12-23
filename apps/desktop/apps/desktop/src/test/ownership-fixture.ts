@@ -18,7 +18,7 @@ export function ownershipFixture() {
   data.memorySearch = async () => ({ claims: [] });
   data.memoryEntity = async () => { throw Error("No page"); };
   api.detail = async id => ({ ...await detail(id), ownership: index.promises.filter(p => p.unclearWhose)
-    .map(p => ({ id: "question-" + p.id, action: p.action, reason: "one microphone", promiseId: p.id })) });
+    .map(p => ({ id: "question-" + p.id, action: p.action, reason: "one microphone", promiseId: p.id, ...(p.id === "task-0" ? { segment: 0, quote: "I can compare the two plans by Friday." } : {}) })) });
   api.answerOwnership = async inputId => inputId === "sample-meeting";
   return { data, api, index, notes };
 }

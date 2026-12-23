@@ -118,21 +118,99 @@ pub(super) async fn answer(
             Some(person(brain, &mut people, name)?)
         }
     };
+    // The note may have the two sides the wrong way round. Whoever owes it cannot also be the one
+    // it is owed to, and then nobody knows who that was.
+    let swapped = match &person_id {
+        Some(person) => brain
+            .list_promises(Some(person))
+            .map_err(notes::brain_error)?
+            .iter()
+            .any(|p| p.beneficiary_id == *person && ids.contains(&p.id)),
+        None => false,
+    };
+    let nobody = swapped
+        .then(|| notes::participants_topic(brain, id))
+        .transpose()?;
     brain
-        .answer_promise_reviews(&command, &ids, person_id.as_deref())
+        .answer_promise_reviews(&command, &ids, person_id.as_deref(), nobody.as_deref())
         .map_err(notes::brain_error)?;
     Ok(Json(true))
 }
 
-/// The note is provenance. Project the current ledger answer onto the local
-/// view without altering the phone's wire document or a saved extraction.
+/// Whose a noted item is by the ledger. The name in the note is only what the model guessed.
+enum Whose {
+    Mine,
+    Person(String),
+    Unclear,
+}
+
+struct Answers<'a> {
+    s: &'a Meetings,
+    heads: &'a super::promises::Heads,
+    /// None when the list cannot be read: then nothing is known to be answered.
+    open: Option<std::collections::HashSet<String>>,
+}
+
+impl<'a> Answers<'a> {
+    fn read(s: &'a Meetings, heads: &'a super::promises::Heads) -> Self {
+        let open = s.chat.memory.review_ids();
+        Self { s, heads, open }
+    }
+
+    fn whose(&self, receipt: &str) -> Whose {
+        let asked = |ids: &std::collections::HashSet<String>| ids.contains(receipt);
+        let (Some(head), Some(false)) = (self.heads.get(receipt), self.open.as_ref().map(asked))
+        else {
+            return Whose::Unclear;
+        };
+        if head.promisor == self.s.chat.memory.owner {
+            return Whose::Mine;
+        }
+        match self.s.brain().get_entity(&head.promisor) {
+            Ok(e) if e.kind == EntityKind::Person => Whose::Person(e.display_name),
+            _ => Whose::Unclear,
+        }
+    }
+}
+
+/// The names a copied, printed, shared or questioned note carries: the person's answer, or
+/// nobody while it is unclear.
+pub(super) fn name_answers(
+    s: &Meetings,
+    heads: &super::promises::Heads,
+    promises: &mut [super::Promise],
+) {
+    let answers = Answers::read(s, heads);
+    let own = names(s).into_iter().next();
+    for p in promises {
+        let Some(receipt) = &p.receipt else { continue };
+        match answers.whose(receipt) {
+            Whose::Mine => p.who = own.clone().unwrap_or_else(|| "Me".into()),
+            Whose::Person(name) => p.who = name,
+            Whose::Unclear => p.who.clear(),
+        }
+    }
+}
+
+/// How a prompt names whoever owes an item.
+pub(super) fn named(who: &str) -> &str {
+    if who.trim().is_empty() {
+        "unclear whose"
+    } else {
+        who
+    }
+}
+
+/// Marks each item of the shown note with the ledger's answer and returns the open questions,
+/// with the words they are about. The saved note and the phone's document stay as they are.
 pub(super) fn project(
     s: &Meetings,
     heads: &super::promises::Heads,
     meeting: &mut serde_json::Value,
 ) -> serde_json::Value {
     use serde_json::json;
-    let reviews = s.brain().list_open_reviews(Some(KIND));
+    let answers = Answers::read(s, heads);
+    let reviews = s.brain().list_open_reviews(Some(KIND)).unwrap_or_default();
     let mut questions = vec![];
     for action in meeting["notes"]["promises"]
         .as_array_mut()
@@ -143,44 +221,32 @@ pub(super) fn project(
             action["ownerConfirmed"] = json!(false);
             continue;
         };
-        let Some(head) = heads.get(&id) else {
-            action["unclearWhose"] = json!(true);
-            action["who"] = json!("");
-            continue;
-        };
-        let review = reviews
-            .as_ref()
-            .ok()
-            .and_then(|rows| rows.iter().find(|r| r.target_id == id));
-        let mine = head.promisor == s.chat.memory.owner;
-        let promisor = if mine {
-            None
-        } else {
-            s.brain().get_entity(&head.promisor).ok()
-        };
-        let unclear = reviews.is_err()
-            || review.is_some()
-            || (!mine
-                && promisor
-                    .as_ref()
-                    .is_none_or(|e| e.kind != EntityKind::Person));
-        action["unclearWhose"] = json!(unclear);
-        action["ownerConfirmed"] = json!(mine && !unclear);
-        if unclear {
-            action["who"] = json!("");
-        } else if let Some(person) = promisor {
-            action["who"] = json!(person.display_name);
-        } else {
-            action["who"] = json!("Me");
-        }
-        if let Some(r) = review
+        let whose = answers.whose(&id);
+        action["unclearWhose"] = json!(matches!(whose, Whose::Unclear));
+        action["ownerConfirmed"] = json!(matches!(whose, Whose::Mine));
+        if let Some(r) = reviews.iter().find(|r| r.target_id == id)
+            && let Some(head) = heads.get(&id)
             && matches!(head.status.as_str(), "open" | "snoozed")
         {
-            questions
-                .push(json!({"id":r.id,"promiseId":id,"reason":r.reason,"action":action["what"]}));
+            let question =
+                json!({"id":r.id,"promiseId":id,"reason":r.reason,"action":action["what"]});
+            questions.push((question, head.span.clone()));
         }
     }
-    json!(questions)
+    let lines = meeting["segments"].as_array();
+    let questions = questions.into_iter().map(|(mut question, span)| {
+        // Without the words nobody can say who said them. A phone item often has none.
+        if let SourceSpan::Audio { start_ms, end_ms } = span
+            && let Some((index, line)) = lines.into_iter().flatten().enumerate().find(|(_, l)| {
+                l["startMs"].as_i64() == Some(start_ms) && l["endMs"].as_i64() == Some(end_ms)
+            })
+        {
+            question["segment"] = json!(index);
+            question["quote"] = line["text"].clone();
+        }
+        question
+    });
+    questions.collect()
 }
 
 pub(super) fn names(s: &Meetings) -> Vec<String> {

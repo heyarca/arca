@@ -3,12 +3,14 @@ import type { OwnershipAnswer, OwnershipReceipt } from "../data/localMeetings";
 import type { MemoryData, MemoryEntryRow } from "../data/memory";
 import { useLanguage } from "../strings/language";
 
-export function OwnershipQuestion({ receipts, answer, refresh, memory, settling }: {
+export function OwnershipQuestion({ receipts, answer, refresh, memory, settling, showLine }: {
   receipts: OwnershipReceipt[];
   answer: (input: OwnershipAnswer) => Promise<boolean>;
   refresh: () => void;
   memory?: MemoryData["memoryIndex"];
   settling: boolean;
+  /** Opens the transcript at the line an item was heard in. */
+  showLine: (segment: number) => void;
 }) {
   const { t } = useLanguage();
   const title = useId();
@@ -39,10 +41,11 @@ export function OwnershipQuestion({ receipts, answer, refresh, memory, settling 
       {receipts.length > 1 && <button type="button" disabled={busy}
         onClick={() => void save({ receiptIds: receipts.map(r => r.id), answer: "mine" })}>{t("ownershipAllMine")}</button>}
     </header>
-    {receipts.map(({ id, action }) => {
+    {receipts.map(({ id, action, segment, quote }) => {
       const receiptIds = [id];
       return <div role="group" aria-label={action} className="ownership-row" key={id}>
         <p>{action}</p>
+        {segment !== undefined && quote && <button type="button" className="ownership-said" onClick={() => showLine(segment)}><q>{quote}</q></button>}
         {editing === id ? <form onSubmit={event => {
           event.preventDefault();
           const personName = name.trim();

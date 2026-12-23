@@ -536,6 +536,10 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
   const processingError = m.error && meetingActionFailureCopy({ message: m.error }, nextStep ? "meetingNotesWaiting" : "meetingFailedHelp");
   const settingsStep = nextStep && nextStep !== "tryAgain" ? noteSteps[nextStep] : undefined;
   const ownership = value.ownership ?? [];
+  const showLine = (segment: number) => {
+    setTab("transcript");
+    requestAnimationFrame(() => document.getElementById("segment-" + segment)?.scrollIntoView({ block: "center" }));
+  };
   const todos = (notes?.promises ?? []).map((p, i) => ({ p, i })).filter(({ p }) => !p.unclearWhose
     && !ownership.some(receipt => receipt.promiseId === p.receipt)
     && !(p.receipt && (live && !live.has(p.receipt) || ["done", "broken", "discarded"].includes(value.promiseStates?.[p.receipt]?.status ?? ""))));
@@ -643,7 +647,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
           {notes && (
           <>
             {ownership.length > 0 && api.answerOwnership && (
-              <OwnershipQuestion receipts={ownership} memory={readIndex} settling={edits.settling}
+              <OwnershipQuestion receipts={ownership} showLine={showLine} memory={readIndex} settling={edits.settling}
                 answer={input => api.answerOwnership!(id, input)} refresh={refreshDetail} />
             )}
             {todos.length > 0 && (
@@ -661,14 +665,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
                         {span && (
                           <button
                             type="button"
-                            onClick={() => {
-                              setTab("transcript");
-                              requestAnimationFrame(() =>
-                                document
-                                  .getElementById("segment-" + p.segment)
-                                  ?.scrollIntoView({ block: "center" }),
-                              );
-                            }}
+                            onClick={() => showLine(p.segment)}
                           >
                             {stamp(span.startMs)}{t("rangeSeparator")}{stamp(span.endMs)}
                           </button>
