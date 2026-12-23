@@ -2,7 +2,7 @@
 // Params: view=main (the main chat with the work it handed off and a split it proposes), view=work
 // (a project chat with its work log, changed files, and what waits on the person) or view=reactions (every
 // reaction Arca has), running, lang=en|ko, theme=light|dark, character=<id>, chatColor=<id>.
-// Served by vite with e2e/polish-1204.vite.config.ts.
+// Served by vite with e2e/polish-1204.vite.config.ts. chat-dictate-electron.mjs gives it a real speech model.
 import { createRoot } from "react-dom/client";
 import { App } from "../src/App";
 import type { CaptainTask, ChatActivity, ChatThread, ThreadMap } from "../src/data/contract";
@@ -66,9 +66,10 @@ const reactions: ChatThread = { id: "reactions", title: ko ? "반응" : "Reactio
     : ["thanks!", "hello", "the build crashes with an error", "ship it", "lol", "love it", "what should I do today?", "status"])
     .map((text, i) => say("r" + i, "user", text)) };
 const threads = [main, work, reactions];
+const speech = (window as { polishSpeech?: { recognize(pcm: ArrayBuffer): Promise<{ text: string; language: string }> } }).polishSpeech;
 const data = fixtureData({
   copyMarkdownCode: async (text) => { sessionStorage.setItem("chatPolishCopy", text); },
-  talk: { prepare: async () => {}, recognize: async () => ({ text: "", language: "en" }), speak: async () => {}, stopVoice: async () => {}, onSpeaking: () => () => {} },
+  talk: { prepare: async () => {}, recognize: async (audio) => speech ? speech.recognize(await audio.arrayBuffer()) : { text: "", language: "en" }, speak: async () => {}, stopVoice: async () => {}, onSpeaking: () => () => {} },
   listChatThreads: async () => threads.map((thread) => ({ ...thread, messages: [] })), readChatThread: async (id) => threads.find((thread) => thread.id === id)!,
   listProjects: async () => [{ id: "p", title: "beta-site", workspaceRoot: "/work/beta-site", canWorktree: true }],
   threadMap: async () => map, startCaptainSplit: async () => { throw new Error("fixture"); },

@@ -1,7 +1,10 @@
 .composer-talk { display: inline-grid; place-items: center; width: 36px; height: 36px; flex: 0 0 36px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--dim); cursor: pointer; transition: background-color .18s ease, transform .18s cubic-bezier(.34, 1.56, .64, 1); }
-.composer-talk:hover:not(:disabled) { background: var(--surface); color: var(--ink); }
+.composer-talk:not([data-live="true"], [data-phase]):hover:not(:disabled) { background: var(--surface); color: var(--ink); }
 .composer-talk svg { width: 19px; height: 19px; }
 .composer-talk[data-live="true"] { background: var(--primaryButton); color: var(--primaryGlyph); }
+/* Dictation has the microphone open: its level moves in the color of a recording, and the orange stays with Send. */
+.composer-talk[data-phase] { background: var(--surface3); color: var(--rec); }
+.composer-talk[data-phase="writing"] { color: var(--mute); }
 .talk-meter { display: inline-flex; gap: 2px; align-items: center; height: 16px; }
 .talk-meter i { width: 2px; height: calc(3px + 6px * var(--talk-level, 0)); background: currentColor; border-radius: 2px; }
 .talk-meter i:nth-child(even) { height: calc(4px + 9px * var(--talk-level, 0)); }

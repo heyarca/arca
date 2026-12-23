@@ -103,7 +103,7 @@ Tracking is zero or slightly negative. Numbers that change or line up use `tabul
 
 **Chat.** The main chat is headed by the character and its name, any other chat by its title and the way back. Messages scroll under the header. What Arca says first is an ordinary bubble with the reason in grey beside the time. It offers in words and the person answers in words. Work it hands off is a card under that reply: emoji, title, state, and it opens the thread. Under the person's own message stands Arca's reaction, one drawn glyph that fits the words, in a small outlined pill. Steps, copying and forking are grey and stay out of the way until the pointer or the keyboard is on the message.
 
-**Composer.** One outline, the text, and one row of tools: add, the model, talk, send. Plan, the terminal and files are behind the plus; Plan shows as a chip while it is on. How a turn is paid for shows only when it is not a subscription. Send is grey until there is something to send.
+**Composer.** One outline, the text, and one row of tools: add, the model, dictate, talk, send. The microphone writes what is said where the caret is and never sends it; talk is a spoken conversation. While the microphone is open its button shows the level in `--rec`. Plan, the terminal and files are behind the plus; Plan shows as a chip while it is on. How a turn is paid for shows only when it is not a subscription. Send is grey until there is something to send.
 
 **Quests.** Closed until the person opens it, then a 272 column with a hairline: today's promises with a circle to check them off, what Arca took on, and what is left of each AI plan. In a window under 1100 it lies over the chat.
 
