@@ -46,15 +46,30 @@ function index(): MemoryIndex {
 
 describe("Memory data mapping", () => {
   it("pins people with open promises in Needs you, overdue first, then the nearest due date", () => {
-    const { needsYou, rest } = buildSection(index(), "person", NOW);
+    const { needsYou, rest } = buildSection(index(), "person", null, NOW);
     expect(needsYou.map((r) => r.id)).toEqual(["late", "soon"]);
     expect(needsYou[0]).toMatchObject({ promiseCount: 2, overdue: true });
     expect(needsYou[1]).toMatchObject({ promiseCount: 1, overdue: false });
     expect(rest.map((r) => r.id)).toEqual(["recent", "older"]);
   });
 
+  it("counts what the person using Arca promised under their own name or \"Me\", and lists neither", () => {
+    const state = index();
+    const named = (id: string, name: string, kind: "person" | "project" = "person") => ({ id, kind, name, lastAt: at(0), role: null, org: null });
+    state.entries.push(named("said-me", "Me"), named("dana", "Dana Lee"), named("dana-site", "Dana Lee", "project"));
+    state.promises = [promise("p1", "said-me", "older", at(2), ["quiet"]), promise("p2", "recent", "dana", at(3)), promise("p3", "soon", "late", at(1))];
+    const people = buildSection(state, "person", "Dana Lee", NOW);
+    expect(people.needsYou.map((r) => [r.id, r.promiseCount])).toEqual([["older", 1], ["recent", 1]]);
+    expect(people.rest.map((r) => r.id)).toEqual(["soon", "late"]);
+    // A project can have their name and is still one.
+    expect(buildSection(state, "project", "Dana Lee", NOW)).toMatchObject({ needsYou: [{ id: "quiet" }], rest: [{ id: "dana-site" }, { id: "proj" }] });
+    // Without a name only "Me" is known to be them.
+    expect(buildSection(state, "person", null, NOW).needsYou.map((r) => r.id)).toEqual(["older"]);
+    expect(buildSection(state, "person", null, NOW).rest.map((r) => r.id)).toContain("dana");
+  });
+
   it("counts a project's promises from the events they came from", () => {
-    const { needsYou, rest } = buildSection(index(), "project", NOW);
+    const { needsYou, rest } = buildSection(index(), "project", null, NOW);
     expect(needsYou.map((r) => r.id)).toEqual(["proj"]);
     expect(rest.map((r) => r.id)).toEqual(["quiet"]);
   });
@@ -72,11 +87,11 @@ describe("Memory data mapping", () => {
   });
 
   it("searches across sections, including orgs and topics the nav never lists", () => {
-    const groups = searchIndex(index(), "acme");
+    const groups = searchIndex(index(), "acme", null);
     expect(groups.people.map((e) => e.id)).toEqual(["late"]);
     expect(groups.others.map((e) => e.id)).toEqual(["acme"]);
-    expect(searchIndex(index(), "friday").decisions.map((d) => d.id)).toEqual(["d-new"]);
-    expect(searchIndex(index(), "Billing").others.map((e) => e.id)).toEqual(["topic"]);
+    expect(searchIndex(index(), "friday", null).decisions.map((d) => d.id)).toEqual(["d-new"]);
+    expect(searchIndex(index(), "Billing", null).others.map((e) => e.id)).toEqual(["topic"]);
   });
 });
 
@@ -312,7 +327,7 @@ describe("a page in the Wiki", () => {
     const page = await open({ ...memoryData({ index: state }), memoryEntity: async () => ({ ...late, owedBy: [], owedTo: state.promises }) }, /^Late Lee/);
     expect(await page.findByText("I owe · Due Dec 3")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Me" })).toBeNull();
-    expect(searchIndex(state, "me").people.map((p) => p.id)).not.toContain("said-me");
+    expect(searchIndex(state, "me", null).people.map((p) => p.id)).not.toContain("said-me");
   });
 
   it("says when a page could not be read, under its name, and reads it again", async () => {

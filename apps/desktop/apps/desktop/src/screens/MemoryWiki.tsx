@@ -69,19 +69,20 @@ function dueLabel(p: MemoryPromise, lang: Language, t: (key: StringKey) => strin
   if (!date) return null;
   return (isOverdue(p) ? `${t("memoryOverdue")} · ` : "") + fill(t("memoryDue"), { date });
 }
+const useOwnerName = () => useContext(MeetingHandoffContext)?.ownerName ?? null;
 /** What a promise is to the person using Arca, and who else is in it: who owes it first when it is between two others. */
 function sides(index: MemoryIndex, p: MemoryPromise, ownerName: string | null) {
   const mine = isOwnersPromise(index, p, ownerName);
   const forMe = !mine && isOwner(index, p.beneficiaryId, ownerName);
   // A side nobody named is a topic, not someone.
   const others = [...(mine ? [] : [p.promisorId]), ...(forMe ? [] : [p.beneficiaryId])]
-    .flatMap((id) => index.entries.filter((e) => e.id === id && e.kind !== "topic" && isListed(index, e)));
+    .flatMap((id) => index.entries.filter((e) => e.id === id && e.kind !== "topic" && isListed(index, e, ownerName)));
   return { label: mine ? "memoryIOwe" as const : forMe ? "memoryOwedToMe" as const : null, others };
 }
 /** A promise's grey line: "I owe · Hana Kim · Due Dec 25". Hana's own page leaves her name out, unless it says who owes whom. */
 function usePromiseLine(index: MemoryIndex) {
   const { t, lang } = useLanguage();
-  const ownerName = useContext(MeetingHandoffContext)?.ownerName ?? null;
+  const ownerName = useOwnerName();
   return (p: MemoryPromise, pageId?: string) => {
     const { label, others } = sides(index, p, ownerName);
     return [label && t(label), others.filter((e) => others.length > 1 || e.id !== pageId).map((e) => e.name).join(" → "), dueLabel(p, lang, t)].filter(Boolean).join(" · ");
@@ -267,8 +268,9 @@ function SegmentList({ memory, index, segment, noteRows, snap, selection, onOpen
   selection: Selection; onOpen: (s: Selection) => void;
 }) {
   const { t } = useLanguage();
+  const ownerName = useOwnerName();
   if (segment === "people" || segment === "projects") {
-    const { needsYou, rest } = buildSection(index, segment === "people" ? "person" : "project");
+    const { needsYou, rest } = buildSection(index, segment === "people" ? "person" : "project", ownerName);
     if (needsYou.length + rest.length + noteRows.length === 0) return <Empty text={t(segment === "people" ? "memoryEmptyPeople" : "memoryEmptyProjects")} />;
     return <>
       {needsYou.length > 0 && <Group title={t("memoryNeedsYou")}><EntityRows rows={needsYou} selection={selection} onOpen={onOpen} /></Group>}
@@ -398,7 +400,7 @@ function SearchList({ index, query, notes, noteHits, imported = [], mine = [], s
   index: MemoryIndex; query: string; notes: MemoryClaim[]; noteHits: NoteRow[]; imported?: ImportedDocument[]; mine?: MyNoteRow[]; snap: NotesSnapshot | null; selection: Selection; onOpen: (s: Selection) => void;
 }) {
   const { t, lang } = useLanguage();
-  const groups = searchIndex(index, query, notes);
+  const groups = searchIndex(index, query, useOwnerName(), notes);
   const row = (e: SectionRow | MemoryIndex["entries"][number]) => ({ ...e, promiseCount: 0, overdue: false });
   const total = groups.people.length + groups.projects.length + groups.others.length + groups.promises.length + groups.decisions.length + groups.notes.length + noteHits.length + imported.length + mine.length;
   if (total === 0) return <Empty text={t("memoryNoMatches")} />;
@@ -629,7 +631,7 @@ function BiographyPage({ day, index, snap, onOpen }: {
 
 function PromisePage({ index, promise, onOpen }: { index: MemoryIndex; promise: MemoryPromise; onOpen: (s: Selection) => void }) {
   const { t, lang } = useLanguage();
-  const { label, others } = sides(index, promise, useContext(MeetingHandoffContext)?.ownerName ?? null);
+  const { label, others } = sides(index, promise, useOwnerName());
   const due = dueLabel(promise, lang, t);
   const parts = [
     label && t(label),

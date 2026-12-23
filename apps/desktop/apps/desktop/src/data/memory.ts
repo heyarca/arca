@@ -1,5 +1,5 @@
 import type { ClaimPredicate, EventChannel } from "./brain";
-import { isMeetingOwner, isSelfWord } from "./meetingOwner";
+import { isMeetingOwner } from "./meetingOwner";
 
 // The local Brain as the Memory screen reads it: GET /v3/memory (index),
 // /v3/memory/entities/:id (one page), /v3/memory/search?q= (remembered notes).
@@ -162,22 +162,17 @@ export function comparePromises(a: MemoryPromise, b: MemoryPromise, now: Date = 
 export type SectionRow = MemoryEntryRow & { promiseCount: number; overdue: boolean };
 export type Section = { needsYou: SectionRow[]; rest: SectionRow[] };
 
-function openPromisesOf(entry: MemoryEntryRow, index: MemoryIndex): MemoryPromise[] {
-  return index.promises.filter((p) => p.status === "open" && (p.promisorId === index.ownerId || p.beneficiaryId === index.ownerId) && (entry.kind === "project"
-    ? p.projectIds.includes(entry.id)
-    : p.promisorId === entry.id || p.beneficiaryId === entry.id));
-}
-
 /** Whether an entry is about someone or something other than the person using Arca. A recording files what
- * they said under a person named "Me", apart from the owner's own entry. */
-export function isListed(index: Pick<MemoryIndex, "ownerId">, entry: { id: string; name: string }): boolean {
-  return entry.id !== index.ownerId && !isSelfWord(entry.name);
+ * they said under a person with their name, or "Me", apart from the owner's own entry. */
+export function isListed(index: MemoryIndex, entry: { id: string }, ownerName: string | null): boolean {
+  return !isOwner(index, entry.id, ownerName);
 }
 
-export function buildSection(index: MemoryIndex, kind: "person" | "project", now: Date = new Date()): Section {
+export function buildSection(index: MemoryIndex, kind: "person" | "project", ownerName: string | null, now: Date = new Date()): Section {
   const byRecent = (a: SectionRow, b: SectionRow) => (b.lastAt ?? -1) - (a.lastAt ?? -1) || a.name.localeCompare(b.name);
-  const rows = index.entries.filter((entry) => entry.kind === kind && isListed(index, entry)).map((entry) => {
-    const open = openPromisesOf(entry, index).sort((a, b) => comparePromises(a, b, now));
+  const theirs = openOwnerPromises(index, now, ownerName);
+  const rows = index.entries.filter((entry) => entry.kind === kind && isListed(index, entry, ownerName)).map((entry) => {
+    const open = theirs.filter((p) => entry.kind === "project" ? p.projectIds.includes(entry.id) : p.promisorId === entry.id || p.beneficiaryId === entry.id);
     return { row: { ...entry, promiseCount: open.length, overdue: open.some((p) => isOverdue(p, now)) }, first: open[0] };
   });
   const needsYou = rows.filter(({ row }) => row.promiseCount > 0).sort((a, b) =>
@@ -191,9 +186,10 @@ export function buildSection(index: MemoryIndex, kind: "person" | "project", now
 /** Whether an entry is the person using Arca. A recording files what they said under a person with their name, or "Me", never under the owner. */
 export function isOwner(index: MemoryIndex, id: string, ownerName: string | null): boolean {
   if (id === index.ownerId) return true;
-  // Someone the index has no name for could be anyone; isMeetingOwner reads a blank name as the owner's.
-  const name = entityName(index, id)?.trim();
-  return Boolean(name) && isMeetingOwner(name, ownerName ?? "");
+  // Someone the index has no name for could be anyone; isMeetingOwner reads a blank name as the owner's. A
+  // project or a company can have a person's name.
+  const entry = index.entries.find((entry) => entry.id === id);
+  return entry?.kind === "person" && Boolean(entry.name.trim()) && isMeetingOwner(entry.name, ownerName ?? "");
 }
 
 /** A promise the owner made. */
@@ -201,9 +197,11 @@ export function isOwnersPromise(index: MemoryIndex, promise: MemoryPromise, owne
   return isOwner(index, promise.promisorId, ownerName);
 }
 
+/** What the owner promised and what is promised to them. */
 export function openOwnerPromises(index: MemoryIndex, now: Date = new Date(), ownerName: string | null = null): MemoryPromise[] {
+  const owner = new Set([index.ownerId, ...index.entries.filter((entry) => isOwner(index, entry.id, ownerName)).map(({ id }) => id)]);
   return index.promises
-    .filter(p => p.status === "open" && (p.beneficiaryId === index.ownerId || isOwnersPromise(index, p, ownerName)))
+    .filter(p => p.status === "open" && (owner.has(p.beneficiaryId) || owner.has(p.promisorId)))
     .sort((a, b) => comparePromises(a, b, now));
 }
 
@@ -245,10 +243,10 @@ export type SearchGroups = {
   notes: MemoryClaim[];
 };
 
-export function searchIndex(index: MemoryIndex, query: string, notes: MemoryClaim[] = []): SearchGroups {
+export function searchIndex(index: MemoryIndex, query: string, ownerName: string | null, notes: MemoryClaim[] = []): SearchGroups {
   const needle = query.trim().toLocaleLowerCase();
   const has = (...values: (string | null | undefined)[]) => values.some((value) => value?.toLocaleLowerCase().includes(needle));
-  const entries = index.entries.filter((entry) => isListed(index, entry) && has(entry.name, entry.role, entry.org?.name));
+  const entries = index.entries.filter((entry) => isListed(index, entry, ownerName) && has(entry.name, entry.role, entry.org?.name));
   return {
     people: entries.filter((entry) => entry.kind === "person"),
     projects: entries.filter((entry) => entry.kind === "project"),
