@@ -795,6 +795,12 @@ TURN>>>"#,
 
     // ---- reads ----
 
+    pub(super) fn meeting_title(&self, id: &str) -> Option<String> {
+        let raw = std::fs::read(self.meetings.join(id).join("meeting.json")).ok()?;
+        let m: Value = serde_json::from_slice(&raw).ok()?;
+        m["notes"]["title"].as_str().map(str::to_owned)
+    }
+
     pub(super) fn source(&self, event_id: &str, span: &SourceSpan) -> Value {
         let Ok(event) = self.store.get_event(event_id) else {
             return Value::Null;
@@ -821,11 +827,7 @@ TURN>>>"#,
         // A meeting's event carries only its id; the title is the notes' own, so a to-do can link to the notes page.
         let meeting_id = event.source_ref["meetingId"].as_str();
         let title = meeting_id
-            .and_then(|id| {
-                let raw = std::fs::read(self.meetings.join(id).join("meeting.json")).ok()?;
-                let m: Value = serde_json::from_slice(&raw).ok()?;
-                m["notes"]["title"].as_str().map(str::to_owned)
-            })
+            .and_then(|id| self.meeting_title(id))
             .map_or_else(|| event.source_ref["title"].clone(), Value::String);
         json!({"eventId": event.id, "channel": event.channel.as_str(), "occurredAt": event.occurred_at,
                "threadId": event.source_ref["threadId"], "meetingId": meeting_id, "title": title,

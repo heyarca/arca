@@ -70,7 +70,7 @@ pub(in crate::desktop_chat) fn only_owner(assignee: &str, owners: &[String]) -> 
 }
 
 /// Lower case, single spaces, and composed Hangul: a decomposed 민성 is the same name.
-fn normalize(text: &str) -> String {
+pub(super) fn normalize(text: &str) -> String {
     compose(text)
         .to_lowercase()
         .split_whitespace()

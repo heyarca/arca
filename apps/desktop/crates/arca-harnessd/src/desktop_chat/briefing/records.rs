@@ -18,6 +18,11 @@ const MAX_CLAIMS_PER_KEYWORD: usize = 3;
 #[derive(Debug, Clone, PartialEq)]
 pub(in crate::desktop_chat) struct Commitment {
     pub id: String,
+    pub seq: i64,
+    pub occurred_at: i64,
+    pub meeting_id: Option<String>,
+    /// A person on the other side of the owner's promise, or the person who owes the owner.
+    pub counterpart: Option<String>,
     /// Its due date as stored; any change makes it news again.
     pub revision: String,
     /// When it falls due, or None when it has no date.
@@ -100,7 +105,13 @@ pub(in crate::desktop_chat) fn commitments(
 ) -> Result<Vec<Commitment>, super::Failure> {
     let reviews = memory.review_ids().ok_or(FAILED)?;
     let promises = memory.store.list_promises(None).map_err(|_| FAILED)?;
-    visible_commitments(memory, names, now_ms, &promises, &reviews)
+    let mut titles = std::collections::HashMap::new();
+    visible_commitments(memory, names, now_ms, &promises, &reviews, |id| {
+        titles
+            .entry(id.to_owned())
+            .or_insert_with(|| memory.meeting_title(id))
+            .clone()
+    })
 }
 
 pub(in crate::desktop_chat) fn visible_commitments(
@@ -109,6 +120,7 @@ pub(in crate::desktop_chat) fn visible_commitments(
     now_ms: i64,
     promises: &[Promise],
     reviews: &std::collections::HashSet<String>,
+    mut title: impl FnMut(&str) -> Option<String>,
 ) -> Result<Vec<Commitment>, super::Failure> {
     let mut rows = vec![];
     for p in promises {
@@ -126,26 +138,48 @@ pub(in crate::desktop_chat) fn visible_commitments(
         };
         let recording = event.channel == arca_brain::EventChannel::Recording
             || event.source_ref["meetingId"].is_string();
-        let (who, mine) = if p.promisor_id == memory.owner {
-            (String::new(), Some(true))
+        let (who, mine, counterpart) = if p.promisor_id == memory.owner {
+            (String::new(), Some(true), Some(p.beneficiary_id.clone()))
         } else {
             let Ok(entity) = memory.store.get_entity(&p.promisor_id) else {
                 continue;
             };
             let name = entity.display_name;
-            let mine = if recording {
+            // A self word in somebody else's speech does not identify the beneficiary.
+            let to_owner = p.beneficiary_id == memory.owner
+                || memory.store.get_entity(&p.beneficiary_id).is_ok_and(|e| {
+                    e.kind == arca_brain::EntityKind::Person
+                        && !is_owner(&e.display_name, "")
+                        && mine(&e.display_name, names) == Some(true)
+                });
+            let mine = if recording || to_owner {
                 Some(false)
             } else {
                 mine(&name, names)
             };
-            (name, mine)
+            let counterpart = if mine == Some(true) {
+                Some(p.beneficiary_id.clone())
+            } else if to_owner && entity.kind == arca_brain::EntityKind::Person {
+                Some(p.promisor_id.clone())
+            } else {
+                None
+            };
+            (name, mine, counterpart)
         };
-        let source = memory.source(&p.source_event_id, &p.source_span);
-        let from = source["title"]
+        let meeting_id = event.source_ref["meetingId"]
             .as_str()
+            .or(recording.then_some(event.source_object.as_str()));
+        let from = meeting_id
+            .and_then(&mut title)
+            .as_deref()
+            .or_else(|| event.source_ref["title"].as_str())
             .map(|t| clip(t, 80))
             .filter(|t| !t.is_empty() && !crate::desktop_chat::todos::is_todo_event(&event));
         rows.push(Commitment {
+            seq: p.seq,
+            occurred_at: event.occurred_at,
+            meeting_id: meeting_id.map(str::to_owned),
+            counterpart,
             revision: due_revision(p),
             at: due_instant(p),
             day: p
@@ -174,7 +208,13 @@ pub(in crate::desktop_chat) fn unchanged(
     if told.is_empty() {
         return true;
     }
-    let Ok(open) = commitments(memory, &[], now_ms) else {
+    let Some(reviews) = memory.review_ids() else {
+        return false;
+    };
+    let Ok(rows) = memory.store.list_promises(None) else {
+        return false;
+    };
+    let Ok(open) = visible_commitments(memory, &[], now_ms, &rows, &reviews, |_| None) else {
         return false;
     };
     told.iter()

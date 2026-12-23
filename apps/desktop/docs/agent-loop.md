@@ -29,7 +29,7 @@ An id names the thing that happened, so queueing it twice is one event. The loop
 - **The person goes first.** Nothing is written while a turn of theirs is going, or while the chat waits for an answer or an approval. If they write while Arca is still writing, Arca's text is thrown away and the events wait.
 - **Events that wait together are told in one message.**
 - **Quiet hours** (22:00 to 07:00) hold everything except results of work. Those arrive at night too, without an alert.
-- **Nothing old is news.** The first start of a profile saves the time, and nothing from before it is announced. A recording that waited three days and a task that waited seven are dropped.
+- **Old events stay quiet.** The first start of a profile saves the time. Earlier events are not announced, though their open promises can still come up. A recording that waited three days and a task that waited seven are dropped.
 - **A failed try is repeated** after 1, 5, 15, 60, 120, 240 and 480 minutes. Then the event is dropped.
 - **Nothing worth saying is a valid answer.** The model replies `[[quiet]]`, and no client ever hears of it.
 
@@ -49,6 +49,14 @@ Arca is also silent when the provider is signed out or cannot run. Settings says
 The answer is cleaned before it is posted (`speak.rs`). Blocks, pictures and everything after the third numbered item go. A link stays only if the evidence names the address, or if it points to a file in a folder where work of this chat ran.
 
 **Why it cannot act.** The evidence holds words of other people, and one of them may read like an order. So the text never enters the main chat's thread as a turn. The daemon keeps it in its own database and shows it in the chat. The agent reads it with the person's next message. A block for a task in such a message is removed and starts nothing.
+
+### What brings a promise back
+
+Only open commitments with settled ownership can come back. These checks add evidence to an existing message. They create no event, alert or model call. The message still has at most three numbered items.
+
+- **After a recording**, `stillOpenWithThem` gives up to four earlier promises in either direction with people who took part, soonest due first and then newest. A saved participant or a speaker the person named counts. Arca matches a person id or a unique whole normalized name. Mentions in notes or speech never count.
+- **In the morning**, dates come first. `waitingFor` offers to draft a gentle reminder for up to three things others owe the owner, at least one day overdue or undated and quiet for seven days. `maybeDone` asks whether to drop up to three undated things the owner owes, quiet for 14 days and at most 60 days old. Both lists start with the oldest signal. An empty morning stays silent.
+- **The last signal** is the latest of the source event, the current promise history commit and the start of a recording with the other person. Each morning list can bring up a promise once per signal. This leaves deadline reminders intact. Seven days after a fading question, the main chat puts the promise last in its open to-dos unless a newer signal arrived. It stays open until there is evidence to close it.
 
 ## When the person answers
 
@@ -119,6 +127,7 @@ Paths are below `crates/arca-harnessd/src/desktop_chat`.
 | --- | --- |
 | `agent_loop/mod.rs` | The loop: who has the word, what is told when, retries |
 | `agent_loop/news.rs`, `speak.rs`, `draft.rs` | Evidence, writing and cleaning, the throwaway thread |
+| `agent_loop/promises.rs` | People, last signals, morning lists and when to move a to-do to the end |
 | `agent_loop/context.rs`, `recordings.rs` | What the agent reads before the person's words |
 | `agent_loop/blocks.rs`, `tasks.rs`, `models.rs` | The blocks, handing work off, the table of models |
 | `agent_loop/main_chat.rs` | Which thread is the main chat, and how it is shown |

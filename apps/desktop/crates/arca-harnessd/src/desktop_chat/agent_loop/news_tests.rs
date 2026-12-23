@@ -39,7 +39,7 @@ fn a_recording_brings_the_owners_items_with_the_date_the_ledger_has() {
         {"who":"민성","what":"견적서","due":"2026-12-24","receipt":"moved"},
         {"who":"민성","what":"끝낸 일","due":null,"receipt":"done"},
         {"who":"지현","what":"도면","due":null}]}});
-    let of = |names: &[String]| recording(&saved(&m), names, &ledger, &tz);
+    let of = |names: &[String]| recording(&saved(&m), names, &ledger, &tz, &[]);
     let mine = of(&["박민성".to_owned()]);
     assert_eq!(
         mine["unclearWhose"],
@@ -58,7 +58,7 @@ fn a_recording_brings_the_owners_items_with_the_date_the_ledger_has() {
     // One the ledger has as theirs is, whatever the recording calls them.
     let m = json!({"createdAt":NOW,"phase":"complete","notes":{"title":"회의","promises":[
         {"who":"Speaker 1","what":"초안","due":null,"receipt":"filed"}]}});
-    let filed = recording(&saved(&m), &[], &ledger, &tz);
+    let filed = recording(&saved(&m), &[], &ledger, &tz, &[]);
     assert_eq!(filed["theirToDos"][0]["what"], "초안");
 }
 
@@ -66,7 +66,13 @@ fn a_recording_brings_the_owners_items_with_the_date_the_ledger_has() {
 fn a_transcript_without_notes_brings_what_was_said() {
     let m = json!({"createdAt":NOW,"phase":"transcriptReady","segments":[
         {"startMs":0,"text":"시작할게요"},{"startMs":60_000,"text":"끝낼게요"}]});
-    let data = recording(&saved(&m), &[], &Ledger(HashMap::new()), &TimeZone::UTC);
+    let data = recording(
+        &saved(&m),
+        &[],
+        &Ledger(HashMap::new()),
+        &TimeZone::UTC,
+        &[],
+    );
     assert_eq!(
         data["saidInIt"],
         json!(["[0:00] 시작할게요", "[1:00] 끝낼게요"])
@@ -199,14 +205,14 @@ async fn open_or_unreadable_reviews_never_reach_morning_deadline_or_chat() {
                 .execute_batch("ALTER TABLE review_candidates RENAME TO unavailable")
                 .unwrap();
         }
-        let (open, ledger) = Ledger::read(&f.s.memory, &[], NOW, &TimeZone::UTC).unwrap();
+        let (open, ledger) = Ledger::read(&f.s.memory, &[], NOW, &TimeZone::UTC, &[]).unwrap();
         assert!(open.is_empty());
         {
             let store = f.s.briefing.store.lock().unwrap();
             assert!(due_today(&open, &store, NOW).is_empty());
             assert!(due_soon(&open, &store, NOW, &TimeZone::UTC).is_empty());
         }
-        let evidence = recording(&saved(&m), &[], &ledger, &TimeZone::UTC);
+        let evidence = recording(&saved(&m), &[], &ledger, &TimeZone::UTC, &[]);
         assert_eq!(evidence["theirToDos"], json!([]));
         assert_eq!(evidence["otherPeoplesToDos"], json!([]));
         assert_eq!(evidence["unclearWhose"][0]["what"], "Send paper");
@@ -226,4 +232,586 @@ async fn open_or_unreadable_reviews_never_reach_morning_deadline_or_chat() {
             readable
         );
     }
+}
+
+// Give the synthetic ledger's commit clock the same time as the movable loop clock.
+fn changed_at(f: &Fixture, p: &arca_brain::Promise, at: i64) {
+    let db = rusqlite::Connection::open(f.dir.path().join("brain.sqlite3")).unwrap();
+    assert_eq!(
+        db.execute("UPDATE commits SET recorded_at=? WHERE seq=?", [at, p.seq])
+            .unwrap(),
+        1
+    );
+}
+
+fn person(f: &Fixture, name: &str) -> String {
+    f.s.memory
+        .store
+        .create_entity(
+            &brain::commit("person", &uuid::Uuid::new_v4().to_string()),
+            arca_brain::EntityKind::Person,
+            name,
+        )
+        .unwrap()
+        .value
+        .id
+}
+
+fn owed(
+    f: &Fixture,
+    who: &str,
+    to: &str,
+    what: &str,
+    at: i64,
+    due: Option<i64>,
+    source: Value,
+) -> arca_brain::Promise {
+    use arca_brain::{EventChannel, EventTrust, NewEvent, NewPromise, SourceSpan};
+    let store = &f.s.memory.store;
+    let event = store
+        .record_event(
+            &brain::commit("source", what),
+            NewEvent {
+                channel: EventChannel::Recording,
+                source_account: "local".into(),
+                source_object: what.into(),
+                source_revision: "1".into(),
+                segment_key: "body".into(),
+                thread_key: None,
+                occurred_at: at,
+                trust: EventTrust::Direct,
+                source_ref: source,
+                content_hash: hash(what),
+            },
+        )
+        .unwrap()
+        .value;
+    let p = store
+        .add_promise(
+            &brain::commit("owed", what),
+            NewPromise {
+                commitment_key: hash(what),
+                promisor_id: who.into(),
+                beneficiary_id: to.into(),
+                action: what.into(),
+                source_event_id: event.id,
+                source_span: SourceSpan::Record,
+                due: due.map(DueSpec::At),
+            },
+            None,
+        )
+        .unwrap()
+        .value;
+    changed_at(f, &p, at);
+    p
+}
+
+async fn evidence(f: &Fixture, events: &[Event], at: i64) -> News {
+    f.at(at);
+    let settings = f.s.briefing.settings().unwrap().1;
+    gather(&f.s, &settings, events, f.s.briefing.clock().now_ms())
+        .await
+        .unwrap()
+}
+
+async fn morning_at(f: &Fixture, at: i64) -> News {
+    let event = super::super::ask_morning(&f.s.briefing, "sample").unwrap();
+    evidence(f, &[event], at).await
+}
+
+fn actions<'a>(data: &'a Value, key: &str) -> Vec<&'a str> {
+    data[key]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["what"].as_str().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn only_people_present_bring_earlier_promises_in_both_directions() {
+    let f = Fixture::new(json!([codex()]));
+    let me = &f.s.memory.owner;
+    let dana = person(&f, "Dana Lee");
+    let alex = person(&f, "Alex");
+    let other = person(&f, "Alex");
+    let lee = person(&f, "Lee");
+    let pat = person(&f, "Pat");
+    let id = f.recording("Pat",json!({"participants":[{"name":"  DANA   lee "},{"name":"Alex"}],
+        "segments":[{"text":"Pat and Lee will send this"}],"notes":{"title":"Pat","tldr":"Pat sent the quote."}}));
+    let old = f.recording("Kickoff", json!({"createdAt":NOW-20*DAY}));
+    let from = json!({"meetingId":old});
+    owed(&f, me, &dana, "send", NOW - 5 * DAY, None, from.clone());
+    owed(
+        &f,
+        &dana,
+        me,
+        "receive",
+        NOW - 9 * DAY,
+        Some(NOW + HOUR),
+        from.clone(),
+    );
+    for (id, what) in [
+        (&alex, "ambiguous"),
+        (&other, "other"),
+        (&lee, "partial"),
+        (&pat, "mentioned"),
+    ] {
+        owed(&f, me, id, what, NOW - DAY, None, from.clone());
+    }
+    owed(
+        &f,
+        me,
+        &dana,
+        "same",
+        NOW - HOUR,
+        None,
+        json!({"meetingId":id}),
+    );
+    let p = owed(&f, me, &dana, "unclear", NOW - 21 * DAY, None, from.clone());
+    f.s.memory
+        .store
+        .open_review(
+            &brain::commit("review", &p.id),
+            "promise_owner",
+            &p.id,
+            "ask",
+        )
+        .unwrap();
+    let event = |id: &str| {
+        super::super::recording_finished(&f.s, id.parse().unwrap(), "notes");
+        f.event(&format!("recording:{id}:notes"))
+    };
+    let news = evidence(&f, &[event(&id)], NOW).await;
+    let key = "stillOpenWithThem";
+    assert_eq!(actions(&news.data[0], key), ["receive", "send"]);
+    let list = &news.data[0][key];
+    assert_eq!(list[0]["who"], "Dana Lee");
+    assert_eq!(list[0]["to"], "the owner");
+    assert_eq!(list[1]["who"], "the owner");
+    assert_eq!(list[1]["with"], "Dana Lee");
+    assert_eq!(list[1]["source"], "Kickoff");
+    assert!(list[0]["due"].is_string());
+    let next = f.recording(
+        "Next",
+        json!({"participants":[{"name":"Alex","personId":alex}]}),
+    );
+    for (n, days, due) in [
+        ("first", 10, Some(NOW)),
+        ("second", 8, Some(NOW + DAY)),
+        ("third", 2, None),
+        ("last", 20, None),
+    ] {
+        owed(&f, me, &alex, n, NOW - days * DAY, due, from.clone());
+    }
+    let news = evidence(&f, &[event(&next)], NOW).await;
+    assert_eq!(
+        actions(&news.data[0], key),
+        ["first", "second", "ambiguous", "third"]
+    );
+    assert_eq!(f.s.memory.store.list_people().unwrap().len(), 6);
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn only_confirmed_speakers_on_current_turns_count_and_edits_refresh_the_cache() {
+    let f = Fixture::new(json!([codex()]));
+    let dana = person(&f, "Dana");
+    owed(
+        &f,
+        &dana,
+        &f.s.memory.owner,
+        "quote",
+        NOW - 10 * DAY,
+        None,
+        chat("Old"),
+    );
+    let id = f.recording(
+        "Call",
+        json!({"choice":{},"notes":null,"transcriptionMs":0,"notesMs":0,
+        "segments":[{"text":"Dana","startMs":0,"endMs":1000,"channel":"system"}]}),
+    );
+    super::super::recording_finished(&f.s, id.parse().unwrap(), "transcript");
+    let events = [f.event(&format!("recording:{id}:transcript"))];
+    let key = "stillOpenWithThem";
+    assert!(actions(&evidence(&f, &events, NOW).await.data[0], key).is_empty());
+    let path = f.dir.path().join("meetings").join(id).join("speakers.json");
+    std::fs::write(path,json!({"names":{"source:system":"Dana","source:mic":"Someone else"},"voices":{},"turns":{}}).to_string()).unwrap();
+    assert_eq!(
+        actions(&evidence(&f, &events, NOW).await.data[0], key),
+        ["quote"]
+    );
+}
+
+#[tokio::test]
+async fn morning_thresholds_include_the_boundary_and_reject_self_words_and_open_reviews() {
+    let f = Fixture::new(json!([codex()]));
+    f.settings(|s| s.display_name = "Dana Lee".into());
+    let me = &f.s.memory.owner;
+    let alex = person(&f, "Alex");
+    let named = person(&f, "Dana Lee");
+    let src = || chat("Kickoff");
+    owed(
+        &f,
+        &alex,
+        &named,
+        "overdue",
+        NOW - 20 * DAY,
+        Some(NOW - DAY),
+        src(),
+    );
+    owed(&f, &alex, me, "quiet", NOW - 7 * DAY, None, src());
+    owed(
+        &f,
+        &alex,
+        me,
+        "future",
+        NOW - 20 * DAY,
+        Some(NOW + HOUR),
+        src(),
+    );
+    owed(&f, me, &alex, "old", NOW - 60 * DAY, None, src());
+    owed(&f, me, &alex, "fade", NOW - 14 * DAY, None, src());
+    for word in ["Me", "나", "I", "Other"] {
+        owed(
+            &f,
+            &alex,
+            &person(&f, word),
+            word,
+            NOW - 30 * DAY,
+            None,
+            src(),
+        );
+    }
+    for (who, to, what) in [(me, &alex, "unsure mine"), (&alex, me, "unsure theirs")] {
+        let p = owed(&f, who, to, what, NOW - 25 * DAY, None, src());
+        f.s.memory
+            .store
+            .open_review(
+                &brain::commit("review", &p.id),
+                "promise_owner",
+                &p.id,
+                "ask",
+            )
+            .unwrap();
+    }
+    let before = morning_at(&f, NOW - 1).await;
+    assert!(actions(&before.data[0], "waitingFor").is_empty());
+    assert_eq!(actions(&before.data[0], "maybeDone"), ["old"]);
+    let at = morning_at(&f, NOW).await;
+    assert_eq!(actions(&at.data[0], "waitingFor"), ["overdue", "quiet"]);
+    assert_eq!(actions(&at.data[0], "maybeDone"), ["old", "fade"]);
+    let after = morning_at(&f, NOW + 1).await;
+    assert_eq!(actions(&after.data[0], "waitingFor"), ["overdue", "quiet"]);
+    assert_eq!(actions(&after.data[0], "maybeDone"), ["fade"]);
+    assert_eq!(after.data[0]["due"], json!([]));
+}
+
+#[tokio::test]
+async fn oldest_signals_win_and_each_morning_list_is_bounded_even_when_events_coincide() {
+    let f = Fixture::new(json!([codex()]));
+    let me = &f.s.memory.owner;
+    let alex = person(&f, "Alex");
+    for days in [20, 17, 40, 35, 28] {
+        owed(
+            &f,
+            &alex,
+            me,
+            &format!("in {days}"),
+            NOW - days * DAY,
+            None,
+            chat("A"),
+        );
+        owed(
+            &f,
+            me,
+            &alex,
+            &format!("out {days}"),
+            NOW - days * DAY,
+            None,
+            chat("B"),
+        );
+    }
+    let p = owed(
+        &f,
+        me,
+        &alex,
+        "due",
+        NOW - 25 * DAY,
+        Some(NOW + HOUR),
+        chat("C"),
+    );
+    let a = super::super::ask_morning(&f.s.briefing, "a").unwrap();
+    let b = super::super::ask_morning(&f.s.briefing, "b").unwrap();
+    let news = evidence(&f, &[a, b], NOW).await;
+    assert_eq!(news.data.len(), 1);
+    assert_eq!(
+        actions(&news.data[0], "waitingFor"),
+        ["in 40", "in 35", "in 28"]
+    );
+    assert_eq!(
+        actions(&news.data[0], "maybeDone"),
+        ["out 40", "out 35", "out 28"]
+    );
+    assert_eq!(news.told.deadlines[0].0, p.id);
+    assert_eq!(news.checked.len(), 7);
+}
+
+#[tokio::test]
+async fn a_new_history_commit_or_meeting_restarts_the_clock_and_deadlines_still_work() {
+    let f = Fixture::new(json!([codex()]));
+    f.main("codex").await;
+    f.rules(json!([{"when":"colleague of","reply":"Still needed?"}]));
+    let me = &f.s.memory.owner;
+    let alex = person(&f, "Alex");
+    let mine = owed(&f, me, &alex, "outline", NOW - 21 * DAY, None, chat("A"));
+    let theirs = owed(&f, &alex, me, "report", NOW - 17 * DAY, None, chat("B"));
+    super::super::ask_morning(&f.s.briefing, "first").unwrap();
+    f.pass().await;
+    assert_eq!(f.prompts().len(), 1);
+    let f = f.restart().await;
+    {
+        let store = f.s.briefing.store.lock().unwrap();
+        assert!(
+            store
+                .dedup_seen(&mine.id, &format!("fade:{}", NOW - 21 * DAY))
+                .unwrap()
+        );
+        assert!(
+            store
+                .dedup_seen(&theirs.id, &format!("silence:{}", NOW - 17 * DAY))
+                .unwrap()
+        );
+    }
+    f.at(NOW + DAY);
+    f.pass().await;
+    assert_eq!(f.prompts().len(), 1);
+    assert_eq!(
+        f.event("morning:2026-12-23").reason.as_deref(),
+        Some("nothingNew")
+    );
+    let met = NOW + 2 * DAY;
+    f.recording(
+        "Met",
+        json!({"createdAt":met,"participants":[{"name":"Alex"}]}),
+    );
+    f.recording(
+        "Mention",
+        json!({"createdAt":met+1,"segments":[{"text":"Alex"}]}),
+    );
+    let edit =
+        f.s.memory
+            .store
+            .set_promise_due(
+                &brain::commit("move", &theirs.id),
+                &theirs.id,
+                theirs.seq,
+                Some(DueSpec::At(met + DAY)),
+            )
+            .unwrap()
+            .value;
+    let edit =
+        f.s.memory
+            .store
+            .set_promise_due(&brain::commit("clear", &edit.id), &edit.id, edit.seq, None)
+            .unwrap()
+            .value;
+    changed_at(&f, &edit, met + HOUR);
+    let after = met + HOUR + 7 * DAY;
+    assert!(morning_at(&f, after - 1).await.data.is_empty());
+    let again = morning_at(&f, after).await;
+    assert_eq!(
+        again.told.signals,
+        [(theirs.id, format!("silence:{}", met + HOUR))]
+    );
+    f.s.briefing
+        .store
+        .lock()
+        .unwrap()
+        .note_told(&again.told, "sent", after)
+        .unwrap();
+    assert!(morning_at(&f, met + 14 * DAY - 1).await.data.is_empty());
+    let again = morning_at(&f, met + 14 * DAY).await;
+    assert_eq!(
+        again.told.signals,
+        [(mine.id.clone(), format!("fade:{met}"))]
+    );
+    let now = met + 14 * DAY;
+    f.s.memory
+        .store
+        .set_promise_due(
+            &brain::commit("deadline", &mine.id),
+            &mine.id,
+            mine.seq,
+            Some(DueSpec::At(now + HOUR)),
+        )
+        .unwrap();
+    let open = records::commitments(&f.s.memory, &[], now).unwrap();
+    let store = f.s.briefing.store.lock().unwrap();
+    assert_eq!(due_soon(&open, &store, now, &TimeZone::UTC)[0].id, mine.id);
+}
+
+#[tokio::test]
+async fn a_fade_question_folds_only_after_a_week_and_new_contact_unfolds_it() {
+    let f = Fixture::new(json!([codex()]));
+    let main = f.main("codex").await;
+    let me = &f.s.memory.owner;
+    let alex = person(&f, "Alex");
+    let other = person(&f, "Other");
+    let p = owed(&f, me, &alex, "first", NOW - 20 * DAY, None, chat("A"));
+    changed_at(&f, &p, NOW - 21 * DAY);
+    owed(&f, me, &other, "second", NOW - DAY, None, chat("B"));
+    owed(
+        &f,
+        me,
+        &other,
+        "overdue",
+        NOW - 25 * DAY,
+        Some(NOW - 10 * DAY),
+        chat("C"),
+    );
+    let news = morning_at(&f, NOW).await;
+    assert_eq!(
+        news.told.signals,
+        [(p.id.clone(), format!("fade:{}", NOW - 20 * DAY))]
+    );
+    f.s.briefing
+        .store
+        .lock()
+        .unwrap()
+        .note_told(&news.told, "quiet", NOW)
+        .unwrap();
+    assert_eq!(morning_at(&f, NOW).await.told.signals, news.told.signals);
+    f.s.briefing
+        .store
+        .lock()
+        .unwrap()
+        .note_told(&news.told, "sent", NOW)
+        .unwrap();
+    let thread = f.s.detail(&main).await.unwrap();
+    let order = async |at| {
+        f.at(at);
+        let lines = super::super::context::context(&f.s, &main, "hello", &thread)
+            .await
+            .lines;
+        let start = lines
+            .iter()
+            .position(|l| l.starts_with("Open to-dos"))
+            .unwrap();
+        lines[start + 1..start + 4]
+            .iter()
+            .map(|s| s.split_whitespace().nth(1).unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let normal = ["first", "second", "overdue"];
+    assert_eq!(order(NOW + 7 * DAY - 1).await, normal);
+    assert_eq!(order(NOW + 7 * DAY).await, ["second", "overdue", "first"]);
+    assert_eq!(
+        order(NOW + 7 * DAY + 1).await,
+        ["second", "overdue", "first"]
+    );
+    f.recording("Call", json!({"participants":[{"name":"Alex"}]}));
+    assert_eq!(order(NOW + 8 * DAY).await, normal);
+    assert_eq!(
+        records::commitments(&f.s.memory, &[], NOW + 8 * DAY)
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
+#[tokio::test]
+async fn finished_or_rescheduled_while_writing_cancels_the_morning_without_spending_a_signal() {
+    use super::super::fixture::until;
+    for finish in [true, false] {
+        let f = Fixture::new(json!([codex()]));
+        f.main("codex").await;
+        f.rules(json!([{"when":"colleague of","reply":"Check the draft?","hold":"go"}]));
+        let me = &f.s.memory.owner;
+        let alex = person(&f, "Alex");
+        let (who, to) = if finish { (&alex, me) } else { (me, &alex) };
+        let p = owed(&f, who, to, "draft", NOW - 22 * DAY, None, chat("Kickoff"));
+        let event = super::super::ask_morning(&f.s.briefing, "write").unwrap();
+        let s = f.s.clone();
+        let writing = tokio::spawn(async move { super::super::pass(&s).await });
+        until("the model to start", || !f.prompts().is_empty()).await;
+        let command = brain::commit("update", &p.id);
+        if finish {
+            let evidence = arca_brain::Citation {
+                event_id: p.source_event_id,
+                span: arca_brain::SourceSpan::Record,
+            };
+            f.s.memory
+                .store
+                .set_promise_state(
+                    &command,
+                    &p.id,
+                    p.seq,
+                    arca_brain::PromiseState::Done { evidence },
+                )
+                .unwrap();
+        } else {
+            f.s.memory
+                .store
+                .set_promise_due(&command, &p.id, p.seq, Some(DueSpec::At(NOW + 4 * DAY)))
+                .unwrap();
+        }
+        f.touch("go");
+        writing.await.unwrap().unwrap();
+        assert_eq!(f.event(&event.id).status, "waiting");
+        f.pass().await;
+        assert!(f.messages().is_empty());
+        assert_eq!(f.event(&event.id).reason.as_deref(), Some("nothingNew"));
+        let key = if finish { "silence" } else { "fade" };
+        assert!(
+            !f.s.briefing
+                .store
+                .lock()
+                .unwrap()
+                .dedup_seen(&p.id, &format!("{key}:{}", NOW - 22 * DAY))
+                .unwrap()
+        );
+    }
+}
+
+#[tokio::test]
+async fn due_and_waiting_win_over_the_same_items_in_a_recording() {
+    let f = Fixture::new(json!([codex()]));
+    let me = &f.s.memory.owner;
+    let alex = person(&f, "Alex");
+    let due = owed(
+        &f,
+        me,
+        &alex,
+        "estimate",
+        NOW - 10 * DAY,
+        Some(NOW + HOUR),
+        chat("First"),
+    );
+    owed(
+        &f,
+        &alex,
+        me,
+        "reply",
+        NOW - 10 * DAY,
+        Some(NOW - DAY),
+        chat("First"),
+    );
+    let id = f.recording(
+        "Next",
+        json!({"participants":[{"name":"Alex"}],
+        "notes":{"title":"Next","promises":[{"what":"estimate","receipt":due.id}]}}),
+    );
+    super::super::recording_finished(&f.s, id.parse().unwrap(), "notes");
+    let events = [
+        f.event(&format!("recording:{id}:notes")),
+        super::super::ask_morning(&f.s.briefing, "now").unwrap(),
+    ];
+    let news = evidence(&f, &events, NOW).await;
+    assert_eq!(news.data.len(), 2);
+    assert_eq!(news.data[0]["due"].as_array().unwrap().len(), 1);
+    assert_eq!(actions(&news.data[0], "waitingFor"), ["reply"]);
+    assert_eq!(news.data[1]["stillOpenWithThem"], json!([]));
+    assert_eq!(news.data[1]["theirToDos"], json!([]));
+    assert_eq!(news.checked.len(), 2);
 }

@@ -656,6 +656,18 @@ impl BrainStore {
         })
     }
 
+    /// Commit times of the current promise_history rows, keyed by their sequence.
+    pub fn promise_change_times(&self) -> Result<std::collections::HashMap<i64, i64>, BrainError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT c.seq, c.recorded_at FROM current_promises p
+             JOIN commits c ON c.seq = p.seq WHERE p.status IN ('open', 'snoozed')",
+        )?;
+        Ok(stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?)
+    }
+
     /// Every recorded transition of one promise, oldest first.
     pub fn promise_history(&self, promise_id: &str) -> Result<Vec<PromiseHistoryRow>, BrainError> {
         self.with_tx(|tx, _| {

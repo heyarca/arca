@@ -20,6 +20,7 @@ mod main_chat;
 pub(super) mod models;
 mod news;
 mod owner;
+mod promises;
 mod recordings;
 mod speak;
 mod tasks;
@@ -498,7 +499,7 @@ async fn compose(
     let text =
         speak::clean(&reply, &known).ok_or(Failure("the model answered with nothing usable"))?;
     // It may have taken a while: a run may be going now, or a to-do may be done or moved.
-    let changed = !records::unchanged(&s.memory, &news.told.deadlines, now);
+    let changed = !records::unchanged(&s.memory, &news.checked, now);
     if changed || busy(&s.detail(&main).await?) {
         return Ok(Written::Later);
     }

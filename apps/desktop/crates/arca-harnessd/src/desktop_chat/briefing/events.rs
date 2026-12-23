@@ -98,6 +98,8 @@ pub(in crate::desktop_chat) struct ArcaMessage {
 pub(in crate::desktop_chat) struct Told {
     /// Commitments with the due date they were told with; a changed date can be told again.
     pub deadlines: Vec<(String, String)>,
+    /// Silence and fading use a signal timestamp, independent of the deadline.
+    pub signals: Vec<(String, String)>,
     /// Fingerprints of web pages and memories.
     pub content: Vec<String>,
 }
@@ -375,7 +377,9 @@ impl Store {
 }
 
 fn record(tx: &rusqlite::Transaction<'_>, told: &Told, by: &str, now: i64) -> rusqlite::Result<()> {
-    for (promise, due) in &told.deadlines {
+    // A quiet draft never asked the person whether to drop a promise.
+    let signals = told.signals.iter().filter(|_| by != "quiet");
+    for (promise, due) in told.deadlines.iter().chain(signals) {
         tx.execute(
             "INSERT OR IGNORE INTO briefing_dedup (promise_id, due_revision, slot, recorded_at) VALUES (?1, ?2, ?3, ?4)",
             params![promise, due, by, now],

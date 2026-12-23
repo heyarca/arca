@@ -21,7 +21,7 @@ pub(super) struct Annotations {
     turn_names: BTreeMap<String, String>,
 }
 
-pub(super) const FILE_NAME: &str = "speakers.json";
+pub(in crate::desktop_chat) const FILE_NAME: &str = "speakers.json";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -364,6 +364,23 @@ fn resolved(m: &Meeting, keys: &[String], annotations: &Annotations) -> Vec<Spea
             }
             speaker
         })
+        .collect()
+}
+
+/// Only explicit edits that still apply to a turn in this transcript.
+pub(in crate::desktop_chat) fn confirmed_names(meeting: &Value, path: &FsPath) -> Vec<String> {
+    let Ok(annotations) = read::<Annotations>(path) else {
+        return vec![];
+    };
+    let Ok(m) = Meeting::deserialize(meeting) else {
+        return vec![];
+    };
+    resolved(&m, &keys(&m), &annotations)
+        .into_iter()
+        .filter(|speaker| speaker.edited)
+        .filter_map(|speaker| speaker.name)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
         .collect()
 }
 

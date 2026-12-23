@@ -86,7 +86,7 @@ fn task_line(t: &Task, now: i64) -> String {
 }
 
 /// `2026-12-24 (Thu)`, with the time when the due date has one.
-fn due(c: &Commitment, tz: &TimeZone) -> Option<String> {
+pub(super) fn due(c: &Commitment, tz: &TimeZone) -> Option<String> {
     match &c.day {
         Some(day) => {
             let date: jiff::civil::Date = day.parse().ok()?;
@@ -200,11 +200,22 @@ fn local(
         out.extend(tasks);
     }
     let names = records::owner_names(&s.state, &s.memory, settings);
-    let (mut todos, ledger) = Ledger::read(&s.memory, &names, now, tz).unwrap_or_default();
+    let rows = recordings::all(&s.state);
+    let (mut todos, ledger) = Ledger::read(&s.memory, &names, now, tz, &rows).unwrap_or_default();
+    let signals = super::promises::Signals::read(&s.memory, &rows);
+    let mut folded = std::collections::HashSet::new();
+    if let Ok(store) = s.briefing.store.lock() {
+        for c in &todos {
+            if signals.folded(c, &store, now) {
+                folded.insert(c.id.clone());
+            }
+        }
+    }
     // Only some fit, and old ones must not hide what is current: first what is due from a week ago
-    // on, then what has no date, then what is overdue for longer.
+    // on, then undated, then long overdue. Unanswered fading questions come last.
     todos.sort_by_key(|c| match c.at {
         Some(at) if at >= now - 7 * DAY => (0, at),
+        None if folded.contains(&c.id) => (3, 0),
         None => (1, 0),
         Some(at) => (2, -at),
     });
@@ -212,7 +223,6 @@ fn local(
         out.push("Open to-dos (a name in front means someone else owes it):".into());
         out.extend(todos.iter().take(TODOS).map(|c| todo_line(c, tz)));
     }
-    let rows = recordings::all(&s.state);
     if !rows.is_empty() {
         out.push(format!(
             "Recordings on this Mac, newest first. The full transcript is `segments[].text` in the file named at the end, in {}:",

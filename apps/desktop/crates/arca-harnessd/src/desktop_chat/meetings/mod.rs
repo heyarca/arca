@@ -34,6 +34,7 @@ mod scribe;
 mod share;
 mod snapshots;
 mod speakers;
+pub(super) use speakers::{FILE_NAME as SPEAKERS_FILE, confirmed_names};
 mod swift_import;
 mod sync;
 
