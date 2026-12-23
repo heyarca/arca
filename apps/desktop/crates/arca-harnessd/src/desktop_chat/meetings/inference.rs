@@ -21,7 +21,7 @@ async fn model(dir: &FsPath) -> Result<PathBuf> {
         .create(true)
         .truncate(false)
         .open(dir.join("model.lock"))?;
-    let _lock = tokio::task::spawn_blocking(move || {
+    let lock = tokio::task::spawn_blocking(move || {
         lock.lock()?;
         Ok::<_, std::io::Error>(lock)
     })
@@ -31,9 +31,22 @@ async fn model(dir: &FsPath) -> Result<PathBuf> {
         return Ok(path);
     }
     #[cfg(test)]
-    return Err(Failure("missing synthetic speech model"));
+    {
+        drop(lock);
+        Err(Failure("missing synthetic speech model"))
+    }
+    // On its own: it takes minutes, and whoever asked may be gone before that. The next one to ask
+    // waits for the lock and finds the model.
     #[cfg(not(test))]
-    fetch_model(dir, path).await
+    {
+        let dir = dir.to_owned();
+        tokio::spawn(async move {
+            let _lock = lock;
+            fetch_model(&dir, path).await
+        })
+        .await
+        .map_err(|_| Failure("speech model download failed"))?
+    }
 }
 
 #[cfg(not(test))]
