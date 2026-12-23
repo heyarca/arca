@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { TaskCard } from "../components/Captain";
 import { reasonLine } from "../data/briefings";
-import type { ArcaReason, CaptainRun, CaptainTask, ChatMessage, ChatThread, DesktopData, ThreadMap } from "../data/contract";
+import type { ArcaReason, CaptainRun, CaptainTask, ChatMessage, ChatProvider, ChatThread, DesktopData, ThreadMap } from "../data/contract";
 import { catalogs } from "../strings/catalog";
 import type { StringKey } from "../strings/catalog";
 import { fixtureData, startOnAgent } from "./fixtures";
@@ -253,5 +253,58 @@ describe("which chat is the main one", () => {
     await waitFor(() => expect(createChatThread).toHaveBeenCalledOnce());
     expect(createChatThread.mock.calls[0]![0]).toMatchObject({ main: true });
     await waitFor(() => expect(prefs().mainThread).toBe(MAIN));
+  });
+});
+
+describe("the model Arca writes first on", () => {
+  // No subscription: every model here bills by use.
+  const provider = (id: string): ChatProvider => ({
+    id, driver: id, name: id, available: true, state: "ready", authStatus: "authenticated", subscription: false,
+    models: [{ id: `${id}-m`, name: `${id} model`, reasoningLevels: [], speedTiers: [] }], accessModes: ["full-access"], defaultMode: "full-access",
+  });
+  const setup = (threads: ChatThread[]) => {
+    const pickMainModel = vi.fn<NonNullable<DesktopData["pickMainModel"]>>(async () => {});
+    open(threads, { pickMainModel, listChatProviders: async () => [provider("codex"), provider("claude")], claimMainChat: async (threadId) => ({ threadId }) });
+    return pickMainModel;
+  };
+  const pick = async (id: string) => {
+    fireEvent.click(await screen.findByRole("button", { name: `${labels.modelPicker}: ${labels.modelPickerNone}` }));
+    fireEvent.click(await screen.findByRole("button", { name: id }));
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${id} model`) }));
+  };
+  const picked = (id: string) => ({ provider: id, model: `${id}-m`, allowMetered: true });
+
+  it("is the one picked in the main chat, told before a message goes out on it", async () => {
+    const threads = [chat(MAIN, "Arca", [say("m", "Hi")], { isMain: true, provider: "codex", model: "codex-m" })];
+    const told = setup(threads);
+    await screen.findByText(labels.chatPickBilling);
+    expect(told).not.toHaveBeenCalled();
+    await pick("claude");
+    await waitFor(() => expect(told.mock.calls).toEqual([[picked("claude")]]));
+  });
+
+  it("is never the one picked in another chat", async () => {
+    localStorage.setItem(`arcaThreadModel:${OTHER}`, JSON.stringify({ ...picked("codex"), allowedBy: "local" }));
+    const told = setup([chat(MAIN, "Arca", [say("m", "Hi")], { isMain: true }), chat(OTHER, "Plans", [say("o", "Hello")])]);
+    fireEvent.click(await screen.findByRole("button", { name: "Plans" }));
+    await screen.findByText("Hello");
+    await waitFor(() => expect(screen.queryByText(labels.chatPickBilling)).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: labels.agent }));
+    await screen.findByText("Hi");
+    await screen.findByText(labels.chatPickBilling);
+    expect(told).not.toHaveBeenCalled();
+  });
+
+  it("is told again when a main chat opens whose model was picked before", async () => {
+    localStorage.setItem(`arcaThreadModel:${MAIN}`, JSON.stringify({ ...picked("codex"), allowedBy: "local" }));
+    const told = setup([chat(MAIN, "Arca", [say("m", "Hi")], { isMain: true, provider: "codex", model: "codex-m" })]);
+    await waitFor(() => expect(told.mock.calls).toEqual([[picked("codex")]]));
+  });
+
+  it("counts for a main chat that does not exist yet", async () => {
+    const told = setup([]);
+    await screen.findByText(labels.chatPickBilling);
+    await pick("codex");
+    await waitFor(() => expect(told.mock.calls).toEqual([[picked("codex")]]));
   });
 });

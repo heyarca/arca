@@ -104,7 +104,8 @@ describe("briefing settings section", () => {
   });
 
   it("says why Arca cannot write first, and only then", async () => {
-    for (const [silent, text] of [["signedOut", labels.briefingSilentSignedOut], ["cannotRun", labels.briefingSilentCannotRun]] as const) {
+    for (const [silent, text] of [["signedOut", labels.briefingSilentSignedOut], ["cannotRun", labels.briefingSilentCannotRun],
+      ["pickModel", labels.briefingSilentPickModel]] as const) {
       const view = renderSettings(fixtureData({ briefings: briefingApi(briefingState({ silent })) }));
       fireEvent.click(screen.getByRole("tab", { name: labels["settingsUi.briefings"] }));
       expect(await screen.findByText(text)).toBeTruthy();
@@ -115,6 +116,7 @@ describe("briefing settings section", () => {
     await screen.findByRole("switch", { name: labels.briefingEnable });
     expect(screen.queryByText(labels.briefingSilentSignedOut)).toBeNull();
     expect(screen.queryByText(labels.briefingSilentCannotRun)).toBeNull();
+    expect(screen.queryByText(labels.briefingSilentPickModel)).toBeNull();
   });
 
   it("follows the language of the chat and this Mac's time zone until one is chosen", async () => {

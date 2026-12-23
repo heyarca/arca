@@ -9,18 +9,12 @@ fn catalog(rows: Value) -> Value {
 #[test]
 fn only_a_subscription_on_codex_or_claude_writes_without_a_thread() {
     let rows = catalog(json!([codex(), own_endpoint(), grok()]));
-    let of = |provider: &str, model: &str| way(&rows, Some((provider, model)), true);
+    let of = |provider: &str, model: &str| way(&rows, Some((provider, model)), None, true);
     assert_eq!(of("codex", "gpt-6.2-sol"), Ok(Way::ToolFree));
-    assert_eq!(of("claude", "claude-opus-5-5"), Ok(Way::Thread));
     assert_eq!(of("grok", "grok-build"), Ok(Way::Thread));
-    // An engine without the call, and a billed model beside a subscription.
+    // An engine without the call.
     assert_eq!(
-        way(&rows, Some(("codex", "gpt-6.2-sol")), false),
-        Ok(Way::Thread)
-    );
-    let billed = catalog(json!([api_key()]));
-    assert_eq!(
-        way(&billed, Some(("codex", "gpt-6.2-sol")), true),
+        way(&rows, Some(("codex", "gpt-6.2-sol")), None, false),
         Ok(Way::Thread)
     );
     let mut claude = own_endpoint();
@@ -28,9 +22,64 @@ fn only_a_subscription_on_codex_or_claude_writes_without_a_thread() {
         json!({"status":"authenticated","type":"max","claudeSubscriptionRoute":"subscription"});
     let rows = catalog(json!([claude]));
     assert_eq!(
-        way(&rows, Some(("claude", "claude-opus-5-5")), true),
+        way(&rows, Some(("claude", "claude-opus-5-5")), None, true),
         Ok(Way::ToolFree)
     );
+}
+
+fn pick(provider: &str, model: &str, billed: bool) -> Picked {
+    let pick = json!({"provider":provider,"model":model,"allowMetered":billed});
+    serde_json::from_value(pick).unwrap()
+}
+
+#[test]
+fn a_model_that_bills_by_use_writes_only_once_the_person_picked_exactly_it() {
+    let mut beside = codex();
+    beside["models"][1]["name"] = json!("GPT-6 Astra · API");
+    for (row, provider, model) in [
+        (api_key(), "codex", "gpt-6.2-sol"),
+        (own_endpoint(), "claude", "claude-opus-5-5"),
+        // One beside the models the same provider's subscription covers.
+        (beside, "codex", "gpt-6-astra"),
+    ] {
+        let rows = catalog(json!([row]));
+        let with = |pick: Option<&Picked>| way(&rows, Some((provider, model)), pick, true);
+        assert_eq!(with(None), Err(Silent::PickModel), "{model}");
+        assert_eq!(with(Some(&pick(provider, model, true))), Ok(Way::Billed));
+        let other = pick(provider, "another", true);
+        assert_eq!(with(Some(&other)), Err(Silent::PickModel));
+        // They picked it while a subscription still covered it.
+        let covered = pick(provider, model, false);
+        assert_eq!(with(Some(&covered)), Err(Silent::PickModel));
+    }
+    // What the engine saved before it stopped does not say yet how a ChatGPT sign-in is paid for.
+    let mut saved = codex();
+    saved["auth"] = json!({"status":"authenticated","type":"chatgpt"});
+    let rows = catalog(json!([saved]));
+    let sol = Some(("codex", "gpt-6.2-sol"));
+    assert_eq!(way(&rows, sol, None, true), Err(Silent::Undecided));
+    assert_eq!(way(&rows, None, None, true), Err(Silent::Undecided));
+    assert_eq!(Silent::Undecided.as_str(), None, "nothing to tell anyone");
+}
+
+#[test]
+fn a_new_chat_starts_on_the_persons_pick_else_on_a_subscription() {
+    let both = catalog(json!([codex(), own_endpoint()]));
+    let of = |rows: &Value, pick: Option<&Picked>| {
+        let sel = main_chat::first_model(rows, pick)?;
+        Ok((sel.subscription_only, sel.permits_metered(), sel.model))
+    };
+    assert_eq!(of(&both, None), Ok((true, false, None)));
+    let opus = pick("claude", "claude-opus-5-5", true);
+    let on_opus = Ok((false, true, Some("claude-opus-5-5".to_owned())));
+    assert_eq!(of(&both, Some(&opus)), on_opus);
+    let billed = catalog(json!([api_key(), own_endpoint()]));
+    assert_eq!(of(&billed, None), Err(Silent::PickModel));
+    assert_eq!(of(&billed, Some(&opus)), on_opus);
+    // It stays with their pick, also when that cannot run and a subscription could.
+    let only = catalog(json!([codex()]));
+    assert_eq!(of(&only, Some(&opus)), Err(Silent::CannotRun));
+    assert_eq!(of(&catalog(json!([])), None), Err(Silent::SignedOut));
 }
 
 #[test]
@@ -41,6 +90,7 @@ fn it_is_silent_only_when_the_chats_provider_is_signed_out_or_cannot_run() {
         way(
             &catalog(json!([p, own_endpoint()])),
             Some(("codex", "gpt-6.2-sol")),
+            None,
             true,
         )
     };
@@ -60,12 +110,9 @@ fn it_is_silent_only_when_the_chats_provider_is_signed_out_or_cannot_run() {
     loose["supportedRuntimeModes"] = json!(["full-access"]);
     let rows = catalog(json!([loose]));
     assert_eq!(
-        way(&rows, Some(("grok", "grok-build")), true),
+        way(&rows, Some(("grok", "grok-build")), None, true),
         Err(Silent::CannotRun)
     );
-    // Without a chat yet, any AI that is connected will do.
-    assert_eq!(way(&rows, None, true), Ok(Way::Thread));
-    assert_eq!(way(&catalog(json!([])), None, true), Err(Silent::SignedOut));
 }
 
 #[test]

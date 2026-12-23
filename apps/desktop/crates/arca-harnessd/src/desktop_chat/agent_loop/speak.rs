@@ -1,9 +1,10 @@
-//! Writing a message Arca starts, on the main chat's own provider and model. It can only be text:
+//! Writing a message Arca starts, on the main chat's provider and model. It can only be text:
 //! where the model can be called without tools, it is; anywhere else a throwaway thread writes it
 //! (`draft.rs`). The text is cleaned before anyone sees it.
 use super::super::*;
 use super::blocks::{choices_as_text, numbered, visible};
 use super::context::local_time;
+use super::main_chat::Picked;
 use super::news::{self, News};
 use super::recordings::{clip, when};
 use super::{draft, main_chat};
@@ -18,25 +19,34 @@ pub(super) enum Way {
     /// One call without tools and without a thread. Only a signed-in subscription on Codex or
     /// Claude has it.
     ToolFree,
-    /// A throwaway thread nobody sees: a model that bills by use, the person's own endpoint, and
-    /// every other provider.
+    /// A throwaway thread nobody sees, on a subscription of any provider.
     Thread,
+    /// The same, on a model that bills by use or behind the person's own endpoint. They picked it
+    /// for this chat.
+    Billed,
 }
 
-/// Why the main chat's model cannot write at all. The person picks the model, so Arca says why it
-/// is quiet and never moves to another provider or model on its own.
+/// Why the main chat's model does not write. The person picks the model, so Arca says why it is
+/// quiet and never moves to another provider or model on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::desktop_chat) enum Silent {
     SignedOut,
     /// Turned off, not installed, or without this model.
     CannotRun,
+    /// It bills by use and the person has not picked it for this chat. Their own message waits for
+    /// that too.
+    PickModel,
+    /// The engine has yet to say whether it is a subscription. Nothing to tell the person.
+    Undecided,
 }
 
 impl Silent {
-    pub fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> Option<&'static str> {
         match self {
-            Self::SignedOut => "signedOut",
-            Self::CannotRun => "cannotRun",
+            Self::SignedOut => Some("signedOut"),
+            Self::CannotRun => Some("cannotRun"),
+            Self::PickModel => Some("pickModel"),
+            Self::Undecided => None,
         }
     }
 }
@@ -61,20 +71,19 @@ pub(super) fn checked(catalog: &Value, model: Option<(&str, &str)>) -> bool {
 }
 
 /// How this provider and model can write. Without a main chat, how the one a new chat would start
-/// on can. `tool_free` is whether the engine has the call without tools.
+/// on can. `picked` is what the person picked for the main chat, `tool_free` whether the engine has
+/// the call without tools.
 pub(super) fn way(
     catalog: &Value,
     model: Option<(&str, &str)>,
+    picked: Option<&Picked>,
     tool_free: bool,
 ) -> std::result::Result<Way, Silent> {
-    let rows = || catalog["providers"].as_array().into_iter().flatten();
     let Some((provider, slug)) = model else {
-        return match rows().any(picker::can_run) {
-            true => Ok(Way::Thread),
-            false => Err(Silent::SignedOut),
-        };
+        return main_chat::first_model(catalog, picked).map(|_| Way::Thread);
     };
-    let Some(p) = rows().find(|p| p["instanceId"] == provider) else {
+    let mut rows = catalog["providers"].as_array().into_iter().flatten();
+    let Some(p) = rows.find(|p| p["instanceId"] == provider) else {
         return Err(Silent::CannotRun);
     };
     if p["auth"]["status"] == "unauthenticated" {
@@ -87,23 +96,30 @@ pub(super) fn way(
         .ok_or(Silent::CannotRun)?;
     // A thread that only writes runs in the strictest mode or not at all.
     let strict = picker::runtime_mode(p, Some("approval-required"), None).is_ok();
-    if tool_free
-        && p["subscription"] == true
-        && !picker::metered_model(model)
-        && matches!(p["driver"].as_str(), Some("codex" | "claudeAgent"))
-    {
+    let covered = p["subscription"] == true && !picker::metered_model(model);
+    if tool_free && covered && matches!(p["driver"].as_str(), Some("codex" | "claudeAgent")) {
         Ok(Way::ToolFree)
-    } else if strict {
-        Ok(Way::Thread)
-    } else {
+    } else if !strict {
         Err(Silent::CannotRun)
+    } else if covered {
+        Ok(Way::Thread)
+    } else if picked.is_some_and(|p| p.billed && p.model() == (provider, slug)) {
+        Ok(Way::Billed)
+    } else if picker::undecided(p) {
+        Err(Silent::Undecided)
+    } else {
+        Err(Silent::PickModel)
     }
 }
 
 /// The provider and model a thread runs on.
 pub(super) fn model_of(thread: &Value) -> Option<(&str, &str)> {
-    let model = &thread["modelSelection"];
-    Some((model["instanceId"].as_str()?, model["model"].as_str()?))
+    names(&thread["modelSelection"])
+}
+
+pub(super) fn names(selection: &Value) -> Option<(&str, &str)> {
+    let field = |key: &str| selection[key].as_str();
+    Some((field("instanceId")?, field("model")?))
 }
 
 const RECENT: usize = 6;
@@ -176,17 +192,17 @@ DATA:
     ))
 }
 
-/// Writes on exactly the provider and model of the main chat `p`. When the tool-free call is
-/// refused after all, the thread writes, on the same model.
-pub(super) async fn write(s: &App, p: &Value, prompt: &str, way: Way) -> Result<String> {
+/// Writes on exactly this provider and model. When the tool-free call is refused after all, a
+/// thread writes on the same model, still only on the subscription.
+pub(super) async fn write(s: &App, on: &Value, prompt: &str, way: Way) -> Result<String> {
     if way == Way::ToolFree {
-        let (provider, model) = model_of(&p["thread"]).ok_or(Failure("missing model"))?;
+        let (provider, model) = names(on).ok_or(Failure("missing model"))?;
         match turns::toolless_on(s, prompt, provider, model).await {
             Ok(text) => return Ok(text),
             Err(e) => eprintln!("Arca loop: the call without tools failed ({})", e.0),
         }
     }
-    draft::write(s, p, prompt).await
+    draft::write(s, on, prompt, way == Way::Billed).await
 }
 
 // --- Cleaning --------------------------------------------------------------------------------

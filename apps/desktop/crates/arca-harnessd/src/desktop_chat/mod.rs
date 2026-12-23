@@ -290,6 +290,7 @@ fn chat_router(app: App) -> Router {
         .route("/v3/chats/sync", post(chat_sync::exchange))
         .route("/v3/chat/threads", get(list).post(create))
         .route("/v3/chat/main", post(agent_loop::claim_main))
+        .route("/v3/chat/main/model", post(agent_loop::pick_model))
         .route("/v3/chat/talk/sessions", post(talk::open))
         .route("/v3/chat/talk/sessions/{id}/messages", post(talk::turn))
         .route("/v3/chat/talk/sessions/{id}/close", post(talk::close))

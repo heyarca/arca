@@ -1,6 +1,6 @@
 //! Writing a message in a throwaway thread, for a model the tool-free call cannot run: one that
 //! bills by use, one behind the person's own endpoint, or another provider's. The thread runs on
-//! the main chat's own provider and model, in the scratch folder, in the strictest access mode,
+//! the main chat's provider and model, in the scratch folder, in the strictest access mode,
 //! with every approval declined (`turns::only_write`). Nobody sees it: its id is in the book's
 //! `drafts` from before it is made until after it is deleted, also across a crash.
 use super::super::*;
@@ -8,20 +8,21 @@ use super::super::*;
 /// How such a thread is named, should anyone open the engine's own data.
 const TITLE: &str = "Arca is writing a message";
 
-pub(super) async fn write(s: &App, main: &Value, prompt: &str) -> Result<String> {
+pub(super) async fn write(s: &App, on: &Value, prompt: &str, billed: bool) -> Result<String> {
     let id = random_id();
     captain::edit(&s.state, |b| b.drafts.push(id.clone()));
-    let written = in_thread(s, &id, &main["thread"]["modelSelection"], prompt).await;
+    let written = in_thread(s, &id, on, prompt, billed).await;
     sweep(s).await;
     written
 }
 
-async fn in_thread(s: &App, id: &str, model: &Value, prompt: &str) -> Result<String> {
+async fn in_thread(s: &App, id: &str, model: &Value, prompt: &str, billed: bool) -> Result<String> {
     let field = |key: &str| model[key].as_str().map(str::to_owned);
     let sel = Selection {
         provider: Some(field("instanceId").ok_or(Failure("missing provider"))?),
         model: Some(field("model").ok_or(Failure("missing model"))?),
-        allow_metered: true,
+        subscription_only: !billed,
+        allow_metered: billed,
         access: Some("approval-required".into()),
         ..Default::default()
     };

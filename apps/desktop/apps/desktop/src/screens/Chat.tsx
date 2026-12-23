@@ -394,6 +394,12 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
   const thread: ThreadView | undefined = chat.selectedId && live.length > 0 && loadedThread.current
     ? { id: loadedThread.current.id, title: loadedThread.current.title || t("newChat"), main: isMainThread(loadedThread.current), messages: live }
     : undefined;
+  // Arca writes first on the model picked here, so a pick counts before the next message goes out on it. A lost
+  // one is told again with that message.
+  const { pickMainModel } = data;
+  const picksMain = isMain || chat.startingMain;
+  const onPicked = useMemo(() => picksMain && pickMainModel
+    ? (pick: Parameters<typeof pickMainModel>[0]) => { void pickMainModel(pick).catch(() => undefined); } : undefined, [picksMain, pickMainModel]);
   const mood = streaming ? "thinking" : "idle";
   const { name: characterName } = useCharacterName();
   // This window had a main chat before and the list is not read yet, so the welcome of a first start would be wrong.
@@ -761,7 +767,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           onAttach={canAttach ? attach : undefined} onRemoveAttachment={removeAttachment} voiceDraft={talk.phase ? talk.draft : undefined} onSend={submitDraft} clearOnSubmit={!waitingForRoute || chat.busy} followUp={chat.busy && Boolean(data.sendFollowUp)}
           disabled={Boolean(chat.selectedId && !chat.detail) || (chat.busy && !data.sendFollowUp)}
           leading={<><AttachMenu onFiles={canAttach ? attach : undefined} plan={planMode} onPlan={togglePlanMode} terminal={terminal} onTerminal={() => setTerminal(!terminal)} />
-            <ModelPicker data={data} owner={owner} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} />
+            <ModelPicker data={data} owner={owner} threadId={chat.selectedId} thread={selected || undefined} open={picker} onOpenChange={setPicker} onSelection={setSelection} onPicked={onPicked} />
             {planMode && <button type="button" className="plan-toggle" aria-pressed="true" title={`${t("planModeHint")} (⇧Tab)`} onClick={togglePlanMode}>{t("planMode")}<Icon name="close" /></button>}</>}
           trailing={<>
             <UsageMeter provider={ai.providers.find(p => p.id === (chat.selectedId ? chat.detail?.provider : selection?.provider))} thread={chat.selectedId ? chat.detail : null} />

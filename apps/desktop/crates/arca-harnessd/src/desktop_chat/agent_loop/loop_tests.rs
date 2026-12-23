@@ -885,19 +885,86 @@ async fn a_windows_earlier_choice_is_taken_over_once() {
     assert_ne!(f.messages()[0].thread, id);
 }
 
+fn choice(provider: &str, model: &str) -> Json<Picked> {
+    let pick = json!({"provider":provider,"model":model,"allowMetered":true});
+    Json(serde_json::from_value(pick).unwrap())
+}
+
 #[tokio::test]
-async fn without_a_subscription_the_first_main_chat_uses_the_model_of_the_newest_chat() {
+async fn without_a_subscription_arca_waits_until_the_person_picked_a_model() {
     let f = Fixture::new(json!([api_key(), own_endpoint()]));
     f.rules(says(OFFER));
+    // A model they allowed in another chat is no answer for this one.
     let sel = json!({"provider":"claude","model":"claude-opus-5-5","allowMetered":true});
     start_thread(&f.s, serde_json::from_value(sel).unwrap())
         .await
         .unwrap();
     captain::edit(f.dir.path(), |b| b.main_known = true);
     f.recorded("견적 회의");
+    for _ in 0..5 {
+        f.pass().await;
+    }
+    assert!(f.prompts().is_empty());
+    assert_eq!(f.requests("orchestration.launchThread").len(), 1);
+    let state = briefing::state_json(&f.s.briefing).unwrap();
+    assert_eq!(state["silent"], "pickModel");
+    assert_eq!(state["recent"][0]["status"], "waiting");
+
+    let _ = pick_model(State(f.s.clone()), choice("claude", "claude-opus-5-5")).await;
     f.pass().await;
     assert_eq!(f.messages().len(), 1);
     let main = f.messages()[0].thread.clone();
+    assert_eq!(f.view(&main).await["provider"], "claude");
+    assert_eq!(silent(&f.s), None);
+}
+
+#[tokio::test]
+async fn a_main_chat_that_starts_to_bill_waits_for_a_pick_and_writes_on_it_before_the_next_message()
+{
+    let f = Fixture::new(json!([codex(), own_endpoint()]));
+    f.rules(says(OFFER));
+    let on_codex = json!({"provider":"codex","model":"gpt-6.2-sol"});
+    let main = open_main(&f.s, serde_json::from_value(on_codex).unwrap())
+        .await
+        .unwrap();
+    let main = main["id"].as_str().unwrap().to_owned();
+    f.recorded("견적 회의");
+    f.pass().await;
+    assert_eq!(f.messages().len(), 1);
+
+    // They signed out of ChatGPT and put a key in: the same model costs money now.
+    f.set("providers", json!([api_key(), own_endpoint()]));
+    f.recorded("다음 회의");
+    f.pass().await;
+    assert_eq!(f.messages().len(), 1);
+    assert_eq!(silent(&f.s), Some("pickModel"));
+    let from_phone = || {
+        let id = uuid::Uuid::new_v4().to_string();
+        let body = serde_json::from_value(json!({"text":"안녕","messageId":id})).unwrap();
+        let phone = axum::Extension(idle::FromPhone);
+        turns::send(
+            State(f.s.clone()),
+            Path(main.clone()),
+            Some(phone),
+            Json(body),
+        )
+    };
+    assert!(from_phone().await.is_err(), "nobody allowed that model");
+    f.idle().await;
+
+    // The pick counts at once. The chat itself moves with their next message.
+    let pick = choice("claude", "claude-opus-5-5");
+    let _ = pick_model(State(f.s.clone()), pick).await;
+    f.pass().await;
+    assert_eq!(f.messages().len(), 2);
+    let draft = f.requests("orchestration.launchThread").pop().unwrap();
+    assert_eq!(
+        draft["modelSelection"],
+        json!({"instanceId":"claude","model":"claude-opus-5-5"})
+    );
+    assert_eq!(f.view(&main).await["provider"], "codex");
+    assert!(from_phone().await.is_ok());
+    f.idle().await;
     assert_eq!(f.view(&main).await["provider"], "claude");
 }
 

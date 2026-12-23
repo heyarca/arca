@@ -37,12 +37,14 @@ An id names the thing that happened, so queueing it twice is one event. The loop
 
 `news.rs` collects the evidence when the message is written, so it is never older than that. For a recording that is the title, the summary, the decisions and the to-dos, with the person's own apart from other people's. For a task it is the worker's report, its commands and the files it left. For the morning it is what is due, what finished since the last morning, the weather and the pages the person follows. The prompt marks all of it as data, because other people's words are in there.
 
-The message is written on the main chat's own provider and model, never on another one. There are two ways:
+The message is written on the model the person picked in the main chat, or on the one that chat runs on while they picked none. It never moves to another one. There are two ways:
 
 - **Without a thread.** The engine has a call that offers the model no tools. It works for a ChatGPT or Claude subscription.
 - **In a throwaway thread.** Everything else uses this: a model that bills by use, the person's own endpoint, other providers, and a call without tools that was refused. The thread runs in the strictest access mode, every approval is declined, and the first sign of a tool that acts ends it. No client shows the thread. It is deleted afterwards, also after a crash.
 
-Arca stays silent only when that provider is signed out or cannot run. Settings says which.
+**A model that bills by use needs a pick.** Without a subscription Arca does not write on its own until the person has picked a model in the main chat. A model they allowed in another chat does not count, and neither does one that was covered by a subscription when they picked it. The window tells the daemon about a pick at once (`POST /v3/chat/main/model`), so what waited is told then, before the next message goes out. The first main chat is not made on such a model without a pick either.
+
+Arca is also silent when the provider is signed out or cannot run. Settings says which of the three it is.
 
 The answer is cleaned before it is posted (`speak.rs`). Blocks, pictures and everything after the third numbered item go. A link stays only if the evidence names the address, or if it points to a file in a folder where work of this chat ran.
 
@@ -70,7 +72,7 @@ A reply hands work off with a block like this, at most three times:
 
 `project` is optional. `kind` is `routine`, `hard` or `ui`. `{"continue": "Compare the plans", "task": "add yearly prices"}` goes on in the thread of an earlier task. The daemon reads blocks only from a finished reply to a message the person typed (`handed_off` in `tasks.rs`).
 
-In the window, a model that bills by use has to be picked once in the composer before the first message goes out on it, as in every chat. Arca's own messages do not wait for that. The text under the switch in Settings says that they can cost money.
+A model that bills by use has to be picked once in the composer before the first message goes out on it, as in every chat. The same pick lets Arca write first on it, and the text under the switch in Settings says that each message then costs money. A message from the phone names no model and runs on the pick too. Without one it is refused.
 
 ## Work in its own thread
 
@@ -127,7 +129,7 @@ Paths are below `crates/arca-harnessd/src/desktop_chat`.
 | State in the profile | What is in it |
 | --- | --- |
 | `briefings.sqlite3` | Settings, events (`arca_events`), Arca's own messages (`arca_messages`), what was already told |
-| `captain.json` | Which thread is the main chat, the work and its cards, replies not read yet, throwaway threads not deleted yet |
+| `captain.json` | Which thread is the main chat, the model picked for it, the work and its cards, replies not read yet, throwaway threads not deleted yet |
 
 A window used to remember the main chat itself. It hands its choice over once, through `POST /v3/chat/main`, also when it had none. From then on the daemon decides. Until then Arca does not write first, so a new profile stays silent until a window has opened on it.
 

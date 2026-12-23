@@ -77,10 +77,13 @@ describe("electronDesktopData", () => {
     const data = electronDesktopData({ client: new DaemonClient({ baseUrl: "http://127.0.0.1:1234", fetch: transport }),
       signIn: signIn(), shell: { openExternal: async () => undefined }, clipboard: { writeText: async () => undefined } });
     expect(await data.claimMainChat!(null)).toEqual({ threadId: "main" });
+    const pick = { provider: "claude", model: "claude-opus-5-5", allowMetered: true };
+    await data.pickMainModel!(pick);
     const split = { id: "split-1", mainThreadId: "main", title: "Ship", tasks: [{ title: "Form", task: "Redo it", projectId: "p", kind: "ui" as const, after: [] }] };
     await data.startCaptainSplit!(split);
     expect(transport.mock.calls.map(([url, init]) => [String(url), init?.method, JSON.parse(String(init?.body))])).toEqual([
       ["http://127.0.0.1:1234/v3/chat/main", "POST", { threadId: null }],
+      ["http://127.0.0.1:1234/v3/chat/main/model", "POST", pick],
       ["http://127.0.0.1:1234/v3/chat/captain/runs", "POST", split],
     ]);
   });

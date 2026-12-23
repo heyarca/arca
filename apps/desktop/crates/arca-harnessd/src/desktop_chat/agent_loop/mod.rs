@@ -27,8 +27,8 @@ mod tasks;
 pub(super) use blocks::{Kind, choices_as_text, task_blocks, visible};
 pub(super) use context::context;
 pub(super) use main_chat::{
-    claim_main, forget, is_main, messages, model as main_model, one_line, open_main, own_message,
-    show_main, show_row,
+    Picked, claim_main, forget, is_main, messages, model as main_model, one_line, open_main,
+    own_message, pick, pick_model, show_main, show_row,
 };
 pub(super) use owner::is_owner;
 pub(super) use tasks::{
@@ -55,8 +55,9 @@ const TASK_NEWS: i64 = 7 * DAY;
 const RETRY_MINUTES: [i64; 7] = [1, 5, 15, 60, 120, 240, 480];
 /// Looks for a model that can write before waiting for the list of models to have one.
 const LOOKS: u32 = 3;
-/// Looks at a list of models the engine is still checking.
-const CHECKS: u32 = 12;
+/// Looks at a list of models the engine is still checking. Its own look at a sign-in takes up to 20
+/// seconds, and only then is it known whether a model bills by use.
+const CHECKS: u32 = 40;
 const CHECK_PAUSE: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 500 });
 /// Events the person asked for in Settings ("Send now").
 const ASKED: &str = "morning:ask:";
@@ -125,18 +126,24 @@ impl Drop for PersonTurn {
     }
 }
 
-/// Why the main chat's model cannot write, as the last list of models has it.
+/// What keeps Arca from writing in the main chat, as Settings shows it.
 pub(super) fn silent(s: &Service) -> Option<&'static str> {
+    held_back(s).and_then(Silent::as_str)
+}
+
+/// What keeps it from writing, as the last list of models has it.
+fn held_back(s: &Service) -> Option<Silent> {
     let Some(catalog) = s.idle.catalog() else {
-        return s.briefing.conversation.mute().map(|(why, _)| why.as_str());
+        return s.briefing.conversation.mute().map(|(why, _)| why);
     };
     let own = main_chat::model(s);
     let own = own
         .as_ref()
         .map(|m| (m.provider.as_str(), m.model.as_str()));
     let tool_free = turns::require_toolless(&s.binary).is_ok();
-    let way = speak::way(&catalog, own, tool_free);
-    way.err().map(Silent::as_str)
+    let picked = captain::load(&s.state).picked;
+    let on = own.map(|own| picked.as_ref().map_or(own, Picked::model));
+    speak::way(&catalog, on, picked.as_ref(), tool_free).err()
 }
 
 // --- What happens ----------------------------------------------------------------------------
@@ -433,8 +440,11 @@ fn busy(p: &Value) -> bool {
         || !approvals::pending(p).is_empty()
 }
 
-/// How this model can write now, any model when none is named.
-async fn way(s: &App, model: Option<(&str, &str)>) -> Result<Option<Way>> {
+/// How Arca can write now, and on what: in the main chat with this thread, or in a new one.
+async fn way(s: &App, main: Option<&Value>) -> Result<Option<(Way, Value)>> {
+    let picked = captain::load(&s.state).picked;
+    let on = main.map(|thread| main_chat::writes_on(picked.as_ref(), thread));
+    let model = on.as_ref().and_then(speak::names);
     let rpc = s.rpc().await?;
     let mut known = catalog(&rpc).await?;
     // Right after the engine starts it is still checking the providers.
@@ -447,9 +457,9 @@ async fn way(s: &App, model: Option<(&str, &str)>) -> Result<Option<Way>> {
     }
     s.idle.save_catalog(&known);
     let tool_free = turns::require_toolless(&s.binary).is_ok();
-    let found = speak::way(&known, model, tool_free);
+    let found = speak::way(&known, model, picked.as_ref(), tool_free);
     s.briefing.conversation.set_mute(found.err());
-    Ok(found.ok())
+    Ok(found.ok().map(|way| (way, on.unwrap_or_default())))
 }
 
 async fn compose(
@@ -466,7 +476,7 @@ async fn compose(
         return Ok(Written::Later);
     };
     let p = s.detail(&main).await?;
-    let Some(way) = way(s, speak::model_of(&p["thread"])).await? else {
+    let Some((way, on)) = way(s, Some(&p["thread"])).await? else {
         return Ok(Written::Later);
     };
     if busy(&p) {
@@ -477,7 +487,7 @@ async fn compose(
         return Ok(Written::Quiet(news, "nothingNew"));
     }
     let prompt = speak::prompt(s, &main, &p, settings, &news, now)?;
-    let reply = speak::write(s, &p, &prompt, way).await?;
+    let reply = speak::write(s, &on, &prompt, way).await?;
     if blocks::is_quiet(&reply) {
         return Ok(Written::Quiet(news, "quiet"));
     }
@@ -520,7 +530,7 @@ async fn tell(
     // After a few looks without a model that can write, only a list of models that has one now is
     // a reason to start the engine again.
     let tired = b.conversation.mute().is_some_and(|(_, n)| n >= LOOKS);
-    if !main_chat::known(&s.state) || tired && silent(s).is_some() {
+    if !main_chat::known(&s.state) || tired && held_back(s).is_some() {
         return Ok(());
     }
     let mut ids: Vec<String> = events.iter().map(|e| e.id.clone()).collect();

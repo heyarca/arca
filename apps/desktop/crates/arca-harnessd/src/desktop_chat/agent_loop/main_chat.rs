@@ -3,8 +3,10 @@
 use super::super::*;
 use super::blocks::{choices_as_text, visible};
 use super::models::Pick;
+use super::speak::{self, Silent};
 use crate::desktop_chat::briefing::events::ArcaMessage;
 use crate::desktop_chat::briefing::schedule;
+use serde::Serialize;
 
 const TITLE: &str = "Arca";
 
@@ -25,6 +27,69 @@ pub(in crate::desktop_chat) fn model(s: &Service) -> Option<Pick> {
         provider: row["provider"].as_str()?.to_owned(),
         model: row["model"].as_str()?.to_owned(),
     })
+}
+
+/// The model the person picked for the main chat, as the window sends it and the book keeps it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(in crate::desktop_chat) struct Picked {
+    provider: String,
+    model: String,
+    /// They picked it although it bills by use.
+    #[serde(default, rename = "allowMetered")]
+    pub(super) billed: bool,
+}
+
+impl Picked {
+    /// What a message of theirs names. One from the phone names nothing.
+    pub fn of(sel: &Selection) -> Option<Self> {
+        Some(Self {
+            provider: sel.provider.clone()?,
+            model: sel.model.clone()?,
+            billed: sel.permits_metered(),
+        })
+    }
+
+    pub(super) fn model(&self) -> (&str, &str) {
+        (&self.provider, &self.model)
+    }
+
+    /// Runs a message that names no model on this one.
+    pub fn choose(self, sel: &mut Selection) {
+        sel.allow_metered = self.billed;
+        (sel.provider, sel.model) = (Some(self.provider), Some(self.model));
+    }
+}
+
+/// Keeps the person's pick. False when it is the one they had.
+pub(in crate::desktop_chat) fn pick(state: &std::path::Path, picked: Picked) -> bool {
+    let new = captain::load(state).picked.as_ref() != Some(&picked);
+    if new {
+        captain::edit(state, |b| b.picked = Some(picked));
+    }
+    new
+}
+
+/// `POST /v3/chat/main/model`: the person picked this model for the main chat. Their next message
+/// says so too, but Arca may have something to say before that.
+pub(in crate::desktop_chat) async fn pick_model(
+    State(s): State<App>,
+    Json(picked): Json<Picked>,
+) -> Json<Value> {
+    if pick(&s.state, picked) {
+        s.briefing.notify.notify_one();
+    }
+    Json(Value::Null)
+}
+
+/// What Arca writes on in this main chat: the person's pick, also before a message of theirs went
+/// out on it, else what the chat runs on.
+pub(super) fn writes_on(picked: Option<&Picked>, thread: &Value) -> Value {
+    match picked {
+        Some(p) if speak::model_of(thread) != Some(p.model()) => {
+            json!({"instanceId":p.provider,"model":p.model})
+        }
+        _ => thread["modelSelection"].clone(),
+    }
 }
 
 /// The main chat while the engine still lists it. One that was archived or deleted is put away.
@@ -68,46 +133,36 @@ pub(super) fn known(state: &std::path::Path) -> bool {
     book.main.is_some() || book.main_known
 }
 
-/// The model a new main chat starts on: a signed-in subscription, else the model of the person's
-/// newest chat, else the first one that can run. They can change it there like in any chat.
-fn first_model(catalog: &Value, shell: &Value) -> Option<Selection> {
-    let rows = |v: &Value, key: &str| v[key].as_array().cloned().unwrap_or_default();
-    let ready: Vec<Value> = rows(catalog, "providers")
-        .into_iter()
-        .filter(picker::can_run)
-        .collect();
+/// The model a new main chat starts on: the one the person picked for it, else a signed-in
+/// subscription. One that bills by use is never started on without their pick.
+pub(super) fn first_model(
+    catalog: &Value,
+    picked: Option<&Picked>,
+) -> std::result::Result<Selection, Silent> {
+    if let Some(pick) = picked {
+        speak::way(catalog, Some(pick.model()), picked, false)?;
+        let mut sel = Selection::default();
+        pick.clone().choose(&mut sel);
+        return Ok(sel);
+    }
+    let rows = catalog["providers"].as_array().into_iter().flatten();
+    let ready: Vec<&Value> = rows.filter(|p| picker::can_run(p)).collect();
     if ready.iter().any(|p| p["subscription"] == true) {
-        return Some(Selection {
+        Ok(Selection {
             subscription_only: true,
             ..Default::default()
-        });
+        })
+    } else if ready.is_empty() {
+        Err(Silent::SignedOut)
+    } else if ready.iter().any(|p| picker::undecided(p)) {
+        Err(Silent::Undecided)
+    } else {
+        Err(Silent::PickModel)
     }
-    let has = |provider: &Value, model: &Value| {
-        let p = ready.iter().find(|p| p["instanceId"] == *provider);
-        p.is_some_and(|p| rows(p, "models").iter().any(|m| m["slug"] == *model))
-    };
-    let mut chats = rows(shell, "threads");
-    chats.retain(|t| t["createdBy"] != "system");
-    chats.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
-    let used = chats.iter().map(|t| &t["modelSelection"]);
-    let used = used.map(|m| (m["instanceId"].clone(), m["model"].clone()));
-    let first = ready.iter().filter_map(|p| {
-        let models = rows(p, "models");
-        let default = models.iter().find(|m| m["isDefault"] == true);
-        let model = default.or_else(|| models.first())?["slug"].clone();
-        Some((p["instanceId"].clone(), model))
-    });
-    let (provider, model) = used.chain(first).find(|(p, m)| has(p, m))?;
-    Some(Selection {
-        provider: provider.as_str().map(str::to_owned),
-        model: model.as_str().map(str::to_owned),
-        allow_metered: true,
-        ..Default::default()
-    })
 }
 
 /// The main chat to write into, made when there is none. None while a window may still have an
-/// earlier choice to hand over.
+/// earlier choice to hand over, or no model may write.
 pub(super) async fn ensure(s: &App) -> Result<Option<String>> {
     let _one = OPENING.lock().await;
     if let Some(id) = listed(s).await? {
@@ -117,10 +172,18 @@ pub(super) async fn ensure(s: &App) -> Result<Option<String>> {
         return Ok(None);
     }
     let known = catalog(&s.rpc().await?).await?;
-    let shell = s.engine().await?.read("/api/orchestration/shell").await?;
-    let model = first_model(&known, &shell).ok_or(Failure("no AI is connected"))?;
-    let view = make(s, model).await?;
-    Ok(view["id"].as_str().map(str::to_owned))
+    let picked = captain::load(&s.state).picked;
+    match first_model(&known, picked.as_ref()) {
+        Ok(model) => {
+            let view = make(s, model).await?;
+            Ok(view["id"].as_str().map(str::to_owned))
+        }
+        // What waits is told once there is a model for it.
+        Err(why) => {
+            s.briefing.conversation.set_mute(Some(why));
+            Ok(None)
+        }
+    }
 }
 
 /// "Main chat" in the window: the one there is, else a new one on the model the person picked.
@@ -131,7 +194,14 @@ pub(in crate::desktop_chat) async fn open_main(s: &App, sel: Selection) -> Resul
             let p = s.detail(&id).await?;
             thread(&p["thread"], &p)
         }
-        None => make(s, sel).await?,
+        None => {
+            let picked = Picked::of(&sel);
+            let view = make(s, sel).await?;
+            if let Some(picked) = picked {
+                pick(&s.state, picked);
+            }
+            view
+        }
     };
     view["isMain"] = json!(true);
     Ok(view)
@@ -168,6 +238,7 @@ pub(in crate::desktop_chat) fn forget(s: &Service, id: &str) {
     if is_main(&s.state, id) {
         captain::edit(&s.state, |b| {
             b.main = None;
+            b.picked = None;
             b.open_turns.retain(|t| t.chat != id);
         });
     }

@@ -43,7 +43,7 @@ export function eventReason(event: ArcaEvent, t: Translate): string | null {
   return event.reason in WHY ? t(WHY[event.reason as keyof typeof WHY]) : null;
 }
 
-export const SILENT_KEYS = { signedOut: "briefingSilentSignedOut", cannotRun: "briefingSilentCannotRun" } as const satisfies Record<NonNullable<BriefingState["silent"]>, StringKey>;
+export const SILENT_KEYS = { signedOut: "briefingSilentSignedOut", cannotRun: "briefingSilentCannotRun", pickModel: "briefingSilentPickModel" } as const satisfies Record<NonNullable<BriefingState["silent"]>, StringKey>;
 
 /** HH:mm wall time as the settings contract defines it. */
 export function isHhMm(value: string): boolean {

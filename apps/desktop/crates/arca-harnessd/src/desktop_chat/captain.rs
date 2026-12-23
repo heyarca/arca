@@ -130,6 +130,9 @@ pub(super) struct Book {
     /// A window has said which chat it used as the main one, so `main` is the whole truth.
     #[serde(default)]
     pub main_known: bool,
+    /// The model the person picked for the main chat.
+    #[serde(default)]
+    pub picked: Option<agent_loop::Picked>,
     #[serde(default)]
     pub notes: Vec<Note>,
     #[serde(default)]
@@ -152,6 +155,7 @@ impl Default for Book {
         Self {
             main: None,
             main_known: false,
+            picked: None,
             notes: vec![],
             runs: vec![],
             open_turns: vec![],

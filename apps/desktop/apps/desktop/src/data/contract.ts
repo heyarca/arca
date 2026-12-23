@@ -216,8 +216,8 @@ export type BriefingState = {
   /** The time zone the settings mean now. */
   zone: string;
   nextScheduledAt: string | null;
-  /** Why the main chat's model cannot write first, or null when it can. */
-  silent: "signedOut" | "cannotRun" | null;
+  /** Why the main chat's model does not write first, or null when it does. */
+  silent: "signedOut" | "cannotRun" | "pickModel" | null;
   recent: ArcaEvent[];
   settingsAudit: { at: string; revision: number; fields: string[] }[];
   /** How many messages the old Briefings chat still holds. */
@@ -492,6 +492,8 @@ export interface DesktopData {
   moveThreadToWorktree?(threadId: string): Promise<{ worktreePath: string; branch: string }>;
   /** Hands over the main chat this window remembers from before the daemon kept it, or null. The answer is the daemon's own choice. */
   claimMainChat?(threadId: string | null): Promise<{ threadId: string | null }>;
+  /** The model picked for the main chat. Arca writes first on it, and on one that bills by use only after this. */
+  pickMainModel?(pick: { provider: string; model: string; allowMetered: boolean }): Promise<void>;
   /** Starts an approved captain split: one thread per part, each in a new worktree. */
   startCaptainSplit?(split: { id: string; mainThreadId: string; title: string; tasks: SplitTaskInput[] }): Promise<{ run: CaptainRun }>;
   /** Whether a new chat in a folder another thread works in gets its own worktree (default on). */

@@ -366,13 +366,19 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     let saved = &p["thread"]["modelSelection"];
     let mut requested = input.selection.unwrap_or_default();
     let fresh_context = requested.fresh_context;
-    // A message that names no model (from the phone) runs on the chat's own. In the main chat that
-    // holds for a usage-billed one too: the person chose it there, and Arca's own messages run on it.
-    let own_model = requested.provider.is_none()
-        && requested.model.is_none()
+    // In the main chat a message that names no model (from the phone) runs on the one the person
+    // picked there, and a message that names one is such a pick.
+    let main = agent_loop::is_main(&s.state, id);
+    let picked = agent_loop::Picked::of(&requested).filter(|_| main);
+    let nameless = requested.provider.is_none() && requested.model.is_none();
+    if main
+        && nameless
         && !requested.subscription_only
-        && agent_loop::is_main(&s.state, id);
-    requested.allow_metered = requested.permits_metered() || own_model;
+        && let Some(theirs) = captain::load(&s.state).picked
+    {
+        theirs.choose(&mut requested);
+    }
+    requested.allow_metered = requested.permits_metered();
 
     let interaction = super::threads::interaction_mode(&requested)?;
     let source_plan = super::threads::plan_ref(id, &requested)?;
@@ -394,6 +400,9 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
         requested.access = p["thread"]["runtimeMode"].as_str().map(str::to_owned);
     }
     let (mut selection, mode) = choose(&rpc, &requested).await?;
+    if let Some(picked) = picked {
+        agent_loop::pick(&s.state, picked);
+    }
     if selection["model"] == saved["model"] && selection["instanceId"] == saved["instanceId"] {
         picker::inherit_options(&mut selection, saved);
     }

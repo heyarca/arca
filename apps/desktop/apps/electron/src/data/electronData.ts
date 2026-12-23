@@ -241,6 +241,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
     sendThreadNote: (id, text, from) => daemon().json("POST", threadPath(id) + "/notes", { text, ...(from ? { from } : {}) }),
     moveThreadToWorktree: (id) => daemon().json("POST", threadPath(id) + "/move-to-worktree", {}),
     claimMainChat: (threadId) => daemon().json("POST", "/v3/chat/main", { threadId }),
+    pickMainModel: async (pick) => { await daemon().json("POST", "/v3/chat/main/model", pick); },
     startCaptainSplit: (split) => daemon().json("POST", "/v3/chat/captain/runs", split),
     captainSettings: {
       read: () => daemon().json("GET", "/v3/chat/captain/settings"),
