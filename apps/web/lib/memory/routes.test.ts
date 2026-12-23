@@ -190,6 +190,7 @@ test("four private tables have no cleartext content and RLS hides even granted r
   const epoch = await enable();
   await sync(epoch, [promise, person("a")]);
   await call("answers", phone.token, answer);
+  await call("records", phone.token, { epoch });
   const tables = ["memory_keys", "memory_records", "memory_answers", "memory_reads"];
   await pg.client`CREATE ROLE limited_reader NOLOGIN NOBYPASSRLS`;
   for (const table of tables) {
@@ -272,11 +273,12 @@ test("audit counts, retention and failure roll back writes, acks and reads", asy
   await call("answers", phone.token, { ...answer, id: "missing", promiseId: "x" }, 404);
   const { reads } = await call("reads", web);
   assert.deepEqual(reads.map(({ who, why, count }: {who: string; why: string; count: number}) => [who, why, count]), [
-    ["web", "export", 3], ["web", "phone", 0], ["device", "phone", 1], ["mac", "sync", 1], ["mac", "sync", 0],
+    ["web", "export", 3], ["device", "phone", 1], ["mac", "sync", 1],
   ]);
-  assert.equal((await pg.client`SELECT * FROM memory_reads`).length, 5);
+  assert.equal((await pg.client`SELECT * FROM memory_reads`).length, 3);
   await pg.client`ALTER TABLE memory_reads ADD CONSTRAINT block_reads CHECK (false) NOT VALID`;
   try {
+    await call("answers", phone.token, { ...answer, id: "second" });
     await sync(epoch, [person("uncommitted")], 503, mac.token, [answer.id]);
     await call("records", web, { epoch }, 503);
     await call("export", web, {}, 503);
@@ -285,7 +287,7 @@ test("audit counts, retention and failure roll back writes, acks and reads", asy
   } finally {
     await pg.client`ALTER TABLE memory_reads DROP CONSTRAINT block_reads`;
   }
-  assert.deepEqual((await sync(epoch)).answers, [answer]);
+  assert.deepEqual((await sync(epoch)).answers, [answer, { ...answer, id: "second" }]);
 });
 
 async function legacy(user: string, device: string, marker: string) {
@@ -398,7 +400,7 @@ test("a device reassigned after authentication cannot read the previous account"
     assert.fail("reader never reached the account lock");
   });
   assert.deepEqual(await pending, { error: "accountChanged" });
-  assert.equal((await call("reads", web)).reads.length, 1);
+  assert.equal((await call("reads", web)).reads.length, 0);
 });
 
 test("unrelated feedback survives erasing a referenced personal commitment", async () => {
@@ -409,4 +411,54 @@ test("unrelated feedback survives erasing a referenced personal commitment", asy
   await call("erase", web, erase);
   const [row] = await pg.client`SELECT note, commitment_id, node_id FROM feedback_events WHERE user_id = ${b}`;
   assert.deepEqual(row, { note: "ForeignFeedback", commitment_id: null, node_id: null });
+});
+
+/** A consolidation whose model answers only after `meanwhile` has happened. */
+async function consolidate(meanwhile: () => Promise<unknown>) {
+  const { consolidateOwnerNow } = await import("../brain/consolidate.ts");
+  const input = { pages: [{ slug: "work", title: "ReturnedFixture", summary: "s", body: "ReturnedFixture", edges: [] }],
+    views: { recent: "ReturnedFixture" }, delete_slugs: [] };
+  const model = { messages: { create: async () => {
+    await meanwhile();
+    return { stop_reason: "tool_use", content: [{ type: "tool_use", input }] };
+  } } };
+  return consolidateOwnerNow(pg.database, model as never, owner);
+}
+
+test("a consolidation that was waiting for its model cannot bring erased memory back", async () => {
+  await pg.client`INSERT INTO memory_entries (owner, text) VALUES (${owner}, 'one'), (${owner}, 'two')`;
+  assert.equal((await consolidate(() => call("erase", web, erase))).ok, false);
+  for (const rows of Object.values(await call("export", web))) assert.deepEqual(rows, []);
+  // One forgotten entry also voids the batch: the text that came back was written from it.
+  await pg.client`INSERT INTO memory_entries (owner, text) VALUES (${owner}, 'one'), (${owner}, 'two')`;
+  const forgotten = await consolidate(async () => pg.client`UPDATE memory_entries SET deleted_at = now() WHERE text = 'one'`);
+  assert.equal(forgotten.ok, false);
+  assert.equal((await pg.client`SELECT * FROM memory_pages`).length, 0);
+  assert.equal((await consolidate(async () => undefined)).ok, true);
+  assert.equal((await pg.client`SELECT * FROM memory_pages`).length, 1);
+  assert.equal((await pg.client`SELECT * FROM memory_entries WHERE consolidated_at IS NOT NULL`).length, 1);
+});
+
+test("an erase that starts while consolidated pages are being saved still removes them", async () => {
+  await pg.client`INSERT INTO memory_entries (owner, text) VALUES (${owner}, 'one')`;
+  // Holds the save after its pages are written and before it commits.
+  await pg.client`CREATE FUNCTION slow_view() RETURNS trigger AS 'BEGIN PERFORM pg_sleep(0.5); RETURN NEW; END' LANGUAGE plpgsql`;
+  await pg.client`CREATE TRIGGER slow_view BEFORE INSERT ON memory_views FOR EACH ROW EXECUTE FUNCTION slow_view()`;
+  try {
+    const saving = consolidate(async () => undefined);
+    await new Promise((r) => setTimeout(r, 250));
+    await call("erase", web, erase);
+    assert.equal((await saving).ok, true);
+    for (const rows of Object.values(await call("export", web))) assert.deepEqual(rows, []);
+  } finally {
+    await pg.client`DROP FUNCTION slow_view CASCADE`;
+  }
+});
+
+test("memory from an invite with the account's own address is exported and erased with it", async () => {
+  await pg.client`INSERT INTO memory_entries (owner, text)
+    VALUES ('email:One@example.test', 'InviteFixture'), ('email:two@example.test', 'OtherFixture')`;
+  assert.deepEqual((await call("export", web)).memory_entries.map((r: { text: string }) => r.text), ["InviteFixture"]);
+  await call("erase", web, erase);
+  assert.deepEqual((await pg.client`SELECT text FROM memory_entries`).map((r) => r.text), ["OtherFixture"]);
 });

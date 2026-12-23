@@ -91,6 +91,8 @@ export function openKey({ owner, key, master }: Context) {
 export const cutoff = sql`clock_timestamp() - interval '90 days'`;
 
 export async function audit({ tx, owner, key, device }: Context, why: "sync" | "phone" | "export", count: number) {
+  // Asking and getting nothing is not a read. A Mac asks every few minutes.
+  if (count === 0) return;
   const who = !device ? "web" : device === key?.writer ? "mac" : "device";
   await tx.delete(memoryReads).where(and(eq(memoryReads.owner, owner), lt(memoryReads.at, cutoff)));
   await tx.insert(memoryReads).values({ owner, who, why, count });

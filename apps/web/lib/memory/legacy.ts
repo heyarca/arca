@@ -1,7 +1,7 @@
-import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import {
   commitmentNodes, commitments, devices, encounters, feedbackEvents, memoryEntries, memoryEntryPeople,
-  memoryPages, memoryRuns, memoryViews, people, personIdentities,
+  memoryPages, memoryRuns, memoryViews, people, personIdentities, users,
 } from "@/lib/db/schema";
 import type { DbTransaction as Tx } from "@/lib/db/lock";
 
@@ -10,7 +10,11 @@ async function scope(tx: Tx, owner: string) {
   const linked = await tx.select({ id: devices.id }).from(devices).where(eq(devices.userId, userId)).for("share");
   // Use the same promotion lock as people/promote.ts. Only current claims count.
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"people-promote:" + owner}))`);
-  const owners = [owner, ...linked.map(({ id }) => "device:" + id)];
+  // An invite wrote under its address before the account existed. Sign-in has verified the same one.
+  const [{ email }] = await tx.select({ email: users.email }).from(users).where(eq(users.id, userId));
+  const invited = await tx.selectDistinct({ owner: memoryEntries.owner }).from(memoryEntries)
+    .where(sql`lower(${memoryEntries.owner}) = ${"email:" + email.toLowerCase()}`);
+  const owners = [owner, ...linked.map(({ id }) => "device:" + id), ...invited.map((row) => row.owner)];
   const entries = inArray(memoryEntries.owner, owners);
   const persons = inArray(people.owner, owners);
   const entryIds = tx.select({ id: memoryEntries.id }).from(memoryEntries).where(entries);
@@ -45,6 +49,9 @@ export async function exportLegacy(tx: Tx, owner: string) {
 
 export async function eraseLegacy(tx: Tx, owner: string) {
   const s = await scope(tx, owner);
+  // Waits for a consolidation that is saving, so its pages are there to be removed below.
+  await tx.select({ id: memoryEntries.id }).from(memoryEntries).where(s.entries)
+    .orderBy(asc(memoryEntries.id)).for("update");
   await tx.delete(feedbackEvents).where(s.feedback);
   // Feedback can reference a foreign commitment or node. Preserve the other author's text.
   await tx.update(feedbackEvents).set({ commitmentId: null }).where(s.byCommitment);
