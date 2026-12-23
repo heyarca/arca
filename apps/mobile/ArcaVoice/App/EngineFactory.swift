@@ -173,7 +173,8 @@ enum EngineFactory {
         return choice.plan(installed: Set(CohereModel.allCases.filter { $0.installed && $0.supported }))
     }
 
-    /// iOS lets an app use the GPU only while it is in front.
+    /// The large model needs the graphics processor, which iOS gives only to
+    /// the app in front. Nano doesn't.
     static func cohere(_ model: CohereModel, resumedOffset: Double = 0,
                        previewPaused: @escaping @Sendable (Bool) -> Void = { _ in }) -> CohereTranscriber {
         CohereTranscriber(model: model, folder: model.folder, language: TranscriptionPrefs.storedValue,
@@ -244,8 +245,7 @@ enum EngineFactory {
             // live transcript instead of paying to redo it.
             return nil
         case (.localFree, _):
-            // Cohere's captions pause while the screen is locked or the phone
-            // is hot, so it always gets a complete pass over the saved file.
+            // Cohere's captions pause while the phone is hot, so it always gets a complete pass over the saved file.
             finalTranscriber = localFileTranscriber(local)
         case let (.cloudDiarized, includeFallback):
             // A looped whisper chunk goes on-device on its own; without the

@@ -417,7 +417,14 @@ extension FinalPassResumeTests {
             guard file == location else { return }
             signs.withLock { $0.append(decoded.withLock { $0 }) }
         }
-        defer { TranscriptionProgress.sink = nil }
+        let heard = Mutex<[Double]>([])
+        TranscriptionProgress.listening = { file, part in
+            if file == location { heard.withLock { $0.append(part) } }
+        }
+        defer {
+            TranscriptionProgress.sink = nil
+            TranscriptionProgress.listening = nil
+        }
         let recognizer = CohereTranscriber(language: "auto") { _, _ in
             decoded.withLock { $0 += 1; return $0 == 2 ? "" : "words" }
         }
@@ -426,5 +433,7 @@ extension FinalPassResumeTests {
         }
         #expect(transcript.segments.count == 2)
         #expect(signs.withLock { $0 } == [1, 2, 3], "also after a clip without words")
+        let parts = heard.withLock { $0 }
+        #expect(parts.count == 3 && parts == parts.sorted() && parts.last == 1, "the lock screen shows how far it is")
     }
 }

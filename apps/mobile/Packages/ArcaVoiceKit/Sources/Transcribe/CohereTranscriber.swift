@@ -152,7 +152,7 @@ public struct CohereTranscriber: LiveTranscriber, FinalTranscriber {
         var frames = 0
         func emit(_ clip: CohereSpeechWindow.Clip) async throws {
             segments += try await self.segments(clip)
-            TranscriptionProgress.alive()
+            TranscriptionProgress.heard(Double(file.framePosition) / Double(max(1, file.length)))
         }
         while file.framePosition < file.length {
             try Task.checkCancellation()

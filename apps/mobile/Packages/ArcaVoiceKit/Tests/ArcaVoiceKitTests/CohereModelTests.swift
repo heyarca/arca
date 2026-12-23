@@ -18,8 +18,8 @@ struct CohereModelTests {
             #expect(throws: CohereAssetError.invalidFile) { try spec.verify(file) }
         }
         for model in CohereModel.allCases {
-            #expect(model.assets.map(\.name) == ["index.json", "vocab.json", "weights.bin"])
-            #expect(model.assets.last?.bytes == model.weightsSize)
+            #expect(model.assets.map(\.bytes).max() == model.weightsSize)
+            #expect(Set(model.assets.map(\.name)).count == model.assets.count)
             #expect(model.assets.allSatisfy { $0.sha256.count == 64 })
             #expect(model.baseURL.scheme == "https")
             #expect(model.baseURL.absoluteString.contains("/resolve/"))
@@ -38,10 +38,11 @@ struct CohereModelTests {
 
     /// A model downloaded before the app asked for word times still works.
     @Test func wordTimesAreDownloadedButNotRequired() {
-        for model in CohereModel.allCases {
-            #expect(model.files.assets.map(\.name) == model.assets.map(\.name) + ["alignment.json"])
-            #expect(model.files.folder == model.folder)
-        }
+        let full = CohereModel.full
+        #expect(full.files.assets.map(\.name) == full.assets.map(\.name) + ["alignment.json"])
+        #expect(full.files.folder == full.folder)
+        #expect(CohereModel.nano.files.assets.map(\.name) == CohereModel.nano.assets.map(\.name))
+        #expect(CohereModel.nano.timesWords)
         let empty = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         #expect(!CohereModel.timesWords(in: empty))
     }
@@ -93,8 +94,9 @@ struct CohereModelTests {
 
     @Test func resourceChecksReserveSpaceForTheCompleteDownload() {
         for model in CohereModel.allCases {
-            #expect(!model.files.fits(bytesAvailable: Int64(model.weightsSize)))
-            #expect(model.files.fits(bytesAvailable: Int64(model.weightsSize + 600 * 1_024 * 1_024)))
+            let size = model.files.assets.reduce(0) { $0 + $1.bytes }
+            #expect(!model.files.fits(bytesAvailable: Int64(size)))
+            #expect(model.files.fits(bytesAvailable: Int64(size + 600 * 1_024 * 1_024)))
         }
     }
 
@@ -150,7 +152,7 @@ struct CohereModelTests {
     @Test func prepareNeverLoadsWhenAlreadyInactive() async {
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         await #expect(throws: CohereDecoder.Unavailable.inactive) {
-            try await CohereDecoder.shared.prepare(.nano, from: missing, allowed: { false })
+            try await CohereDecoder.shared.prepare(.full, from: missing, allowed: { false })
         }
     }
 

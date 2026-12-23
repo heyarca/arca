@@ -155,6 +155,9 @@ enum FinalPassRunner {
         let priority: FinalPassQueue.Priority = urgent || announceFailure ? .now
             : unfinished.isSuspect(dir) ? .suspect(record.createdAt) : .backlog(record.createdAt)
         let notesOnly = engine == nil && hasSummaryCheckpoint(record)
+        let userWaits = urgent || announceFailure
+        // Now, not when its turn comes: iOS says yes only while the app is in front.
+        if userWaits, !notesOnly, runsHere(record, engine: engine) { BackgroundPass.shared.begin(token) }
         passTasks[dir] = Task { @MainActor in
             // Every exit below releases the retry slot: success, empty result,
             // failure and cancellation alike. Leaking one would freeze that
@@ -214,6 +217,7 @@ enum FinalPassRunner {
             let offline = await PassRetryScheduler.isOffline()
             guard !Task.isCancelled, inFlight[dir] == token,
                   AccountStore.currentAccountId() == accountId else { return }
+            if userWaits, runsHere(record, engine: engine, offline: offline) { BackgroundPass.shared.begin(token) }
             // Audio that can't even be opened (a recording killed mid-write
             // months ago, before crash-safe capture) never transcribes, and
             // retrying it on every launch is what filled the lock screen with
@@ -246,6 +250,7 @@ enum FinalPassRunner {
     }
 
     private static func forget(_ dir: String) {
+        if let token = inFlight[dir] { BackgroundPass.shared.end(token) }
         inFlight[dir] = nil
         passTasks[dir] = nil
         lastProgress[dir] = nil
@@ -269,6 +274,10 @@ enum FinalPassRunner {
                 // take them back as well; `isStalled` judges them on return.
                 if slotHolder(dir), UIApplication.shared.applicationState != .active { continue }
                 quiet[dir, default: 0] += 5
+                switch FinalPassStatus.shared.phase(dir) {
+                case .preparing, .summarizing: BackgroundPass.shared.alive(token)
+                default: break
+                }
                 let limit = FinalPassStatus.shared.phase(dir) == .summarizing ? notesQuietLimit : audioQuietLimit
                 if quiet[dir, default: 0] >= limit {
                     abandon(record, "showed no sign of life for \(limit)s")
@@ -286,6 +295,12 @@ enum FinalPassRunner {
         progressSinkInstalled = true
         TranscriptionProgress.sink = { file, done, total in
             Task { @MainActor in FinalPassRunner.recordProgress(file: file, done: done, total: total) }
+        }
+        TranscriptionProgress.listening = { file, part in
+            Task { @MainActor in
+                guard let dir = directoryName(of: file), let token = inFlight[dir] else { return }
+                BackgroundPass.shared.heard(part, by: token)
+            }
         }
         TranscriptionProgress.answers = { file, answer in
             Task { @MainActor in FinalPassRunner.recordAnswer(answer, file: file) }
@@ -398,6 +413,14 @@ enum FinalPassRunner {
         guard let standIn = EngineFactory.cloudStandIn(in: SessionPaths.directory(for: record.directoryName), cloud: cloud),
               !record.segments.contains(where: \.isFinal) else { return nil }
         return standIn
+    }
+
+    /// Whether this device does the listening, as far as anyone can tell now.
+    private static func runsHere(_ record: RecordingSession, engine: TranscriptionEngine?, offline: Bool = false) -> Bool {
+        if plan(for: record, asked: engine).engine == .localFree { return true }
+        guard let standIn = standIn(for: record, asked: engine, offline: offline) else { return false }
+        if case .ask = standIn.cloud { return false }
+        return true
     }
 
     /// The words on file are this device's, from a pass the cloud still owes.

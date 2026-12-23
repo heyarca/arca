@@ -26,8 +26,8 @@ public final class NemotronVoiceDiarizer: VoiceDiarizer {
         self.backup = backup
     }
 
-    /// The words come from the graphics processor or the cloud, this from the
-    /// Neural Engine.
+    /// The words and this share the Neural Engine, and still both are done
+    /// sooner than one after the other.
     public var worksAlongside: Bool { folder() != nil }
 
     public func diarize(fileURL: URL) async throws -> VoiceDiarization {
@@ -44,6 +44,10 @@ public final class NemotronVoiceDiarizer: VoiceDiarizer {
             }
         } catch {
             try Task.checkCancellation()
+            if await AppInFront.isAway {
+                try await AppInFront.wait()
+                return try await diarize(fileURL: fileURL, started: started)
+            }
             return try await backup.diarize(fileURL: fileURL, started: started)
         }
         // Prints only recognize the owner. Losing them loses one name, so one

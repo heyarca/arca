@@ -15,7 +15,7 @@ private enum SpeechDownload: Hashable {
 
     var detail: String {
         switch self {
-        case .cohere(.nano): L("자막과 녹음 후 전사 · 485MB", "Live and saved audio · 485 MB")
+        case .cohere(.nano): L("자막과 녹음 후 전사 · 585MB", "Live and saved audio · 585 MB")
         case .cohere(.full): L("녹음 후 전사 · 2.19GB", "Saved audio · 2.19 GB")
         case .speakers: L("8명까지 목소리로 구분 · 102MB", "Up to 8 voices · 102 MB")
         }
@@ -167,10 +167,10 @@ struct CohereModelSection: View {
             Text(L("iPhone 받아쓰기", "iPhone transcription"))
         } footer: {
             Text(engine == .localFree
-                 ? L("Wi-Fi로 모델을 한 번 받으면 오프라인에서도 받아적어요. 2B는 녹음이 끝난 뒤에만 써요. 자막은 설치한 Nano로 보여 주고 Nano가 없으면 Apple을 써요. 화면이 잠기거나 기기가 뜨거워지면 자막이 잠시 멈출 수 있어요.",
-                     "Download over Wi-Fi once to transcribe offline. 2B runs after recording. With 2B selected, captions use Nano if installed, otherwise Apple. Captions may pause when the screen locks or the phone gets hot.")
-                 : L("모델을 받아두면 인터넷이 없거나 이번 달 클라우드 시간을 다 썼을 때 이 iPhone이 녹음을 받아 적어요. 앱을 열어둬야 해요. 클라우드를 다시 쓸 수 있게 되면 클라우드로 다시 받아 적어요.",
-                     "With a model installed, this iPhone transcribes your recordings when you're offline or this month's cloud time is used up. Keep Arca open while it does. Once the cloud is available again, it redoes them."))
+                 ? L("Wi-Fi로 모델을 한 번 받으면 오프라인에서도 받아적어요. 2B는 녹음이 끝난 뒤에만 써요. 자막은 설치한 Nano로 보여 주고 Nano가 없으면 Apple을 써요. Nano는 화면을 꺼도 이어서 받아적고, 2B는 앱을 열어둬야 해요. 기기가 뜨거워지면 자막이 잠시 멈출 수 있어요.",
+                     "Download over Wi-Fi once to transcribe offline. 2B runs after recording. With 2B selected, captions use Nano if installed, otherwise Apple. Nano goes on with the screen off. 2B needs Arca open. Captions may pause when the phone gets hot.")
+                 : L("모델을 받아두면 인터넷이 없거나 이번 달 클라우드 시간을 다 썼을 때 이 iPhone이 녹음을 받아 적어요. Nano는 화면을 꺼도 되고, 2B는 앱을 열어둬야 해요. 클라우드를 다시 쓸 수 있게 되면 클라우드로 다시 받아 적어요.",
+                     "With a model installed, this iPhone transcribes your recordings when you're offline or this month's cloud time is used up. Nano goes on with the screen off. 2B needs Arca open. Once the cloud is available again, it redoes them."))
         }
         .onAppear {
             downloads.refresh()

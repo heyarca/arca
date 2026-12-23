@@ -31,6 +31,6 @@ public enum SpeakerModel {
     /// Whether lines two people share can be split as well: that takes word
     /// times, and a Cohere model downloaded before the app used them has none.
     public static var installed: Bool {
-        files.installed && CohereModel.allCases.allSatisfy { !$0.installed || CohereModel.timesWords(in: $0.folder) }
+        files.installed && CohereModel.allCases.allSatisfy { !$0.installed || $0.timesWords }
     }
 }

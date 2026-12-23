@@ -11,10 +11,10 @@ let package = Package(
         .library(name: "ArcaVoiceKit", targets: ["ArcaVoiceKit"]),
     ],
     dependencies: [
-        // On-device speaker diarization and voice embeddings (Core ML,
-        // pyannote community-1). Only the diarizer is used: the trait list
-        // keeps its TTS and text-normalization binaries out of the build.
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.3",
+        // On-device speaker separation, voice prints and Cohere Nano (Core ML).
+        // The trait list keeps its TTS and text-normalization binaries out of
+        // the build.
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.8",
                  traits: ["Diarizer"]),
     ],
     targets: [
@@ -28,7 +28,8 @@ let package = Package(
         .target(name: "CohereMetal", path: "Vendor/CohereMetal",
                 resources: [.copy("Kernels.metal.txt"), .copy("Alignment.metal.txt"), .copy("LICENSE.txt")],
                 swiftSettings: [.swiftLanguageMode(.v5)]),
-        .target(name: "Transcribe", dependencies: ["ArcaVoiceCore", "CohereMetal"],
+        .target(name: "Transcribe", dependencies: ["ArcaVoiceCore", "CohereMetal",
+                                                   .product(name: "FluidAudio", package: "FluidAudio")],
                 resources: [.copy("PrivacyInfo.xcprivacy")]),
         .target(name: "Diarize", dependencies: ["ArcaVoiceCore",
                                                 .product(name: "FluidAudio", package: "FluidAudio")]),
