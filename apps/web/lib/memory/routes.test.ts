@@ -630,6 +630,8 @@ test("wake groups many promises, serializes two runs, keeps the phone's wake and
   await pg.client`update memory_keys set last_wake_at = now() - interval '20 hours'`;
   await runWake();
   assert.equal(requests.length, 2);
+  // The relay keeps each event for a day. The next alert must not look like the last one to it.
+  assert.notEqual(requests[0].event, requests[1].event);
 });
 
 test("a failed relay changes nothing for that account, retries the same event and never logs private data", async t => {
@@ -646,9 +648,11 @@ test("a failed relay changes nothing for that account, retries the same event an
   assert.deepEqual([...pending], [{ owner }]);
   down = false;
   assert.deepEqual(await runWake(), { checked: 1, failed: 0 });
-  assert.deepEqual(requests.map(r => r.account), [a, b, a]);
-  assert.equal(requests[0].event, requests[2].event);
-  assert.notEqual(requests[0].event, requests[1].event);
+  assert.deepEqual(requests.slice(0, 2).map(r => r.account).sort(), [a, b].sort());
+  const mine = requests.filter(r => r.account === a);
+  assert.equal(mine.length, 2);
+  assert.equal(mine[0].event, mine[1].event);
+  assert.notEqual(mine[0].event, requests.find(r => r.account === b)!.event);
   assert.doesNotMatch(JSON.stringify(logs), new RegExp(a + "|" + b + "|DeliverFixture|QuoteFixture"));
 });
 

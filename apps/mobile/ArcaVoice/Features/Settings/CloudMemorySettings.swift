@@ -80,8 +80,8 @@ private struct CloudMemorySettings: View {
             Text(everything
                  ? L("맥에서 올린 사본과 보낼 답변, 읽은 기록, 이 폰이 예전에 서버에 저장한 기억도 지워요. 맥에 있는 기억은 남아요.",
                      "This removes the Mac copy on the server, waiting answers, read history and memory this phone previously saved on the server. Your Mac keeps its own memory.")
-                 : L("맥에서 올린 서버 사본과 보낼 답변을 지워요. 맥의 기억과 이 폰이 예전에 서버에 저장한 기억은 남아요.",
-                     "This removes the server copy and waiting answers. Your Mac keeps its own memory. Memory this phone previously saved on the server stays there."))
+                 : L("맥에서 올린 서버 사본과 보낼 답변을 지워요. 맥의 기억과 이 폰이 예전에 서버에 저장한 기억은 남아요. 맥이 꺼져 있을 때 오던 알림도 멈춰요. 다시 쓰려면 맥에서 켜 주세요.",
+                     "This removes the server copy and waiting answers. Your Mac keeps its own memory. Memory this phone previously saved on the server stays there. Alerts while your Mac is off stop too. Turn it on again on your Mac."))
         }
     }
 

@@ -7,7 +7,7 @@ final class PhoneMemory {
     let copy: MemoryCopy
     var destination: UUID?
     var focus: UUID?
-    var pendingTap: String?
+    private var pendingTap: (account: String, until: Date)?
 
     private init() {
         #if DEBUG && targetEnvironment(simulator)
@@ -28,9 +28,10 @@ final class PhoneMemory {
 
     func refresh(force: Bool = false) async {
         await copy.refresh(force: force)
-        if let account = pendingTap, !copy.refreshing, !copy.unavailable, let owner = copy.owner {
+        // Without a connection the saved copy opens. A tap that led nowhere must not move the app later.
+        if let tap = pendingTap, !copy.refreshing || tap.until < .now {
             pendingTap = nil
-            if owner == account {
+            if tap.until > .now, copy.owner == tap.account {
                 let id = UUID()
                 focus = id
                 destination = id
@@ -39,7 +40,7 @@ final class PhoneMemory {
     }
 
     func notification(account: String, tapped: Bool) {
-        if tapped { pendingTap = account }
+        if tapped { pendingTap = (account, .now.addingTimeInterval(60)) }
         Task { await refresh(force: true) }
     }
 

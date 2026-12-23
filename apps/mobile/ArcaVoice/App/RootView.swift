@@ -168,7 +168,7 @@ struct RootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in
             if !SidebarFixtureMode.isActive {
-                memory.reset()
+                // It clears itself if this is another account. Answers still waiting to be sent stay.
                 Task { await memory.refresh(force: true) }
                 Task { await phoneRelay.refresh(); await macLink.refresh(); await NowCardSync.refresh(reset: true) }
             }

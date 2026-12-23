@@ -18,8 +18,8 @@ function reply(status: number, value = {}) {
 async function wake(tx: DbTransaction, owner: string, url: string, key: string) {
   const [lock] = await tx.execute(sql`select pg_try_advisory_xact_lock(hashtextextended(${"wake:" + owner}, 0)) as held`);
   if (!lock.held) return;
-  const [snapshot] = await tx.execute<{ epoch: string; day: string; due: string }>(sql`
-    select k.epoch, (now() at time zone 'UTC')::date::text as day,
+  const [snapshot] = await tx.execute<{ epoch: string; first: string; due: string }>(sql`
+    select k.epoch, extract(epoch from min(r.wake_at))::text as first,
       json_agg(json_build_object('id', r.id, 'at', r.wake_at, 'change', r.change))::text as due
     from memory_keys k join memory_records r using (owner)
     where k.owner = ${owner} and r.kind = 'promise' and r.deleted_at is null
@@ -28,7 +28,9 @@ async function wake(tx: DbTransaction, owner: string, url: string, key: string) 
     group by k.owner`);
   if (!snapshot) return;
   const account = owner.slice(5);
-  const event = createHash("sha256").update(account + ":" + snapshot.day).digest("hex");
+  // Names this alert, so a repeated call is one, and the next morning's is another. The date in UTC
+  // did neither: midnight there is nine in the morning in Seoul.
+  const event = createHash("sha256").update([account, snapshot.epoch, snapshot.first].join(":")).digest("hex");
   const response = await fetch(url, {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
     headers: { authorization: "Bearer " + key, "content-type": "application/json" },
@@ -60,9 +62,12 @@ export async function GET(request: Request) {
       select owner from memory_records join memory_keys using (owner)
       where kind = 'promise' and deleted_at is null and wake_at <= now() - interval '20 minutes'
         and (wake_at < now() - ${STALE}::interval or last_wake_at is null or last_wake_at <= now() - interval '20 hours')
-      group by owner order by min(wake_at), owner limit 24`);
+      group by owner order by random() limit 1000`);
+    // ponytail: one after another. Accounts that keep failing cannot hold up the same others every time.
+    const end = Date.now() + 120_000;
     let failed = 0;
     for (const { owner } of accounts) {
+      if (Date.now() > end) break;
       try {
         await database.execute(sql`update memory_records set notified_wake_at = wake_at, wake_at = null
           where owner = ${owner} and kind = 'promise' and deleted_at is null and wake_at < now() - ${STALE}::interval`);
