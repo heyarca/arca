@@ -187,6 +187,8 @@ struct Meetings {
     recording_action: Arc<Mutex<()>>,
     talk_worker: Mutex<Option<inference::TalkDecoder>>,
     speaker_worker: Mutex<()>,
+    /// Whether this Mac can run the Nano speech model. Asked once (inference/nano.rs).
+    nano: tokio::sync::OnceCell<bool>,
     /// Automatic passes that outlived the first summary's waiting budget.
     separating: std::sync::Mutex<std::collections::HashSet<Uuid>>,
     capture: Mutex<Option<capture::Active>>,
@@ -447,6 +449,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         recording_action: Default::default(),
         talk_worker: Mutex::new(None),
         speaker_worker: Mutex::new(()),
+        nano: Default::default(),
         separating: Default::default(),
         capture: Mutex::new(None),
         scribe_binding: Default::default(),
@@ -835,7 +838,7 @@ async fn detail(
     phone: Option<Extension<super::idle::FromPhone>>,
 ) -> Result<Json<Value>> {
     let m = s.get(id)?;
-    let downloaded = fs::metadata(s.model_dir.join("download.part")).map_or(0, |m| m.len());
+    let (downloaded, total) = inference::progress(&s.model_dir);
     // Finished notes get their one diagram in the background (a no-op once it is cached).
     diagram::ensure(&s, &m, false);
     let (diagram, drawing, diagram_stale, needs_draw) = diagram::for_detail(&s, &m);
@@ -850,7 +853,7 @@ async fn detail(
     if let Some(view) = &speakers {
         meeting["segments"] = view.segments(&m);
     }
-    let mut detail = json!({"meeting":meeting,"localOnly":m.is_swift_import(),"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":heads});
+    let mut detail = json!({"meeting":meeting,"localOnly":m.is_swift_import(),"downloaded":downloaded,"total":total,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":heads});
     if phone.is_none() && !m.is_swift_import() && m.notes.is_some() {
         detail["summaryLength"] = json!(notes::length(&s));
     }
@@ -1118,6 +1121,7 @@ mod tests {
             recording_action: Default::default(),
             talk_worker: Mutex::new(None),
             speaker_worker: Mutex::new(()),
+            nano: Default::default(),
             separating: Default::default(),
             capture: Mutex::new(None),
             scribe_binding: Default::default(),
