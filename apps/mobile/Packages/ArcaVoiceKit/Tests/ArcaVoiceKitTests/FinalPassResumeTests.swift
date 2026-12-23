@@ -136,7 +136,7 @@ import AVFoundation
             let transcriber = OpenAIDiarizedTranscriber(
                 apiKey: "test", endpoint: URL(string: "https://127.0.0.1:9/api/arca/transcribe")!,
                 auth: .arcaCloud, backend: .scribe, urlSession: URLSession(configuration: .ephemeral),
-                cacheAccountId: "fictional-a", uploadResultCache: cache, minutesUsedUp: true)
+                cacheAccountId: "fictional-a", uploadResultCache: cache, minutes: CloudMinutes(usedUp: true))
             func run() async throws -> Transcript {
                 try await TranscriptionProgress.$recording.withValue(source) {
                     try await transcriber.transcribe(fileURL: source, channel: .microphone, hints: TranscriptHints())
@@ -162,6 +162,34 @@ import AVFoundation
             }
             #expect(try await run().segments.map(\.text) == ["kept"])
         }
+    }
+
+    /// Scribe and whisper run on the same minutes. Whisper used to send the same
+    /// audio again, only to hear the refusal Scribe had just got.
+    @Test func whisperDoesNotAskAfterScribeWasRefused() async throws {
+        let source = try tone(seconds: 5)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let server = try LocalServer(status: 402, body: #"{"error":"used up"}"#)
+        defer { server.stop() }
+        let endpoint = try await server.start()
+        let minutes = CloudMinutes()
+        func engine(_ backend: OpenAIDiarizedTranscriber.Backend) -> OpenAIDiarizedTranscriber {
+            OpenAIDiarizedTranscriber(apiKey: "test", endpoint: endpoint, auth: .arcaCloud, backend: backend,
+                                      urlSession: URLSession(configuration: .ephemeral), minutes: minutes)
+        }
+        let pass = FallbackTranscriber(primary: engine(.scribe), fallback: engine(.whisper), fallbackOnEmpty: false)
+        do {
+            _ = try await pass.transcribe(fileURL: source, channel: .microphone, hints: TranscriptHints())
+            Issue.record("The server refused")
+        } catch let error as OpenAITranscriptionError {
+            #expect(error.isMonthlyLimit)
+        }
+        #expect(server.requests == 1)
+
+        let cloud = OpenAIDiarizedTranscriber.cloudEngines(openAIKey: nil, elevenLabsKey: nil, inviteToken: "test",
+                                                           arcaCloudURL: endpoint)
+        let scribe = try #require(cloud.scribe), whisper = try #require(cloud.whisper)
+        #expect(scribe.minutes === whisper.minutes)
     }
 
     /// Only what the server said just now. Chunks from the cache count as done
@@ -381,7 +409,12 @@ import AVFoundation
 
 /// Gives every request the same answer, on this machine only.
 private final class LocalServer: Sendable {
+    private final class Counter: Sendable { let value = Mutex(0) }
+
     private let listener: NWListener
+    private let counter = Counter()
+    /// Every answer closes its connection, so connections are requests.
+    var requests: Int { counter.value.withLock { $0 } }
 
     init(status: Int, body: String) throws {
         let loopback = NWParameters.tcp
@@ -389,7 +422,8 @@ private final class LocalServer: Sendable {
         listener = try NWListener(using: loopback)
         let answer = Data(("HTTP/1.1 \(status) Fixture\r\nContent-Type: application/json\r\n"
             + "Content-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n" + body).utf8)
-        listener.newConnectionHandler = { connection in
+        listener.newConnectionHandler = { [counter] connection in
+            counter.value.withLock { $0 += 1 }
             connection.start(queue: .global())
             Self.read(connection, received: Data(), answer: answer)
         }
