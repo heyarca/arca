@@ -50,6 +50,11 @@ export async function promoteOwner(client: Database | Tx, from: string, to: stri
     // cannot interleave their collision checks.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`people-promote:${to}`}))`);
 
+    // Entries before pages, as a consolidation of this device takes them. The other way round the two
+    // can wait for each other, and the device's memory stays behind.
+    await tx.select({ id: memoryEntries.id }).from(memoryEntries).where(eq(memoryEntries.owner, from))
+      .orderBy(memoryEntries.id).for("no key update");
+
     result.peopleMerged = await mergeSharedIdentities(tx, from, to, userId);
     result.peopleResluged = await reslugClashingPeople(tx, from, to);
     result.pagesMerged = await mergeClashingPages(tx, from, to);

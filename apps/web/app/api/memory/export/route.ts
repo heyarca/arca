@@ -3,6 +3,8 @@ import { audit, route } from "@/lib/memory/http";
 import { exportLegacy } from "@/lib/memory/legacy";
 import { readAnswers, readRecords } from "@/lib/memory/records";
 
+export const maxDuration = 300;
+
 function markdown(data: Record<string, object[]>) {
   function fields(row: object, indent = ""): string {
     return Object.entries(row).map(([name, value]) => {

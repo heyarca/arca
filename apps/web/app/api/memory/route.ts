@@ -1,10 +1,13 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { and, count, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
-import { memoryKeys, memoryReads, memoryRecords } from "@/lib/db/schema";
+import { isFreeTier } from "@/lib/cloud";
+import { memoryKeys, memoryReads, memoryRecords, users } from "@/lib/db/schema";
 import { openKey, reject, route } from "@/lib/memory/http";
 import { eraseLegacy } from "@/lib/memory/legacy";
 import { seal } from "@/lib/memory/seal";
+
+export const maxDuration = 300;
 
 export const GET = route(z.strictObject({}), async ({ tx, owner, device, key }) => {
   if (!key) return Response.json({ on: false, writer: null, records: 0, updatedAt: null });
@@ -18,6 +21,9 @@ export const GET = route(z.strictObject({}), async ({ tx, owner, device, key }) 
 export const PUT = route(z.strictObject({ takeover: z.boolean().optional() }), async (ctx, { takeover }) => {
   const { tx, owner, device, key, master } = ctx;
   if (!device) reject(403, "deviceRequired");
+  const [{ email }] = await tx.select({ email: users.email }).from(users).where(eq(users.id, owner.slice(5)));
+  // An account made for one device, without a sign-in, has no second device to read this. Anyone can make many.
+  if (isFreeTier(email)) reject(403, "accountRequired");
   if (key?.writer === device) {
     openKey(ctx);
     return Response.json({ epoch: key.epoch });

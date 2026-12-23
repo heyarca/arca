@@ -294,7 +294,7 @@ async function consolidateOwner(client: DbClient, anthropic: ReturnType<typeof c
       // wrote from them must not be saved. The lock makes an erase that starts now wait for this save.
       const kept = await tx.select({ id: memoryEntries.id }).from(memoryEntries)
         .where(and(eq(memoryEntries.owner, owner), inArray(memoryEntries.id, pending.map((e) => e.id)), isNull(memoryEntries.deletedAt)))
-        .orderBy(asc(memoryEntries.id)).for("update");
+        .orderBy(asc(memoryEntries.id)).for("no key update");
       if (kept.length !== pending.length) throw new Error("entries were removed meanwhile; nothing saved");
 
       // Live people only: a retired row maps to its root's slug too, and must

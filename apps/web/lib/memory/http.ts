@@ -53,7 +53,7 @@ export function route<T>(schema: ZodType<T>, run: (ctx: Context, input: T) => Pr
       const owner = await resolveOwner(req);
       if (owner instanceof Response) throw owner;
       if (!owner.startsWith("user:")) reject(403, "accountRequired");
-      const device = deviceIdFromRequest(req);
+      let device = deviceIdFromRequest(req);
       const raw = req.method === "GET" ? Object.fromEntries(new URL(req.url).searchParams) : await body(req);
       const input = schema.safeParse(raw);
       if (!input.success) reject(400, "invalid");
@@ -70,6 +70,8 @@ export function route<T>(schema: ZodType<T>, run: (ctx: Context, input: T) => Pr
             .where(eq(devices.id, device)).for("share");
           const userId = claim?.userId ?? (await sessionFromRequest(req))?.userId;
           if (userId !== account.id) reject(403, "accountChanged");
+          // Beside a session, a device nobody linked says nothing about who holds it.
+          if (!claim?.userId) device = null;
         }
         const [key] = await tx.select().from(memoryKeys).where(eq(memoryKeys.owner, owner)).for("update");
         return run({ tx, owner, device, master, key }, input.data);

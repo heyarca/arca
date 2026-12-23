@@ -1,4 +1,5 @@
-import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, not, or, sql } from "drizzle-orm";
+import { union } from "drizzle-orm/pg-core";
 import {
   commitmentNodes, commitments, devices, encounters, feedbackEvents, memoryEntries, memoryEntryPeople,
   memoryPages, memoryRuns, memoryViews, people, personIdentities, users,
@@ -12,14 +13,19 @@ async function scope(tx: Tx, owner: string) {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"people-promote:" + owner}))`);
   // An invite wrote under its address before the account existed. Sign-in has verified the same one.
   const [{ email }] = await tx.select({ email: users.email }).from(users).where(eq(users.id, userId));
-  const invited = await tx.selectDistinct({ owner: memoryEntries.owner }).from(memoryEntries)
-    .where(sql`lower(${memoryEntries.owner}) = ${"email:" + email.toLowerCase()}`);
+  const invite = (table: typeof people | typeof memoryEntries | typeof memoryPages | typeof memoryViews) =>
+    tx.select({ owner: table.owner }).from(table).where(sql`lower(${table.owner}) = ${"email:" + email.toLowerCase()}`);
+  // Encounters and identities always hang on a person of the same owner.
+  const invited = await union(invite(memoryEntries), invite(people), invite(memoryPages), invite(memoryViews));
   const owners = [owner, ...linked.map(({ id }) => "device:" + id), ...invited.map((row) => row.owner)];
   const entries = inArray(memoryEntries.owner, owners);
   const persons = inArray(people.owner, owners);
   const entryIds = tx.select({ id: memoryEntries.id }).from(memoryEntries).where(entries);
   const personIds = tx.select({ id: people.id }).from(people).where(persons);
-  const personal = and(eq(commitments.userId, userId), isNull(commitments.organizationId));
+  // Everybody starts in an organization of their own, and board tasks always name one. Shared means
+  // somebody else can see it.
+  const colleague = sql`exists (select 1 from ${users} u where u.organization_id = ${commitments.organizationId} and u.id <> ${userId})`;
+  const personal = and(eq(commitments.userId, userId), or(isNull(commitments.organizationId), not(colleague)));
   const ids = tx.select({ id: commitments.id }).from(commitments).where(personal);
   const nodes = inArray(commitmentNodes.commitmentId, ids);
   const nodeIds = tx.select({ id: commitmentNodes.id }).from(commitmentNodes).where(nodes);

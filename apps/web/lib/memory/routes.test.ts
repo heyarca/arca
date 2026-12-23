@@ -462,3 +462,78 @@ test("memory from an invite with the account's own address is exported and erase
   await call("erase", web, erase);
   assert.deepEqual((await pg.client`SELECT text FROM memory_entries`).map((r) => r.text), ["OtherFixture"]);
 });
+
+test("an invite that only ever saved people is exported and erased too", async () => {
+  const [{ id }] = await pg.client`INSERT INTO people (owner, slug, name) VALUES ('email:one@example.test', 'p', 'InvitePerson') RETURNING id`;
+  await pg.client`INSERT INTO encounters (owner, person_id, at, via, source) VALUES ('email:one@example.test', ${id}, now(), 'ring', 'manual')`;
+  assert.equal((await call("export", web)).people[0].name, "InvitePerson");
+  await call("erase", web, erase);
+  assert.equal((await pg.client`SELECT * FROM people`).length + (await pg.client`SELECT * FROM encounters`).length, 0);
+});
+
+test("board tasks nobody else can see are personal, and only those", async () => {
+  const solo = randomUUID();
+  await pg.client`INSERT INTO organizations (id, name) VALUES (${solo}, 'Solo')`;
+  for (const [org_, title] of [[solo, "SoloFixture"], [org, "SharedFixture"]]) {
+    await pg.client`INSERT INTO commitments (user_id, organization_id, title, outcome) VALUES (${a}, ${org_}, ${title}, 'x')`;
+  }
+  await pg.client`UPDATE users SET organization_id = ${solo} WHERE id = ${a}`;
+  try {
+    const titles = (await call("export", web)).commitments.map((r: { title: string }) => r.title);
+    assert.deepEqual(titles, ["SoloFixture"]);
+    await call("erase", web, erase);
+    assert.deepEqual((await pg.client`SELECT title FROM commitments`).map((r) => r.title), ["SharedFixture"]);
+  } finally {
+    await pg.client`UPDATE users SET organization_id = ${org} WHERE id = ${a}`;
+  }
+});
+
+test("an account has room for a lifetime and not for an attacker", async () => {
+  const epoch = await enable();
+  await sync(epoch, [promise]);
+  await pg.client`INSERT INTO memory_records (owner, kind, id, revision, change, body)
+    SELECT ${owner}, 'claim', 'c' || n, 1, 1000 + n, 'x' FROM generate_series(1, 49999) n`;
+  await pg.client`UPDATE memory_keys SET change = 60000 WHERE owner = ${owner}`;
+  assert.deepEqual(await sync(epoch, [person("new")], 413), { error: "full" });
+  assert.equal((await sync(epoch, [{ ...promise, revision: 2 }, { kind: "claim", id: "c1", revision: 2, deleted: true }])).stored, 2);
+  await pg.client`INSERT INTO memory_answers (owner, id, body) SELECT ${owner}, 'a' || n, 'x' FROM generate_series(1, 500) n`;
+  assert.deepEqual(await call("answers", phone.token, answer, 413), { error: "full" });
+  // Accounts made for a device nobody signed in on can be created without limit.
+  await pg.client`UPDATE users SET email = 'dev-1@arca.device' WHERE id = ${b}`;
+  try {
+    assert.deepEqual(await call("enable", other.token, {}, 403), { error: "accountRequired" });
+  } finally {
+    await pg.client`UPDATE users SET email = 'two@example.test' WHERE id = ${b}`;
+  }
+});
+
+test("a device that was never linked cannot become the writer through a session", async () => {
+  const stranger = issueDeviceToken();
+  const put = (await routes.enable(new Request("https://arca.test/api/memory", { method: "PUT", body: "{}",
+    headers: { authorization: "Bearer " + web, "x-arca-device": stranger.token } })));
+  assert.equal(put.status, 403);
+  assert.deepEqual(await put.json(), { error: "deviceRequired" });
+});
+
+test("linking a device while its memory is being consolidated moves everything", async () => {
+  const { consolidateOwnerNow } = await import("../brain/consolidate.ts");
+  const { promoteOwner } = await import("../people/promote.ts");
+  const old = "device:" + phone.deviceId;
+  await pg.client`INSERT INTO memory_entries (owner, text) VALUES (${old}, 'one')`;
+  await pg.client`INSERT INTO memory_pages (owner, slug, title, summary, body) VALUES (${old}, 'work', 't', 's', 'b')`;
+  // Consolidation holds its entries here, while linking has reached the pages.
+  await pg.client`CREATE FUNCTION slow_page() RETURNS trigger AS 'BEGIN PERFORM pg_sleep(0.5); RETURN NEW; END' LANGUAGE plpgsql`;
+  await pg.client`CREATE TRIGGER slow_page BEFORE INSERT ON memory_pages FOR EACH ROW EXECUTE FUNCTION slow_page()`;
+  try {
+    const input = { pages: [{ slug: "work", title: "New", summary: "s", body: "b", edges: [] }], views: {}, delete_slugs: [] };
+    const model = { messages: { create: async () => ({ stop_reason: "tool_use", content: [{ type: "tool_use", input }] }) } };
+    const saving = consolidateOwnerNow(pg.database, model as never, old);
+    await new Promise((r) => setTimeout(r, 200));
+    await promoteOwner(pg.database, old, owner, a);
+    assert.equal((await saving).ok, true);
+    assert.equal((await pg.client`SELECT * FROM memory_pages WHERE owner = ${old}`).length, 0);
+    assert.equal((await pg.client`SELECT * FROM memory_pages WHERE owner = ${owner} AND title = 'New'`).length, 1);
+  } finally {
+    await pg.client`DROP FUNCTION slow_page CASCADE`;
+  }
+});
