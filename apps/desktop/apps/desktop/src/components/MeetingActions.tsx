@@ -1,5 +1,4 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ArcaPet } from "./ArcaPet";
 import { Icon } from "./Icon";
 import { MarkdownContent } from "./MarkdownContent";
 import type { DesktopData } from "../data/contract";
@@ -121,9 +120,8 @@ function MeetingChatSheet({ api, id, title, data, onClose }: {
       input.current?.focus();
     }
   }
-  return <dialog className="meeting-chat-sheet" ref={dialog} aria-labelledby={headingId} onClose={onClose}>
+  return <dialog className="dialog meeting-chat-sheet" ref={dialog} aria-labelledby={headingId} onClose={onClose}>
     <header className="meeting-chat-header">
-      <ArcaPet size="nav" />
       <div className="meeting-chat-title"><h2 id={headingId}>{t("meetingActionsChatTitle")}</h2><p>{title}</p></div>
       <button type="button" className="swiftLib-round"
         aria-label={t("closeSheet")} title={t("closeSheet")} onClick={() => dialog.current?.close()}><Icon name="close" /></button>

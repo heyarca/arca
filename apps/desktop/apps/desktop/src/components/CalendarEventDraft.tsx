@@ -203,8 +203,8 @@ function DraftForm({ api, initial, receiptKey, onClose, onWritten }: DraftProps)
 
   return (
     <div className="calendar-draft-scrim" onPointerDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
-      <div ref={panel} className="calendar-draft" role="dialog" aria-modal="true" aria-label={t("calendarDraftTitle")} tabIndex={-1}>
-        <button type="button" className="icon-button calendar-draft-close" onClick={onClose} disabled={busy} aria-label={t("closeSheet")} title={t("closeSheet")}><Icon name="close" /></button>
+      <div ref={panel} className="dialog dialog-form calendar-draft" role="dialog" aria-modal="true" aria-label={t("calendarDraftTitle")} tabIndex={-1}>
+        <button type="button" className="icon-button subtle dialog-close" onClick={onClose} disabled={busy} aria-label={t("closeSheet")} title={t("closeSheet")}><Icon name="close" /></button>
         <h2>{t("calendarDraftTitle")}</h2>
         {result ? (
           <div className="calendar-draft-result" role="status">
@@ -277,7 +277,7 @@ function DraftForm({ api, initial, receiptKey, onClose, onWritten }: DraftProps)
               </p>
             )}
             {ready && (
-              <div className="calendar-draft-actions">
+              <div className="dialog-actions">
                 <button type="button" className="button" onClick={onClose} disabled={busy}>{t("cancel")}</button>
                 {sent && unconfirmed && (
                   <button type="button" className="button" disabled={busy} onClick={() => void release()}>{t("calendarDraftRelease")}</button>

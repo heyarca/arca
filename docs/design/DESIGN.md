@@ -66,7 +66,7 @@ Tracking is zero or slightly negative. Numbers that change or line up use `tabul
 ## Space and shape
 
 - Steps: 4, 8, 12, 16, 20, 24, 32.
-- Radii: 8 for a row, tab or small icon button; 14 (`--radius-md`) for a card or menu; 22 for a bubble and the composer, 6 on the corner that points at its speaker; full for a button with words.
+- Radii: 8 for a row, tab or small icon button; 10 for a text field; 14 (`--radius-md`) for a card, menu or dialog; 22 for a bubble and the composer, 6 on the corner that points at its speaker; full for a button with words.
 - Reading columns are 680 wide. Messages, cards and the composer share that column.
 - The top row of every area is 48 high with its controls centered on it, so the brand, a list's title and a page's buttons stand on one line.
 - Shadows only under what floats: menus, popovers, and a panel that covers the page in a narrow window.
@@ -79,9 +79,13 @@ Tracking is zero or slightly negative. Numbers that change or line up use `tabul
 
 **Switches.** 30 by 18, orange when on. Only for what stays on or off.
 
+**Buttons.** 34 high with an outline in `--line2`. One that cannot be pressed is grey without an outline. One that deletes has its name in `--o1`.
+
 **Icon buttons.** 28 square, no border and no fill at rest, with a label and a tooltip that names the shortcut.
 
 **Cards.** One outline in `--line2`, radius 14, no fill. The heading is 15/20. The primary answer comes first and is the only filled button.
+
+**Dialogs.** A question that needs a few details or a yes: 400 wide, the label above each field, Cancel and then the primary button at the end. What deletes stands apart at the start. Agent Sessions and the questions about a meeting are larger and use the same shell (`.dialog` in [base.css](../../apps/desktop/apps/desktop/src/design/base.css)).
 
 **Notices.** A plain grey line above the composer. It becomes an outlined card only when it has a button to press.
 

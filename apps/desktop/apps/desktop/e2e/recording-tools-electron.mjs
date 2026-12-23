@@ -87,10 +87,10 @@ async function proof(theme) {
 
     await click(selectTab);
     await click('[aria-label="Edit speaker: Microphone"]');
-    await wait('document.querySelector(".meeting-speaker-dialog[open]")');
+    await wait('document.querySelector(".dialog-form[open]")');
     await shot("speaker-edit");
     await contents.debugger.sendCommand("Input.insertText", { text: "Synthetic Alex" });
-    await click('.meeting-speaker-dialog button[type="submit"]');
+    await click('.dialog-form button[type="submit"]');
     await wait(`document.querySelector('[aria-label="Edit speaker: Synthetic Alex"]')`);
     assert.deepEqual(await measure("renames"), [["tools-ready", "speaker-v1", "source:mic", "Synthetic Alex"]]);
     await click('[aria-label="Seek to 0:02"]');

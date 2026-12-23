@@ -82,7 +82,7 @@ export function MeetingPromiseDue({ api, detail, receipt, noted, onSaved, settli
         onClick={() => { setDate(head.dueLocalDate ?? ""); setNotice(null); setOpen(true); }}>{label}</button>
       {corrected}
     </span>
-    {open && <dialog ref={modal} className="meeting-speaker-dialog" aria-label={t("meetingDueEditTitle")}
+    {open && <dialog ref={modal} className="dialog dialog-form" aria-label={t("meetingDueEditTitle")}
       onClose={() => setOpen(false)}
       onCancel={(event) => { if (busy) event.preventDefault(); }}>
       <form onSubmit={(event) => { event.preventDefault(); void save(date || null); }}>
@@ -91,12 +91,12 @@ export function MeetingPromiseDue({ api, detail, receipt, noted, onSaved, settli
           <input type="date" value={date} disabled={busy}
             onChange={(event) => setDate(event.currentTarget.value)} />
         </label>
-        {noted && <p className="meeting-correction-hint">{t("meetingDueOriginal").replace("{date}", noted)}</p>}
+        {noted && <p>{t("meetingDueOriginal").replace("{date}", noted)}</p>}
         {notice?.error && <p role="alert">{t(notice.key)}</p>}
-        <div className="meeting-speaker-dialog-actions">
-          <button type="button" disabled={busy} onClick={() => void save(null)}>{t("meetingDueRemove")}</button>
-          <button type="button" disabled={busy} onClick={close}>{t("cancel")}</button>
-          <button type="submit" className="meeting-speaker-save" disabled={busy && !!date}>{t("meetingSpeakerSave")}</button>
+        <div className="dialog-actions">
+          <button type="button" className="button danger" disabled={busy} onClick={() => void save(null)}>{t("meetingDueRemove")}</button>
+          <button type="button" className="button" disabled={busy} onClick={close}>{t("cancel")}</button>
+          <button type="submit" className="button primary" disabled={busy && !!date}>{t("meetingSpeakerSave")}</button>
         </div>
       </form>
     </dialog>}

@@ -153,16 +153,6 @@
   font: 400 13px/18px var(--font);
 }
 .meeting-correction-open:hover { color: var(--ink); text-decoration: underline; }
-.meeting-correction-dialog form {
-  display: grid;
-  gap: 10px;
-  grid-template-columns: minmax(0, 1fr);
-}
-.meeting-correction-dialog textarea {
-  box-sizing: border-box;
-  width: 100%;
-  resize: vertical;
-}
 .meeting-correction-changes {
   display: grid;
   gap: 10px;
@@ -182,10 +172,6 @@
 }
 .meeting-correction-change [data-after] {
   font-weight: 550;
-}
-.meeting-correction-hint {
-  color: var(--mute);
-  margin: 0;
 }
 .meeting-people {
   display: flex;
@@ -222,8 +208,8 @@
 .meeting-todo-row + .meeting-todo-row { margin-top: 6px; }
 .meeting-todo-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; color: var(--mute); font: 400 13px/20px var(--font); }
 .meeting-promise-actions { display: contents; }
-.meeting-todo-meta button { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-variant-numeric: tabular-nums; }
-.meeting-todo-meta button:hover { color: var(--ink); text-decoration: underline; }
+.meeting-todo-meta button:not(.button) { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-variant-numeric: tabular-nums; }
+.meeting-todo-meta button:not(.button):hover { color: var(--ink); text-decoration: underline; }
 .meeting-todo-meta .meeting-promise-action { color: var(--ink); font-weight: 500; }
 
 /* What is rarely needed, folded at the end of a recording. */

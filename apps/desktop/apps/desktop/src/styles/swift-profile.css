@@ -10,11 +10,6 @@
 .swift-profile-picker { display: flex; align-items: center; justify-content: space-between; gap: 12px; font: 400 15px/20px var(--font); letter-spacing: -.15px; }
 .swift-profile-picker .select-trigger { min-width: 150px; }
 
-.swift-profile .button { min-height: 34px; padding: 6px 14px; border-radius: 999px; background: transparent; font: 500 14px/20px var(--font); letter-spacing: -.1px; }
-.swift-profile .button.primary { background: var(--primaryButton); }
-.swift-profile .button:hover:not(:disabled, .primary) { background: var(--surface); }
-.swift-profile .button:disabled { opacity: 1; border-color: transparent; background: var(--surface3); color: var(--mute); }
-
 .account-card { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .account-card-avatar { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 50%; background: var(--surface3); color: var(--dim); font: 600 17px/1 var(--font); }
 .account-card-text { display: grid; gap: 1px; min-width: 0; color: var(--mute); font: 400 13px/18px var(--font); overflow-wrap: anywhere; }

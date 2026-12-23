@@ -57,7 +57,6 @@ body { overflow: hidden; }
 .icon-button:is(.sidebar-hide, .sidebar-reveal, .quest-toggle) { border-radius: 8px; color: var(--mute); }
 .icon-button:is(.sidebar-hide, .sidebar-reveal, .quest-toggle):hover { background: color-mix(in srgb, var(--surface3) 55%, transparent); color: var(--ink); }
 .text-button { padding: 0; background: transparent; border: 0; color: var(--link); font: var(--type-caption); }
-.swift-shell .button { border-radius: 999px; }
 .swift-shell .pane-header { padding: 14px 16px; min-height: 72px; border-bottom: 0; }
 .swift-shell .card { border: 0; border-radius: 26px; background: var(--surface); }
 @media (prefers-color-scheme: dark) { :root:not([data-appearance="light"]) { --panel-shadow: 0 1px 8px rgb(0 0 0 / 26%); --icon-filter: invert(1); } }

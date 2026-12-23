@@ -95,7 +95,7 @@ export function MeetingPeople({ api, detail, onSaved, settling, people, onOpenPe
       })}
     </ul>
     {notice && !editing && <p className="meeting-actions-status" role={notice.error ? "alert" : "status"}>{t(notice.key)}</p>}
-    {editing && <dialog ref={modal} className="meeting-speaker-dialog" aria-label={t("meetingPeopleEditTitle")}
+    {editing && <dialog ref={modal} className="dialog dialog-form" aria-label={t("meetingPeopleEditTitle")}
       onClose={() => setEditing(null)}
       onCancel={(event) => { if (busy) event.preventDefault(); }}>
       <form onSubmit={(event) => { event.preventDefault(); void submit(false); }}>
@@ -109,10 +109,10 @@ export function MeetingPeople({ api, detail, onSaved, settling, people, onOpenPe
             onChange={(event) => setEmail(event.currentTarget.value)} />
         </label>
         {notice?.error && <p role="alert">{t(notice.key)}</p>}
-        <div className="meeting-speaker-dialog-actions">
-          <button type="button" disabled={busy} onClick={() => void submit(true)}>{t("meetingPeopleRemove")}</button>
-          <button type="button" disabled={busy} onClick={close}>{t("cancel")}</button>
-          <button type="submit" className="meeting-speaker-save"
+        <div className="dialog-actions">
+          <button type="button" className="button danger" disabled={busy} onClick={() => void submit(true)}>{t("meetingPeopleRemove")}</button>
+          <button type="button" className="button" disabled={busy} onClick={close}>{t("cancel")}</button>
+          <button type="submit" className="button primary"
             disabled={busy || (!name.trim() && !email.trim())}>{t("meetingSpeakerSave")}</button>
         </div>
       </form>

@@ -84,7 +84,6 @@
   align-items: center;
   gap: 12px;
 }
-.briefing-save-row .button { min-height: 38px; }
 .briefing-silent { color: var(--ink); }
 .briefing-results {
   display: grid;

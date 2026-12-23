@@ -108,7 +108,7 @@ function SpeakerDialog({ editor, onClose, save }: { editor: Editor; onClose: () 
       setBusy(false);
     }
   }
-  return <dialog ref={modal} className="meeting-speaker-dialog" aria-label={t("meetingSpeakerEditTitle")} onClose={onClose}
+  return <dialog ref={modal} className="dialog dialog-form" aria-label={t("meetingSpeakerEditTitle")} onClose={onClose}
     onCancel={(event) => { if (busy) event.preventDefault(); }}>
     <form onSubmit={(event) => { event.preventDefault(); if (!busy && name.trim()) void submit(name.trim()); }}>
       <h3>{t("meetingSpeakerEditTitle")}</h3>
@@ -117,10 +117,10 @@ function SpeakerDialog({ editor, onClose, save }: { editor: Editor; onClose: () 
           onChange={(event) => setName(event.currentTarget.value)} disabled={busy} />
       </label>
       {failed && <p role="alert">{t("meetingSpeakerSaveFailed")}</p>}
-      <div className="meeting-speaker-dialog-actions">
-        {editor.speaker.edited && <button type="button" disabled={busy} onClick={() => void submit("")}>{t("meetingSpeakerReset")}</button>}
-        <button type="button" disabled={busy} onClick={() => modal.current?.close()}>{t("cancel")}</button>
-        <button type="submit" className="meeting-speaker-save" disabled={busy || !name.trim()}>{t("meetingSpeakerSave")}</button>
+      <div className="dialog-actions">
+        {editor.speaker.edited && <button type="button" className="button" disabled={busy} onClick={() => void submit("")}>{t("meetingSpeakerReset")}</button>}
+        <button type="button" className="button" disabled={busy} onClick={() => modal.current?.close()}>{t("cancel")}</button>
+        <button type="submit" className="button primary" disabled={busy || !name.trim()}>{t("meetingSpeakerSave")}</button>
       </div>
     </form>
   </dialog>;

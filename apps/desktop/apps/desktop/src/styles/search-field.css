@@ -9,6 +9,8 @@
   color: var(--mute);
 }
 .search-field:focus-within { box-shadow: 0 0 0 2px var(--focus-ring); }
+/* These open with the cursor already in the field, so its edge only darkens like the composer's. */
+:is(.cp, .model-popover) .search-field:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 30%, transparent); }
 .search-field > label {
   display: flex;
   align-items: center;

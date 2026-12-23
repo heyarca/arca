@@ -246,15 +246,15 @@ function DeleteDialog({ entry, remove, close, onRemoved }: {
     entry.anchor.target.focus();
     close();
   };
-  return <dialog className="recording-tools-delete" ref={dialog} aria-labelledby={title} aria-describedby={description}
+  return <dialog className="dialog dialog-form recording-tools-delete" ref={dialog} aria-labelledby={title} aria-describedby={description}
     onCancel={event => { event.preventDefault(); if (!busy) dismiss(); }}>
     <h3 id={title}>{t("recordingToolsDeleteQuestion")}</h3>
     <p className="recording-tools-delete-name">{entry.row.title?.trim() || t("meetingUntitled")}</p>
     <p id={description}>{t("recordingToolsDeleteScope")}</p>
     {error && <p role="alert">{t(error)}</p>}
-    <div className="recording-tools-actions">
+    <div className="dialog-actions">
       <button type="button" className="button" disabled={busy} ref={cancel} onClick={dismiss}>{t("cancel")}</button>
-      <button type="button" className="button" data-danger disabled={busy} onClick={async () => {
+      <button type="button" className="button danger" data-danger disabled={busy} onClick={async () => {
         setBusy(true);
         setError(undefined);
         try {

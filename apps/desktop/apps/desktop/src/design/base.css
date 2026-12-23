@@ -72,20 +72,43 @@ a { color: var(--link); }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-sm);
-  min-height: 36px;
-  padding: var(--space-sm) var(--space-md);
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 14px;
   border: solid 1px var(--line2);
-  border-radius: var(--radius-sm);
-  background: var(--surface2);
-  font: var(--type-caption);
-  font-weight: 600;
+  border-radius: 999px;
+  background: transparent;
+  font: 500 14px/20px var(--font);
+  letter-spacing: -.1px;
   text-align: center;
 }
 .button:hover:not(:disabled) { background: var(--surface); }
 .button.primary { border-color: transparent; color: var(--primaryGlyph); background: var(--primaryButton); }
+.button.danger { color: var(--o1); }
+/* It cannot be pressed yet, or not again. */
+.button:disabled { opacity: 1; border-color: transparent; background: var(--surface3); color: var(--mute); }
 .button.primary:hover:not(:disabled) { background: var(--primaryButton); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primaryGlyph) 24%, transparent); }
 .actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
+.dialog { color: var(--ink); background: var(--surface2); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 12px 32px rgb(0 0 0 / 12%); outline: none; font: 400 14px/20px var(--font); }
+.dialog::backdrop { background: rgb(0 0 0 / 20%); }
+:root[data-appearance="dark"] .dialog { box-shadow: 0 1px 2px rgb(0 0 0 / 20%), 0 12px 32px rgb(0 0 0 / 40%); }
+:root[data-appearance="dark"] .dialog::backdrop { background: rgb(0 0 0 / 50%); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-appearance="light"]) .dialog { box-shadow: 0 1px 2px rgb(0 0 0 / 20%), 0 12px 32px rgb(0 0 0 / 40%); }
+  :root:not([data-appearance="light"]) .dialog::backdrop { background: rgb(0 0 0 / 50%); }
+}
+.dialog :is(h2, h3) { font: 600 16px/20px var(--font); letter-spacing: -.16px; }
+.dialog [role="alert"] { color: var(--o1); }
+.dialog-form { width: min(400px, calc(100vw - 32px)); padding: 18px; }
+.dialog-form > form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.dialog-form p { color: var(--mute); font: 400 13px/18px var(--font); }
+:is(.dialog-form, .agent-sessions-search) label:not(:has([type="checkbox"])) { display: grid; gap: 4px; color: var(--dim); font: 500 13px/18px var(--font); }
+:is(.dialog-form, .agent-sessions-search) :is(input:not([type="checkbox"]), textarea) { width: 100%; min-width: 0; min-height: 36px; padding: 0 12px; border: 1px solid var(--line2); border-radius: 10px; background: transparent; color: var(--ink); font: 400 14px/20px var(--font); }
+.dialog-form textarea { padding-block: 8px; resize: vertical; }
+.dialog-close { position: absolute; top: 12px; right: 12px; border-radius: 8px; color: var(--mute); }
+.dialog-close:hover { background: var(--surface); color: var(--ink); }
+.dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.dialog-actions > .danger:first-child { margin-inline-end: auto; }
 .card {
   display: grid;
   align-content: start;
