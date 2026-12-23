@@ -207,6 +207,7 @@ pub(super) async fn delete(
         // failure during later cleanup cannot re-expose the row, transcript, or recovery UI.
         fs::rename(folder, retired(&s, id))?;
         index.remove(&(m.created_at, id));
+        s.chat.briefing.cloud_changed.notify_one();
     }
     let result = fs::File::open(&s.dir)
         .and_then(|dir| dir.sync_all())

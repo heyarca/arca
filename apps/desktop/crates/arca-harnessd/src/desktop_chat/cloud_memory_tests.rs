@@ -102,6 +102,7 @@ struct Fake {
     signed_out: Arc<AtomicBool>,
     reads: usize,
     batches: Vec<usize>,
+    down: bool,
 }
 type Server = Arc<Lock<Fake>>;
 async fn handle(State(server): State<Server>, req: axum::extract::Request) -> Response {
@@ -116,6 +117,9 @@ async fn handle(State(server): State<Server>, req: axum::extract::Request) -> Re
         serde_json::from_slice(&bytes).unwrap()
     };
     f.bodies.push(v.clone());
+    if f.down {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     if let Some((code, error)) = f.fail.take() {
         return (
             StatusCode::from_u16(code).unwrap(),
@@ -352,7 +356,72 @@ async fn a_replayed_answer_after_another_snooze_and_a_refusal_are_acknowledged()
         assert!(f.lock().unwrap().answers.is_empty());
     }
     assert_eq!(current(&c, &p.id).snooze_until, Some(now + 90000));
-    assert_eq!(c.load().applied.len(), 3);
+    assert!(c.load().acked.is_empty());
+}
+
+#[tokio::test]
+async fn a_recording_that_cannot_be_read_right_now_is_not_a_deleted_one() {
+    let (dir, c, f) = fixture().await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let folder = dir.path().join("meetings").join(&id);
+    std::fs::create_dir_all(&folder).unwrap();
+    let from = json!({"meetingId":id});
+    let p = promise(&c.briefing.memory, Some("Mira"), "Send agenda", None, from);
+    let saved = json!({"createdAt":1_000,"phase":"complete","notes":{"title":"Harbor","tldr":"x"},
+        "participants":[{"name":"Mira","personId":p.promisor_id}],"segments":[]});
+    let file = folder.join("meeting.json");
+    save(&file, &saved).unwrap();
+    start(&c).await;
+    let keys = [
+        format!("promise:{}", p.id),
+        format!("encounter:{id}"),
+        format!("person:{}", p.promisor_id),
+    ];
+    let deleted = || {
+        let f = f.lock().unwrap();
+        keys.each_ref().map(|k| f.rows[k]["deleted"] == true)
+    };
+    std::fs::write(&file, "{").unwrap();
+    let other = promise(&c.briefing.memory, None, "Buy milk", None, chat("Home"));
+    c.tick().await.unwrap();
+    assert_eq!(deleted(), [false; 3]);
+    let key = format!("promise:{}", other.id);
+    assert!(f.lock().unwrap().rows[&key]["body"].is_object());
+    save(&file, &saved).unwrap();
+    c.tick().await.unwrap();
+    assert_eq!(deleted(), [false; 3]);
+    std::fs::remove_dir_all(&folder).unwrap();
+    c.tick().await.unwrap();
+    assert_eq!(deleted(), [true; 3]);
+}
+
+#[tokio::test]
+async fn turning_it_off_offline_is_finished_later_and_keeps_the_last_answer() {
+    let (_dir, c, f) = fixture().await;
+    let p = promise(&c.briefing.memory, None, "Buy milk", None, chat("Home"));
+    start(&c).await;
+    let answer = json!({"id":"last","promiseId":p.id,"action":"done"});
+    f.lock().unwrap().answers.push(answer);
+    let off = |everything| disable(State(c.clone()), Json(Delete { everything }));
+    f.lock().unwrap().down = true;
+    let reply = off(true).await.unwrap().0;
+    assert_eq!(reply, json!({"on":false,"erasing":true,"reason":"offline"}));
+    // Asking for less does not take back what was asked first.
+    let _ = off(false).await.unwrap();
+    assert!(!c.enabled() && c.working());
+    assert_eq!(c.tick().await, Err(Issue::Offline));
+    let on = enable(State(c.clone()), Json(Enable { takeover: false })).await;
+    assert_eq!(on.err(), Some(Issue::Offline));
+    assert_eq!(status(State(c.clone())).await.0["erasing"], true);
+    f.lock().unwrap().down = false;
+    c.tick().await.unwrap();
+    assert!(!c.working());
+    assert_eq!(status(State(c.clone())).await.0["erasing"], false);
+    assert_eq!(
+        f.lock().unwrap().bodies.last().unwrap()["confirm"],
+        "delete"
+    );
+    assert_eq!(current(&c, &p.id).status, arca_brain::PromiseStatus::Done);
 }
 
 #[tokio::test]

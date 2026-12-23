@@ -144,13 +144,18 @@ fn quote(
     line.lines().next().map(str::to_owned)
 }
 
-pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<Records> {
+/// The records the server should hold, and the ones that rest on a recording that could not be read
+/// just now. Those are left as they are there: not reading a recording is not deleting it.
+pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<(Records, BTreeSet<String>)> {
     let m = &b.memory;
     let db = &m.store;
     let now = b.clock().now_ms();
     let settings = b.settings().ok_or(Issue::Offline)?.1;
     let names = records::owner_names(state, m, &settings);
     let rows = recordings::all(state);
+    let unread = recordings::unread(state, &rows)?;
+    let mut kept: BTreeSet<String> = unread.iter().map(|id| format!("encounter:{id}")).collect();
+    let lost = |e: &Event| meeting(e).is_some_and(|id| unread.contains(&id));
     let public: HashMap<_, _> = rows
         .iter()
         .filter(|r| !r.device_only)
@@ -225,7 +230,13 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<Records> {
     );
     let mut transcripts = HashMap::new();
     for p in promises {
-        if p.promisor_id == m.arca || reviews.contains(&p.id) || !supports(&p.source_event_id)? {
+        if p.promisor_id == m.arca || reviews.contains(&p.id) {
+            continue;
+        }
+        if !supports(&p.source_event_id)? {
+            if lost(&db.get_event(&p.source_event_id)?) {
+                kept.insert(format!("promise:{}", p.id));
+            }
             continue;
         }
         let Some(action) = text(&p.action, 500) else {
@@ -281,6 +292,9 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<Records> {
                     visible = true;
                     break;
                 }
+                if lost(&db.get_event(&proof.event_id)?) {
+                    kept.insert(format!("claim:{}", c.id));
+                }
             }
             if !visible {
                 continue;
@@ -321,6 +335,7 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<Records> {
         let episodes = db.entity_episodes(&e.id, -1)?;
         let mut seen = e.id == m.owner || known.contains(&e.id) || episodes.iter().any(allowed);
         let mut sourced = hidden.contains(&e.id) || !episodes.is_empty();
+        let mut waits = episodes.iter().any(lost);
         let mut aliases = BTreeSet::new();
         for a in db.list_aliases(&e.id)? {
             if a.valid_to.is_some() {
@@ -328,6 +343,7 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<Records> {
             }
             sourced = true;
             if !supports(&a.source_event_id)? {
+                waits |= lost(&db.get_event(&a.source_event_id)?);
                 continue;
             }
             seen = true;
@@ -338,6 +354,9 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<Records> {
             }
         }
         if sourced && !seen {
+            if waits {
+                kept.insert(format!("person:{}", e.id));
+            }
             continue;
         }
         let Some(name) = text(&e.display_name, 160) else {
@@ -352,7 +371,7 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<Records> {
     if skipped > 0 {
         eprintln!("Arca memory: omitted {skipped} invalid records");
     }
-    Ok(records)
+    Ok((records, kept))
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -362,8 +381,10 @@ struct CopyState {
     epoch: Option<String>,
     revision: i64,
     hashes: BTreeMap<String, String>,
-    applied: BTreeSet<String>,
     acked: BTreeSet<String>,
+    /// The person turned the copy off, and the server has not confirmed yet: `copy` or `delete`.
+    #[serde(default)]
+    erase: Option<String>,
     // Set before sending. An interrupted upload may have reached the server,
     // even if the local edit was reversed before the next attempt.
     uncertain: bool,
@@ -531,32 +552,30 @@ impl Cloud {
         save(&self.file(), s)
     }
 
+    /// The ledger applies an answer id once. One it could not save now stays on the server.
     fn answers(&self, s: &mut CopyState, answers: &[Value]) -> Result<()> {
         for a in answers {
             let id = a["id"]
                 .as_str()
                 .filter(|id| valid_id(id))
                 .ok_or(Issue::Offline)?;
-            if !s.applied.contains(id) {
-                let action = match a["action"].as_str() {
-                    Some("done") => Some(StateAction::Done),
-                    Some("drop") => Some(StateAction::Discard),
-                    Some("snooze") => instant(&a["until"])
-                        .filter(|t| *t > 0)
-                        .map(StateAction::Snooze),
-                    _ => None,
-                };
-                if let (Some(action), Some(promise)) = (action, a["promiseId"].as_str()) {
-                    let command = format!("phone:{}:{id}", self.account);
-                    if let Err(Refusal::Store(_) | Refusal::Changed) = self
-                        .briefing
-                        .memory
-                        .answer_promise(&command, promise, &action)
-                    {
-                        return Err(Issue::Offline);
-                    }
+            let action = match a["action"].as_str() {
+                Some("done") => Some(StateAction::Done),
+                Some("drop") => Some(StateAction::Discard),
+                Some("snooze") => instant(&a["until"])
+                    .filter(|t| *t > 0)
+                    .map(StateAction::Snooze),
+                _ => None,
+            };
+            if let (Some(action), Some(promise)) = (action, a["promiseId"].as_str()) {
+                let command = format!("phone:{}:{id}", self.account);
+                if let Err(Refusal::Store(_) | Refusal::Changed) = self
+                    .briefing
+                    .memory
+                    .answer_promise(&command, promise, &action)
+                {
+                    continue;
                 }
-                s.applied.insert(id.to_owned());
             }
             s.acked.insert(id.to_owned());
         }
@@ -570,11 +589,12 @@ impl Cloud {
         }
         let profile = self.profile.clone();
         let b = self.briefing.clone();
-        let rows = tokio::task::spawn_blocking(move || project(&profile, &b))
+        let (rows, kept) = tokio::task::spawn_blocking(move || project(&profile, &b))
             .await
             .map_err(|_| Issue::Offline)??;
         let mut diff = vec![];
-        for key in s.hashes.keys().filter(|key| !rows.contains_key(*key)) {
+        let gone = |key: &&String| !rows.contains_key(*key) && !kept.contains(*key);
+        for key in s.hashes.keys().filter(gone) {
             let (kind, id) = key.split_once(':').ok_or(Issue::Offline)?;
             diff.push((
                 key.clone(),
@@ -656,12 +676,48 @@ impl Cloud {
         save(&self.file(), s)
     }
 
+    /// Finishes turning the copy off. It is kept in the file until the server has done it, so being
+    /// offline cannot leave a copy behind that the person believes is gone.
+    async fn erase(&self, s: &mut CopyState) -> Result<()> {
+        let Some(confirm) = s.erase.clone() else {
+            return Ok(());
+        };
+        self.active(false)?;
+        // What was tapped on the phone before is still the person's word.
+        let last = json!({"epoch":s.epoch,"records":[],"acked":[]});
+        if s.epoch.is_some()
+            && let Ok(reply) = self.json(Method::POST, "/sync", Some(last)).await
+            && let Some(answers) = reply["answers"].as_array()
+        {
+            let _ = self.answers(s, answers);
+        }
+        let input = json!({"confirm":confirm});
+        if let Err(issue) = self.json(Method::DELETE, "", Some(input)).await {
+            s.reason = Some(issue);
+            save(&self.file(), s)?;
+            return Err(issue);
+        }
+        *s = CopyState {
+            account: self.account.clone(),
+            ..Default::default()
+        };
+        save(&self.file(), s)
+    }
+
+    /// Something is left to do without the person.
+    fn working(&self) -> bool {
+        self.enabled() || self.load().erase.is_some()
+    }
+
     async fn tick(&self) -> Result<()> {
         let _guard = self.writer.lock().await;
+        let mut s = self.load();
+        if s.erase.is_some() {
+            return self.erase(&mut s).await;
+        }
         if !self.enabled() {
             return Ok(());
         }
-        let mut s = self.load();
         if let Err(issue) = self.sync(&mut s).await {
             self.stopped(&mut s, issue)?;
             return Err(issue);
@@ -676,7 +732,7 @@ async fn status(State(c): State<Client>) -> Json<Value> {
     let on = c.enabled();
     let reason = c.credential().err().or(s.reason);
     Json(
-        json!({"on":on,"reason":reason,"lastSync":s.last_sync,"records":s.hashes.len(),"waiting":s.waiting}),
+        json!({"on":on,"reason":reason,"lastSync":s.last_sync,"records":s.hashes.len(),"waiting":s.waiting,"erasing":s.erase.is_some()}),
     )
 }
 #[derive(Deserialize)]
@@ -688,6 +744,7 @@ struct Enable {
 async fn enable(State(c): State<Client>, Json(change): Json<Enable>) -> Result<Json<Value>> {
     let _guard = c.writer.lock().await;
     let mut s = c.load();
+    c.erase(&mut s).await?;
     let reply = match c
         .json(Method::PUT, "", Some(json!({"takeover":change.takeover})))
         .await
@@ -721,19 +778,17 @@ struct Delete {
 }
 async fn disable(State(c): State<Client>, Json(change): Json<Delete>) -> Result<Json<Value>> {
     let _guard = c.writer.lock().await;
-    c.active(false)?;
-    let confirm = if change.everything { "delete" } else { "copy" };
-    let reply = c
-        .json(Method::DELETE, "", Some(json!({"confirm":confirm})))
-        .await?;
-    save(
-        &c.file(),
-        &CopyState {
-            account: c.account.clone(),
-            ..Default::default()
-        },
-    )?;
-    Ok(Json(reply))
+    let mut s = c.load();
+    let everything = change.everything || s.erase.as_deref() == Some("delete");
+    s.erase = Some(if everything { "delete" } else { "copy" }.into());
+    save(&c.file(), &s)?;
+    let reason = c.erase(&mut s).await.err();
+    if reason.is_some() {
+        c.wake.notify_one();
+    }
+    Ok(Json(
+        json!({"on":false,"erasing":reason.is_some(),"reason":reason}),
+    ))
 }
 
 async fn download(c: Client, path: &str, kind: &str) -> Result<Response> {
@@ -792,7 +847,7 @@ async fn worker(c: Client) {
     let mut rhythm = Rhythm::default();
     let mut seq = None;
     loop {
-        if c.enabled() {
+        if c.working() {
             let now = start.elapsed().as_secs();
             if let Ok(current) = c.briefing.memory.store.current_seq()
                 && seq.replace(current) != Some(current)

@@ -213,6 +213,36 @@ pub(in crate::desktop_chat) fn all(state: &Path) -> Vec<Arc<Recording>> {
     rows
 }
 
+/// Recordings that are there and were not read into `rows`: damaged, or out of reach for a moment.
+pub(in crate::desktop_chat) fn unread(
+    state: &Path,
+    rows: &[Arc<Recording>],
+) -> std::io::Result<BTreeSet<String>> {
+    let dir = match std::fs::read_dir(folder(state)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
+        dir => dir?,
+    };
+    let read: BTreeSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+    let mut out = BTreeSet::new();
+    for entry in dir {
+        let entry = entry?;
+        let Some(id) = entry
+            .file_name()
+            .to_str()
+            .and_then(|n| n.parse::<uuid::Uuid>().ok())
+        else {
+            continue;
+        };
+        let id = id.to_string();
+        if !read.contains(id.as_str())
+            && !matches!(entry.path().join("meeting.json").try_exists(), Ok(false))
+        {
+            out.insert(id);
+        }
+    }
+    Ok(out)
+}
+
 pub(super) fn clip(text: &str, max: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() <= max {

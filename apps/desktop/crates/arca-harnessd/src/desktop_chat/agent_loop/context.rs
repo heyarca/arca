@@ -204,6 +204,12 @@ fn local(
         out.push("Work you handed off, newest first:".into());
         out.extend(tasks);
     }
+    if !book.refused.is_empty() {
+        out.push(format!(
+            "Your last reply said these promises were closed or postponed, but no open promise has this id and nothing changed: {}. Tell the person, and use an id from the lists if they still want it.",
+            book.refused.join(", ")
+        ));
+    }
     let names = records::owner_names(&s.state, &s.memory, settings);
     let rows = recordings::all(&s.state);
     let (mut todos, ledger) = Ledger::read(&s.memory, &names, now, tz, &rows).unwrap_or_default();

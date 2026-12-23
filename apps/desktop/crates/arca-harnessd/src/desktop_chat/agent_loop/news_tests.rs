@@ -934,7 +934,7 @@ async fn cloud_wakes_match_the_actual_morning_for_each_signal_and_respect_quiet_
             s.deadline_nudges = false;
         });
         let wake = || {
-            project(f.dir.path(), &f.s.briefing).unwrap()[&format!("promise:{}", p.id)]["wakeAt"]
+            project(f.dir.path(), &f.s.briefing).unwrap().0[&format!("promise:{}", p.id)]["wakeAt"]
                 .as_i64()
         };
         assert_eq!(wake(), None);

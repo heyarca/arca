@@ -821,6 +821,20 @@ async fn only_finished_personal_replies_can_answer_an_open_promise() {
     f.say(&main, "read the recording", false).await;
     f.idle().await;
     assert_eq!(f.s.memory.store.promise_history(&p.id).unwrap().len(), 1);
+    // An id that names nothing closes nothing, and the next turn hears that the reply was wrong.
+    let told = async || {
+        let p = f.s.detail(&main).await.unwrap();
+        let context = super::super::context::context(&f.s, &main, "and?", &p).await;
+        context
+            .lines
+            .join("\n")
+            .contains("nothing changed: made-up.")
+    };
+    let wrong = directive.replace(&p.id, "made-up");
+    f.rules(json!([{"when":"close the other","reply":format!("Closed.\n{wrong}")}]));
+    f.say(&main, "close the other", false).await;
+    f.idle().await;
+    assert!(told().await);
     f.rules(json!([{"when":"that is done","reply":format!("Sketch done.\n{directive}")}]));
     f.say(&main, "that is done", false).await;
     f.idle().await;
@@ -835,6 +849,7 @@ async fn only_finished_personal_replies_can_answer_an_open_promise() {
             .status,
         arca_brain::PromiseStatus::Done
     );
+    assert!(!told().await);
     assert_eq!(
         blocks::visible(&format!("Sketch done.\n{directive}")),
         "Sketch done."

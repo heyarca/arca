@@ -4,8 +4,10 @@
 use super::super::captain::{self, Book, OpenTurn, Run, Task};
 use super::super::*;
 use super::blocks::{self, TaskBlock};
+use super::recordings::clip;
 use super::{PersonTurn, models, speak};
 use crate::desktop_chat::briefing::schedule;
+use crate::desktop_chat::todos::Refusal;
 use arca_t3::ThreadId;
 use std::collections::HashMap;
 
@@ -256,6 +258,7 @@ pub(in crate::desktop_chat) fn open_turn(s: &Service, chat: &str, message: &str)
 
 /// The person's turn `message` in the main chat is over: start what its reply hands off.
 pub(in crate::desktop_chat) async fn turn_ended(s: &App, main: &str, message: &str) {
+    let mut refused = vec![];
     let handed = match s.detail(main).await {
         Ok(p) => {
             let book = captain::load(&s.state);
@@ -266,17 +269,23 @@ pub(in crate::desktop_chat) async fn turn_ended(s: &App, main: &str, message: &s
                 .filter_map(|n| n.message_id.as_deref())
                 .collect();
             let now = s.briefing.clock().now_ms();
-            if let Some(zone) = s.briefing.settings().and_then(|(_, v)| v.zone().ok()) {
-                let input = rows(&p, "messages")
-                    .find(|m| m["id"] == message)
-                    .and_then(|m| m["text"].as_str())
-                    .unwrap_or_default();
-                for (reply, text) in replies(&p, message, &notes) {
-                    for (index, answer) in blocks::answers(text, input).into_iter().enumerate() {
-                        if let Some(action) = answer.action(now, &zone) {
-                            let command = format!("chat:{reply}:{index}");
-                            let _ = s.memory.answer_promise(&command, &answer.id, &action);
-                        }
+            let zone = s.briefing.settings().and_then(|(_, v)| v.zone().ok());
+            let input = rows(&p, "messages")
+                .find(|m| m["id"] == message)
+                .and_then(|m| m["text"].as_str())
+                .unwrap_or_default();
+            for (reply, text) in replies(&p, message, &notes) {
+                for (index, answer) in blocks::answers(text, input).into_iter().enumerate() {
+                    let action = zone.as_ref().and_then(|zone| answer.action(now, zone));
+                    let command = format!("chat:{reply}:{index}");
+                    let apply = |a| s.memory.answer_promise(&command, &answer.id, a);
+                    let mut done = action.as_ref().map(apply);
+                    // It moved in between: once more, on what it is now.
+                    if let Some(Err(Refusal::Changed)) = done {
+                        done = action.as_ref().map(apply);
+                    }
+                    if !matches!(done, Some(Ok(()) | Err(Refusal::Closed))) {
+                        refused.push(clip(&answer.id, 128));
                     }
                 }
             }
@@ -288,6 +297,7 @@ pub(in crate::desktop_chat) async fn turn_ended(s: &App, main: &str, message: &s
     let now = s.briefing.clock().now_ms();
     let started = captain::edit(&s.state, |b| {
         b.open_turns.retain(|t| t.message != message);
+        b.refused = refused;
         add(b, main, message, handed, now)
     });
     if !started.is_empty() {
