@@ -47,7 +47,12 @@ it("renames one identity without changing the text or conflating the other track
   mount(api);
   fireEvent.click(await screen.findByRole("tab", { name: en.transcript }));
   expect(screen.queryByRole("button", { name: en.meetingSpeakerRedo })).toBeNull();
-  expect(screen.getByText(en.meetingSpeakerNoAudio)).toBeTruthy();
+  // Why it cannot be done stands with the item itself, not above the transcript.
+  expect(screen.queryByText(en.meetingSpeakerNoAudio)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: en.recordingToolsNoteActions }));
+  const redo = screen.getByRole("menuitem", { name: en.meetingSpeakerRedo, description: en.meetingSpeakerNoAudio });
+  expect(redo.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.keyDown(redo, { key: "Escape" });
   fireEvent.click(screen.getByRole("button", { name: "Edit speaker: Microphone" }));
   const dialog = await screen.findByRole("dialog", { name: en.meetingSpeakerEditTitle });
   fireEvent.change(within(dialog).getByRole("textbox", { name: en.meetingSpeakerName }), { target: { value: "Rae" } });

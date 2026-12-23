@@ -75,7 +75,6 @@ export function useSpeakerControls(api: LocalMeetings, id: string, view: Meeting
         {redo && !missing && <button type="button" className="meeting-speaker-redo" disabled={redo.disabled}
           onClick={redo.onSelect}>{redo.label}</button>}
       </div>}
-      {api.resplitSpeakers && missing && <p className="meeting-speaker-feedback">{t(missing)}</p>}
       {notice && <p className="meeting-speaker-feedback" role={notice.error ? "alert" : "status"}>
         {t(notice.key).replace("{count}", String(notice.count ?? ""))}
       </p>}

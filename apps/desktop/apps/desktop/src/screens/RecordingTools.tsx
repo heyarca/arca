@@ -59,8 +59,9 @@ function Menu({ anchor, onClose, label, children }: { anchor: Anchor; onClose: (
 }
 
 function MenuItem({ label, title, disabled, danger, onSelect }: RecordingMenuItem) {
-  return <button type="button" role="menuitem" title={title} data-danger={danger || undefined} tabIndex={-1} aria-disabled={disabled || undefined}
-    onClick={() => { if (!disabled) onSelect(); }}>{label}</button>;
+  const hint = useId();
+  return <button type="button" role="menuitem" aria-label={title && label} aria-describedby={title && hint} data-danger={danger || undefined} tabIndex={-1} aria-disabled={disabled || undefined}
+    onClick={() => { if (!disabled) onSelect(); }}>{label}{title && <small id={hint}>{title}</small>}</button>;
 }
 
 const below = (target: HTMLElement, alignEnd = false): Anchor => {
