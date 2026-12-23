@@ -181,3 +181,36 @@ it("forwards recording byte ranges and authentication only through the bundled l
   expect(await head.text()).toBe("");
   expect(seen).toEqual(Array.from({ length: 2 }, () => ({ range: "bytes=44-47", authorization: "Bearer caller-secret" })));
 });
+
+it("confines cloud memory, including DELETE, to the private window and its exact routes", async () => {
+  const { port, seen } = await startUpstream();
+  const headers = { origin: "null", "x-arca-window": "1", "content-type": "application/json" };
+  const base = "/v3/memory/cloud";
+  const device = "/v3/meetings/0f8fad5b-d9cb-469f-a165-70867728950e/device-only";
+  const configured = await startProxy(port);
+  expect((await fetch(configured + base, { headers })).status).toBe(404);
+  await proxy!.close();
+  proxy = await startHarnessProxy({ target: { host: "127.0.0.1", port }, bearer: "secret", recordingMedia: true });
+  const url = proxy.url;
+  for (const [method, path] of [["GET", base], ["PUT", base], ["DELETE", base], ["GET", base + "/reads"],
+    ["GET", base + "/export?format=md"], ["GET", base + "/export?format=json"], ["POST", device]] as const) {
+    for (const denied of [{ origin: "null" }, { ...headers, origin: "https://example.invalid" }, { ...headers, "sec-fetch-dest": "iframe" }]) {
+      expect((await fetch(url + path, { headers: denied, method })).ok).toBe(false);
+    }
+    const preflight = await fetch(url + path, { method: "OPTIONS", headers: { origin: "null", "access-control-request-method": method } });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-origin")).toBe("null");
+    expect(preflight.headers.get("access-control-allow-methods")).toContain(method);
+    const body = method === "DELETE" ? '{"everything":false}' : "";
+    expect((await fetch(url + path, { method, headers, body: body || undefined })).ok).toBe(true);
+    expect(seen.pop()).toEqual({ method, path, authorization: "Bearer secret", body });
+  }
+  for (const path of ["/v3/briefings/settings", base + "/reads", base + "/export?format=md", device]) {
+    expect((await fetch(url + path, { method: "DELETE", headers })).ok).toBe(false);
+    expect((await fetch(url + path, { method: "OPTIONS", headers: { ...headers, "access-control-request-method": "DELETE" } })).ok).toBe(false);
+  }
+  for (const path of [base + "/export?format=html", base + "/extra", device, "/v3/memory/%63loud"]) {
+    expect((await fetch(url + path, { headers })).ok).toBe(false);
+  }
+  expect(seen).toEqual([]);
+});

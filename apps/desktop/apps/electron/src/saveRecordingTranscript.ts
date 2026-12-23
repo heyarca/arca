@@ -2,7 +2,6 @@ import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, type SaveDialo
 import { open, rename, unlink } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { RecordingExport } from "../../desktop/src/data/localMeetings";
 
 // The relay bounds imported records at 32 MiB. Allow extra space for timestamps and formatting.
 const MAX_TEXT_BYTES = 64 * 1024 * 1024;
@@ -12,13 +11,14 @@ export async function saveRecordingTranscript(
   choose: (options: SaveDialogOptions) => Promise<{ canceled: boolean; filePath?: string }>,
 ): Promise<"saved" | "cancelled"> {
   if (typeof request !== "object" || !request) throw new Error("invalid transcript export");
-  const { format, title, text } = request as Partial<RecordingExport>;
-  if ((format !== "md" && format !== "txt") || typeof title !== "string" || typeof text !== "string"
+  const { kind, format, title, text } = request as Record<string, unknown>;
+  const memory = kind === "memory";
+  if (typeof format !== "string" || (format !== "md" && format !== (memory ? "json" : "txt")) || (!memory && typeof title !== "string") || typeof text !== "string"
     || !text.trim() || Buffer.byteLength(text) > MAX_TEXT_BYTES) throw new Error("invalid transcript export");
-  const stem = Array.from(title.replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "")).slice(0, 48).join("") || "session";
+  const stem = memory ? "Arca-Memory" : Array.from(String(title).replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "")).slice(0, 48).join("") || "session";
   const choice = await choose({
-    defaultPath: `${stem}-transcript.${format}`,
-    filters: [{ name: format === "md" ? "Markdown" : "Plain Text", extensions: [format] }],
+    defaultPath: `${stem}${memory ? "" : "-transcript"}.${format}`,
+    filters: [{ name: format === "md" ? "Markdown" : format === "json" ? "JSON" : "Plain Text", extensions: [format] }],
     properties: ["createDirectory"],
   });
   if (choice.canceled) return "cancelled";
