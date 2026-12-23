@@ -585,8 +585,9 @@ async fn an_ask_is_judged_by_the_report_of_its_work_and_the_person_is_never_chas
     };
     assert_eq!(judged(), 0, "its work still runs");
     f.touch("go");
-    until("the verdict", || asks()[0]["state"] == "kept").await;
-    assert_eq!(asks()[0]["evidence"], "plans.md");
+    // The evidence is written just after the promise closes.
+    until("the verdict", || asks()[0]["evidence"] == "plans.md").await;
+    assert_eq!(asks()[0]["state"], "kept");
 
     // What the chat itself left open stays on the list; Arca does not write to itself about it.
     f.idle().await;
