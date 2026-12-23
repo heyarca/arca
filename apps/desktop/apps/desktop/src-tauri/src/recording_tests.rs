@@ -976,6 +976,35 @@ async fn sign_out_during_a_pending_permission_answer_aborts() {
 }
 
 #[tokio::test]
+async fn a_stop_takes_back_a_start_that_still_waits_for_permission() {
+    let root = tempdir().unwrap();
+    let clock = ManualClock::default();
+    let hook = PermissionHook::default();
+    let mic = CountingFixture::default();
+    let opens = Arc::clone(&mic.opens);
+    let factories = factories(
+        move || Box::new(mic.clone()),
+        || Box::new(CountingFixture::default()),
+        &clock,
+        hook.check(),
+    );
+    let gate = GateCell::default();
+    gate.link(OWNER);
+    let (service, _events) = service(root.path(), factories, &gate);
+    let starter = Arc::clone(&service);
+    let pending = tokio::spawn(async move { starter.start(false).await });
+    until_starting(&service).await;
+
+    assert_eq!(service.stop().await, Ok(None));
+    assert_eq!(service.status().phase, RecordingPhase::Idle);
+    hook.answer_with(Ok(()));
+    assert_eq!(pending.await.unwrap(), Err(RecordingError::StartFailed));
+    assert_eq!(opens.load(Ordering::SeqCst), 0, "no device may open");
+    assert_eq!(service.status().phase, RecordingPhase::Idle);
+    assert!(std::fs::read_dir(root.path()).unwrap().next().is_none());
+}
+
+#[tokio::test]
 async fn two_overlapping_starts_open_devices_once() {
     let root = tempdir().unwrap();
     let clock = ManualClock::default();
