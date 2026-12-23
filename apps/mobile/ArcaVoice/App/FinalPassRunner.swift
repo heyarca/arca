@@ -163,7 +163,9 @@ enum FinalPassRunner {
                 if inFlight[dir] == token {
                     if !record.qualityPassPending {
                         // Nothing is owed: what was kept for the next attempt can go.
-                        OwedPass.remove(from: SessionPaths.directory(for: dir))
+                        // The user may still ask the cloud for one recorded "on
+                        // this device", which must not cost them their edits.
+                        if !staysOnDevice(record) { OwedPass.remove(from: SessionPaths.directory(for: dir)) }
                         CloudStandIn.clear(in: SessionPaths.directory(for: dir))
                         UploadResultCache.shared.removeAll(recording: dir)
                     }
@@ -209,6 +211,7 @@ enum FinalPassRunner {
                 return
             }
             let files = await compactRecordingFiles(record: record, files: files)
+            let offline = await PassRetryScheduler.isOffline()
             guard !Task.isCancelled, inFlight[dir] == token,
                   AccountStore.currentAccountId() == accountId else { return }
             // Audio that can't even be opened (a recording killed mid-write
@@ -224,7 +227,7 @@ enum FinalPassRunner {
             await process(record: record, files: files, userNotes: userNotes,
                           ownerName: ownerName, languageHints: languageHints,
                           rosterSnapshots: rosterSnapshots,
-                          recordingStartedAt: recordingStartedAt, engine: engine,
+                          recordingStartedAt: recordingStartedAt, engine: engine, offline: offline,
                           announceFailure: announceFailure, token: token, accountId: accountId)
         }
     }
@@ -377,13 +380,14 @@ enum FinalPassRunner {
 
     /// An installed model that can read this recording while the cloud can't.
     /// Only over captions: a finished transcript isn't traded for the device's.
-    private static func standIn(for record: RecordingSession, asked: TranscriptionEngine? = nil) -> CloudStandIn? {
+    private static func standIn(for record: RecordingSession, asked: TranscriptionEngine? = nil,
+                                offline: Bool = false) -> CloudStandIn? {
         let plan = Self.plan(for: record, asked: asked)
         guard plan.engine == .cloudDiarized, plan.local == nil, EngineFactory.hasFinalPassKey else { return nil }
         let cloud: CloudStandIn.Cloud
         if asked == nil, EngineFactory.minutesAreUsedUp {
             cloud = .usedUp
-        } else if PassRetryScheduler.shared.isOffline {
+        } else if offline {
             cloud = .outOfReach(.notConnectedToInternet)
         } else if writtenOff[record.directoryName, default: 0] >= 2 {
             cloud = .outOfReach(.timedOut)
@@ -426,6 +430,7 @@ enum FinalPassRunner {
         rosterSnapshots: [RosterSnapshot],
         recordingStartedAt: Date?,
         engine: TranscriptionEngine?,
+        offline: Bool,
         announceFailure: Bool,
         token: UUID,
         accountId: String
@@ -453,7 +458,7 @@ enum FinalPassRunner {
         // after a kill) are exactly the ones that need the on-device file pass.
         let plan = Self.plan(for: record, asked: engine)
         let liveFallback = SessionResummarizer.transcript(from: record)
-        let standIn = Self.standIn(for: record, asked: engine)
+        let standIn = Self.standIn(for: record, asked: engine, offline: offline)
         // Apple's recognizer must not replace a better model's words. While the
         // month is used up it doesn't go first either: that model leaves
         // finished words alone, and may only be waiting for the app to open.
@@ -935,10 +940,10 @@ enum FinalPassRunner {
     }
 
     /// The notes are the app's own as of now. While the accurate transcript is
-    /// still owed, this is how the pass that brings it can tell whether somebody
-    /// has worked on them since.
+    /// still owed, or can be asked for, this is how the pass that brings it can
+    /// tell whether somebody has worked on them since.
     static func rememberNotes(of record: RecordingSession) {
-        guard record.qualityPassPending, let note = record.note else { return }
+        guard record.qualityPassPending || staysOnDevice(record), let note = record.note else { return }
         let directory = SessionPaths.directory(for: record.directoryName)
         var owed = OwedPass.load(from: directory)
         owed.notes = OwedPass.digest(of: note)
@@ -1340,7 +1345,7 @@ enum FinalPassRunner {
         return true
     }
 
-    private static func usesCloud(_ record: RecordingSession, _ asked: TranscriptionEngine?) -> Bool {
+    static func usesCloud(_ record: RecordingSession, _ asked: TranscriptionEngine? = nil) -> Bool {
         plan(for: record, asked: asked).engine == .cloudDiarized
     }
 
@@ -1359,11 +1364,30 @@ enum FinalPassRunner {
 
     /// Whether the user can ask for the accurate transcript of a recording that
     /// has one from this device. Automatic retries wait for the month to turn;
-    /// a bigger plan doesn't have to.
+    /// a bigger plan doesn't have to. Neither does somebody who recorded "on
+    /// this device" and has moved to the cloud since.
     static func canTranscribeAgain(_ record: RecordingSession) -> Bool {
-        record.state == .ready && record.qualityPassPending && !record.segments.isEmpty
+        record.state == .ready && (record.qualityPassPending || staysOnDevice(record)) && !record.segments.isEmpty
             && !hasSummaryCheckpoint(record) && inFlight[record.directoryName] == nil
-            && usesCloud(record, nil) && EngineFactory.hasFinalPassKey && hasRecoverableAudio(record)
+            && EngineFactory.transcriptionEngine == .cloudDiarized && EngineFactory.hasFinalPassKey
+            && hasRecoverableAudio(record)
+    }
+
+    /// Recorded "on this device": nothing uploads it unless the user asks for that.
+    static func staysOnDevice(_ record: RecordingSession) -> Bool { plan(for: record).local != nil }
+
+    /// Asks the cloud for a recording that has words from this device. One
+    /// recorded "on this device" is a cloud recording from then on, with words
+    /// that stand in. Otherwise a retry after a failed upload would go back to
+    /// the device.
+    static func transcribeAgain(_ record: RecordingSession, ownerName: String, languageHints: [String]) {
+        if staysOnDevice(record) {
+            let directory = SessionPaths.directory(for: record.directoryName)
+            if record.segments.contains(where: \.isFinal) { CloudStandIn.mark(in: directory) }
+            CohereSelection.forget(in: directory)
+            record.onDeviceTranscriptionRaw = nil
+        }
+        retry(record: record, ownerName: ownerName, languageHints: languageHints, userInitiated: true)
     }
 
     // MARK: - Recovery
@@ -1412,7 +1436,11 @@ enum FinalPassRunner {
     struct LibraryWarnings: Sendable {
         var recoverableCount = 0
         var silentCount = 0
+        /// Audio that goes to the cloud while that is the setting.
         var billableSeconds: Double = 0
+        /// Recorded "on this device", which is where a rebuild keeps them.
+        var onDeviceCount = 0
+        var onDeviceSeconds: Double = 0
     }
 
     nonisolated static func libraryWarnings(in container: ModelContainer, audioRoot: URL) throws -> LibraryWarnings {
@@ -1435,7 +1463,14 @@ enum FinalPassRunner {
                 warnings.silentCount += 1
             } else if segmentCount == 0 {
                 warnings.recoverableCount += 1
-                warnings.billableSeconds += assets.reduce(0) { $0 + max($1.duration, 0) }
+                let seconds = assets.reduce(0) { $0 + max($1.duration, 0) }
+                if CohereSelection.saved(in: audioRoot.appendingPathComponent(record.directoryName),
+                                         recording: record.onDeviceTranscriptionRaw) == nil {
+                    warnings.billableSeconds += seconds
+                } else {
+                    warnings.onDeviceCount += 1
+                    warnings.onDeviceSeconds += seconds
+                }
             }
         }
         return warnings

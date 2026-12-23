@@ -70,7 +70,10 @@ enum EngineFactory {
                 .flatMap(TranscriptionEngine.init(rawValue:))
                 ?? (hasFinalPassKey ? .cloudDiarized : .localFree)
         }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: engineDefaultsKey) }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: engineDefaultsKey)
+            PhoneWatchSync.shared.pushContext()
+        }
     }
 
     static var transcriptCorrectionEnabled: Bool {

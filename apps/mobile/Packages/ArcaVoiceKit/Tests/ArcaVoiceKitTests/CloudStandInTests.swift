@@ -134,6 +134,23 @@ struct CloudStandInTests {
         #expect(CloudStandIn.hasRun(in: folder))
     }
 
+    /// Reading it again would only repeat the channel that worked.
+    @Test(arguments: [true, false])
+    func oneChannelsWordsCountAsTheDevicesTurn(failsFirst: Bool) async throws {
+        let folder = try recordingFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let turn = Mutex(0)
+        let standIn = try #require(CloudStandIn(device: Engine {
+            let isFirst = turn.withLock { $0 += 1; return $0 == 1 }
+            if isFirst == failsFirst { throw CohereDecoder.Unavailable.resources }
+            return ["device"]
+        }, cloud: .outOfReach(.timedOut), directory: folder))
+        let channels = [try await words(standIn.covering(Engine { ["cloud"] })), try await words(standIn.covering(Engine { ["cloud"] }))]
+        #expect(channels == (failsFirst ? [["cloud"], ["device"]] : [["device"], ["cloud"]]))
+        #expect(standIn.cloudError != nil)
+        #expect(CloudStandIn.hasRun(in: folder))
+    }
+
     @Test func aCancelledPassStartsNothingElse() async throws {
         let folder = try recordingFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

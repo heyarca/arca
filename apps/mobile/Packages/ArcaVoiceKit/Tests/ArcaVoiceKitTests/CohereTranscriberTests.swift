@@ -97,7 +97,7 @@ struct CohereTranscriberTests {
         #expect(transcript.segments.last?.end == 6)
     }
 
-    private func saved(_ samples: [Float]) throws -> URL {
+    fileprivate func saved(_ samples: [Float]) throws -> URL {
         let location = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).caf")
         let buffer = try audio(samples, at: 0).buffer
         let file = try AVAudioFile(forWriting: location, settings: buffer.format.settings)
@@ -240,27 +240,6 @@ struct CohereTranscriberTests {
         #expect(try await heard(breath(seconds: 1, level: 0.005)) == ["네. 16000"], "long enough to be decoded as it is")
     }
 
-    /// The queue gives a pass's place away after ten minutes without one.
-    @Test func aFilePassGivesASignOfLifeAfterEveryClip() async throws {
-        let voice = [Float](repeating: 0.03, count: 40_000), pause = [Float](repeating: 0, count: rate)
-        let location = try saved(voice + pause + voice + pause + voice)
-        defer { try? FileManager.default.removeItem(at: location) }
-        let decoded = Mutex(0), signs = Mutex<[Int]>([])
-        TranscriptionProgress.sink = { file, _, _ in
-            guard file == location else { return }
-            signs.withLock { $0.append(decoded.withLock { $0 }) }
-        }
-        defer { TranscriptionProgress.sink = nil }
-        let recognizer = CohereTranscriber(language: "auto") { _, _ in
-            decoded.withLock { $0 += 1; return $0 == 2 ? "" : "words" }
-        }
-        let transcript = try await TranscriptionProgress.$recording.withValue(location) {
-            try await recognizer.transcribe(fileURL: location, channel: .microphone, hints: .init())
-        }
-        #expect(transcript.segments.count == 2)
-        #expect(signs.withLock { $0 } == [1, 2, 3], "also after a clip without words")
-    }
-
     @Test func cancellingThePassStopsTheDecoderAndStartsNoOtherEngine() async throws {
         let location = try saved([Float](repeating: 0.03, count: rate * 3))
         defer { try? FileManager.default.removeItem(at: location) }
@@ -391,5 +370,29 @@ struct CohereTranscriberTests {
         await #expect(throws: CancellationError.self) {
             _ = try await results([audio([Float](repeating: 0.03, count: rate), at: 0)], using: recognizer)
         }
+    }
+}
+
+/// In that suite because its tests take turns with `TranscriptionProgress.sink`.
+extension FinalPassResumeTests {
+    /// The queue gives a pass's place away after ten minutes without one.
+    @Test func aFilePassGivesASignOfLifeAfterEveryClip() async throws {
+        let voice = [Float](repeating: 0.03, count: 40_000), pause = [Float](repeating: 0, count: 16_000)
+        let location = try CohereTranscriberTests().saved(voice + pause + voice + pause + voice)
+        defer { try? FileManager.default.removeItem(at: location) }
+        let decoded = Mutex(0), signs = Mutex<[Int]>([])
+        TranscriptionProgress.sink = { file, _, _ in
+            guard file == location else { return }
+            signs.withLock { $0.append(decoded.withLock { $0 }) }
+        }
+        defer { TranscriptionProgress.sink = nil }
+        let recognizer = CohereTranscriber(language: "auto") { _, _ in
+            decoded.withLock { $0 += 1; return $0 == 2 ? "" : "words" }
+        }
+        let transcript = try await TranscriptionProgress.$recording.withValue(location) {
+            try await recognizer.transcribe(fileURL: location, channel: .microphone, hints: .init())
+        }
+        #expect(transcript.segments.count == 2)
+        #expect(signs.withLock { $0 } == [1, 2, 3], "also after a clip without words")
     }
 }

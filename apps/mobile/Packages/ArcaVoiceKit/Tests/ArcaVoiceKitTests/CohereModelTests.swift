@@ -59,6 +59,8 @@ struct CohereModelTests {
         let marker = try #require(FileManager.default.contentsOfDirectory(at: first, includingPropertiesForKeys: nil).first)
         try Data("unknown-model".utf8).write(to: marker)
         #expect(CohereSelection.saved(in: first) == .apple)
+        CohereSelection.forget(in: first)
+        #expect(CohereSelection.saved(in: first) == nil, "the user asked for the cloud")
     }
 
     @Test func volumeWithSpaceCanReportZeroForImportantUsage() {
@@ -86,6 +88,9 @@ struct CohereModelTests {
         #expect(throws: (any Error).self) { try CohereSelection.full.save(in: original) }
         #expect(CohereSelection.saved(in: moved) == .full)
         #expect(CohereSelection.saved(in: base) == nil)
+        CohereSelection.forget(in: moved)
+        #expect(CohereSelection.saved(in: moved) == nil)
+        #expect(throws: (any Error).self) { try CohereSelection.full.save(in: original) }
         try FileManager.default.createDirectory(at: moved, withIntermediateDirectories: true)
         try CohereSelection.nano.save(in: moved)
         #expect(CohereSelection.saved(in: moved) == .nano)

@@ -11,6 +11,8 @@ private final class SpeechModelDownloads {
     private(set) var message: String?
     private(set) var finished = false
     private var job: Task<Void, Never>?
+    /// Something is being downloaded or removed. The next one waits.
+    var busy: Bool { job != nil }
 
     func refresh() {
         installed = Set(CohereModel.allCases.filter(\.installed))
@@ -101,7 +103,7 @@ struct CohereModelSection: View {
                         Text("Cohere 2B").tag(CohereSelection.full)
                     }
                 }
-                .disabled(downloads.active != nil)
+                .disabled(downloads.busy)
             }
 
             ForEach(CohereModel.allCases, id: \.self) { model in
@@ -159,11 +161,11 @@ struct CohereModelSection: View {
                     Button(role: .destructive) { removal = model } label: {
                         Image(systemName: "trash").accessibilityLabel(L("\(title) 지우기", "Remove \(title)"))
                     }
-                    .disabled(downloads.active != nil)
+                    .disabled(downloads.busy)
                 } else if model.supported {
                     Button(L("받기", "Get")) { downloads.download(model) }
                         .accessibilityLabel(L("\(title) 받기", "Download \(title)"))
-                        .disabled(downloads.active != nil)
+                        .disabled(downloads.busy)
                 } else {
                     Text(L("지원 안 됨", "Unavailable")).font(.caption).foregroundStyle(.secondary)
                 }

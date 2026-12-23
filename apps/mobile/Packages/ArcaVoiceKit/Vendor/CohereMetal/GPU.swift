@@ -116,7 +116,7 @@ public enum EngineError: LocalizedError {
         case .noGPU: "No Metal GPU"
         case .allocationFailed: "Metal could not allocate a resource."
         case .needsMacOS26: "Cohere on Metal needs macOS 26 or iOS 26 or later"
-        case .missingKernels: "Kernels.metal is missing from the bundle"
+        case .missingKernels: "A shader source is missing from the bundle"
         case let .missingModel(path): "No exported model at \(path) (run tools/export.py)"
         case let .badModel(why): "Exported model is not usable: \(why)"
         }

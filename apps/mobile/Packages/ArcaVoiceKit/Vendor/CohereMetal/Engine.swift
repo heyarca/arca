@@ -821,7 +821,8 @@ public final class Engine {
             completed.waitUntilCompleted()
             if let error = completed.error { throw error }
         }
-        let count = Int(st[0]) + 2
+        // The end token is one past the position; when the steps ran out, nothing was written there.
+        let count = Int(st[0]) + (st[1] == 0 ? 1 : 2)
         let ids = (prompt.count..<min(count, maxLen)).map { Int(tok[$0]) }
         return (ids, cb, encodedSteps, cpuEncode, st[1] == 0 && ids.count >= maxSteps)
     }

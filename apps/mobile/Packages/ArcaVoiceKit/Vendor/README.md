@@ -13,7 +13,9 @@ not ship the model weights. The package includes the license in its bundle.
 Local changes remove environment overrides for model paths and GPU profiles.
 Failures to create working buffers, command buffers and standard compute
 encoders throw errors. The greedy decoder checks cancellation and the result
-of each completed command buffer, draining pending commands on failure.
+of each completed command buffer, draining pending commands on failure. A clip
+that reaches its length limit no longer ends with a token left over from the
+clip before it.
 
 All command buffers, including initialization and beam search, go through
 the engine's submission closure. The iOS client binds it to an active

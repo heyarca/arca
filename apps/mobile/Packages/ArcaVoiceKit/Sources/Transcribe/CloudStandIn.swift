@@ -49,6 +49,11 @@ public final class CloudStandIn: Sendable {
         FileManager.default.fileExists(atPath: marker(in: directory).path)
     }
 
+    /// The words on file are this device's, and the cloud owes its own.
+    public static func mark(in directory: URL) {
+        try? Data().write(to: marker(in: directory))
+    }
+
     /// To call when the cloud's own words have replaced the device's.
     public static func clear(in directory: URL) {
         try? FileManager.default.removeItem(at: marker(in: directory))
@@ -90,16 +95,20 @@ public final class CloudStandIn: Sendable {
                       instead error: any Error) async throws -> Transcript? {
         // Marked first and unmarked if it couldn't, so a model that takes the
         // app down with it isn't tried again at every launch.
-        try? Data().write(to: Self.marker(in: directory))
+        Self.mark(in: directory)
         do {
             let transcript = try await device.transcribe(fileURL: file, channel: channel, hints: hints)
             try Task.checkCancellation()
             log?("transcribe: this device read \(transcript.segments.count) segment(s) instead of the cloud — \(error.localizedDescription)")
             guard !transcript.segments.isEmpty else { return nil }
-            failure.withLock { $0 = error }
+            failure.withLock {
+                $0 = error
+                Self.mark(in: directory)
+            }
             return transcript
         } catch let deviceError {
-            Self.clear(in: directory)
+            // Another channel's words stand, and with them the mark.
+            failure.withLock { if $0 == nil { Self.clear(in: directory) } }
             if deviceError is CancellationError || Task.isCancelled { throw CancellationError() }
             log?("transcribe: this device couldn't stand in for the cloud — \(deviceError)")
             return nil

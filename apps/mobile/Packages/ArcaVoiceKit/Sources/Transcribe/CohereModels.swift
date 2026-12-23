@@ -25,6 +25,12 @@ public enum CohereSelection: String, Sendable {
         UserDefaults.standard.removeObject(forKey: key)
     }
 
+    /// The user wants the cloud for this recording after all.
+    public static func forget(in directory: URL) {
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent(filename))
+        UserDefaults.standard.removeObject(forKey: pendingKey(directory))
+    }
+
     public static func saved(in directory: URL, recording: String? = nil) -> Self? {
         if let recording { return Self(rawValue: recording) ?? .apple }
         let marker = directory.appendingPathComponent(filename)

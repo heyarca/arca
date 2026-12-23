@@ -349,7 +349,9 @@ struct LibraryRecordingWarnings: View, Equatable {
                 } onCancel: { worker.cancel() }
                 guard let updated, !Task.isCancelled else { return }
                 if updated.recoverableCount > 0 {
-                    engine = EngineFactory.transcriptionEngine
+                    // The engine a rebuild uses, which for recordings made
+                    // "on this device" isn't always today's.
+                    engine = updated.onDeviceCount == updated.recoverableCount ? .localFree : EngineFactory.transcriptionEngine
                     hasFinalPassKey = engine == .localFree && EngineFactory.hasFinalPassKey
                 }
                 warnings = updated
@@ -360,8 +362,10 @@ struct LibraryRecordingWarnings: View, Equatable {
         if warnings.recoverableCount > 0 || warnings.silentCount > 0 {
             VStack(alignment: .leading, spacing: 12) {
                 if warnings.recoverableCount > 0 {
-                    let minutes = max(1, Int((warnings.billableSeconds / 60).rounded()))
+                    let seconds = warnings.billableSeconds + (engine == .localFree ? warnings.onDeviceSeconds : 0)
+                    let minutes = max(1, Int((seconds / 60).rounded()))
                     recoveryBanner(count: warnings.recoverableCount, minutes: minutes, engine: engine,
+                                   someStayHere: engine != .localFree && warnings.onDeviceCount > 0,
                                    hasFinalPassKey: hasFinalPassKey, modelContext: modelContext)
                 }
                 if warnings.silentCount > 0 {
@@ -383,7 +387,7 @@ struct LibraryRecordingWarnings: View, Equatable {
 
 /// Quotes the estimated audio minutes, then leaves the rebuild decision to the user.
 @MainActor
-private func recoveryBanner(count: Int, minutes: Int, engine: TranscriptionEngine,
+private func recoveryBanner(count: Int, minutes: Int, engine: TranscriptionEngine, someStayHere: Bool,
                             hasFinalPassKey: Bool, modelContext: ModelContext) -> some View {
     return VStack(alignment: .leading, spacing: 8) {
         Label(L("받아쓰기가 빠진 녹음 \(count)개가 있어요. 오디오는 남아 있어요",
@@ -397,7 +401,9 @@ private func recoveryBanner(count: Int, minutes: Int, engine: TranscriptionEngin
              ? L("오디오 약 \(minutes)분을 이 기기에서 다시 받아써요. 무료이고 인터넷이 없어도 돼요. 시간이 조금 걸려요.",
                  "About \(minutes) min of audio, transcribed again on this device. Free, works offline. It takes a while.")
              : L("오디오 약 \(minutes)분을 클라우드로 보내요. 채널을 합친 시간만큼 요금이 나가요.",
-                 "About \(minutes) min of audio goes to the cloud. You're billed for all channels combined."))
+                 "About \(minutes) min of audio goes to the cloud. You're billed for all channels combined.")
+                + (someStayHere ? L(" '기기에서'를 고르고 녹음한 것은 이 기기에서 무료로 받아써요.",
+                                    " Recordings made with \"On this device\" are transcribed here for free.") : ""))
             .font(.caption)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
