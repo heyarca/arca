@@ -323,6 +323,11 @@ async fn morning_at(f: &Fixture, at: i64) -> News {
     evidence(f, &[event], at).await
 }
 
+fn note_told(f: &Fixture, news: &News, by: &str, at: i64) {
+    let mut store = f.s.briefing.store.lock().unwrap();
+    store.note_told(&news.told, by, at).unwrap();
+}
+
 fn actions<'a>(data: &'a Value, key: &str) -> Vec<&'a str> {
     data[key]
         .as_array()
@@ -556,9 +561,7 @@ async fn a_morning_brings_no_more_than_it_can_say_and_the_rest_comes_later() {
     for day in 0..4 {
         let said = |key| actions(&news.data[0], key).join(", ");
         told.push([said("waitingFor"), said("maybeDone")]);
-        let mut store = f.s.briefing.store.lock().unwrap();
-        store.note_told(&news.told, "message", NOW + day).unwrap();
-        drop(store);
+        note_told(&f, &news, "message", NOW + day);
         news = morning_at(&f, NOW + day + 1).await;
     }
     assert_eq!(
@@ -599,9 +602,7 @@ async fn a_date_long_past_is_asked_about_once_and_ancient_promises_stay_quiet() 
     assert_eq!(news.data[0]["due"], json!([]));
     assert_eq!(actions(&news.data[0], "maybeDone"), ["missed"]);
     assert_eq!(actions(&news.data[0], "waitingFor"), ["late"]);
-    let mut store = f.s.briefing.store.lock().unwrap();
-    store.note_told(&news.told, "message", NOW).unwrap();
-    drop(store);
+    note_told(&f, &news, "message", NOW);
     assert!(morning_at(&f, NOW + 1).await.data.is_empty());
 }
 
@@ -724,12 +725,7 @@ async fn a_fade_question_folds_only_after_a_week_and_new_contact_unfolds_it() {
         (p.id.clone(), format!("fade:{}", NOW - 20 * DAY))
     );
     assert_eq!(actions(&news.data[0], "maybeDone"), ["overdue", "first"]);
-    f.s.briefing
-        .store
-        .lock()
-        .unwrap()
-        .note_told(&news.told, "quiet", NOW)
-        .unwrap();
+    note_told(&f, &news, "quiet", NOW);
     // Not worth a message once means not asked again tomorrow, so others get their turn.
     assert!(morning_at(&f, NOW).await.data.is_empty());
     let thread = f.s.detail(&main).await.unwrap();
@@ -878,7 +874,8 @@ async fn due_and_waiting_win_over_the_same_items_in_a_recording() {
         chat("First"),
     );
     // No room: a date, a reply and a recording fill the message. It is not counted as told.
-    owed(&f, me, &alex, "slides", NOW - 20 * DAY, None, chat("First"));
+    let pat = person(&f, "Pat");
+    owed(&f, me, &pat, "slides", NOW - 20 * DAY, None, chat("First"));
     let id = f.recording(
         "Next",
         json!({"participants":[{"name":"Alex"}],
