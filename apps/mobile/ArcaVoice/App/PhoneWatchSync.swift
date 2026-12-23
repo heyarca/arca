@@ -79,7 +79,10 @@ final class PhoneWatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
 
     func pushContext() {
         guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
-        var context: [String: Any] = ["transcription": EngineFactory.chosenLocalModel?.rawValue ?? "cloud"]
+        // Each push replaces the last one. What an earlier launch sent stays
+        // until this one has something newer.
+        var context = WCSession.default.applicationContext
+        context["transcription"] = EngineFactory.chosenLocalModel?.rawValue ?? "cloud"
         if let lastVitals { context["vitals"] = lastVitals }
         if let lastTodos { context["todos"] = lastTodos }
         try? WCSession.default.updateApplicationContext(context)
