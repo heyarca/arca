@@ -28,7 +28,8 @@
 .thread-meta { display: flex; align-items: center; min-width: 0; color: var(--mute); font: 400 12px/16px var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .thread-meta > span { flex: none; }
 .thread-meta > .thread-lead { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.thread-meta > span + span::before { content: "·"; margin-inline: 5px; }
+/* Between the ones that show: a finished chat says so only to a screen reader. */
+.thread-meta > span:not(.visually-hidden) ~ span:not(.visually-hidden)::before { content: "·"; margin-inline: 5px; }
 .thread-meta .thread-schedule { margin-inline-start: 6px; color: inherit; }
 .thread-meta .thread-schedule svg { width: 12px; height: 12px; }
 

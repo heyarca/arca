@@ -210,7 +210,7 @@
 .meeting-promise-actions { display: contents; }
 .meeting-todo-meta button:not(.button) { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-variant-numeric: tabular-nums; }
 .meeting-todo-meta button:not(.button):hover { color: var(--ink); text-decoration: underline; }
-.meeting-todo-meta .meeting-promise-action { color: var(--ink); font-weight: 500; }
+.meeting-todo-meta button.meeting-promise-action { color: var(--ink); font-weight: 500; }
 
 /* What is rarely needed, folded at the end of a recording. */
 .meeting-options { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
