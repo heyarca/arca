@@ -54,6 +54,7 @@ private func spoken(_ words: [TimedWord]) -> String { words.map(\.text).joined()
         == ["はい。", "「来週です。」", "分かりました?", "お願いします。"])
     #expect(TimedText.sentences(in: "가야겠네요.Exactly.这是客户最关心的问题。")
         == ["가야겠네요.", "Exactly.", "这是客户最关心的问题。"])
+    #expect(TimedText.sentences(in: "“Wait.”Next") == ["“Wait.”", "Next"])
     for whole in ["3.5", "Node.js", ".NET은", "example.com", "확인했습니다.", "U.S.A.", "12,000원", "음...네", "네"] {
         #expect(TimedText.sentences(in: whole) == [whole])
     }

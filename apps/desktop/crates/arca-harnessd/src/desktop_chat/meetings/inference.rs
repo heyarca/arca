@@ -39,6 +39,9 @@ async fn model(dir: &FsPath) -> Result<PathBuf> {
     if installed() {
         return Ok(path);
     }
+    // With the lock held no other download runs. What a crash left of one
+    // would be shown as the progress of this one.
+    let _ = fs::remove_dir_all(dir.join(nano::STAGING));
     let tmp = dir.join("download.part");
     fetch(URL, &tmp, MODEL_BYTES, &[]).await?;
     verify(&tmp, MODEL_BYTES, HASH).await?;
@@ -888,9 +891,11 @@ async fn transcribe_with(
     approval: &scribe::Approval,
     mut client: Option<Scribe>,
 ) -> Result<()> {
-    // Asked before the phase changes. The answer can take a moment, and
-    // nobody should see a download that turns out not to be needed.
-    nano::helper(s).await;
+    if client.is_none() {
+        // Asked before the phase changes. The answer can take a moment, and
+        // nobody should see a download that turns out not to be needed.
+        nano::helper(s).await;
+    }
     m.phase = Phase::Downloading;
     s.save(m)?;
     let mut local = if client.is_none() {
@@ -1058,12 +1063,36 @@ pub(super) struct TalkDecoder {
 }
 
 impl TalkDecoder {
-    async fn acquire(s: &MeetingsApp, cached: Option<Self>) -> Result<Self> {
-        Self::open(s, cached, true).await
-    }
-
-    pub(super) async fn installed(s: &MeetingsApp, cached: Option<Self>) -> Result<Self> {
-        Self::open(s, cached, false).await
+    /// Answers one window and keeps the worker in its slot for the next one.
+    pub(super) async fn decode(
+        s: &MeetingsApp,
+        slot: &mut Option<Self>,
+        pcm: &[u8],
+        allow_download: bool,
+    ) -> Result<Value> {
+        let mut worker = Self::open(s, slot.take(), allow_download).await?;
+        let mut reply = worker.transcribe(pcm).await;
+        if reply.is_err() {
+            // The idle expiry can win the race between try_wait and write.
+            // Decoding local PCM has no externally visible side effects.
+            drop(worker);
+            worker = Self::open(s, None, allow_download).await?;
+            reply = worker.transcribe(pcm).await;
+        }
+        if reply.is_err()
+            && installed_model(s).is_some()
+            && matches!(Engine::installed(s).await, Some(Engine::Nano(_)))
+        {
+            // Nano starts on this Mac but fails. Whisper stays in the slot,
+            // so the next windows go straight to it.
+            eprintln!("Arca speech: Nano failed twice, using Whisper");
+            drop(worker);
+            worker = Self::whisper(s, false).await?;
+            reply = worker.transcribe(pcm).await;
+        }
+        let reply = reply?;
+        *slot = Some(worker);
+        Ok(reply)
     }
 
     async fn open(s: &MeetingsApp, cached: Option<Self>, allow_download: bool) -> Result<Self> {
@@ -1083,11 +1112,15 @@ impl TalkDecoder {
                 Err(e) => eprintln!("Arca speech: trying Whisper ({})", e.0),
             }
         }
+        Self::whisper(s, allow_download).await
+    }
+
+    async fn whisper(s: &MeetingsApp, allow_download: bool) -> Result<Self> {
         let exe = decoder(s).ok_or(Failure("missing speech engine"))?;
-        let weights = match engine {
-            Engine::Whisper(model) => model,
-            Engine::Nano(_) if allow_download => model(&s.model_dir).await?,
-            Engine::Nano(_) => installed_model(s).ok_or(Failure("no local speech model"))?,
+        let weights = if allow_download {
+            model(&s.model_dir).await?
+        } else {
+            installed_model(s).ok_or(Failure("no local speech model"))?
         };
         Self::start(Command::new(exe).arg(weights)).await
     }
@@ -1177,7 +1210,7 @@ fn installed_model(s: &MeetingsApp) -> Option<PathBuf> {
 
 pub(super) async fn prepare(State(s): State<MeetingsApp>) -> Result<Json<bool>> {
     let mut slot = s.talk_worker.lock().await;
-    *slot = Some(TalkDecoder::acquire(&s, slot.take()).await?);
+    *slot = Some(TalkDecoder::open(&s, slot.take(), true).await?);
     Ok(Json(true))
 }
 
@@ -1193,20 +1226,8 @@ pub(super) async fn talk(
         .talk_worker
         .try_lock()
         .map_err(|_| Failure("speech engine busy"))?;
-    let mut worker = TalkDecoder::acquire(&s, slot.take()).await?;
-    let result = match worker.transcribe(pcm).await {
-        Ok(result) => result,
-        Err(_) => {
-            // The idle expiry can win the race between try_wait and write.
-            // Decoding local PCM has no externally visible side effects.
-            drop(worker);
-            worker = TalkDecoder::acquire(&s, None).await?;
-            worker.transcribe(pcm).await?
-        }
-    };
-    *slot = Some(worker);
+    let mut result = TalkDecoder::decode(&s, &mut slot, pcm, true).await?;
     // Segment times are local to live captions, not the dictation API.
-    let mut result = result;
     if let Some(fields) = result.as_object_mut() {
         fields.remove("segments");
     }

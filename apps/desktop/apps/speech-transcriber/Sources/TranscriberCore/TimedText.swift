@@ -73,7 +73,8 @@ public enum TimedText {
                   // The mark that ends a sentence can be followed by closing quotes and brackets.
                   let mark = characters[...index].lastIndex(where: { !closing.contains($0) }) else { continue }
             let before = mark > 0 ? characters[mark - 1] : "."
-            let insideName = before == "." || (before.isASCII && characters[index + 1].isASCII)
+            // A closing quote or bracket after the mark means that it was not a dot inside a name.
+            let insideName = mark == index && (before == "." || (before.isASCII && characters[index + 1].isASCII))
             if "。！？".contains(characters[mark]) || (".!?".contains(characters[mark]) && !insideName) { out.append("") }
         }
         return out

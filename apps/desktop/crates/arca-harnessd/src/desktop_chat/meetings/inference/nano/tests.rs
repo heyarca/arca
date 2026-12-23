@@ -251,13 +251,35 @@ fn the_total_belongs_to_the_model_that_is_downloading() {
 }
 
 #[tokio::test]
+async fn what_a_crash_left_of_nano_is_not_shown_as_the_progress_of_whisper() {
+    let mac = Mac::new(None);
+    let dir = &mac.s.model_dir;
+    sparse(&dir.join(STAGING).join("weights.bin"), 1000);
+    assert!(model(dir).await.is_err());
+    assert_eq!(progress(dir), (0, MODEL_BYTES));
+}
+
+#[tokio::test]
+async fn an_upload_does_not_ask_whether_nano_runs_here() {
+    let mut mac = Mac::new(Some("echo asked > \"$0.asked\""));
+    // Nothing is sent from a silent recording, and no engine is needed.
+    let audio = mac.s.folder(mac.m.id).join("import.wav");
+    fs::write(audio, encode_wav(&[0; 16_000]).unwrap()).unwrap();
+    let cloud = Scribe::new("http://127.0.0.1:9/".into()).ok();
+    let result = transcribe_with(&mac.s, &mut mac.m, &scribe::Approval::Local, cloud).await;
+    assert_eq!(result.err().unwrap().0, "no speech recognized");
+    let asked = "speech-transcriber/arca-speech-transcriber.asked";
+    assert!(!mac.root.path().join(asked).exists());
+}
+
+#[tokio::test]
 async fn captions_and_dictation_use_the_model_of_saved_recordings() {
     let reply = WORDS.replace("]}'", "],\"language\":\"ko\"}\\n'");
     let mac = Mac::new(Some(&helper(&live("ready", &reply)))).with_nano();
     let s = &mac.s;
     assert!(local_ready(s).await);
     assert!(live_download(s).await.is_none());
-    let mut decoder = TalkDecoder::installed(s, None).await.unwrap();
+    let mut decoder = TalkDecoder::open(s, None, false).await.unwrap();
     assert_eq!(
         decoder.transcribe(&[5; 2000]).await.unwrap(),
         json!({"text": "네, 좋아요. 다음 안건은요?", "language": "ko", "segments": [
@@ -278,7 +300,7 @@ async fn a_supported_mac_is_offered_the_smaller_download_once() {
     let mac = Mac::new(Some(&helper("exit 1")));
     assert!(!local_ready(&mac.s).await);
     assert_eq!(live_download(&mac.s).await, Some(485_747_865));
-    assert!(TalkDecoder::installed(&mac.s, None).await.is_err());
+    assert!(TalkDecoder::open(&mac.s, None, false).await.is_err());
     // Asking for captions does not download.
     assert!(!mac.s.model_dir.join("model.lock").exists());
     // A Whisper that is already here is enough.
@@ -293,13 +315,41 @@ async fn an_installed_whisper_takes_over_when_the_live_helper_does_not_start() {
     let heard = json!({"text": "from whisper", "segments": [], "language": "en"});
     for failure in ["exit 1", "kill -9 $$", "echo no"] {
         let mac = Mac::new(Some(&helper(failure))).with_nano();
-        assert!(TalkDecoder::installed(&mac.s, None).await.is_err());
+        assert!(TalkDecoder::open(&mac.s, None, false).await.is_err());
         let mac = mac.with_whisper();
         mac.script(
             "whisper/talk-decoder",
             &live("ready", &format!("echo '{heard}'")),
         );
-        let mut decoder = TalkDecoder::installed(&mac.s, None).await.unwrap();
+        let mut decoder = TalkDecoder::open(&mac.s, None, false).await.unwrap();
         assert_eq!(decoder.transcribe(&[5; 2000]).await.unwrap(), heard);
+    }
+}
+
+#[tokio::test]
+async fn an_installed_whisper_takes_over_when_nano_starts_but_cannot_answer() {
+    let mac = Mac::new(Some(&helper(&live("ready", "exit 1")))).with_nano();
+    let wav = encode_wav(&[5; 1000]).unwrap();
+    assert!(
+        talk(State(mac.s.clone()), wav.clone().into())
+            .await
+            .is_err()
+    );
+    assert_eq!(mac.nano_runs(), 2);
+    let mac = mac.with_whisper();
+    mac.script(
+        "whisper/talk-decoder",
+        r#"echo ready
+while [ "$(head -c 2004 | wc -c)" -eq 2004 ]; do
+    echo '{"text":"from whisper","segments":[],"language":"en"}'
+done"#,
+    );
+    for _ in 0..2 {
+        let Json(said) = talk(State(mac.s.clone()), wav.clone().into())
+            .await
+            .unwrap();
+        assert_eq!(said, json!({"text": "from whisper", "language": "en"}));
+        // Two more tries at first. After that Nano is not asked again.
+        assert_eq!(mac.nano_runs(), 4);
     }
 }

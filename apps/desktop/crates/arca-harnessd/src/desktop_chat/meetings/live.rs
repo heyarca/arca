@@ -263,18 +263,7 @@ impl Shared {
 
     async fn engine_decode(&self, s: &MeetingsApp, pcm: &[u8]) -> Result<Value> {
         let mut slot = self.worker.lock().await;
-        let mut worker = inference::TalkDecoder::installed(s, slot.take()).await?;
-        let value = match worker.transcribe(pcm).await {
-            Ok(value) => value,
-            Err(_) => {
-                // The idle expiry can win the race between try_wait and write.
-                drop(worker);
-                worker = inference::TalkDecoder::installed(s, None).await?;
-                worker.transcribe(pcm).await?
-            }
-        };
-        *slot = Some(worker);
-        Ok(value)
+        inference::TalkDecoder::decode(s, &mut slot, pcm, false).await
     }
 
     #[cfg(test)]

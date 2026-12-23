@@ -14,7 +14,7 @@ struct File {
 const SOURCE: &str = "https://huggingface.co/mmimazin/cohere-transcribe-2.0-nano-ios/resolve/e8dfa935828fb05f1bd5cb79ab25fa544ba460f4/8bit";
 /// The folder names the pinned revision, so another revision never mixes with this one.
 const FOLDER: &str = "cohere-nano-8bit-e8dfa935";
-const STAGING: &str = "cohere-nano.part";
+pub(super) const STAGING: &str = "cohere-nano.part";
 const FILES: [File; 4] = [
     File {
         name: "index.json",
@@ -165,7 +165,7 @@ fn complete(folder: &FsPath, files: &[File]) -> bool {
     })
 }
 
-/// Goes away with a failed or cancelled download, so it always means one in progress.
+/// Goes away with a failed or cancelled download. The next one removes what a crash left.
 struct Staging(PathBuf);
 
 impl Drop for Staging {

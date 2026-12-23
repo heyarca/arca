@@ -18,7 +18,7 @@ Build the daemon and the two local engines:
 ```sh
 cargo build --release --locked -p arca-harnessd
 sh apps/electron/scripts/build-whisper.sh
-mkdir -p /tmp/arca-engines
+rm -rf /tmp/arca-engines && mkdir /tmp/arca-engines
 cp -R apps/electron/resources/whisper /tmp/arca-engines/
 node apps/electron/scripts/stage-speaker-diarizer.mjs /tmp/arca-engines/speaker-diarizer
 ```
