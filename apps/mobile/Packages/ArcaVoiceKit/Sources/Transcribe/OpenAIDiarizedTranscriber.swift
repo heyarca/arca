@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Synchronization
 import ArcaVoiceCore
 
 /// Final-pass transcriber: ElevenLabs Scribe v2 through ARCA Cloud, or OpenAI
@@ -77,9 +78,9 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
     /// Runs over one chunk whose whisper result was a repetition loop (see
     /// `isRepetitionLoop`). Without it that chunk fails the whole pass.
     private let loopFallback: (any FinalTranscriber)?
-    /// ARCA Cloud has already said that the month's minutes are used up. Chunks
+    /// Once ARCA Cloud has said that the month's minutes are used up, chunks
     /// from the cache still count; any other gets that answer without an upload.
-    private let minutesUsedUp: Bool
+    let minutes: CloudMinutes
 
     public init(
         apiKey: String,
@@ -91,7 +92,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         loopFallback: (any FinalTranscriber)? = nil,
         cacheAccountId: String? = nil,
         uploadResultCache: UploadResultCache = .shared,
-        minutesUsedUp: Bool = false
+        minutes: CloudMinutes = CloudMinutes()
     ) {
         self.apiKey = apiKey
         self.model = backend == .scribe ? "scribe_v2" : model
@@ -102,7 +103,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         self.loopFallback = loopFallback
         self.cacheAccountId = cacheAccountId
         self.uploadResultCache = uploadResultCache
-        self.minutesUsedUp = minutesUsedUp
+        self.minutes = minutes
     }
 
     public func transcribe(fileURL: URL, channel: CaptureChannel, hints: TranscriptHints) async throws -> Transcript {
@@ -298,7 +299,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
             }
             uploadResultCache.remove(cacheKey)
         }
-        if minutesUsedUp {
+        if minutes.areUsedUp {
             throw OpenAITranscriptionError.api(status: 402, message: "This month's minutes are used up.")
         }
         let asked = Date.now
@@ -345,7 +346,10 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         }
         guard (200..<300).contains(http.statusCode) else {
             let error = OpenAITranscriptionError.api(status: http.statusCode, message: Self.apiErrorMessage(from: data))
-            if auth == .arcaCloud, error.isMonthlyLimit { TranscriptionProgress.answered(.monthlyLimit(asked: asked)) }
+            if auth == .arcaCloud, error.isMonthlyLimit {
+                minutes.ranOut()
+                TranscriptionProgress.answered(.monthlyLimit(asked: asked))
+            }
             throw error
         }
 
@@ -763,6 +767,17 @@ public enum OpenAITranscriptionError: Error, CustomStringConvertible, LocalizedE
     }
 }
 
+/// Whether ARCA Cloud has minutes left this month. The engines of a pass share
+/// one, so whisper doesn't send the same audio to hear what Scribe was just told.
+public final class CloudMinutes: Sendable {
+    private let usedUp: Mutex<Bool>
+
+    public init(usedUp: Bool = false) { self.usedUp = Mutex(usedUp) }
+
+    var areUsedUp: Bool { usedUp.withLock { $0 } }
+    func ranOut() { usedUp.withLock { $0 = true } }
+}
+
 private extension Data {
     mutating func appendString(_ string: String) {
         if let data = string.data(using: .utf8) {
@@ -785,6 +800,7 @@ extension OpenAIDiarizedTranscriber {
                                     cacheAccountId: String? = nil, minutesUsedUp: Bool = false)
         -> (scribe: OpenAIDiarizedTranscriber?, whisper: OpenAIDiarizedTranscriber?) {
         func present(_ value: String?) -> String? { value?.isEmpty == false ? value : nil }
+        let minutes = CloudMinutes(usedUp: minutesUsedUp)
         let scribe: OpenAIDiarizedTranscriber?
         if let key = present(elevenLabsKey) {
             scribe = OpenAIDiarizedTranscriber(apiKey: key, endpoint: elevenLabsURL, auth: .elevenLabsKey,
@@ -792,7 +808,7 @@ extension OpenAIDiarizedTranscriber {
         } else if let invite = present(inviteToken) {
             scribe = OpenAIDiarizedTranscriber(apiKey: invite, endpoint: arcaCloudURL, auth: .arcaCloud,
                                                backend: .scribe, cacheAccountId: cacheAccountId,
-                                               minutesUsedUp: minutesUsedUp)
+                                               minutes: minutes)
         } else {
             scribe = nil
         }
@@ -802,7 +818,7 @@ extension OpenAIDiarizedTranscriber {
         } else if let invite = present(inviteToken) {
             whisper = OpenAIDiarizedTranscriber(apiKey: invite, endpoint: arcaCloudURL, auth: .arcaCloud,
                                                 loopFallback: loopFallback, cacheAccountId: cacheAccountId,
-                                                minutesUsedUp: minutesUsedUp)
+                                                minutes: minutes)
         } else {
             whisper = nil
         }
