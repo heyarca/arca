@@ -1117,7 +1117,7 @@
   "firstChipTalkPrompt": "안녕! 두 문장으로 너를 소개하고 나한테 질문 하나 해 줘.",
   "cloudMemory.title": "폰에서도 기억하기",
   "cloudMemory.ask": "폰에서도 기억하게 할까요?",
-  "cloudMemory.intro": "사람과 약속을 Arca 서버에 암호화해 저장해요. 맥이 꺼져 있어도 폰이 알려 드려요. 녹음과 전체 대화는 이 맥에만 남아요.",
+  "cloudMemory.intro": "사람과 약속을 Arca 서버에 암호화해 저장해요. 맥이 꺼져 있어도 폰이 알려 드려요. 녹음과 전체 대화는 서버에 저장하지 않아요.",
   "cloudMemory.keep": "이 맥에만 두기",
   "cloudMemory.enable": "켜기",
   "cloudMemory.on": "켜져 있어요",

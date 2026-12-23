@@ -1117,7 +1117,7 @@
   "firstChipTalkPrompt": "Hi! Introduce yourself in two sentences, then ask me one question.",
   "cloudMemory.title": "Remember on your phone too",
   "cloudMemory.ask": "Would you like Arca to remember on your phone too?",
-  "cloudMemory.intro": "Arca encrypts and saves people and promises on its server. Your phone can remind you even when your Mac is off. Recordings and full conversations stay on this Mac.",
+  "cloudMemory.intro": "Arca encrypts and saves people and promises on its server. Your phone can remind you even when your Mac is off. Recordings and full conversations are not saved there.",
   "cloudMemory.keep": "Keep on this Mac",
   "cloudMemory.enable": "Turn on",
   "cloudMemory.on": "On",
