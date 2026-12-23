@@ -752,6 +752,7 @@ export const memoryKeys = pgTable("memory_keys", {
   epoch: uuid("epoch").notNull(),
   writer: text("writer").notNull(),
   wrappedKey: text("wrapped_key").notNull(),
+  lastWakeAt: timestamp("last_wake_at", { withTimezone: true }),
   change: bigint("change", { mode: "number" }).notNull().default(0),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }).enableRLS();
@@ -763,6 +764,7 @@ export const memoryRecords = pgTable("memory_records", {
   revision: bigint("revision", { mode: "number" }).notNull(),
   change: bigint("change", { mode: "number" }).notNull(),
   wakeAt: timestamp("wake_at", { withTimezone: true }),
+  notifiedWakeAt: timestamp("notified_wake_at", { withTimezone: true }),
   body: text("body"),
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

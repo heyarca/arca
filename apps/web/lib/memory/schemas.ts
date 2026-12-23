@@ -36,7 +36,7 @@ export const syncSchema = z.strictObject({
   epoch: z.uuid(), records: z.array(record).max(200), acked: z.array(id).max(200).default([]),
 });
 export const answerSchema = z.strictObject({
-  id, promiseId: id, action: z.enum(["done", "snooze", "drop"]), until: instant.optional(),
+  epoch: z.uuid().optional(), id, promiseId: id, action: z.enum(["done", "snooze", "drop"]), until: instant.optional(),
 }).refine((a) => (a.action === "snooze") === (a.until !== undefined));
 
 const counter = z.string().regex(/^\d{1,16}$/).pipe(z.coerce.number<string>().int().nonnegative());

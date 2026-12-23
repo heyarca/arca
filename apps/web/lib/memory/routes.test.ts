@@ -548,3 +548,135 @@ test("linking a device while its memory is being consolidated moves everything",
     await pg.client`DROP FUNCTION slow_page CASCADE`;
   }
 });
+
+const cron = (await import("../../app/api/memory/wake/route.ts")).GET;
+async function runWake(secret = "fixture-cron", status = 200) {
+  const res = await cron(new Request("https://arca.test/api/memory/wake", {
+    headers: secret ? { authorization: "Bearer " + secret } : {},
+  }));
+  assert.equal(res.status, status);
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  return res.json();
+}
+
+const due = (minutes: number, id = "p", revision = 1) =>
+  ({ ...promise, id, revision, wakeAt: Date.now() - minutes * 60000 });
+
+function relay(t: import("node:test").TestContext, accept: (account: string) => Promise<number>) {
+  process.env.CRON_SECRET = "fixture-cron";
+  process.env.ARCA_RELAY_WAKE_URL = "https://relay.invalid/wake";
+  process.env.ARCA_RELAY_WAKE_KEY = "fixture-worker";
+  const requests: { account: string; event: string }[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, options: RequestInit) => {
+    assert.equal(url, "https://relay.invalid/wake");
+    assert.equal(options.method, "POST");
+    assert.equal(new Headers(options.headers).get("authorization"), "Bearer fixture-worker");
+    const body = JSON.parse(String(options.body));
+    assert.deepEqual(Object.keys(body).sort(), ["account", "event"]);
+    assert.match(body.event, /^[a-f0-9]{64}$/);
+    requests.push(body);
+    return new Response(null, { status: await accept(body.account) });
+  });
+  return requests;
+}
+
+test("wake requires both secrets and a URL, waits twenty minutes and expires old times without a body read", async t => {
+  const requests = relay(t, async () => 202);
+  await sync(await enable(), [due(19), due(2900, "old")]);
+  await runWake("", 401);
+  await runWake("wrong", 401);
+  delete process.env.CRON_SECRET;
+  await runWake("undefined", 401);
+  process.env.CRON_SECRET = "fixture-cron";
+  for (const key of ["ARCA_RELAY_WAKE_URL", "ARCA_RELAY_WAKE_KEY"]) {
+    const saved = process.env[key];
+    delete process.env[key];
+    await runWake("fixture-cron", 503);
+    process.env[key] = saved;
+  }
+  assert.equal((await pg.client`select id from memory_records where wake_at is not null`).length, 2);
+  await runWake();
+  assert.deepEqual([...(await pg.client`select id from memory_records where wake_at is not null`)], [{ id: "p" }]);
+  assert.equal(requests.length, 0);
+  await pg.client`update memory_records set body = 'unreadable', wake_at = now() - interval '20 minutes' where id = 'p'`;
+  delete process.env.ARCA_MEMORY_KEY;
+  assert.equal((await runWake()).failed, 0);
+  assert.equal(requests.length, 1);
+  assert.equal((await pg.client`select id from memory_records where wake_at is not null`).length, 0);
+});
+
+test("wake groups many promises, serializes two runs, keeps the phone's wake and honors twenty hours", async t => {
+  const epoch = await enable();
+  const rows = [due(21), due(29, "second")];
+  await sync(epoch, rows);
+  const requests = relay(t, async () => {
+    await new Promise(resolve => setTimeout(resolve, 80));
+    return 202;
+  });
+  await Promise.all([runWake(), runWake()]);
+  assert.equal(requests.length, 1);
+  assert.equal((await pg.client`select id from memory_records where wake_at is not null`).length, 0);
+  assert.equal((await call("records", phone.token, { epoch })).records[0].wakeAt, new Date(rows[0].wakeAt).toISOString());
+  await sync(epoch, [due(30, "third"), { ...promise, revision: 2, wakeAt: undefined }]);
+  assert.equal((await call("records", phone.token, { epoch, after: 3 })).records[0].wakeAt, undefined);
+  await pg.client`update memory_keys set last_wake_at = now() - interval '19 hours 59 minutes'`;
+  await runWake();
+  assert.equal(requests.length, 1);
+  await pg.client`update memory_keys set last_wake_at = now() - interval '20 hours'`;
+  await runWake();
+  assert.equal(requests.length, 2);
+});
+
+test("a failed relay changes nothing for that account, retries the same event and never logs private data", async t => {
+  const epoch = await enable();
+  await sync(epoch, [due(42)]);
+  await sync(await enable(other.token), [due(32)], 200, other.token);
+  let down = true;
+  const requests = relay(t, async account => down && account === a ? 503 : 202);
+  const logs: unknown[] = [];
+  for (const method of ["log", "error", "warn", "info"] as const) t.mock.method(console, method, (...args: unknown[]) => logs.push(args));
+  assert.deepEqual(await runWake(), { checked: 2, failed: 1 });
+  const pending = await pg.client`select owner from memory_records join memory_keys using (owner)
+    where wake_at is not null and last_wake_at is null`;
+  assert.deepEqual([...pending], [{ owner }]);
+  down = false;
+  assert.deepEqual(await runWake(), { checked: 1, failed: 0 });
+  assert.deepEqual(requests.map(r => r.account), [a, b, a]);
+  assert.equal(requests[0].event, requests[2].event);
+  assert.notEqual(requests[0].event, requests[1].event);
+  assert.doesNotMatch(JSON.stringify(logs), new RegExp(a + "|" + b + "|DeliverFixture|QuoteFixture"));
+});
+
+test("a later Mac wake and an account turned off during delivery survive the cron commit", async t => {
+  const epoch = await enable();
+  await sync(epoch, [due(32)]);
+  await sync(await enable(other.token), [due(28)], 200, other.token);
+  const moved = due(-60, "p", 2);
+  relay(t, async account => {
+    if (account === a) await sync(epoch, [moved]);
+    else await call("erase", other.token, { confirm: "copy" });
+    return 200;
+  });
+  assert.deepEqual(await runWake(), { checked: 2, failed: 0 });
+  const rows = await pg.client`select owner, wake_at from memory_records`;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].owner, owner);
+  assert.equal(new Date(rows[0].wake_at).getTime(), moved.wakeAt);
+  assert.equal((await call("status", other.token)).on, false);
+});
+
+test("the iPhone fixture matches the actual records response", async () => {
+  const epoch = await enable();
+  await sync(epoch, [person("owner", 1, "Me"), person("friend", 1, "Mina"),
+    { ...promise, body: { ...promise.body, promisor: "owner", beneficiary: "friend" } },
+    { kind: "promise", id: "past", revision: 2, deleted: true },
+    { kind: "encounter", id: "e", revision: 1, body: { at: 1234, people: ["friend"], via: "recording" } },
+    { kind: "claim", id: "c", revision: 1, body: { subject: "friend", text: "Designer" } }]);
+  assert.equal((await call("answers", phone.token, { ...answer, epoch: randomUUID() }, 409)).error, "epoch");
+  await call("answers", phone.token, { ...answer, epoch });
+  assert.deepEqual((await sync(epoch)).answers, [answer]);
+  const page = await call("records", phone.token, { epoch });
+  const file = new URL("../../../mobile/Packages/ArcaVoiceKit/Tests/ArcaVoiceKitTests/Fixtures/memory-page.json", import.meta.url);
+  const fs = await import("node:fs");
+  assert.deepEqual(page, JSON.parse(fs.readFileSync(file, "utf8")));
+});

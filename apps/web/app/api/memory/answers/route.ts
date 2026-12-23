@@ -7,9 +7,10 @@ import { seal, unseal } from "@/lib/memory/seal";
 // The Mac takes all of them at once.
 const MAX_WAITING = 500;
 
-export const POST = route(answerSchema, async (ctx, answer) => {
+export const POST = route(answerSchema, async (ctx, { epoch, ...answer }) => {
   const { tx, owner, key } = ctx;
   if (!key) reject(409, "off");
+  if (epoch && epoch !== key.epoch) reject(409, "epoch");
   const dataKey = openKey(ctx);
   const { id, promiseId } = answer;
   const context = [owner, key.epoch, "answer", id];

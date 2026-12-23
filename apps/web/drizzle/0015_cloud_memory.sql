@@ -4,6 +4,7 @@ CREATE TABLE memory_keys (
   epoch uuid NOT NULL,
   writer text NOT NULL,
   wrapped_key text NOT NULL,
+  last_wake_at timestamptz,
   change bigint NOT NULL DEFAULT 0,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -15,6 +16,7 @@ CREATE TABLE memory_records (
   revision bigint NOT NULL,
   change bigint NOT NULL,
   wake_at timestamptz,
+  notified_wake_at timestamptz,
   body text,
   deleted_at timestamptz,
   updated_at timestamptz NOT NULL DEFAULT now(),

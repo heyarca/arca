@@ -4,6 +4,10 @@
   ],
   "crons": [
     {
+      "path": "/api/memory/wake",
+      "schedule": "*/10 * * * *"
+    },
+    {
       "path": "/api/brain/consolidate",
       "schedule": "0 * * * *"
     },

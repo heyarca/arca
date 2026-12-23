@@ -45,7 +45,7 @@ export const POST = route(syncSchema, async (ctx, { epoch, records, acked }) => 
         target: [memoryRecords.owner, kind, id],
         set: {
           revision: sql`excluded.revision`, change: sql`excluded.change`, updatedAt: now,
-          body: sql`excluded.body`, wakeAt: sql`excluded.wake_at`, deletedAt: sql`excluded.deleted_at`,
+          body: sql`excluded.body`, wakeAt: sql`excluded.wake_at`, notifiedWakeAt: null, deletedAt: sql`excluded.deleted_at`,
         },
       });
       await tx.update(memoryKeys).set({ change, updatedAt: now }).where(eq(memoryKeys.owner, owner));
