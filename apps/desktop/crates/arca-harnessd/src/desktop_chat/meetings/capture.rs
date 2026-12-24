@@ -26,6 +26,8 @@ pub(super) struct Active {
     approval: scribe::Approval,
     /// Somebody ends it. It keeps the slot until its audio is saved or gone.
     ending: bool,
+    // The capture slot owns this until the recording is saved or gone, including while paused.
+    _chat_activity: Option<super::super::idle::InFlight>,
 }
 impl Active {
     /// The meeting this recording becomes, and how far into it the recording is now.
@@ -52,6 +54,7 @@ impl Active {
             worker: Worker::idle(&recorder(false)),
             approval: scribe::Approval::Local,
             ending: false,
+            _chat_activity: None,
         }
     }
 }
@@ -160,12 +163,14 @@ async fn start(s: &MeetingsApp, choice: Choice) -> Result<()> {
         Some(factory) => factory(true),
         None => recorder(true),
     };
+    let chat_activity = s.chat.idle.track();
     let worker = Worker::start(recording, dir)?;
     *slot = Some(Active {
         id,
         worker: worker.clone(),
         approval,
         ending: false,
+        _chat_activity: Some(chat_activity),
     });
     drop(slot);
     announce();
@@ -612,6 +617,31 @@ mod tests {
         assert_eq!(status["recoverable"], false);
         assert_eq!(fs::read_dir(sessions(app).path()).unwrap().count(), 0);
         assert!(app.ids().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn starting_and_stopping_capture_controls_engine_idle_reaping() {
+        use crate::desktop_chat::idle::tests::{fixture, reap_after_hidden_timeout};
+
+        let (_temp, chat, _db) = fixture().await;
+        let app = super::super::tests::service_with_chat(
+            chat.clone(),
+            share::Share::new(Arc::new(share::Offline)),
+        );
+        let _worker = app.worker.lock().await;
+        app.set_capture_recorder(Arc::new(|_| {
+            Recording::new(Box::new(speech()), None, Box::<ManualClock>::default())
+        }));
+
+        let started = run(&app, "start").await.unwrap().0;
+        let id = session_id(&started);
+        assert!(poll(&app, id).await);
+        assert_eq!(run(&app, "status").await.unwrap().0["phase"], "recording");
+        assert!(!reap_after_hidden_timeout(&chat).await);
+
+        let stopped = run(&app, "stop").await.unwrap().0;
+        assert_eq!(stopped, json!(id));
+        assert!(reap_after_hidden_timeout(&chat).await);
     }
 
     #[test]

@@ -1227,14 +1227,20 @@ mod tests {
                 path.join("calendar-writes.json"),
             ),
         });
+        service_with_chat(chat, share)
+    }
+
+    pub(super) fn service_with_chat(chat: App, share: share::Share) -> MeetingsApp {
+        let path = &chat.state;
         // Where production keeps them (`<state>/meetings`), which is also
         // where Memory reads a meeting back for its pages.
         let dir = path.join("meetings");
         fs::create_dir_all(&dir).unwrap();
+        let model_dir = path.join("models");
         Arc::new(Meetings {
             chat,
             dir,
-            model_dir: path.join("models"),
+            model_dir,
             recent: Default::default(),
             unreadable: Default::default(),
             worker: Default::default(),

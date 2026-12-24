@@ -13,6 +13,7 @@ import { createServer, request as httpRequest, type IncomingMessage, type Server
 import type { HarnessTarget } from "./harnessEndpoint";
 import { memoryMethods } from "./cloudMemoryRoutes";
 import { SWIFT_IMPORT_PATH } from "./swiftArchiveRoute";
+import { WINDOW_VISIBILITY_PATH } from "./chatWindowVisibilityRoute";
 
 export type HarnessProxyOptions = {
   target: HarnessTarget;
@@ -72,8 +73,8 @@ export function startHarnessProxy(options: HarnessProxyOptions): Promise<Harness
     const method = preflight ? clientRequest.headers["access-control-request-method"] : clientRequest.method;
     try {
       const route = decodeURIComponent(new URL(clientRequest.url, "http://127.0.0.1").pathname);
-      // Swift imports stay host-only. Never let an alternate spelling bypass the window check.
-      if (route === SWIFT_IMPORT_PATH || (!methods && (method === "DELETE" ||
+      // Swift imports and the window state stay host-only. Never let an alternate spelling bypass the window check.
+      if (route === SWIFT_IMPORT_PATH || route === WINDOW_VISIBILITY_PATH || (!methods && (method === "DELETE" ||
           route.startsWith("/v3/memory/cloud") || route.endsWith("/device-only")))) {
         clientResponse.writeHead(404).end();
         return;
