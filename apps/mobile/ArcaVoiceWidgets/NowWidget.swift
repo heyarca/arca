@@ -68,7 +68,7 @@ enum NowPalette {
     static let background = LinearGradient(
         colors: [Color(red: 0.075, green: 0.055, blue: 0.043), Color(red: 0.11, green: 0.07, blue: 0.045)],
         startPoint: .top, endPoint: .bottom)
-    static let ember = Color(red: 0.94, green: 0.49, blue: 0.24)
+    static let ember = Color(red: 1, green: 0.376, blue: 0)
     static let ink = Color(red: 0.96, green: 0.93, blue: 0.90)
     static let dim = Color(red: 0.96, green: 0.93, blue: 0.90).opacity(0.62)
 }

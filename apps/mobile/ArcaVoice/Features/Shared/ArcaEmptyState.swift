@@ -37,7 +37,7 @@ struct ArcaEmptyState: View {
                         .padding(.horizontal, 18)
                         .padding(.vertical, 11)
                         .background(ArcaTheme.ember, in: Capsule())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color(hex: 0x101113))
                 }
                 .buttonStyle(.arcaPress)
                 .padding(.top, 6)

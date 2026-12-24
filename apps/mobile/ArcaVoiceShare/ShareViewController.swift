@@ -9,7 +9,7 @@ import ArcaVoiceKit
 /// screen the next time it comes forward. No network calls here — extensions
 /// get a short runtime and a small memory budget, so this stays minimal.
 final class ShareViewController: UIViewController {
-    private let ember = UIColor(red: 1.0, green: 0.478, blue: 0.102, alpha: 1)
+    private let ember = UIColor(red: 1, green: 0.376, blue: 0, alpha: 1)
     private let surfaceTop = UIColor(red: 0.165, green: 0.094, blue: 0.071, alpha: 1)
     private let checkmark = UIImageView()
     private let label = UILabel()
