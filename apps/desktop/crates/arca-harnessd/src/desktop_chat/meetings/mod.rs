@@ -22,6 +22,7 @@ mod gateway;
 mod gmail;
 mod inference;
 mod live;
+mod live_event;
 mod notes;
 mod participants;
 use participants::Participant;
@@ -609,6 +610,11 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             post(snapshots::upload).layer(DefaultBodyLimit::max(snapshots::MAX_BODY)),
         )
         .route("/v3/meetings/capture/{action}", post(capture::command_http))
+        .route("/v3/meetings/{id}/event", get(live_event::read))
+        .route(
+            "/v3/meetings/people/name",
+            post(live_event::name).layer(DefaultBodyLimit::max(4 * 1024)),
+        )
         .route(
             "/v3/meetings/{id}/draft",
             get(draft::read)

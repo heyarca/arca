@@ -2502,5 +2502,12 @@
   "calendarDraftConflict": "An earlier confirmed event for this is still waiting for an answer. Close the form and open it again to check that one.",
   "calendarDraftReleased": "Nothing was saved. You can change the draft and confirm it again.",
   "calendarDraftRelease": "It's not in my calendar",
-  "calendarDraftRecheck": "Check again"
+  "calendarDraftRecheck": "Check again",
+  "liveInvited": "Invited",
+  "liveInvitedWho": "Add name",
+  "liveInvitedName": "Add a name for {person}",
+  "liveInvitedRename": "Rename {person}",
+  "liveInvitedPrompt": "Who is {email}? Later meetings will show this name.",
+  "liveInvitedFailed": "Could not save the name. Try again.",
+  "liveInvitedConnect": "Connect your calendar to see the meeting title and who was invited."
 }
