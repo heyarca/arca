@@ -213,7 +213,11 @@ struct SessionDetailView: View {
         let model = makeTranscriptModel()
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                // Not lazy: in a lazy stack the layout never finished at some scroll
+                // positions, and the page froze for good. The cards are few, but between
+                // one line and several screens tall, and a lazy stack has to guess the
+                // height of those off screen.
+                VStack(alignment: .leading, spacing: 12) {
                     header
 
                     if !isSilent, SyncCenter.expectsAudio(session) {
@@ -338,7 +342,10 @@ struct SessionDetailView: View {
 
                     PrivateMeetingCopiesView(session: session).analyticsPrivate()
                     Color.clear.frame(height: 1).id("transcript")
-                    transcriptSection(model: model).analyticsPrivate()
+                    // Only the transcript is long enough to need a lazy stack.
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        transcriptSection(model: model).analyticsPrivate()
+                    }
                     }
                 }
                 .frame(maxWidth: 408, alignment: .leading)
