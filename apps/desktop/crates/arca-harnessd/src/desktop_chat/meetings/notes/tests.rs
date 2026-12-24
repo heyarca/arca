@@ -1,0 +1,1422 @@
+use super::*;
+use crate::desktop_chat::meetings::tests::{fixture, service_with};
+use tempfile::tempdir;
+
+#[tokio::test]
+async fn summary_length_is_local_and_applies_only_to_the_next_note() {
+    use crate::desktop_chat::idle::FromPhone;
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    m.phase = Phase::Complete;
+    s.save(&m).unwrap();
+    let bytes = fs::read(s.folder(m.id).join("meeting.json")).unwrap();
+    let normal = chunk(&m, 0, "", "", 96 * 1024, "").unwrap().1;
+    assert!(serde_json::from_value::<SummaryLength>(json!("instructions")).is_err());
+    assert!(
+        set_length(
+            State(s.clone()),
+            Some(Extension(FromPhone)),
+            Json(SummaryLength::Brief)
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(json!(length(&s)), "standard");
+    for (choice, phrase) in [
+        (SummaryLength::Brief, "one line per topic"),
+        (SummaryLength::Detailed, "supporting details"),
+        (SummaryLength::Standard, ""),
+    ] {
+        let Json(saved) = set_length(State(s.clone()), None, Json(choice))
+            .await
+            .unwrap();
+        assert_eq!(json!(saved), json!(choice));
+        let Json(view) = detail(State(s.clone()), Path(m.id), None).await.unwrap();
+        assert_eq!(view["summaryLength"], json!(choice));
+        let Json(phone) = detail(State(s.clone()), Path(m.id), Some(Extension(FromPhone)))
+            .await
+            .unwrap();
+        assert!(phone.get("summaryLength").is_none());
+        for limit in [normal.len(), 96 * 1024] {
+            let mut calls = 0;
+            let _ = collect(&s,&m,("",""),"",limit,|text,indices| {
+                calls+=1;
+                assert!(text.len()<=limit);
+                if limit==normal.len() || phrase.is_empty() { assert_eq!(text,normal); }
+                else { assert!(text.contains(phrase)); }
+                async move {
+                    parse_note_text(r#"{"title":"Plan","tldr":"Summary","decisions":[],"topics":[],"promises":[]}"#,indices)
+                }
+            }).await.unwrap();
+            assert_eq!(calls, 1);
+        }
+    }
+    assert!(s.chat.engine.lock().await.is_none());
+    assert_eq!(
+        bytes,
+        fs::read(s.folder(m.id).join("meeting.json")).unwrap()
+    );
+}
+
+#[test]
+fn mixed_language_names_require_a_matching_intro_or_an_addressed_handoff() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let mut rows = vec!["Welcome."; 13];
+    rows.extend([
+        "백엔드 김도윤입니다.",
+        "Hi, Daniel Choi here.",
+        "I'll take that.",
+        "도윤 씨에게 확인해 보세요.",
+        "제가 확인할게요.",
+        "숙소는 지현 씨가 알아보기로 했죠?",
+        "네, 제가 맡을게요.",
+        "김도윤 님과 오늘 통화했어요.",
+        "제가 자료 보낼게요.",
+    ]);
+    let mut voices = vec![Some(1); 13];
+    voices.extend([
+        Some(2),
+        Some(3),
+        Some(3),
+        Some(2),
+        Some(1),
+        Some(1),
+        Some(4),
+        Some(1),
+        Some(1),
+    ]);
+    m.segments = rows
+        .iter()
+        .map(|text| Segment {
+            text: text.to_string(),
+            ..m.segments[0].clone()
+        })
+        .collect();
+    let raw = json!({"title":"준비","tldr":"확인","topics":[],"decisions":[],
+        "promises":[{"who":"김도윤","what":"다른 화자","segment":15},
+            {"who":"Daniel Choi","what":"원인 조사","segment":15},
+            {"who":"도윤","what":"수신자","segment":17},
+            {"who":"지현","what":"숙소 검토","segment":19},
+            {"who":"김도윤","what":"단순 언급","segment":21}]});
+    let mut draft = parse_note_text(&raw.to_string(), 0..rows.len()).unwrap();
+    attribution(&mut draft, &m, &voices, &[]);
+    assert_eq!(
+        draft
+            .notes
+            .promises
+            .iter()
+            .map(|p| p.who.as_str())
+            .collect::<Vec<_>>(),
+        ["화자 3", "Daniel Choi", "화자 1", "지현", "화자 1"]
+    );
+}
+
+#[test]
+fn conflicting_introductions_do_not_name_a_later_speaker() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    m.segments = [
+        "저는 오지훈입니다.",
+        "안녕하세요. 저는 김유리입니다.",
+        "제가 할게요.",
+    ]
+    .iter()
+    .map(|text| Segment {
+        text: text.to_string(),
+        channel: Some("mic".into()),
+        ..m.segments[0].clone()
+    })
+    .collect();
+    let raw = json!({"title":"준비","tldr":"확인","topics":[],"decisions":[],
+        "participants":[{"name":"오지훈","segment":0},{"name":"김유리","segment":1}],
+        "promises":[{"who":"오지훈","what":"예산 검토","segment":2}]});
+    for (label, expected) in [(1, "화자 1"), (2, "오지훈")] {
+        let mut draft = parse_note_text(&raw.to_string(), 0..3).unwrap();
+        let voices = [Some(1), Some(label), Some(1)];
+        attribution(&mut draft, &m, &voices, &[]);
+        assert_eq!(draft.notes.promises[0].who, expected);
+    }
+}
+
+#[test]
+fn a_missing_diarizer_never_turns_invented_names_into_people() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let raw = json!({"title":"Handoff","tldr":"Send report","topics":[],"decisions":[],
+        "promises":[{"who":"Ghost","what":"Send report","beneficiary":"Imaginary","segment":0}]});
+    let mut draft = parse_note_text(&raw.to_string(), 0..1).unwrap();
+    attribution(&mut draft, &m, &[], &[]);
+    let item = &draft.notes.promises[0];
+    assert_eq!(item.who, "Unknown");
+    assert_eq!(item.beneficiary, None);
+    m.notes = Some(draft.notes);
+    persist(&s, &mut m).unwrap();
+    persist(&s, &mut m).unwrap();
+    assert!(directory(&s).unwrap().is_empty());
+    let saved = s.brain().list_promises(None).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_ne!(saved[0].promisor_id, s.chat.memory.owner);
+}
+
+#[test]
+fn malformed_reconciliation_metadata_cannot_discard_a_valid_paid_note() {
+    let mut raw = json!({"title":"Handoff","tldr":"Send report","topics":[],"decisions":[],
+        "promises":[{"who":"Alex","what":"Send report","segment":0}]});
+    for bad in [
+        json!(null),
+        json!("all"),
+        json!({"promises":[0,"x",-2],"topics":4}),
+    ] {
+        raw["replaces"] = bad;
+        let parsed = parse_note_text(&raw.to_string(), 0..1).unwrap();
+        assert_eq!(parsed.notes.promises[0].what, "Send report");
+        assert!(parsed.replaces.promises.is_empty());
+    }
+}
+
+#[test]
+fn a_retirement_needs_a_replacement_or_an_explicit_cancellation() {
+    let first = json!({"title":"Plan","tldr":"Send price","topics":[],"decisions":[],
+        "promises":[{"who":"Alex","what":"Send price","segment":0}]});
+    let second = json!({"title":"Plan","tldr":"No other business","topics":[],"decisions":[],
+        "promises":[],"replaces":{"promises":[0]}});
+    let mut draft = Some(parse_note_text(&first.to_string(), 0..1).unwrap());
+    append(
+        &mut draft,
+        parse_note_text(&second.to_string(), 1..2).unwrap(),
+    );
+    assert_eq!(draft.unwrap().notes.promises.len(), 1);
+}
+
+#[tokio::test]
+async fn cancelling_a_different_topic_or_citing_an_old_chunk_cannot_drop_an_action() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    for (sentence, source, expected) in [
+        ("We cancelled the venue reservation.", 1, 0),
+        ("We cancelled the venue reservation.", 0, 1),
+        ("We cancelled the newsletter.", 1, 1),
+        ("Should we cancel the venue reservation?", 1, 1),
+        ("We have not cancelled the venue reservation.", 1, 1),
+        ("Not cancelled, the venue reservation is still on.", 1, 1),
+        (
+            "We cancelled the dinner. The venue reservation stands.",
+            1,
+            1,
+        ),
+        ("숙소 예약은 유지하고, 식사만 취소했습니다.", 1, 1),
+        ("The reservation is confirmed.", 1, 1),
+        ("숙소 예약을 취소했습니다.", 1, 0),
+        ("숙소 예약은 취소하지 않습니다.", 1, 1),
+    ] {
+        let mut m = fixture(&s);
+        m.segments[0].text = "I'll make the venue reservation. ".repeat(160);
+        m.segments.push(Segment {
+            text: sentence.to_owned(),
+            ..m.segments[0].clone()
+        });
+        let limit = prompt(&m, 0..1, "", "", &[]).len() + 1;
+        let task = if sentence.starts_with("숙소") {
+            "숙소 예약"
+        } else {
+            "Make venue reservation"
+        };
+        let draft = collect(&s, &m, ("", ""), "", limit, |text, indices| async move {
+            let mut meta =
+                json!({"title":"Plan","tldr":"Status","topics":[], "decisions":[], "promises":[]});
+            if indices.start == 0 {
+                meta["promises"] = json!([{"who":"Unknown","what":task,"segment":0}]);
+            } else {
+                assert!(text.contains("Earlier draft JSON"));
+                meta["replaces"] = json!({"cancelled":[{"promise":0,"segment":source}]});
+            }
+            parse_note_text(&meta.to_string(), indices)
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            draft.notes.promises.len(),
+            expected,
+            "{sentence} [{source}]"
+        );
+    }
+}
+
+#[test]
+fn an_unrelated_replacement_cannot_erase_a_prior_action() {
+    let draft = |name: &str, step: &str, i| {
+        parse_note_text(
+            &json!({"title":"Plan","tldr":"Status","topics":[],
+        "decisions":[], "promises":[{"who":name,"what":step,"segment":i}],
+        "replaces":{"promises":[0]}})
+            .to_string(),
+            i..i + 1,
+        )
+        .unwrap()
+    };
+    let mut earlier = Some(draft("Lee", "Book venue", 0));
+    append(&mut earlier, draft("Rae", "Share budget", 1));
+    assert_eq!(earlier.unwrap().notes.promises.len(), 2);
+}
+
+#[test]
+fn malformed_optional_people_do_not_lose_the_note_or_bypass_citation_checks() {
+    let mut raw = json!({"title":"Handoff","tldr":"Check prices.","topics":[],"decisions":[],
+        "participants":["Speaker 3",null,{"name":"Jin","segment":0},{"name":"Wrong","segment":12}],
+        "promises":[{"who":"Speaker 1","what":"Check prices","beneficiary":"null","due":"null","segment":0}]});
+    let draft = parse_note_text(&raw.to_string(), 0..2).unwrap();
+    assert_eq!(draft.participants.len(), 1);
+    assert_eq!(draft.participants[0].name, "Jin");
+    assert_eq!(draft.notes.promises[0].beneficiary, None);
+    assert_eq!(draft.notes.promises[0].due, None);
+    raw["promises"][0]["segment"] = json!(2);
+    assert!(parse_note_text(&raw.to_string(), 0..2).is_err());
+    raw["promises"][0]["segment"] = json!(0);
+    raw["promises"][0]["due"] = json!("2025-02-29");
+    assert!(parse_note_text(&raw.to_string(), 0..2).is_err());
+}
+
+#[test]
+fn an_accidental_suffix_is_not_a_self_introduction() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    m.segments[0].text = "지금은 세 시입니다. 시님 발표 후 제가 확인할게요.".into();
+    let raw = json!({"title":"일정","tldr":"일정 확인","topics":[],"decisions":[],
+        "participants":[{"name":"시","segment":0}],
+        "promises":[{"who":"시","what":"확인","segment":0}]});
+    let mut draft = parse_note_text(&raw.to_string(), 0..1).unwrap();
+    attribution(&mut draft, &m, &[Some(2)], &[]);
+    assert!(draft.participants.is_empty());
+    assert_eq!(draft.notes.promises[0].who, "화자 2");
+    m.segments[0].text = "저는 시입니다. 제가 확인할게요.".into();
+    let mut draft = parse_note_text(&raw.to_string(), 0..1).unwrap();
+    attribution(&mut draft, &m, &[Some(2)], &[]);
+    assert_eq!(draft.notes.promises[0].who, "시");
+}
+
+#[test]
+fn an_out_of_range_citation_cannot_bypass_the_date_format_check() {
+    let raw = json!({"title":"Status","tldr":"Testing","topics":[],"decisions":[],
+        "promises":[{"who":"Speaker 1","what":"Report","segment":0,"due":"2025-02-29","dueSegment":100}]});
+    assert!(parse_note_text(&raw.to_string(), 0..1).is_err());
+}
+
+#[test]
+fn a_repeated_weekday_can_use_the_immediately_requested_week_only() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    m.choice.date = "2025-11-05".into();
+    let source = m.segments[0].clone();
+    let ask = "태양쌤, 초안을 다음 주 월요일까지 공유해 주세요.";
+    let yes = "네, 월요일까지 드릴게요.";
+    for (request, reply, gap, expected) in [
+        (ask, yes, 480, Some("2025-11-10")),
+        (
+            "Could you send the draft by next Monday?",
+            "Yes, I'll send it by Monday.",
+            0,
+            Some("2025-11-10"),
+        ),
+        (ask, "월요일까지요? 확인해 볼게요.", 300, None),
+        (ask, "월요일까지는 못 드려요.", 300, None),
+        (ask, "화요일까지 드릴게요.", 300, None),
+        (ask, "네, 드릴게요.", 300, None),
+        ("다음 주 월요일까지는 취소죠.", yes, 300, None),
+        (
+            "다음 주 월요일까지 부탁해요. 아니, 취소할게요.",
+            yes,
+            300,
+            None,
+        ),
+        ("다음 주 월요일은 출장입니다.", yes, 300, None),
+        (
+            "이번 주 금요일이나 다음 주 월요일까지 부탁해요.",
+            yes,
+            300,
+            None,
+        ),
+        (ask, yes, 40_000, None),
+    ] {
+        m.segments = vec![
+            Segment {
+                start_ms: 0,
+                end_ms: 3500,
+                text: request.into(),
+                ..source.clone()
+            },
+            Segment {
+                start_ms: 3500 + gap,
+                end_ms: 5800 + gap,
+                text: reply.into(),
+                ..source.clone()
+            },
+        ];
+        let raw = json!({"title":"초안","tldr":"작성","topics":[],"decisions":[],
+            "promises":[{"who":"화자 2","what":"초안 공유","due":"2025-11-10","segment":1,"dueSegment":1}]});
+        let mut draft = parse_note_text(&raw.to_string(), 0..2).unwrap();
+        attribution(&mut draft, &m, &[Some(1), Some(2)], &[]);
+        assert_eq!(
+            draft.notes.promises[0].due.as_deref(),
+            expected,
+            "{request} {reply} {gap}"
+        );
+    }
+}
+
+#[test]
+fn neither_unlisted_contradictory_intros_nor_two_merged_intros_identify_the_owner() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let template = m.segments[0].clone();
+    for (intro, next) in [
+        ("저는 오지훈입니다.", "저는 김유리입니다."),
+        ("저는 오지훈입니다. 개발팀 김유리입니다.", "좋아요."),
+    ] {
+        m.segments = [intro, next, "제가 맡을게요."]
+            .map(|line| Segment {
+                text: line.into(),
+                ..template.clone()
+            })
+            .into();
+        let raw = json!({"title":"제작","tldr":"제작","topics":[],"decisions":[],
+            "participants":[{"name":"오지훈","segment":0}],
+            "promises":[{"who":"오지훈","what":"제작","segment":2}]});
+        let mut draft = parse_note_text(&raw.to_string(), 0..3).unwrap();
+        attribution(&mut draft, &m, &[Some(1), Some(1), Some(1)], &[]);
+        assert_eq!(draft.notes.promises[0].who, "화자 1");
+    }
+}
+
+#[test]
+fn deadlines_and_speaker_names_need_separate_evidence() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    m.choice.date = "2025-11-05".into();
+    let template = m.segments[0].clone();
+    m.segments = [
+        "비님은 다음 주 휴가시죠?",
+        "그럼 제가 보고서를 15일까지 보낼게요.",
+        "11일로 하죠.",
+        "11일이요. 알겠습니다.",
+        "검수는 제가 할게요.",
+        "제가 내일까지 자료 넘길게요.",
+        "일정은 지현 씨에게 물어볼게요.",
+        "이번 주 금요일에 승인 올릴게요.",
+    ]
+    .map(|line| Segment {
+        text: line.into(),
+        ..template.clone()
+    })
+    .into();
+    let raw = json!({"title":"일정","tldr":"일정 확정","topics":[],"decisions":[],
+    "participants":[{"name":"비","segment":0},{"name":"지현","segment":6}],
+    "promises":[
+        {"who":"비","what":"보고서 전달","due":"2025-11-11","segment":1,"dueSegment":3},
+        {"who":"화자 2","what":"검수","due":"2025-11-11","segment":4},
+        {"who":"제가","what":"자료 공유","due":"2025-11-07","segment":5},
+        {"who":"미확인","what":"일정 확인","due":"2025-11-05","segment":6,"dueSegment":99},
+        {"who":"저","what":"승인 요청","due":"2025-11-07","segment":7}
+    ]});
+    let mut draft = parse_note_text(&raw.to_string(), 0..8).unwrap();
+    attribution(
+        &mut draft,
+        &m,
+        &[
+            Some(2),
+            Some(1),
+            Some(2),
+            Some(1),
+            Some(3),
+            Some(1),
+            None,
+            Some(2),
+        ],
+        &[],
+    );
+    let p = &draft.notes.promises;
+    assert_eq!(p[0].who, "화자 1");
+    assert_eq!(p[0].due.as_deref(), Some("2025-11-11"));
+    assert_eq!(p[1].due, None);
+    assert_eq!(p[2].due.as_deref(), Some("2025-11-06"));
+    assert_eq!(p[3].who, "미확인");
+    assert_eq!(p[3].due, None);
+    assert_eq!(p[4].due.as_deref(), Some("2025-11-07"));
+    assert_eq!(draft.participants.len(), 1);
+    assert_eq!(draft.participants[0].name, "지현");
+}
+
+#[tokio::test]
+async fn a_chunk_without_prior_context_cannot_erase_existing_items() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    m.segments.push(m.segments[0].clone());
+    let limit = prompt(&m, 0..1, "", "", &[]).len() + 1;
+    let draft = collect(&s, &m, ("", ""), "", limit, |text, indices| async move {
+        assert!(!text.contains("Earlier draft JSON"));
+        let line = format!("Item {}", indices.start);
+        parse_note_text(
+            &json!({"title":"Agenda","tldr":line,"topics":[],"decisions":[line],
+            "promises":[],"replaces":{"summary":[0],"decisions":[0]}})
+            .to_string(),
+            indices,
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(draft.notes.decisions, ["Item 0", "Item 1"]);
+    assert_eq!(draft.notes.tldr, "Item 0\nItem 1");
+}
+
+#[test]
+fn an_anonymous_promise_stays_in_the_note_without_creating_a_person() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let p = &mut m.notes.as_mut().unwrap().promises[0];
+    p.who = "화자 2".into();
+    p.beneficiary = None;
+    persist(&s, &mut m).unwrap();
+    persist(&s, &mut m).unwrap();
+    assert!(directory(&s).unwrap().is_empty());
+    assert!(s.brain().list_promises(None).unwrap().is_empty());
+    let item = &m.notes.unwrap().promises[0];
+    assert!(item.receipt.is_none());
+    assert_eq!(item.segment, 0);
+    assert_eq!(item.what, "Send report");
+}
+
+#[test]
+fn an_explicit_correction_retires_only_cited_items_in_a_previous_chunk() {
+    let make = |who: &str, what: &str, segment, replaces: Value| {
+        parse_note_text(
+            &json!({
+                "title":"Project","tldr":what, "decisions":[what], "topics":[],
+                "promises":[{"who":who,"what":what,"segment":segment}], "replaces":replaces
+            })
+            .to_string(),
+            segment..segment + 1,
+        )
+        .unwrap()
+    };
+    let mut draft = Some(make("Rae", "Ship on the 15th", 0, json!({})));
+    append(&mut draft, make("Mina", "Share test results", 1, json!({})));
+    append(
+        &mut draft,
+        make(
+            "Jun",
+            "Ship on the 11th",
+            2,
+            json!({"summary":[0],"decisions":[0],"promises":[0]}),
+        ),
+    );
+    let notes = draft.unwrap().notes;
+    assert_eq!(notes.tldr, "Share test results\nShip on the 11th");
+    assert_eq!(notes.decisions, ["Share test results", "Ship on the 11th"]);
+    assert_eq!(
+        notes.promises.iter().map(|p| &p.who).collect::<Vec<_>>(),
+        ["Mina", "Jun"]
+    );
+}
+
+#[test]
+fn named_requests_can_resolve_one_spoken_given_name_but_never_guess_a_surname() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let template = m.segments[0].clone();
+    let intro = "운영팀 이나영입니다. 개발팀 신아람입니다.";
+    let request = "나영님이 대신 초안 잡아주실 수 있나요?";
+    let yes = "네, 다음 주 수요일까지 드리겠습니다.";
+    let cases = [
+        (intro, request, yes, "이나영", true),
+        (intro, request, yes, "김나영", false),
+        (
+            intro,
+            "나영님, 언제 받을 수 있을까요?",
+            "금요일까지 드릴게요.",
+            "이나영",
+            true,
+        ),
+        (
+            "이나영입니다. 개발팀 김나영입니다.",
+            request,
+            yes,
+            "이나영",
+            false,
+        ),
+        ("이나영 씨가 출장 중입니다.", request, yes, "이나영", false),
+        (
+            intro,
+            "나영님에게 보내주실 수 있나요?",
+            yes,
+            "이나영",
+            false,
+        ),
+        (
+            intro,
+            "나영님이 말했어요. 아람님, 맡아 주세요.",
+            yes,
+            "이나영",
+            false,
+        ),
+        (intro, request, "죄송한데 못 드리겠습니다.", "이나영", false),
+        (intro, request, "아람님이 드리겠습니다.", "이나영", false),
+        (
+            "",
+            "민주쌤, 자료 공유해 주세요.",
+            "네, 월요일까지 드릴게요.",
+            "민주",
+            true,
+        ),
+        (
+            "",
+            "아람님이 좀 나눠주시면요.",
+            "제가 절반 맡을게요.",
+            "아람",
+            true,
+        ),
+    ];
+    for (intro, request, answer, owner, expected) in cases {
+        m.segments = [intro, request, answer]
+            .map(|line| Segment {
+                text: line.into(),
+                ..template.clone()
+            })
+            .into();
+        assert_eq!(
+            identity::supported(&m, &[Some(2), Some(1), Some(3)], 2, owner, &[]),
+            expected,
+            "{intro} / {request} / {answer} / {owner}"
+        );
+    }
+}
+
+#[test]
+fn a_role_can_bind_a_unique_voice_but_not_a_shared_microphone() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let template = m.segments[0].clone();
+    for intro in [
+        "현장 소장 장현우입니다.",
+        "설계 장현우입니다.",
+        "자재 장현우입니다.",
+    ] {
+        m.segments = [intro, "설계 이나영입니다.", "제가 접수하겠습니다."]
+            .map(|line| Segment {
+                text: line.into(),
+                ..template.clone()
+            })
+            .into();
+        assert!(identity::supported(
+            &m,
+            &[Some(1), Some(2), Some(1)],
+            2,
+            "장현우",
+            &[]
+        ));
+        assert!(!identity::supported(&m, &[Some(1); 3], 2, "장현우", &[]));
+    }
+}
+
+#[test]
+fn a_bare_friday_reply_does_not_change_next_friday_to_this_week() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    m.choice.date = "2025-11-05".into();
+    let template = m.segments[0].clone();
+    for (reply, proposed, expected) in [
+        ("금요일까지 드릴게요.", "2025-11-07", None),
+        ("금요일까지 드릴게요.", "2025-11-14", Some("2025-11-14")),
+        ("금요일까지 못 드릴게요.", "2025-11-07", None),
+        ("금요일까지 못 드릴게요.", "2025-11-14", None),
+        (
+            "이번 주 금요일까지 드릴게요.",
+            "2025-11-07",
+            Some("2025-11-07"),
+        ),
+    ] {
+        m.segments = vec![
+            Segment {
+                start_ms: 0,
+                end_ms: 1000,
+                text: "다음 주 금요일까지 부탁해요.".into(),
+                ..template.clone()
+            },
+            Segment {
+                start_ms: 1200,
+                end_ms: 3000,
+                text: reply.into(),
+                ..template.clone()
+            },
+        ];
+        let raw = json!({"title":"초안","tldr":"작성","topics":[],"decisions":[],
+            "promises":[{"who":"화자 2","what":"초안 공유","due":proposed,"segment":1}]});
+        let mut draft = parse_note_text(&raw.to_string(), 0..2).unwrap();
+        attribution(&mut draft, &m, &[Some(1), Some(2)], &[]);
+        assert_eq!(
+            draft.notes.promises[0].due.as_deref(),
+            expected,
+            "{reply} {proposed}"
+        );
+    }
+}
+
+#[test]
+fn a_revised_deadline_retains_both_sources_across_reopen() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    m.choice.date = "2025-11-05".into();
+    let template = m.segments[0].clone();
+    m.segments = [
+        "15일까지 제가 초안을 보낼게요.",
+        "11일로 하죠.",
+        "네, 11일로 하겠습니다.",
+        "다음 주 금요일까지 회신 부탁해요.",
+        "네, 금요일까지 드릴게요.",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, line)| Segment {
+        start_ms: i as i64 * 2000,
+        end_ms: i as i64 * 2000 + 1800,
+        text: line.into(),
+        ..template.clone()
+    })
+    .collect();
+    let data = json!({"title":"기한","tldr":"정정","topics":[],"decisions":[],"promises":[
+        {"who":"미확인","what":"초안","segment":0,"due":"2025-11-11","dueSegment":2},
+        {"who":"미확인","what":"회신","segment":4,"due":"2025-11-14","dueSegment":4},
+        {"who":"미확인","what":"잘못된 기한","segment":0,"due":"2025-11-08","dueSegment":2},
+        {"who":"미확인","what":"잘못된 출처","segment":0,"due":"2025-11-15","dueSegment":"x"},
+        {"who":"미확인","what":"같은 발화","segment":0,"due":"2025-11-15"}
+    ]});
+    let mut draft = parse_note_text(&data.to_string(), 0..5).unwrap();
+    attribution(&mut draft, &m, &[], &[]);
+    m.notes = Some(draft.notes);
+    s.save(&m).unwrap();
+    let saved = json!(s.get(m.id).unwrap().notes.unwrap());
+    let items = saved["promises"].as_array().unwrap();
+    assert_eq!(items[0]["segment"], 0);
+    assert_eq!(items[0]["dueSegment"], 2);
+    assert_eq!(items[1]["segment"], 4);
+    assert_eq!(items[1]["dueSegment"], 3);
+    for row in &items[2..4] {
+        assert!(row["due"].is_null());
+        assert!(row.get("dueSegment").is_none());
+    }
+    assert_eq!(items[4]["due"], "2025-11-15");
+    assert!(items[4].get("dueSegment").is_none());
+}
+
+#[test]
+fn a_delayed_reply_or_another_person_with_the_same_given_name_is_not_a_handoff() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let template = m.segments[0].clone();
+    for (intro, at, expected) in [
+        ("안녕하세요, 이나영입니다.", 6000, true),
+        ("이나영입니다. 김나영입니다.", 6000, false),
+        ("저는 이나영입니다.", 82_000, false),
+        ("저는 이나영입니다.", 500, false),
+    ] {
+        m.segments = [intro, "나영님, 메모 공유 부탁해요.", "네, 제가 공유할게요."]
+            .into_iter()
+            .enumerate()
+            .map(|(i, line)| {
+                let start_ms = [0, 3000, at][i];
+                Segment {
+                    start_ms,
+                    end_ms: start_ms + 2000,
+                    text: line.into(),
+                    ..template.clone()
+                }
+            })
+            .collect();
+        assert_eq!(
+            identity::supported(&m, &[Some(3), Some(1), Some(2)], 2, "이나영", &[]),
+            expected,
+            "{intro} {at}"
+        );
+    }
+}
+
+#[test]
+fn only_a_corroborated_offer_can_confirm_a_second_explicit_assignment_to_the_same_voice() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let template = m.segments[0].clone();
+    for (earlier, reply, later, voice, expected) in [
+        (
+            "예준님, 공지 좀 맡아 주세요.",
+            "제가 맡을게요.",
+            "장비도 제가 확인할게요.",
+            Some(2),
+            "예준",
+        ),
+        (
+            "예준님, 공지 좀 맡아 주세요.",
+            "제가 맡을게요.",
+            "제가 일정 잡을게요.",
+            Some(2),
+            "예준",
+        ),
+        (
+            "예준님, 공지 좀 맡아 주세요.",
+            "제가 맡을게요.",
+            "장비는 민호님이 확인할게요.",
+            Some(2),
+            "화자 2",
+        ),
+        (
+            "예준님에게 보내 주세요.",
+            "제가 맡을게요.",
+            "장비도 제가 확인할게요.",
+            Some(2),
+            "화자 2",
+        ),
+        (
+            "예준님, 공지 좀 맡아 주세요.",
+            "저는 어렵습니다.",
+            "장비도 제가 확인할게요.",
+            Some(2),
+            "화자 2",
+        ),
+        (
+            "예준님, 공지 좀 맡아 주세요.",
+            "제가 맡을게요.",
+            "장비도 제가 확인할게요.",
+            Some(3),
+            "화자 3",
+        ),
+        (
+            "예준님, 공지 좀 맡아 주세요.",
+            "제가 맡을게요.",
+            "장비도 제가 확인할게요.",
+            None,
+            "미확인",
+        ),
+        (
+            "예준님, 공지 좀 맡아 주세요.",
+            "제가 맡을게요.",
+            "저는 김아람입니다. 장비도 제가 확인할게요.",
+            Some(2),
+            "화자 2",
+        ),
+    ] {
+        m.segments = [earlier, reply, "다음으로 장비는요?", later]
+            .into_iter()
+            .enumerate()
+            .map(|(i, line)| Segment {
+                text: line.into(),
+                start_ms: i as i64 * 3000,
+                end_ms: i as i64 * 3000 + 2500,
+                ..template.clone()
+            })
+            .collect();
+        let raw = json!({"title":"회의","tldr":"내용","topics":[],"decisions":[],
+            "participants":[{"name":"예준","segment":0}],
+            "promises":[{"who":"예준","what":"공지","segment":1},{"who":"예준","what":"장비","segment":3}]});
+        let mut draft = parse_note_text(&raw.to_string(), 0..4).unwrap();
+        attribution(&mut draft, &m, &[Some(1), Some(2), Some(1), voice], &[]);
+        assert_eq!(
+            draft.notes.promises[1].who, expected,
+            "{earlier} {reply} {later} {voice:?}"
+        );
+    }
+}
+
+#[test]
+fn two_directly_addressed_people_on_one_voice_do_not_lend_their_names_to_later_offers() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let template = m.segments[0].clone();
+    m.segments = [
+        "예준님, 공지 맡아 주세요.",
+        "제가 맡을게요.",
+        "소라님, 배송 부탁해요.",
+        "제가 할게요.",
+        "장비도 제가 확인할게요.",
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, line)| Segment {
+        text: line.into(),
+        start_ms: i as i64 * 3000,
+        end_ms: i as i64 * 3000 + 2500,
+        ..template.clone()
+    })
+    .collect();
+    let raw = json!({"title":"회의","tldr":"내용","topics":[],"decisions":[],
+        "participants":[{"name":"예준","segment":0}],
+        "promises":[{"who":"예준","what":"장비","segment":4},{"who":"예준","what":"공지","segment":1}]});
+    let mut draft = parse_note_text(&raw.to_string(), 0..5).unwrap();
+    attribution(
+        &mut draft,
+        &m,
+        &[Some(1), Some(2), Some(1), Some(2), Some(2)],
+        &[],
+    );
+    assert_eq!(draft.notes.promises[0].who, "화자 2");
+    assert_eq!(draft.notes.promises[1].who, "예준");
+}
+
+#[test]
+fn never_fill_a_missing_weekday_immediately_followed_by_a_postponement() {
+    let root = tempdir().unwrap();
+    let s = service_with(root.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    m.choice.date = "2025-11-05".into();
+    m.segments[0].text = "영상은 제가 금요일까지 찍어둘게요.".into();
+    m.segments[0].end_ms = 4000;
+    let input = json!({"title":"촬영","tldr":"촬영 일정","topics":[],"decisions":[],
+         "promises":[{"who":"화자 1","what":"영상 금요일까지 촬영하기","segment":0,"due":null}]});
+    for (reply, expected) in [
+        ("금요일은 촬영장 예약이 안 돼요, 다음 주로 미뤄요.", None),
+        ("그건 취소됐어요.", None),
+        ("아니요. 다음 주로 바꾸죠.", None),
+        ("다음으로 넘어갈게요.", Some("2025-11-07")),
+        ("네, 그럼 저는 예산 정리하겠습니다.", Some("2025-11-07")),
+    ] {
+        m.segments.truncate(1);
+        m.segments.push(Segment {
+            channel: None,
+            start_ms: 4200,
+            end_ms: 7800,
+            text: reply.to_owned(),
+        });
+        let mut draft = parse_note_text(&input.to_string(), 0..2).unwrap();
+        attribution(&mut draft, &m, &[Some(1), Some(2)], &[]);
+        assert_eq!(draft.notes.promises[0].due.as_deref(), expected, "{reply}");
+    }
+}
+
+#[test]
+fn missing_date_requires_the_same_explicit_deadline_on_the_task_and_acceptance() {
+    let root = tempdir().unwrap();
+    let s = service_with(root.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    m.choice.date = "2025-11-05".into();
+    let line = "좋아요. 영상은 제가 금요일까지 찍어둘게요.";
+    let task = "영상 금요일까지 촬영하기";
+    for (text, what, expected) in [
+        (line, task, Some("2025-11-07")),
+        (
+            "I'll send the report by Friday.",
+            "Send report by Friday",
+            Some("2025-11-07"),
+        ),
+        (
+            "업체엔 다음 주 화요일까지 보낼게요.",
+            "다음 주 화요일까지 발송",
+            Some("2025-11-11"),
+        ),
+        (
+            "영상은 수요일까지 찍어둘게요.",
+            "영상 수요일까지 촬영",
+            None,
+        ),
+        ("제가 월요일까지 드릴게요.", "월요일까지 전달", None),
+        (line, "영상 다음 주 금요일까지 촬영", None),
+        (line, "영상 촬영", None),
+        ("금요일까지 될지 몰라요.", task, None),
+        ("금요일까지 찍어둘까요?", task, None),
+        ("일단 금요일까지 찍어둘게요. 아니, 취소요.", task, None),
+        ("촬영은 못 해요. 금요일까지 다른 걸 할게요.", task, None),
+        ("될 수 있으면 금요일까지 찍어둘게요.", task, None),
+        ("금요일까지 부탁드려요. 사진은 제가 찍어둘게요.", task, None),
+        ("금요일까지 보내겠다고 했었죠.", task, None),
+        (
+            "이번 주 금요일까지 어려워요. 다음 주 화요일까지 할게요.",
+            task,
+            None,
+        ),
+        ("I'll try to finish by Friday.", "finish by Friday", None),
+        ("Could you finish by Friday?", "finish by Friday", None),
+    ] {
+        m.segments[0].text = text.to_owned();
+        let data = json!({"title":"촬영","tldr":"촬영 일정","topics":[],"decisions":[],
+            "promises":[{"who":"화자 1","what":what,"segment":0,"due":null,"dueSegment":null},
+                {"who":"화자 1","what":what,"segment":0,"due":"2025-11-07","dueSegment":55},
+                {"who":"화자 1","what":what,"segment":0,"due":null,"dueSegment":"bad"},
+                {"who":"화자 1","what":what,"segment":0,"due":"null","dueSegment":"null"},
+                {"who":"화자 1","what":what,"segment":0,"due":" "}]});
+        let mut draft = parse_note_text(&data.to_string(), 0..1).unwrap();
+        attribution(&mut draft, &m, &[Some(1)], &[]);
+        let items = &draft.notes.promises;
+        // A date written as text for "none" is omitted like a real null.
+        for i in [0, 3, 4] {
+            assert_eq!(items[i].due.as_deref(), expected, "{text} / {what} / {i}");
+        }
+        assert!(
+            items[1..3]
+                .iter()
+                .all(|p| p.due.is_none() && p.due_segment.is_none())
+        );
+    }
+}
+
+#[test]
+fn direct_requests_with_a_topic_marker_or_polite_imperative_need_the_actual_acceptance() {
+    let root = tempdir().unwrap();
+    let s = service_with(root.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let base = m.segments[0].clone();
+    for (request, reply, owner, expected) in [
+        (
+            "유리 씨, 대신 민호 씨는 신청 페이지 맡아줘요.",
+            "네, 그건 할게요.",
+            "민호",
+            "민호",
+        ),
+        (
+            "유리 씨, 대신 민호 씨는 신청 페이지 맡아줘요.",
+            "네, 그건 할게요.",
+            "유리",
+            "화자 2",
+        ),
+        (
+            "수아 씨가 주문해 줘요.",
+            "네, 25개로 금요일에 발주 넣을게요.",
+            "수아",
+            "수아",
+        ),
+        (
+            "예약은 지훈님이 맡아주세요.",
+            "네, 제가 오늘 넣을게요.",
+            "지훈",
+            "지훈",
+        ),
+        (
+            "수아 씨가 주문해 줘요.",
+            "전 어려워요. 기획에 물어볼게요.",
+            "수아",
+            "화자 2",
+        ),
+        (
+            "수아 씨가 주문해 줘요.",
+            "다른 사람이 할게요.",
+            "수아",
+            "화자 2",
+        ),
+        (
+            "수아 씨가 주문해 줘요.",
+            "민호 님이 맡을게요.",
+            "수아",
+            "화자 2",
+        ),
+        (
+            "수아 씨가 주문해 줘요.",
+            "제가 대신 할게요.",
+            "수아",
+            "화자 2",
+        ),
+        (
+            "수아 씨는 대신 참석해 주세요.",
+            "네, 제가 할게요.",
+            "수아",
+            "수아",
+        ),
+        (
+            "민호 씨는 아파서 유리 씨가 해주세요.",
+            "네, 할게요.",
+            "민호",
+            "화자 2",
+        ),
+        (
+            "유리 씨가 맡고 수아 씨가 준비해 주세요.",
+            "제가 할게요.",
+            "유리",
+            "화자 2",
+        ),
+        (
+            "유리 씨는 다음 주 휴가예요. 예산은 제가 맡아도 되죠?",
+            "네, 할게요.",
+            "유리",
+            "화자 2",
+        ),
+    ] {
+        m.segments = vec![
+            Segment {
+                text: request.into(),
+                start_ms: 0,
+                end_ms: 2500,
+                ..base.clone()
+            },
+            Segment {
+                text: reply.into(),
+                start_ms: 2550,
+                end_ms: 5800,
+                ..base.clone()
+            },
+        ];
+        let data = json!({"title":"업무","tldr":"업무 협의","topics":[],"decisions":[],
+            "promises":[{"who":owner,"what":"업무 맡기","segment":1}]});
+        let mut draft = parse_note_text(&data.to_string(), 0..2).unwrap();
+        attribution(&mut draft, &m, &[Some(1), Some(2)], &[]);
+        assert_eq!(draft.notes.promises[0].who, expected, "{request} / {reply}");
+    }
+}
+
+#[test]
+fn a_request_by_name_cannot_overrule_how_a_voice_introduced_itself() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let template = m.segments[0].clone();
+    let ask = "지훈 씨, 견적 부탁해요.";
+    let yes = "네, 제가 할게요.";
+    let jin = "Jin, could you send the notes?";
+    let can = "I can do that.";
+    for (intro, request, reply, voices, owner, listed, expected) in [
+        (
+            "저는 박민호입니다.",
+            ask,
+            yes,
+            [3, 1, 3],
+            "지훈",
+            None,
+            false,
+        ),
+        (
+            "I'm Daniel.",
+            jin,
+            can,
+            [3, 1, 3],
+            "Jin",
+            Some(("Daniel", 0)),
+            false,
+        ),
+        // Someone else answers under the number of the person introduced.
+        (
+            "저는 김하윤입니다.",
+            ask,
+            yes,
+            [1, 2, 1],
+            "김하윤",
+            None,
+            false,
+        ),
+        (
+            "I'm Mina.",
+            jin,
+            can,
+            [1, 2, 1],
+            "Mina",
+            Some(("Jin", 1)),
+            false,
+        ),
+        // The same person by a part of the name, by title, or stepping in.
+        (
+            "I'm Daniel Choi.",
+            "Daniel, could you send the notes?",
+            can,
+            [3, 1, 3],
+            "Daniel",
+            Some(("Daniel Choi", 0)),
+            true,
+        ),
+        (
+            "I'm Daniel Choi.",
+            "Daniel, could you send the notes?",
+            can,
+            [1, 2, 1],
+            "Daniel Choi",
+            Some(("Daniel", 1)),
+            true,
+        ),
+        (
+            "저는 박지훈입니다.",
+            ask,
+            yes,
+            [3, 1, 3],
+            "지훈",
+            None,
+            true,
+        ),
+        (
+            "저는 박지훈입니다.",
+            ask,
+            yes,
+            [3, 1, 3],
+            "박지훈",
+            None,
+            true,
+        ),
+        (
+            "저는 김하윤입니다.",
+            "하윤 씨, 견적 부탁해요.",
+            yes,
+            [1, 2, 1],
+            "김하윤",
+            None,
+            true,
+        ),
+        (
+            "저는 김하윤입니다.",
+            "팀장님, 견적 부탁해요.",
+            yes,
+            [1, 2, 1],
+            "김하윤",
+            None,
+            true,
+        ),
+        (
+            "저는 김하윤입니다.",
+            ask,
+            "제가 대신 할게요.",
+            [1, 2, 1],
+            "김하윤",
+            None,
+            true,
+        ),
+    ] {
+        m.segments = [intro, request, reply]
+            .map(|line| Segment {
+                text: line.into(),
+                ..template.clone()
+            })
+            .into();
+        let people: Vec<Named> = listed
+            .into_iter()
+            .map(|(name, segment)| Named {
+                name: name.into(),
+                segment,
+            })
+            .collect();
+        assert_eq!(
+            identity::supported(&m, &voices.map(Some), 2, owner, &people),
+            expected,
+            "{intro} / {request} / {reply} / {owner}"
+        );
+    }
+}
+
+/// Two parts: the first turn is long enough that the second is sent alone.
+fn two_parts(m: &mut Meeting, first: &str, second: &str) -> usize {
+    let template = m.segments[0].clone();
+    m.segments = [
+        format!("{}{first}", "먼저 배경을 설명하겠습니다. ".repeat(250)),
+        second.to_owned(),
+    ]
+    .map(|text| Segment {
+        text,
+        ..template.clone()
+    })
+    .into();
+    prompt(m, 0..1, "", "", &[]).len() + 1
+}
+
+#[tokio::test]
+async fn a_long_meeting_can_move_a_date_and_keep_the_turn_that_accepted_the_task() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    m.choice.date = "2025-11-05".into();
+    let limit = two_parts(
+        &mut m,
+        "견적서는 제가 금요일까지 보낼게요.",
+        "견적서는 다음 주 화요일까지 주시면 돼요.",
+    );
+    let moved =
+        json!({"who":"화자 1","what":"견적서 발송","due":"2025-11-11","segment":0,"dueSegment":1});
+    let unrelated =
+        json!({"who":"화자 1","what":"회의실 예약","due":"2025-11-11","segment":0,"dueSegment":1});
+    let repeated = json!({"who":"화자 1","what":"견적서 발송","due":"2025-11-07","segment":0});
+    let undated = json!({"who":"화자 1","what":"견적서 발송","due":null,"segment":0});
+    for (second, replaces, due, source) in [
+        (&moved, json!([0]), "2025-11-11", Some(1)),
+        (&moved, json!([]), "2025-11-11", Some(1)),
+        (&unrelated, json!([0]), "2025-11-07", None),
+        (&repeated, json!([]), "2025-11-07", None),
+        (&repeated, json!([0]), "2025-11-07", None),
+        (&undated, json!([]), "2025-11-07", None),
+    ] {
+        let replaces = &replaces;
+        let draft = collect(&s, &m, ("", ""), "", limit, |text, indices| async move {
+            let mut reply = json!({"title":"견적","tldr":"견적 일정","topics":[],"decisions":[],
+                "promises":[{"who":"화자 1","what":"견적서 발송","due":"2025-11-07","segment":0}]});
+            if indices.start > 0 {
+                assert!(text.contains("Earlier draft JSON"));
+                reply["promises"] = json!([second]);
+                reply["replaces"] = json!({"promises":replaces});
+            }
+            parse_note_text(&reply.to_string(), indices)
+        })
+        .await
+        .unwrap_or_else(|error| panic!("{second} {replaces}: {}", error.0));
+        let [task] = draft.notes.promises.as_slice() else {
+            panic!("{second} {replaces}: {}", draft.notes.promises.len());
+        };
+        assert_eq!(task.what, "견적서 발송");
+        assert_eq!(task.due.as_deref(), Some(due), "{second} {replaces}");
+        assert_eq!((task.segment, task.due_segment), (0, source), "{second}");
+    }
+    // A turn that no part covered is still not evidence.
+    let invented = collect(&s, &m, ("", ""), "", limit, |_, indices| async move {
+        let segment = if indices.start == 0 { 0 } else { 7 };
+        parse_note_text(
+            &json!({"title":"견적","tldr":"견적 일정","topics":[],"decisions":[],
+                "promises":[{"who":"화자 1","what":"견적서 발송","segment":segment}]})
+            .to_string(),
+            indices,
+        )
+    })
+    .await;
+    assert!(invented.is_err());
+}
+
+#[tokio::test]
+async fn a_number_alone_cannot_remove_a_decision_or_topic_from_an_earlier_part() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let limit = two_parts(
+        &mut m,
+        "15일에 출시하기로 했습니다.",
+        "다른 안건은 없습니다.",
+    );
+    let draft = collect(&s, &m, ("", ""), "", limit, |_, indices| async move {
+        let reply = if indices.start == 0 {
+            json!({"title":"출시","tldr":"15일 출시","decisions":["15일에 출시"],
+                "topics":[{"title":"출시","body":"15일에 출시"}],"promises":[]})
+        } else {
+            json!({"title":"출시","tldr":"다른 안건 없음","decisions":[],"topics":[],"promises":[],
+                "replaces":{"decisions":[0],"topics":[0]}})
+        };
+        parse_note_text(&reply.to_string(), indices)
+    })
+    .await
+    .unwrap();
+    assert_eq!(draft.notes.decisions, ["15일에 출시"]);
+    assert_eq!(draft.notes.topics.len(), 1);
+}
+
+#[tokio::test]
+async fn every_part_of_a_long_meeting_is_written_in_the_language_of_the_whole() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let template = m.segments[0].clone();
+    // The second part is in the other language and too long to fit in the first.
+    for (first, second, korean) in [
+        (
+            "먼저 배경을 설명하겠습니다. ",
+            "The vendor read the contract out loud in English.",
+            true,
+        ),
+        (
+            "Let me start with the background. ",
+            "네, 그 일정은 그대로 갑니다.",
+            false,
+        ),
+    ] {
+        m.segments = [first.repeat(250), second.to_owned()]
+            .map(|text| Segment {
+                text,
+                ..template.clone()
+            })
+            .into();
+        let limit = prompt(&m, 0..1, "", "", &[]).len() + 1;
+        let parts = std::cell::Cell::new(0);
+        collect(&s, &m, ("", ""), "", limit, |text, indices| {
+            parts.set(parts.get() + 1);
+            assert_eq!(text.contains(KO_GUIDE), korean, "{second} {indices:?}");
+            std::future::ready(parse_note_text(
+                r#"{"title":"Terms","tldr":"Terms","topics":[],"decisions":[],"promises":[]}"#,
+                indices,
+            ))
+        })
+        .await
+        .unwrap();
+        assert_eq!(parts.get(), 2, "{second}");
+    }
+}
+
+#[test]
+fn a_stray_korean_word_does_not_turn_an_english_note_korean() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let template = m.segments[0].clone();
+    for (lines, owner, local) in [
+        (
+            [
+                "안녕하세요.",
+                "Hi all, let's start with the launch.",
+                "I will send the report.",
+            ],
+            "Speaker 1",
+            false,
+        ),
+        (
+            // English terms are long, so counting letters would misread this one.
+            [
+                "이번 sprint 에서 authentication module refactoring 하기로 했어요.",
+                "네.",
+                "제가 deploy 할게요.",
+            ],
+            "화자 1",
+            true,
+        ),
+    ] {
+        m.segments = lines
+            .map(|line| Segment {
+                text: line.into(),
+                ..template.clone()
+            })
+            .into();
+        let raw = json!({"title":"Launch","tldr":"Launch","topics":[],"decisions":[],
+            "promises":[{"who":"Unknown","what":"Report","segment":2}]});
+        let mut draft = parse_note_text(&raw.to_string(), 0..3).unwrap();
+        attribution(&mut draft, &m, &[Some(1); 3], &[]);
+        assert_eq!(draft.notes.promises[0].who, owner);
+        assert_eq!(
+            prompt(&m, 0..3, "", "", &[]).contains(KO_GUIDE),
+            local,
+            "{}",
+            lines[1]
+        );
+    }
+}
+
+#[test]
+fn the_owners_name_is_left_to_the_ledger_and_me_needs_proof() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    m.segments = vec![Segment {
+        start_ms: 0,
+        end_ms: 2000,
+        text: "I will send the report tomorrow.".into(),
+        channel: Some("system".into()),
+    }];
+    let owner = ["Dana Kim".to_owned()];
+    for (written, kept) in [
+        ("Dana Kim", "Dana Kim"),
+        // Somebody on the other side of the call said it.
+        ("Me", "Speaker 2"),
+        ("Alex Moss", "Speaker 2"),
+    ] {
+        let raw = json!({"title":"Report","tldr":"- Due.","topics":[],"decisions":[],
+            "promises":[{"who":written,"what":"send the report","segment":0}]});
+        let mut draft = parse_note_text(&raw.to_string(), 0..1).unwrap();
+        attribution(&mut draft, &m, &[Some(2)], &owner);
+        assert_eq!(draft.notes.promises[0].who, kept, "{written}");
+    }
+}

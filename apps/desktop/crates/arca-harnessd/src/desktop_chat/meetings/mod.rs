@@ -93,8 +93,16 @@ struct Choice {
     transcription: scribe::Mode,
     #[serde(default, skip_serializing, rename = "scribeScope")]
     scribe_scope: Option<String>,
+    #[serde(default, skip_serializing, rename = "expectedSessionId")]
+    expected_session_id: Option<Uuid>,
+    #[serde(
+        default,
+        skip_serializing_if = "std::ops::Not::not",
+        rename = "omitDraft"
+    )]
+    omit_draft: bool,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Segment {
     start_ms: i64,
@@ -102,17 +110,23 @@ struct Segment {
     channel: Option<String>,
     text: String,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Topic {
     title: String,
     body: String,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Promise {
     who: String,
     what: String,
     beneficiary: Option<String>,
     due: Option<String>,
+    #[serde(
+        default,
+        rename = "dueSegment",
+        skip_serializing_if = "Option::is_none"
+    )]
+    due_segment: Option<usize>,
     segment: usize,
     #[serde(default)]
     receipt: Option<String>,
@@ -241,6 +255,10 @@ struct Meetings {
     recording_action: Arc<Mutex<()>>,
     talk_worker: Mutex<Option<inference::TalkDecoder>>,
     speaker_worker: Mutex<()>,
+    /// Whether this Mac can run the Nano speech model. Asked once (inference/nano.rs).
+    nano: tokio::sync::OnceCell<bool>,
+    /// Automatic passes that outlived the first summary's waiting budget.
+    separating: std::sync::Mutex<std::collections::HashSet<Uuid>>,
     capture: Mutex<Option<capture::Active>>,
     scribe_binding: std::sync::Mutex<()>,
     #[cfg(test)]
@@ -404,7 +422,7 @@ impl Meetings {
             .filter_map(|e| Uuid::parse_str(e.ok()?.file_name().to_str()?).ok())
             .collect())
     }
-    fn queue(self: &Arc<Self>, id: Uuid, once: Option<String>) {
+    fn queue(self: &Arc<Self>, id: Uuid, once: Option<String>, labels: Vec<live::Label>) {
         let app = self.clone();
         tokio::spawn(async move {
             let _guard = app.worker.lock().await;
@@ -419,8 +437,8 @@ impl Meetings {
             }
             let approval = scribe::take(&app, id, meeting.phase, once);
             let run = match approval {
-                scribe::Approval::Local => NotesRun::Automatic,
-                approval => NotesRun::AutomaticWithScribe(approval),
+                scribe::Approval::Local if labels.is_empty() => NotesRun::Automatic,
+                approval => NotesRun::Captured { approval, labels },
             };
             run_job(&app, &mut meeting, run).await;
             diagram::ensure(&app, &meeting, false);
@@ -440,6 +458,7 @@ impl Meetings {
         created_at: i64,
         recording_window: Option<arca_audio::RecordingWindow>,
         approval: scribe::Approval,
+        labels: Vec<live::Label>,
     ) -> Result<()> {
         self.save(&Meeting {
             device_only: false,
@@ -466,7 +485,7 @@ impl Meetings {
             error: None,
         })?;
         let once = scribe::queue(self, id, approval)?;
-        self.queue(id, once);
+        self.queue(id, once, labels);
         Ok(())
     }
     fn brain(&self) -> &arca_brain::BrainStore {
@@ -507,6 +526,8 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         recording_action: Default::default(),
         talk_worker: Mutex::new(None),
         speaker_worker: Mutex::new(()),
+        nano: Default::default(),
+        separating: Default::default(),
         capture: Mutex::new(None),
         scribe_binding: Default::default(),
         #[cfg(test)]
@@ -535,6 +556,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
     }
     if let Ok(ids) = app.ids() {
         for id in ids {
+            speakers::remove_work_files(&app.folder(id));
             if !app.folder(id).join("meeting.json").is_file() {
                 continue;
             }
@@ -561,7 +583,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
                     m.phase,
                     Phase::Queued | Phase::Downloading | Phase::Transcribing | Phase::Saving
                 ) {
-                    app.queue(id, None);
+                    app.queue(id, None, Vec::new());
                 } else {
                     sync::announce(&app, &mut m);
                 }
@@ -630,6 +652,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .route("/v3/meetings/model", get(note_model).post(set_note_model))
         .route("/v3/meetings/gateway", get(gateway::get).post(gateway::set))
         .route("/v3/meetings/settings", get(settings).post(set_settings))
+        .route("/v3/meetings/summary-length", post(notes::set_length))
         .route("/v3/meetings/storage", get(retention::measure))
         .route("/v3/meetings/storage/clean", post(retention::clean))
         .route("/v3/meetings/{id}", get(detail))
@@ -645,6 +668,12 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .route(
             "/v3/meetings/{id}/retry",
             post(retry).layer(DefaultBodyLimit::max(2048)),
+        )
+        .route("/v3/meetings/{id}/live/history", post(live::history))
+        .route("/v3/meetings/{id}/live/prepare", post(live::prepare))
+        .route(
+            "/v3/meetings/{id}/live",
+            post(live::assist::assist).layer(DefaultBodyLimit::max(32 * 1024)),
         )
         .route(
             "/v3/meetings/{id}/conversation",
@@ -682,6 +711,10 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         )
         .route("/v3/meetings/{id}/speakers/rename", post(speakers::rename))
         .route(
+            "/v3/meetings/{id}/speakers/turn",
+            post(speakers::correct_turn).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route(
             "/v3/meetings/{id}/speakers/resplit",
             post(speakers::resplit),
         )
@@ -711,8 +744,8 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .route(
             "/v3/meetings/{id}/draft",
             get(draft::read)
-                .post(draft::save)
-                .layer(DefaultBodyLimit::max(draft::MAX_BYTES)),
+                .post(draft::save_http)
+                .layer(DefaultBodyLimit::max(draft::MAX_BYTES * 6 + 1024)),
         )
         .route(
             "/v3/meetings/{id}/snapshots/{at}",
@@ -955,13 +988,17 @@ async fn device_only(
     Ok(Json(json!({"deviceOnly":m.device_only})))
 }
 
-async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Json<Value>> {
+async fn detail(
+    State(s): State<MeetingsApp>,
+    Path(id): Path<Uuid>,
+    phone: Option<Extension<super::idle::FromPhone>>,
+) -> Result<Json<Value>> {
     let m = s.get(id)?;
-    let downloaded = fs::metadata(s.model_dir.join("download.part")).map_or(0, |m| m.len());
+    let (downloaded, total) = inference::progress(&s.model_dir);
     // Finished notes get their one diagram in the background (a no-op once it is cached).
     diagram::ensure(&s, &m, false);
     let (diagram, drawing, diagram_stale, needs_draw) = diagram::for_detail(&s, &m);
-    let speakers = speakers::detail(&s, &m).ok();
+    let speakers = speakers::display(&s, &m, phone.is_none()).ok();
     let action_revision = actions::revision(&m)?;
     let heads = promises::heads(&s, &m)?;
     let mut meeting = json!(m);
@@ -973,12 +1010,21 @@ async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Js
     if let Some(view) = &speakers {
         meeting["segments"] = view.segments(&m);
     }
-    let mut detail = json!({"meeting":meeting,"localOnly":m.is_swift_import(),"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":heads});
+    let mut detail = json!({"meeting":meeting,"localOnly":m.is_swift_import(),"downloaded":downloaded,"total":total,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":heads});
     if m.notes.is_some() {
         detail["ownership"] = ownership::project(&s, &heads, &mut detail["meeting"]);
     }
+    if phone.is_none() && !m.is_swift_import() && m.notes.is_some() {
+        detail["summaryLength"] = json!(notes::length(&s));
+    }
     // A malformed preference blocks model work, but must not hide the saved transcript.
     if let Ok(model) = s.note_model() {
+        if matches!(m.phase, Phase::Transcribing)
+            && let Ok(prefs) = s.prefs()
+        {
+            detail["automaticNotes"] =
+                json!(!prefs.disabled && !model.as_ref().is_some_and(|n| n.allow_metered));
+        }
         detail["noteModel"] = json!(model);
     }
     Ok(Json(detail))
@@ -1003,7 +1049,7 @@ async fn import(
         eprintln!("Could not persist private transfer admission");
     }
     fs::write(dir.join("import.wav"), body)?;
-    s.enqueue(id, choice, now(), None, approval)?;
+    s.enqueue(id, choice, now(), None, approval, Vec::new())?;
     Ok(Json(id))
 }
 #[derive(Deserialize)]
@@ -1101,7 +1147,10 @@ fn meeting_signal(id: Uuid, attempt: Uuid, outcome: &str) -> String {
 
 enum NotesRun {
     Automatic,
-    AutomaticWithScribe(scribe::Approval),
+    Captured {
+        approval: scribe::Approval,
+        labels: Vec<live::Label>,
+    },
     Retry {
         model: Option<NoteModel>,
         confirmed: bool,
@@ -1141,12 +1190,21 @@ async fn process_notes(
 ) -> std::result::Result<(), notes::Unfinished> {
     m.next_step = None;
     let saved_transcript = !m.segments.is_empty();
-    if !saved_transcript {
-        let approval = match &run {
-            NotesRun::AutomaticWithScribe(approval) => approval,
-            _ => &scribe::Approval::Local,
+    if !saved_transcript || m.phase == Phase::Transcribing {
+        let (approval, labels) = match &run {
+            NotesRun::Captured { approval, labels } => (approval, labels.as_slice()),
+            _ => (&scribe::Approval::Local, &[][..]),
         };
-        inference::transcribe(s, m, approval).await?;
+        // Recovery can find a durable transcript before the initial local
+        // speaker pass. Never submit the audio a second time in that window.
+        if !saved_transcript {
+            inference::transcribe(s, m, approval).await?;
+        }
+        // The transcript is already durable. A missing or failed local helper
+        // must never block access to it or trigger a paid fallback.
+        if speakers::after_transcription(s, m, labels).await.is_err() {
+            eprintln!("Local speaker separation unavailable, keeping channel labels");
+        }
     }
     if m.notes.is_none() {
         let manual_notes = saved_transcript
@@ -1168,7 +1226,7 @@ async fn process_notes(
         }
         let model = match run {
             // An unreadable choice is not the same as none: the person has to choose again.
-            NotesRun::Automatic | NotesRun::AutomaticWithScribe(_) => {
+            NotesRun::Automatic | NotesRun::Captured { .. } => {
                 s.note_model().map_err(|_| Failure(NOTE_MODEL_NOT_READY))?
             }
             NotesRun::Retry { model, .. } => model,
@@ -1247,6 +1305,8 @@ mod tests {
             recording_action: Default::default(),
             talk_worker: Mutex::new(None),
             speaker_worker: Mutex::new(()),
+            nano: Default::default(),
+            separating: Default::default(),
             capture: Mutex::new(None),
             scribe_binding: Default::default(),
             scribe_test_key: Default::default(),
@@ -1294,6 +1354,7 @@ mod tests {
                     who: "Mina".into(),
                     what: "Send report".into(),
                     beneficiary: Some("Alex".into()),
+                    due_segment: None,
                     due: Some("2026-12-04".into()),
                     segment: 0,
                     receipt: None,
@@ -1338,8 +1399,26 @@ mod tests {
         assert!(kept.device_only);
         // It is about the server. Refusing the person's own iPhone made every sync a conflict.
         assert!(sync::index(&reloaded, &kept).is_some());
-        let detail = detail(State(reloaded), Path(m.id)).await.unwrap();
+        let detail = detail(State(reloaded), Path(m.id), None).await.unwrap();
         assert_eq!(detail.0["meeting"]["deviceOnly"], true);
+    }
+
+    #[tokio::test]
+    async fn a_restart_removes_the_audio_an_interrupted_speaker_analysis_left() {
+        let dir = tempdir().unwrap();
+        let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        s.save(&m).unwrap();
+        let folder = s.folder(m.id);
+        let copy = folder.join("speaker-work-abcdefghijklmnopqrstuvwx.wav");
+        let recording = folder.join("import.wav");
+        for file in [&copy, &recording] {
+            fs::write(file, b"audio").unwrap();
+        }
+        let _router = router(s.chat.clone()).unwrap();
+        assert!(!copy.exists());
+        assert!(recording.exists());
     }
 
     #[tokio::test]
@@ -2497,6 +2576,7 @@ mod tests {
             who: "Alex".into(),
             what: "Book the venue".into(),
             beneficiary: Some("Mina".into()),
+            due_segment: None,
             due: None,
             segment: 1,
             receipt: None,
