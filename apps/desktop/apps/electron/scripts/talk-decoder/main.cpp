@@ -2,6 +2,7 @@
 // count followed by mono 16 kHz PCM16. EOF releases the Metal/model context.
 #include "whisper.h"
 #include "json.hpp"
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -36,15 +37,22 @@ int main(int argc, char **argv) {
         for (float &value : samples) value /= 32768.0f;
         if (whisper_full(ctx.get(), params, samples.data(), static_cast<int>(samples.size())) != 0) return 1;
         std::string text;
+        auto segments = nlohmann::json::array();
         for (int i = 0; i < whisper_full_n_segments(ctx.get()); ++i) {
             std::string segment = whisper_full_get_segment_text(ctx.get(), i);
             const auto start = segment.find_first_not_of(" \t\r\n");
             const auto end = segment.find_last_not_of(" \t\r\n");
             if (start == std::string::npos || (segment[start] == '[' && segment[end] == ']')) continue;
             if (!text.empty()) text += ' ';
-            text += segment.substr(start, end - start + 1);
+            segment = segment.substr(start, end - start + 1);
+            text += segment;
+            const int64_t from = whisper_full_get_segment_t0(ctx.get(), i) * 10;
+            const int64_t to = std::min<int64_t>(whisper_full_get_segment_t1(ctx.get(), i) * 10, samples.size() / 16);
+            if (from >= 0 && to > from) segments.push_back({{"text", segment}, {"startMs", from}, {"endMs", to}});
         }
-        std::cout << nlohmann::json({{"text", text}, {"language", whisper_lang_str(whisper_full_lang_id(ctx.get()))}}).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << std::endl;
+        std::cout << nlohmann::json({{"text", text}, {"segments", std::move(segments)},
+            {"language", whisper_lang_str(whisper_full_lang_id(ctx.get()))}})
+            .dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << std::endl;
     }
     return 0;
 }

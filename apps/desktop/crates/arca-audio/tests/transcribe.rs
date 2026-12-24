@@ -60,6 +60,262 @@ fn recording_of(samples: &[i16]) -> (tempfile::TempDir, RecordingPcm) {
     (dir, recording)
 }
 
+fn playback_pair() -> (Vec<i16>, Vec<i16>) {
+    let mut seed = 987654321u32;
+    let playback: Vec<_> = (0..48_000)
+        .map(|_| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 16) as i16 / 2
+        })
+        .collect();
+    let mic = std::iter::repeat_n(0, 903)
+        .chain(playback.iter().map(|s| s / 5))
+        .take(playback.len())
+        .collect();
+    (mic, playback)
+}
+
+#[test]
+fn recognition_reads_only_the_paired_part_and_keeps_raw_pcm_and_offsets() {
+    let (mic, playback) = playback_pair();
+    let (first, _) = recording_of(&mic);
+    let (second, _) = recording_of(&mic);
+    let system = first.path().join("systemAudio.caf");
+    write_part(&system, &playback);
+    let both = RecordingPcm::open(&[
+        first.path().join("microphone.caf"),
+        second.path().join("microphone.caf"),
+    ])
+    .unwrap();
+    let samples = both.read_for_recognition(31_003, 22_000).unwrap();
+    assert_eq!(samples.len(), 22_000);
+    assert!(samples[..16_997].iter().all(|s| s.unsigned_abs() <= 4));
+    assert_eq!(&samples[16_997..], &mic[..5003]);
+    assert_eq!(
+        both.read(0, 96_000).unwrap(),
+        [mic.as_slice(), mic.as_slice()].concat()
+    );
+    let remote = RecordingPcm::open(&[system]).unwrap();
+    assert_eq!(remote.read_for_recognition(0, 48_000).unwrap(), playback);
+}
+
+#[test]
+fn recognition_falls_back_to_the_mic_when_playback_is_short_broken_or_absent() {
+    let (mic, playback) = playback_pair();
+    let (dir, pcm) = recording_of(&mic);
+    let reference = dir.path().join("systemAudio.caf");
+    assert_eq!(pcm.read_for_recognition(0, 48_000).unwrap(), mic);
+    write_part(&reference, &playback[..18_111]);
+    let samples = pcm.read_for_recognition(0, 48_000).unwrap();
+    assert!(samples[..15_360].iter().all(|s| s.unsigned_abs() <= 4));
+    assert_eq!(&samples[18_111..], &mic[18_111..]);
+    assert_eq!(
+        pcm.read_for_recognition(28_000, 10_000).unwrap(),
+        mic[28_000..38_000]
+    );
+    std::fs::write(&reference, b"caff").unwrap();
+    assert_eq!(pcm.read_for_recognition(0, 48_000).unwrap(), mic);
+}
+
+#[cfg(unix)]
+#[test]
+fn recognition_will_not_follow_a_playback_symlink() {
+    let (mic, playback) = playback_pair();
+    let (dir, pcm) = recording_of(&mic);
+    let (other, _) = recording_of(&playback);
+    std::os::unix::fs::symlink(
+        other.path().join("microphone.caf"),
+        dir.path().join("systemAudio.caf"),
+    )
+    .unwrap();
+    assert_eq!(pcm.read_for_recognition(0, 48_000).unwrap(), mic);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_resumed_track_does_not_follow_a_replaced_session_directory() {
+    let dir = tempdir().unwrap();
+    let session = dir.path().join("session");
+    let moved = dir.path().join("moved");
+    let track = session.join("part-1/microphone.caf");
+    std::fs::create_dir_all(track.parent().unwrap()).unwrap();
+    write_part(&track, &[123, 456]);
+    let recording = RecordingPcm::open(std::slice::from_ref(&track)).unwrap();
+    assert_eq!(recording.read(0, 2).unwrap(), [123, 456]);
+    std::fs::rename(&session, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &session).unwrap();
+    assert!(recording.read(0, 2).is_err());
+    assert!(recording.read_for_decoder(0, 2).is_err());
+    assert!(RecordingPcm::open(&[track]).is_err());
+}
+
+#[test]
+fn decoder_only_conditions_the_microphone_on_confirmed_playback() {
+    let (mut mic, playback) = playback_pair();
+    for (i, x) in mic.iter_mut().enumerate() {
+        *x += if i % 2 == 0 { 2 } else { -2 };
+        if (24_000..32_000).contains(&i) {
+            *x += if i % 40 < 20 { 470 } else { -470 };
+        }
+    }
+    let (dir, pcm) = recording_of(&mic);
+    let system = dir.path().join("systemAudio.caf");
+    let unpaired = pcm.read_for_decoder(0, 48_000).unwrap();
+    assert!(!unpaired.reduced_playback);
+    assert_eq!(unpaired.samples, mic);
+    write_part(&system, &playback);
+    let decoded = pcm.read_for_decoder(0, 48_000).unwrap();
+    assert!(decoded.reduced_playback);
+    assert!(decoded.samples[5_000..16_000].iter().all(|&x| x == 0));
+    let energy = |v: &[i16]| v.iter().map(|s| f32::from(*s).powi(2)).sum::<f32>();
+    let voice = pcm.read_for_recognition(0, 48_000).unwrap();
+    let gain = (energy(&decoded.samples[24_000..32_000]) / energy(&voice[24_000..32_000])).sqrt();
+    assert!((3.9..4.1).contains(&gain), "quiet mic gain {gain}");
+    assert_eq!(pcm.read(0, 48_000).unwrap(), mic);
+    let remote = RecordingPcm::open(&[system])
+        .unwrap()
+        .read_for_decoder(0, 48_000)
+        .unwrap();
+    assert!(!remote.reduced_playback);
+    assert_eq!(remote.samples, playback);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_substituted_microphone_is_never_read_by_any_consumer() {
+    let (dir, pcm) = recording_of(&[1; 320]);
+    let (other, _) = recording_of(&[2; 320]);
+    let mic = dir.path().join("microphone.caf");
+    std::fs::rename(&mic, dir.path().join("original.caf")).unwrap();
+    std::os::unix::fs::symlink(other.path().join("microphone.caf"), &mic).unwrap();
+    assert!(pcm.read(0, 320).is_err());
+    assert!(pcm.read_for_decoder(0, 320).is_err());
+    assert!(pcm.read_for_recognition(0, 320).is_err());
+    assert!(RecordingPcm::open(&[mic]).is_err());
+}
+
+#[test]
+fn all_readers_use_the_actual_caf_data_offset() {
+    let samples = [-300, 256, 13, 700];
+    let (dir, _) = recording_of(&samples);
+    let mic = dir.path().join("microphone.caf");
+    let mut file = std::fs::read(&mic).unwrap();
+    file.splice(52..52, *b"free\0\0\0\0\0\0\0\x04test");
+    std::fs::write(&mic, file).unwrap();
+    let pcm = RecordingPcm::open(&[mic]).unwrap();
+    assert_eq!(pcm.read(0, 4).unwrap(), samples);
+    assert_eq!(pcm.read_for_recognition(1, 2).unwrap(), samples[1..3]);
+    assert_eq!(pcm.read_for_decoder(0, 4).unwrap().samples, samples);
+}
+
+#[test]
+fn shared_clock_reads_across_missing_parts_but_never_extends_the_active_tail() {
+    use arca_audio::{Channel, RecordingArtifacts};
+    let (dir, _) = recording_of(&[1; 17]);
+    std::fs::create_dir(dir.path().join("part-1")).unwrap();
+    write_part(&dir.path().join("part-1/microphone.caf"), &[2; 33]);
+    std::fs::create_dir(dir.path().join("part-2")).unwrap();
+    write_part(&dir.path().join("part-2/microphone.caf"), &[3; 65]);
+    write_part(&dir.path().join("part-2/systemAudio.caf"), &[9; 16]);
+    let art = RecordingArtifacts::open_growing(dir.path()).unwrap();
+    let files = art
+        .timeline()
+        .flat_map(|(start, part)| {
+            part.iter()
+                .filter(|p| p.channel == Channel::SystemAudio)
+                .map(move |p| (start, p.clone()))
+        })
+        .collect();
+    let remote = RecordingPcm::on_timeline(files).unwrap();
+    assert_eq!(remote.total_samples(), 66);
+    assert_eq!(remote.read(0, 50).unwrap(), vec![0; 50]);
+    assert_eq!(
+        remote.read_for_recognition(48, 5).unwrap(),
+        vec![0, 0, 9, 9, 9]
+    );
+    assert_eq!(remote.read(61, 5).unwrap(), vec![9; 5]);
+    assert!(remote.read(66, 1).is_err());
+}
+
+#[test]
+fn decoder_preserves_far_reply_after_playback_stops() {
+    let (mut mic, mut playback) = playback_pair();
+    mic.resize(16_000 * 18, 0);
+    playback.resize(mic.len(), 0);
+    let mut seed = 42u32;
+    let mut noise = |amp: i32| -> i16 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        ((seed >> 16) as i16 as i32 * amp / 32768) as i16
+    };
+    for (i, x) in mic.iter_mut().enumerate() {
+        *x += noise(26);
+        if (4 * 16_000..8 * 16_000).contains(&i) {
+            *x += noise(5000);
+        }
+        if (10 * 16_000..15 * 16_000).contains(&i) {
+            *x += noise(70);
+        }
+    }
+    let (dir, pcm) = recording_of(&mic);
+    write_part(&dir.path().join("systemAudio.caf"), &playback);
+    let decoded = pcm.read_for_decoder(0, mic.len() as u64).unwrap();
+    assert!(decoded.reduced_playback);
+    assert!(
+        decoded.playback_rms[60..250]
+            .iter()
+            .all(|&level| level > 100.)
+    );
+    assert!(decoded.playback_rms[400..].iter().all(|&level| level == 0.));
+    let reply = 10 * 16_000..15 * 16_000;
+    assert!(
+        decoded.samples[reply.clone()] == mic[reply],
+        "a far local reply was lost"
+    );
+}
+
+#[test]
+fn quiet_backchannel_is_not_conditioned_out_under_playback() {
+    let (mut mic, mut playback) = playback_pair();
+    mic.resize(16_000 * 9, 0);
+    playback.resize(mic.len(), 0);
+    let reply = 20_000..24_800;
+    let mut seed = 42u32;
+    for (i, x) in mic.iter_mut().enumerate() {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let noise = (seed >> 16) as i16;
+        *x += noise / 1280;
+        if (4 * 16_000..7 * 16_000).contains(&i) {
+            *x += noise / 6;
+        }
+        if reply.contains(&i) {
+            *x += if i % 80 < 40 { 35 } else { -35 };
+        }
+    }
+    let (dir, pcm) = recording_of(&mic);
+    write_part(&dir.path().join("systemAudio.caf"), &playback);
+    let decoded = pcm.read_for_decoder(0, mic.len() as u64).unwrap();
+    assert!(decoded.reduced_playback);
+    let speech = &decoded.samples[reply];
+    let projection = speech
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| {
+            if i % 80 < 40 {
+                f32::from(v)
+            } else {
+                -f32::from(v)
+            }
+        })
+        .sum::<f32>()
+        / speech.len() as f32;
+    assert!(
+        (30.0..40.0).contains(&projection),
+        "quiet backchannel level {projection}"
+    );
+    let power = speech.iter().map(|&s| f32::from(s).powi(2)).sum::<f32>() / speech.len() as f32;
+    assert!(power.sqrt() < 80., "speaker playback remained");
+}
+
 fn consented_policy(dir: &Path) -> TranscriptionPolicy {
     let path = dir.join("consent.json");
     let mut policy = TranscriptionPolicy::load(&path).unwrap();

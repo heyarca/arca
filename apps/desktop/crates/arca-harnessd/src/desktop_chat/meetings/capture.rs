@@ -49,6 +49,12 @@ impl Meetings {
     }
 }
 
+fn local_day(timezone: &str, at_ms: i64) -> Option<String> {
+    let zone = jiff::tz::TimeZone::get(timezone).ok()?;
+    let at = jiff::Timestamp::from_millisecond(at_ms).ok()?;
+    Some(at.to_zoned(zone).date().to_string())
+}
+
 fn recorder(system: bool) -> Recording {
     Recording::new(
         Box::<CpalMicrophone>::default(),
@@ -71,7 +77,7 @@ pub(super) async fn command_http(
 pub(super) async fn command(
     State(s): State<MeetingsApp>,
     Path(action): Path<String>,
-    Json(choice): Json<Choice>,
+    Json(mut choice): Json<Choice>,
 ) -> Result<Json<Value>> {
     let mut slot = s.capture.lock().await;
     let sessions = OwnerSessions::open(&s.chat.state, "desktop")?;
@@ -122,7 +128,7 @@ pub(super) async fn command(
             }
         });
     } else if action == "stop" || action == "recover" {
-        let (id, created_at, window, approval) = if action == "recover" {
+        let (id, created_at, window, approval, labels) = if action == "recover" {
             if slot.is_some() {
                 return Err(Failure("a recording is already active"));
             }
@@ -150,15 +156,20 @@ pub(super) async fn command(
                 },
                 |window| window.started_at_ms,
             );
-            (id, created_at, window, scribe::Approval::Local)
+            (id, created_at, window, scribe::Approval::Local, Vec::new())
         } else {
+            // A draft flush may finish after another control has stopped
+            // this session and the user has already started a new one.
+            let active = slot.as_ref().ok_or(Failure("no active recording"))?;
+            if choice.expected_session_id.is_some_and(|id| id != active.id) {
+                return Err(Failure(RECORDING_CHANGED));
+            }
             let local = matches!(choice.transcription, scribe::Mode::Local);
             if local {
-                let active = slot.as_ref().ok_or(Failure("no active recording"))?;
                 auto_yes::set_private(&s, active.id, true)?;
             }
             let mut active = slot.take().ok_or(Failure("no active recording"))?;
-            s.live.clear(active.id);
+            let labels = s.live.finish(active.id);
             if let Err(error) = active.recording.stop() {
                 s.report(active.id, "interrupted");
                 return Err(error.into());
@@ -180,10 +191,19 @@ pub(super) async fn command(
                 } else {
                     active.approval
                 },
+                labels,
             )
         };
+        // The page sends the day the button was pressed. "Tomorrow" counts from
+        // the day the meeting began, also after midnight or a later recovery.
+        let began = window
+            .map(|window| window.started_at_ms)
+            .or((action == "recover").then_some(created_at));
+        if let Some(day) = began.and_then(|at| local_day(&choice.timezone, at)) {
+            choice.date = day;
+        }
         fs::create_dir_all(s.folder(id))?;
-        s.enqueue(id, choice, created_at, window, approval)?;
+        s.enqueue(id, choice, created_at, window, approval, labels)?;
         return Ok(Json(json!(id)));
     } else if action == "pause" || action == "resume" {
         let a = slot.as_mut().ok_or(Failure("no active recording"))?;
@@ -317,6 +337,55 @@ mod tests {
         .await
     }
 
+    /// The page sends the day the button was pressed.
+    async fn run_on(app: &MeetingsApp, action: &str, date: &str) -> Result<Json<Value>> {
+        let choice = json!({"date":date,"timezone":"Asia/Seoul"});
+        command(
+            State(app.clone()),
+            Path(action.to_owned()),
+            Json(serde_json::from_value(choice).unwrap()),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_delayed_stop_cannot_end_a_new_session_or_quote_a_stale_draft() {
+        let (app, _temp) = fixture_service(true, true);
+        let _worker = app.worker.lock().await;
+        let status = run(&app, "start").await.unwrap().0;
+        let id = Uuid::parse_str(status["sessionId"].as_str().unwrap()).unwrap();
+        assert!(poll(&app, id).await);
+        fs::create_dir_all(app.folder(id)).unwrap();
+        let path = app.folder(id).join("draft.json");
+        let previous = json!({"text":"private typed text","includeInNotes":true});
+        write(&path, &previous).unwrap();
+        let stop = |expected| {
+            command(
+                State(app.clone()),
+                Path("stop".into()),
+                Json(
+                    serde_json::from_value(json!({"expectedSessionId":expected,"omitDraft":true}))
+                        .unwrap(),
+                ),
+            )
+        };
+        assert!(stop(Uuid::new_v4()).await.is_err());
+        assert_eq!(run(&app, "status").await.unwrap().0["sessionId"], json!(id));
+        assert_eq!(stop(id).await.unwrap().0, json!(id));
+        assert_eq!(draft::load(&app, id).text, "private typed text");
+        assert!(draft::for_notes(&app, id).is_empty());
+        // A late autosave cannot turn consent back on, even after a restart.
+        write(&path, &previous).unwrap();
+        assert!(draft::for_notes(&app, id).is_empty());
+        assert_eq!(
+            draft::read(State(app.clone()), None, Path(id))
+                .await
+                .unwrap()
+                .0["includeInNotes"],
+            false
+        );
+    }
+
     #[test]
     fn empty_failed_captures_do_not_offer_recovery() {
         let temp = tempfile::tempdir().unwrap();
@@ -378,9 +447,12 @@ mod tests {
         assert_eq!(signal["outcome"], "interrupted");
         assert_eq!(signal["thread"], json!(id));
         // The wall clock of this recovery command is unrelated to the saved media.
-        assert_eq!(run(&app, "recover").await.unwrap().0, json!(id));
+        let recovered = run_on(&app, "recover", "2026-12-10").await.unwrap().0;
+        assert_eq!(recovered, json!(id));
         let saved = app.get(id).unwrap();
         assert_eq!(saved.created_at, start as i64);
+        // "Tomorrow" counts from the evening of the meeting, not from today.
+        assert_eq!(saved.choice.date, "2026-12-04");
         assert_eq!(saved.recording_window.unwrap().ended_at_ms, end as i64);
         assert_eq!(run(&app, "status").await.unwrap().0["recoverable"], false);
     }
@@ -410,9 +482,12 @@ mod tests {
         dir.mark_capture_started(start).unwrap();
         set_pcm_end(&dir, end as u64);
         let before = now();
-        assert_eq!(run(&app, "stop").await.unwrap().0, json!(id));
+        let stopped = run_on(&app, "stop", "2026-12-05").await.unwrap().0;
+        assert_eq!(stopped, json!(id));
         let saved = app.get(id).unwrap();
         assert!((before..=now()).contains(&saved.created_at));
+        // It began before midnight, so that evening is the day of the meeting.
+        assert_eq!(saved.choice.date, "2026-12-04");
         assert_eq!(
             saved.recording_window,
             Some(arca_audio::RecordingWindow {

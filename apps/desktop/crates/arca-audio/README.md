@@ -49,10 +49,41 @@ refuses multiply linked files.
 
 Microphone maps to Me and system audio maps to Other. `label_utterance` accepts
 an already matched utterance pair and prefers the direct system copy. Capture
-preserves both tracks and does not infer acoustic echo. The helper test does not
+stores both tracks as the devices delivered them. The helper test does not
 verify deduplication at storage or display. P3b must use stable utterance
 identity to save and emit one item for matched copies, including delayed updates
 and replay, without dropping distinct concurrent speech.
+
+## Playback in the microphone track
+
+Without headphones, the microphone also records the other side of a call.
+Local recognition therefore reads a copy of the microphone from which playback
+matched to the system track of the same part has been subtracted
+(`transcribe/echo.rs`). The files on disk never change. `RecordingPcm` has three
+reads:
+
+| Read | Used for | Samples |
+| --- | --- | --- |
+| `read` | uploads | as recorded |
+| `read_for_recognition` | on-device speaker analysis | playback subtracted |
+| `read_for_decoder` | on-device transcription | playback subtracted; where that removed at least half a second and speech stands well above the room, leftover room tone is muted and a microphone that is still very quiet is raised |
+
+The filter is estimated again for every read, for delays between 1 and 384 ms,
+and only from the waveforms. It needs a clear match in consecutive 30 ms frames.
+Where it finds none, or without a system track, the samples stay as they were.
+A reply spoken over the playback should survive, because only the part that
+follows the system track is subtracted. A filter with a few distinct echoes is
+used in the 640 ms block it was learned from. A dense one for late reflections
+could match part of a quiet reply by chance, so it is used only if it also
+predicts the next block better.
+
+The unit tests use generated signals and the measurements in
+[meeting-quality.md](../../docs/meeting-quality.md) use simulated rooms. Neither
+shows how well this works with a particular speaker, microphone and room.
+
+The FFT comes from [`sonora-fft` 0.3.0](https://docs.rs/crate/sonora-fft/0.3.0),
+BSD-3-Clause, a port of WebRTC's copy of Takuya Ooura's FFT. The desktop app
+ships its notice as `harnessd/LICENSE-sonora`.
 
 ## macOS binding spike
 

@@ -534,7 +534,7 @@ mod tests {
         assert_eq!(s.brain().list_promises(None).unwrap().len(), 1);
         assert_eq!(snapshots::list(&s, id).len(), 1, "snapshots are not audio");
         // Playback is gone; the note and its speaker editing stay.
-        let shown = detail(State(s.clone()), Path(id)).await.unwrap().0;
+        let shown = detail(State(s.clone()), Path(id), None).await.unwrap().0;
         assert_eq!(shown["speakers"]["resplit"], json!("noAudio"));
         assert_eq!(shown["speakers"]["editable"], json!(true));
         let after = measure(&s);
