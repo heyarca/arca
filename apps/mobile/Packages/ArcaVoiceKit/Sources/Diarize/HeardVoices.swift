@@ -107,7 +107,10 @@ extension MeetingSpeakerPass {
     public static func hear(_ turns: [SpeakerTurn], in files: [URL], directory: URL,
                             with diarizer: any VoiceDiarizer) async {
         let turns = turns.sorted { $0.start < $1.start }
-        guard let (_, lines) = namedLines(turns) else { return }
+        guard let (_, named) = namedLines(turns) else { return }
+        // The downloaded model tells voices apart turn by turn, the
+        // recognizer's names by neighbouring turns of one name.
+        let lines = diarizer.worksAlongside ? turns.indices.map { [$0] } : named
         let spans = lines.map { span($0, in: turns) }
         guard let first = spans.map(\.lowerBound).min(), let last = spans.map(\.upperBound).max(), first < last,
               let clip = try? HeardVoices.clip(first..<last, of: files, into: FileManager.default.temporaryDirectory)

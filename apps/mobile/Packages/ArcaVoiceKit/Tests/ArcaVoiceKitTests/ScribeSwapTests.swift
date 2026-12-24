@@ -9,7 +9,7 @@ import Foundation
 @Suite struct ScribeSwapTests {
     @Test func scribeFieldsSendEngineAndKeytermsButNoLanguage() {
         let fields = OpenAIDiarizedTranscriber.formFields(
-            model: "scribe_v2", language: nil, prompt: nil, engine: "scribe",
+            model: OpenAIDiarizedTranscriber.scribeModel, language: nil, prompt: nil, engine: "scribe",
             keyterms: ["ARCA", "TestFlight"], audioSeconds: 300)
         #expect(fields.map(\.0) == ["model", "engine", "audioSeconds", "keyterms", "keyterms"])
         #expect(fields.first { $0.0 == "engine" }?.1 == "scribe")
@@ -31,6 +31,20 @@ import Foundation
         let transcript = try OpenAIDiarizedTranscriber.decodeTranscript(from: Data(json.utf8), channel: .microphone)
         #expect(transcript.segments.map(\.speakerLabel) == ["speaker_0", "speaker_1"])
         #expect(transcript.segments[1].text == "来週から始めましょう。")
+    }
+
+    /// Two people in one line are told apart by when each word was said.
+    @Test func whenEachWordWasSaidIsKept() throws {
+        let direct = #"{"language_code":"kor","words":[{"text":"좋아요","start":1,"end":1.5,"type":"word","speaker_id":"speaker_0"},{"text":" ","start":1.5,"end":1.6,"type":"spacing"},{"text":"네.","start":1.6,"end":2,"type":"word","speaker_id":"speaker_0"},{"text":" ","type":"spacing"},{"text":"来","start":3,"end":3.2,"type":"word","speaker_id":"speaker_1"},{"text":"週","start":3.2,"end":3.4,"type":"word","speaker_id":"speaker_1"}]}"#
+        let segments = try OpenAIDiarizedTranscriber.decodeTranscript(from: Data(direct.utf8), channel: .microphone).segments
+        #expect(segments.map(\.text) == ["좋아요 네.", "来週"])
+        #expect(segments[0].words == [SpokenWord(text: "좋아요", start: 1, end: 1.5), SpokenWord(text: "네.", start: 1.6, end: 2)])
+        #expect(segments[1].words == [SpokenWord(text: "来週", start: 3, end: 3.4)])
+
+        let cloud = #"{"segments":[{"text":"좋아요 네.","start":1,"end":2,"speaker":"speaker_0","words":[{"text":"좋아요","start":1,"end":1.5},{"text":"네.","start":1.6,"end":2}]},{"text":"옛 서버","start":3,"end":4}]}"#
+        let answered = try OpenAIDiarizedTranscriber.decodeTranscript(from: Data(cloud.utf8), channel: .microphone).segments
+        #expect(answered[0].words == segments[0].words)
+        #expect(answered[1].words.isEmpty)
     }
 
     @Test func voicesSurviveTheMergeAndKeepGroupingApart() {

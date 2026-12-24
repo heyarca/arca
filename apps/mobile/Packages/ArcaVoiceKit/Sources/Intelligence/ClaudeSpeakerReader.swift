@@ -5,21 +5,22 @@ import ArcaVoiceCore
 /// the lines whose voice contradicts the conversation. It can only change who
 /// said a line, never the words.
 ///
-/// Sonnet 5.6 reads because of its price. Words wrong or with the wrong person
-/// (tcpWER, 24 December 2026, Scribe v2, 37 recordings; here the 11 noisy
+/// Opus 5.6 reads because it is right more often. Words wrong or with the wrong
+/// person (tcpWER, 24 December 2026, Scribe v3, 37 recordings; here the 11 noisy
 /// English meetings nobody had tuned on and the 14 made Korean ones):
 ///
-///                  English   Korean   reading an hour
-///     nobody        44.6 %   24.5 %
-///     Sonnet 5.6    40.3 %   15.5 %   $0.32
-///     Opus 5.6      36.4 %   15.6 %   $0.67
+///                                      English   Korean   reading an hour
+///     recognizer's names, Sonnet 5.6    33.8 %   11.6 %   $0.27
+///     recognizer's names, Opus 5.6      31.4 %    9.7 %   $0.57
+///     downloaded model, Sonnet 5.6      30.5 %   12.0 %   $0.46
+///     downloaded model, Opus 5.6        27.5 %   10.0 %   $0.97
 ///
-/// Opus is better in English, and in Korean they are even.
+/// With the downloaded model the recognizer's names are its second opinion.
 public struct ClaudeSpeakerReader: SpeakerReader {
     /// Longer recordings are read in windows. All of them know the voices of
     /// the whole recording, so they can be read at once.
     static let windowLines = 250
-    static let windowsAtOnce = 4
+    static let windowsAtOnce = 8
 
     private let apiKey: String
     private let models: [String]
@@ -29,7 +30,7 @@ public struct ClaudeSpeakerReader: SpeakerReader {
     /// - Parameter models: the first one reads. The next is asked only when an
     ///   organization has no access to it.
     public init(apiKey: String,
-                models: [String] = ["claude-sonnet-5-6", "claude-sonnet-5-5"],
+                models: [String] = ["claude-opus-5-6", "claude-sonnet-5-6"],
                 endpoint: URL = ArcaCloud.anthropicMessagesURL,
                 urlSession: URLSession = .shared) {
         self.apiKey = apiKey
@@ -107,18 +108,21 @@ public struct ClaudeSpeakerReader: SpeakerReader {
     }
 
     static func prompt(_ lines: [VoicedLine], in window: Range<Int>, participants: [String]) -> String {
+        let hasSecondLabels = lines.contains { $0.secondLabel != nil }
         let table = window.map { index in
             let line = lines[index]
             let alike = line.likeness.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(5)
                 .map { "\($0.key) \(number($0.value, "%.2f"))" }.joined(separator: " ")
-            return [String(index), number(line.start, "%.1f"), number(line.end, "%.1f"), line.voice,
-                    alike.isEmpty ? "-" : alike, line.text.replacingOccurrences(of: "\n", with: " ")]
+            return ([String(index), number(line.start, "%.1f"), number(line.end, "%.1f"), line.voice,
+                     alike.isEmpty ? "-" : alike] + (hasSecondLabels ? [line.secondLabel ?? "-"] : [])
+                    + [line.text.replacingOccurrences(of: "\n", with: " ")])
                 .joined(separator: " | ")
         }.joined(separator: "\n")
         let people = participants.isEmpty ? "" : "People who may be in the recording: "
             + participants.joined(separator: ", ")
             + ". Use this spelling for a name that is said in the talk. The list alone never shows who is who.\n\n"
-        return introduction + table + rules + people + ending
+        return introduction + (hasSecondLabels ? columnsWithSecondLabel : columns) + table
+            + likenessRule + (hasSecondLabels ? secondLabelRule : "") + rules + people + ending
     }
 
     private static func number(_ value: some BinaryFloatingPoint & CVarArg, _ format: String) -> String {
@@ -128,15 +132,36 @@ public struct ClaudeSpeakerReader: SpeakerReader {
     private static let introduction = """
         This is the transcript of a recording with several people, often with noise and more than one voice at a time. The words are settled. Every line has a voice label that software gave it from its sound, and some labels are wrong. Find those lines and give them the right label.
 
+
+        """
+
+    private static let columns = """
         Lines are: number | start | end | label | how much the sound of this line is like each voice | text
 
         """
 
-    private static let rules = """
+    private static let columnsWithSecondLabel = """
+        Lines are: number | start | end | label | how much the sound of this line is like each voice | label of a second program | text
+
+        """
+
+    private static let likenessRule = """
 
 
         The likeness compares the sound of the line with all other lines of a voice: about .6 and more is typical for the same person, .3 and less for another one. How far to trust it depends on the length of the line: from four seconds it is nearly always right, from two to four seconds mostly, from one to two seconds it is a hint, below one second, or when two people talk at once, almost nothing. "-" means too little to compare.
 
+
+        """
+
+    /// The recognizer tells people apart too, on its own and only within five
+    /// minutes. Where the two disagree, one of them is wrong.
+    private static let secondLabelRule = """
+        A second program labelled the same recording on its own. Its names have nothing to do with the labels here, and they start anew every five minutes (the number before the slash). What counts is which lines it puts together: when it gives one name to lines that have two labels here, or two names to lines that share a label here, one of the two programs is wrong, and the talk and the likeness say which. It makes about as many mistakes as the first one. "-" means it heard nobody.
+
+
+        """
+
+    private static let rules = """
         How to decide:
         - Follow the talk. Who was asked, who answers, who goes on with their own sentence, who is addressed by name, who speaks about their own work or plans. Nobody answers their own question or agrees with themselves right after a statement.
         - Short answers and remarks ("yeah", "right", "네", "그래요") inside or right after somebody's long turn usually come from a listener, not from the speaker.

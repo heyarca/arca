@@ -129,6 +129,58 @@ import Testing
         #expect(result.kept.map(\.speakerKey) == ["Speaker 1", "Haneul"])
     }
 
+    /// The downloaded model: it says how many people it can tell apart.
+    private struct Model: VoiceDiarizer {
+        var voices: Int
+        var worksAlongside: Bool { true }
+        func diarize(fileURL: URL) async throws -> VoiceDiarization {
+            VoiceDiarization(segments: (0..<voices).map { VoiceSegment(voice: "S\($0 + 1)", start: Double($0) * 10, end: Double($0) * 10 + 8) }
+                             + [VoiceSegment(voice: "S1", start: 34, end: 38)], prints: [:], seats: 8)
+        }
+        func voicePrint(fileURL: URL, spans: [Range<TimeInterval>]) async throws -> [Float] { [] }
+        func voicePrints(fileURL: URL, spans: [Range<TimeInterval>],
+                         started: @escaping @Sendable () -> Void) async throws -> [[Float]?] {
+            spans.map { Int($0.lowerBound / 10).isMultiple(of: 2) ? [1, 0] : [0, 1] }
+        }
+    }
+
+    /// The recognizer's names used to win over the better model. Now they are
+    /// shown to the reader beside the model's voices.
+    @Test func theModelFollowsPeopleAndTheRecognizerIsTheSecondOpinion() async {
+        var turns = turns(["1/speaker_0", "1/speaker_1", "2/speaker_0", "2/guest"])
+        turns[3].words = [SpokenWord(text: "line", start: 30, end: 31), SpokenWord(text: "3", start: 35, end: 36)]
+        let reader = Reader { lines in
+            #expect(lines.map(\.voice) == ["S1", "S2", "S3", "S3", "S1"])
+            #expect(lines.map(\.secondLabel) == ["1/A", "1/B", "2/A", "2/guest", "2/guest"])
+            return SpeakerReading(voices: lines.map(\.voice))
+        }
+        let result = await MeetingSpeakerPass(diarizer: Model(voices: 3), ownerPrint: nil, reader: reader)
+            .run(turns, micFile: file, ownerName: "Min")
+        #expect(result.readingError == nil)
+        #expect(result.micVoices == 3)
+        #expect(result.kept.map(\.speakerKey) == ["Speaker 1", "Speaker 2", "Speaker 3", "Speaker 3", "Speaker 1"])
+    }
+
+    /// Eight voices is all it can hold: there may be a ninth person. And one
+    /// voice only is not enough to say that the recognizer heard ghosts.
+    @Test(arguments: [8, 1])
+    func theRecognizersNamesStandWhenTheModelCannotTell(voices: Int) async {
+        let reader = Reader { lines in
+            #expect(lines.map(\.voice) == ["V1", "V2", "V1", "V2"])
+            #expect(lines.allSatisfy { $0.secondLabel == nil })
+            return SpeakerReading(voices: lines.map(\.voice))
+        }
+        let result = await MeetingSpeakerPass(diarizer: Model(voices: voices), ownerPrint: nil, reader: reader)
+            .run(turns(named), micFile: file, ownerName: "Min")
+        #expect(result.readingError == nil)
+        #expect(result.micVoices == 2)
+    }
+
+    @Test func aLongRecordingMayBeReadForLonger() {
+        #expect(MeetingSpeakerPass.readingLimit(lines: 200) == 90)
+        #expect(MeetingSpeakerPass.readingLimit(lines: 3_400) == 270)
+    }
+
     @Test func withoutTheReadingTheVoicesStand() async {
         let failing = Reader { _ in throw URLError(.notConnectedToInternet) }
         let short = Reader { _ in SpeakerReading(voices: ["V1"]) }
@@ -215,6 +267,18 @@ import Testing
             .contains("People who may be in the recording: 오세훈."))
     }
 
+    @Test func theSecondLabelHasItsOwnColumnAndRule() {
+        var lines = [line("S1", 0, "Can you send it?", ["S1": 0.71]), line("S2", 2.5, "Yes.")]
+        let plain = ClaudeSpeakerReader.prompt(lines, in: 0..<2, participants: [])
+        #expect(!plain.contains("second program"))
+        lines[0].secondLabel = "1/A"
+        let prompt = ClaudeSpeakerReader.prompt(lines, in: 0..<2, participants: [])
+        #expect(prompt.contains("| label of a second program | text\n0 | 0.0 | 2.0 | S1 | S1 0.71 | 1/A | Can you send it?\n1 | 2.5 | 4.5 | S2 | - | - | Yes.\n\nThe likeness"))
+        #expect(prompt.contains("too little to compare.\n\nA second program labelled"))
+        #expect(prompt.contains("it heard nobody.\n\nHow to decide:\n"))
+        #expect(plain.contains("too little to compare.\n\nHow to decide:\n"))
+    }
+
     @Test func onlyKnownVoicesAndNewPeopleAreTaken() throws {
         let lines = [line("V1", 0, "a"), line("V2", 3, "b"), line("V1", 6, "c"), line("V2", 9, "d")]
         let first = try answer(#"{"lines":[{"n":1,"to":"V1"},{"n":0,"to":"V9"},{"n":3,"to":"V1"},{"n":-1,"to":"V1"}],"names":[]}"#)
@@ -271,7 +335,7 @@ import Testing
             }
             let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             Self.asked.append(body)
-            let allowed = body["model"] as? String == "claude-sonnet-5-5"
+            let allowed = body["model"] as? String == "claude-sonnet-5-6"
             let reply = allowed
                 ? #"{"content":[{"type":"text","text":"{\"lines\":[{\"n\":1,\"to\":\"V1\"}],\"names\":[]}"}],"stop_reason":"end_turn"}"#
                 : #"{"error":{"type":"not_found_error","message":"model"}}"#
@@ -290,7 +354,7 @@ import Testing
                                          urlSession: URLSession(configuration: configuration))
         let reading = try await reader.read([line("V1", 0, "a"), line("V2", 3, "b")], participants: [])
         #expect(reading.voices == ["V1", "V1"])
-        #expect(OneModelOnly.asked.map { $0["model"] as? String } == ["claude-sonnet-5-6", "claude-sonnet-5-5"])
+        #expect(OneModelOnly.asked.map { $0["model"] as? String } == ["claude-opus-5-6", "claude-sonnet-5-6"])
         // The newest models refuse a forced tool call, and ARCA Cloud a longer answer.
         #expect(OneModelOnly.asked.allSatisfy { $0["tool_choice"] == nil && ($0["max_tokens"] as? Int ?? 0) <= 8_192 })
     }

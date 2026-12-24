@@ -3,7 +3,7 @@ import Foundation
 import Synchronization
 import ArcaVoiceCore
 
-/// Final-pass transcriber: ElevenLabs Scribe v2 through ARCA Cloud, or OpenAI
+/// Final-pass transcriber: ElevenLabs Scribe through ARCA Cloud, or OpenAI
 /// whisper-1 (the type name predates both and is kept for source compatibility).
 ///
 /// `.scribe` is the default cloud engine (bench/asr/RESULTS-v2.md: CER 10.6%
@@ -57,6 +57,12 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
     /// How many chunk uploads may be in flight at once. Bounded so peak memory
     /// and socket count don't grow with the length of the meeting.
     public static let maxConcurrentUploads = 3
+    /// v3 makes fewer mistakes than v2 in a talk held in one language: 1.3
+    /// against 1.7 % of the letters in two hours of made Korean, the same in
+    /// read Korean. In sentences that mix Korean and English it is worse, 5.5
+    /// against 2.3 %: it writes English words in Hangul. ARCA Cloud picks its
+    /// own (`ELEVENLABS_STT_MODEL`).
+    static let scribeModel = "scribe_v3"
     /// The same for the spelling pass. ARCA Cloud takes 30 questions a minute.
     static let maxConcurrentCorrections = 6
     /// Last-resort language when the caller passes no hint. Whisper drifts into
@@ -102,7 +108,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         log: (@Sendable (String) -> Void)? = nil
     ) {
         self.apiKey = apiKey
-        self.model = backend == .scribe ? "scribe_v2" : model
+        self.model = backend == .scribe ? Self.scribeModel : model
         self.endpoint = endpoint
         self.auth = auth
         self.backend = backend
@@ -280,7 +286,12 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
                 text: segment.text, start: start,
                 end: max(start, SpeechChunker.recordingTime(segment.end, in: chunk)),
                 confidence: segment.confidence,
-                speakerLabel: segment.speakerLabel.map { "\(chunk.index + 1)/\($0)" })
+                speakerLabel: segment.speakerLabel.map { "\(chunk.index + 1)/\($0)" },
+                words: segment.words.map {
+                    let start = SpeechChunker.recordingTime($0.start, in: chunk)
+                    return SpokenWord(text: $0.text, start: start,
+                                      end: max(start, SpeechChunker.recordingTime($0.end, in: chunk)))
+                })
         }
         return transcript
     }
@@ -632,6 +643,8 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
             var start: Double?
             var end: Double?
             var speaker: String?
+            /// When each word was said; not every server says it.
+            var words: [Word]?
         }
         /// ElevenLabs' own shape, when Scribe is called directly.
         struct Word: Decodable {
@@ -668,7 +681,8 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
                 start: seg.start ?? 0,
                 end: seg.end ?? seg.start ?? 0,
                 confidence: nil,
-                speakerLabel: seg.speaker
+                speakerLabel: seg.speaker,
+                words: spokenWords(seg.words ?? [])
             )
         }
         if rejectLoops, isRepetitionLoop(segments) { throw OpenAITranscriptionError.repetitionLoop }
@@ -681,9 +695,14 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
     /// 0.8 s, or a sentence end, so one line never spans two voices.
     static func scribeSegments(_ words: [DiarizedResponse.Word]) -> [Transcript.Segment] {
         var segments: [Transcript.Segment] = []
+        /// The words of each segment as they came, spaces among them.
+        var parts: [[DiarizedResponse.Word]] = []
         for word in words {
             guard word.type == nil || word.type == "word" else {
-                if word.type == "spacing", !segments.isEmpty { segments[segments.count - 1].text += word.text }
+                if word.type == "spacing", !segments.isEmpty {
+                    segments[segments.count - 1].text += word.text
+                    parts[parts.count - 1].append(word)
+                }
                 continue
             }
             let speaker = word.speaker_id ?? "speaker_0"
@@ -693,15 +712,40 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
                !".?!。？！".contains(last.text.trimmingCharacters(in: .whitespaces).last ?? " ") {
                 segments[segments.count - 1].text += word.text
                 segments[segments.count - 1].end = end
+                parts[parts.count - 1].append(word)
             } else {
                 segments.append(Transcript.Segment(text: word.text, start: start, end: end, speakerLabel: speaker))
+                parts.append([word])
             }
         }
-        return segments.compactMap { segment in
+        return zip(segments, parts).compactMap { segment, words in
             var trimmed = segment
             trimmed.text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            trimmed.words = spokenWords(words)
             return trimmed.text.isEmpty ? nil : trimmed
         }
+    }
+
+    /// The words between two spaces are one: Scribe hands out Japanese and
+    /// Chinese in smaller pieces than the text is written in.
+    private static func spokenWords(_ words: [DiarizedResponse.Word]) -> [SpokenWord] {
+        var spoken: [SpokenWord] = []
+        var goesOn = false
+        for word in words {
+            guard word.type == nil || word.type == "word", let start = word.start, let end = word.end else {
+                goesOn = false
+                continue
+            }
+            // A server that leaves the spaces out sends whole words.
+            if goesOn, word.type == "word" {
+                spoken[spoken.count - 1].text += word.text
+                spoken[spoken.count - 1].end = max(end, spoken[spoken.count - 1].end)
+            } else {
+                spoken.append(SpokenWord(text: word.text, start: start, end: max(start, end)))
+            }
+            goesOn = true
+        }
+        return spoken
     }
 
     // MARK: - Hallucination filtering

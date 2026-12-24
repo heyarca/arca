@@ -12,7 +12,13 @@ import Testing
     /// Hears how loud each span is, and remembers what it was asked.
     private final class Ears: VoiceDiarizer {
         let asked = Mutex<[Int]>([])
-        func diarize(fileURL: URL) async throws -> VoiceDiarization { VoiceDiarization(segments: [], prints: [:]) }
+        /// The downloaded model's voices, when there is one.
+        let model: [VoiceSegment]?
+        init(model: [VoiceSegment]? = nil) { self.model = model }
+        var worksAlongside: Bool { model != nil }
+        func diarize(fileURL: URL) async throws -> VoiceDiarization {
+            VoiceDiarization(segments: model ?? [], prints: [:], seats: model == nil ? nil : 8)
+        }
         func voicePrint(fileURL: URL, spans: [Range<TimeInterval>]) async throws -> [Float] { [] }
         func voicePrints(fileURL: URL, spans: [Range<TimeInterval>],
                          started: @escaping @Sendable () -> Void) async throws -> [[Float]?] {
@@ -86,6 +92,27 @@ import Testing
         let again = Ears()
         _ = await MeetingSpeakerPass(diarizer: again, ownerPrint: nil).run(all, micFile: file, ownerName: "Min")
         #expect(again.asked.withLock { $0 } == [9])
+    }
+
+    /// With the downloaded model every turn is a line, also neighbouring ones
+    /// of one person. Listening to them early must not be for nothing.
+    @Test func theModelsLinesAreListenedToEarlyToo() async throws {
+        let folder = try folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = try record(0..<40, to: folder.appendingPathComponent("microphone.caf"))
+        var parts = [part(0), part(1)]
+        for index in parts.indices {
+            parts[index].segments.insert(Transcript.Segment(text: "더 있어요.", start: Double(index) * 20 + 8.2, end: Double(index) * 20 + 9.8,
+                                                            speakerLabel: "\(index)/speaker_0"), at: 1)
+        }
+        let ears = Ears(model: [VoiceSegment(voice: "S1", start: 0, end: 10), VoiceSegment(voice: "S2", start: 10, end: 19),
+                                VoiceSegment(voice: "S1", start: 19, end: 30), VoiceSegment(voice: "S2", start: 30, end: 39),
+                                VoiceSegment(voice: "S1", start: 39, end: 40)])
+        for part in parts { await ProcessingPipeline.hearVoices(of: part, in: [file], directory: folder, with: ears) }
+        #expect(ears.asked.withLock { $0 } == [4, 4])
+        let result = await MeetingSpeakerPass(diarizer: ears, ownerPrint: nil).run(turns(parts), micFile: file, ownerName: "Min")
+        #expect(ears.asked.withLock { $0 } == [4, 4])
+        #expect(result.micVoices == 2)
     }
 
     /// The microphone was lost and came back: every file starts at zero again.

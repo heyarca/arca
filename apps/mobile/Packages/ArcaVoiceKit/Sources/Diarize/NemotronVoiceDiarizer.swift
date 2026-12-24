@@ -58,7 +58,7 @@ public final class NemotronVoiceDiarizer: VoiceDiarizer {
             prints[voice] = vector
         }
         try Task.checkCancellation()
-        return VoiceDiarization(segments: segments, prints: prints)
+        return VoiceDiarization(segments: segments, prints: prints, seats: Nemotron3Config.preset(named: Self.preset)?.numSpeakers)
     }
 
     public func voicePrint(fileURL: URL, spans: [Range<TimeInterval>]) async throws -> [Float] {

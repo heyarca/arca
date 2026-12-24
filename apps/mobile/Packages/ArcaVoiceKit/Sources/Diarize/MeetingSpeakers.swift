@@ -20,10 +20,14 @@ public struct VoiceDiarization: Sendable {
     public var segments: [VoiceSegment]
     /// One voice print per cluster, L2-normalized.
     public var prints: [String: [Float]]
+    /// How many voices whoever made this can tell apart, when it tells them
+    /// apart better than the recognizer does. Nil when it doesn't.
+    public var seats: Int?
 
-    public init(segments: [VoiceSegment], prints: [String: [Float]]) {
+    public init(segments: [VoiceSegment], prints: [String: [Float]], seats: Int? = nil) {
         self.segments = segments
         self.prints = prints
+        self.seats = seats
     }
 }
 
@@ -469,7 +473,7 @@ public struct MeetingSpeakerPass: Sendable {
         if let reader {
             let spoken = heard.spoken
             do {
-                let reading = try await withDeadline(seconds: min(timeLimit, Self.readingLimit)) {
+                let reading = try await withDeadline(seconds: min(timeLimit, Self.readingLimit(lines: spoken.count))) {
                     try await reader.read(spoken, participants: participants)
                 }
                 guard reading.voices.count == spoken.count else { throw ReadingError.wrongCount }
@@ -504,9 +508,10 @@ public struct MeetingSpeakerPass: Sendable {
         return result
     }
 
-    /// Notes are waiting for the reading, too. Windows are read at once, and
-    /// the slowest of 26 practice recordings took 30 seconds.
-    private static let readingLimit = 60
+    /// Notes are waiting for the reading, too. The slowest of 37 practice
+    /// recordings, 174 lines at most, took 30 seconds. An hour has ten times
+    /// the lines, read in windows, eight at once.
+    static func readingLimit(lines: Int) -> Int { 90 * (1 + lines / 1_600) }
 
     private enum ReadingError: Error { case wrongCount }
 
@@ -526,13 +531,16 @@ public struct MeetingSpeakerPass: Sendable {
         /// What each voice sounds like.
         var prints: [String: [Float]] = [:]
         var likeness: [[String: Float]] = []
+        /// What the recognizer called whoever said each line.
+        var secondLabels: [String?] = []
 
         var spoken: [VoicedLine] {
             lines.indices.map { index in
                 let span = MeetingSpeakerPass.span(lines[index], in: turns)
                 return VoicedLine(voice: voices[index], start: span.lowerBound, end: span.upperBound,
                                   text: lines[index].map { turns[$0].text }.joined(separator: " "),
-                                  likeness: likeness.isEmpty ? [:] : likeness[index])
+                                  likeness: likeness.isEmpty ? [:] : likeness[index],
+                                  secondLabel: secondLabels.isEmpty ? nil : secondLabels[index])
             }
         }
     }
@@ -553,11 +561,32 @@ public struct MeetingSpeakerPass: Sendable {
 
     private static func listen(to mic: [SpeakerTurn], file: URL, with diarizer: any VoiceDiarizer, head: Head?,
                                started: @escaping @Sendable () -> Void) async throws -> Heard {
+        // The downloaded model follows people through noise better than the
+        // recognizer does, which still has its say in the reading. Measured on
+        // 23 noisy English and 14 made Korean recordings, 24 December 2026.
+        var diarization: VoiceDiarization?
+        if diarizer.worksAlongside {
+            let followed = try await diarize(file, with: diarizer, head: head, started: started)
+            // With every seat taken there may be more people than seats.
+            let count = Set(followed.segments.map(\.voice)).count
+            if let seats = followed.seats, (2..<seats).contains(count) {
+                return try await heard(mic, followed: followed, file: file, with: diarizer, started: started)
+            }
+            diarization = followed
+        }
         if let heard = try await linked(mic, file: file, with: diarizer, started: started) {
             head?.cancel()
             return heard
         }
-        let diarization = try await diarize(file, with: diarizer, head: head, started: started)
+        if let diarization { return try await heard(mic, followed: diarization, file: file, with: diarizer, started: started) }
+        return try await heard(mic, followed: diarize(file, with: diarizer, head: head, started: started),
+                               file: file, with: diarizer, started: started)
+    }
+
+    /// The microphone's turns by the voices of `diarization`.
+    private static func heard(_ mic: [SpeakerTurn], followed diarization: VoiceDiarization, file: URL,
+                              with diarizer: any VoiceDiarizer,
+                              started: @escaping @Sendable () -> Void) async throws -> Heard {
         let count = Set(diarization.segments.map(\.voice)).count
         guard count >= 2 else {
             return Heard(turns: mic, origins: Array(mic.indices), lines: mic.indices.map { [$0] }, voices: [], count: count)
@@ -574,14 +603,27 @@ public struct MeetingSpeakerPass: Sendable {
         let lines = turns.indices.map { [$0] }
         var heard = Heard(turns: turns, origins: origins, lines: lines, voices: voices, count: count,
                           prints: diarization.prints)
+        if diarization.seats != nil { heard.secondLabels = origins.map { secondLabel(of: mic[$0]) } }
         let spans = lines.map { span($0, in: turns) }
-        // Only a help for the reading; the voices are already there.
-        if let prints = try? await diarizer.voicePrints(fileURL: file, spans: spans, started: started) {
+        // Only a help for the reading; the voices are already there. Most of
+        // the lines were listened to while the recording was running.
+        if let prints = try? await HeardVoices.load(from: file.deletingLastPathComponent())
+            .prints(for: spans, file: file, with: diarizer, started: started), prints.count == spans.count {
             heard.likeness = VoiceLinking.likeness(voices: voices, lengths: spans.map { $0.upperBound - $0.lowerBound },
                                                    prints: prints)
         }
         try Task.checkCancellation()
         return heard
+    }
+
+    /// "2/speaker_0", the first person the recognizer heard in part 2, as
+    /// "2/A". Only the microphone's: a room copy has names of its own.
+    static func secondLabel(of turn: SpeakerTurn) -> String? {
+        guard turn.channel == .microphone, let name = turn.voice else { return nil }
+        let parts = name.split(separator: "/", maxSplits: 1)
+        guard parts.count == 2, let number = parts[1].split(separator: "_").last.flatMap({ Int($0) }),
+              (0..<26).contains(number) else { return name }
+        return "\(parts[0])/\(Character(UnicodeScalar(UInt8(65 + number))))"
     }
 
     private static func diarize(_ file: URL, with diarizer: any VoiceDiarizer, head: Head?,

@@ -9,13 +9,18 @@ public struct VoicedLine: Sendable, Equatable {
     /// How much the line sounds like each voice of the recording, itself left
     /// out. Empty where there was too little to compare.
     public var likeness: [String: Float]
+    /// What the recognizer called whoever said it, as "part/name": it names
+    /// people anew in every part. Nil where it gave no name.
+    public var secondLabel: String?
 
-    public init(voice: String, start: TimeInterval, end: TimeInterval, text: String, likeness: [String: Float] = [:]) {
+    public init(voice: String, start: TimeInterval, end: TimeInterval, text: String, likeness: [String: Float] = [:],
+                secondLabel: String? = nil) {
         self.voice = voice
         self.start = start
         self.end = end
         self.text = text
         self.likeness = likeness
+        self.secondLabel = secondLabel
     }
 }
 
