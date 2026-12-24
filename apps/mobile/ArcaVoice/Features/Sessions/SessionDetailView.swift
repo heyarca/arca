@@ -388,7 +388,11 @@ struct SessionDetailView: View {
                     resplitButton
                     if FinalPassRunner.canTranscribeAgain(session) {
                         Button { transcribeAgain() } label: {
-                            Label(L("정확하게 다시 받아쓰기", "Transcribe again"), systemImage: "arrow.trianglehead.2.clockwise")
+                            // The one way such audio leaves this device, so it says so.
+                            Label(FinalPassRunner.staysOnDevice(session)
+                                  ? L("클라우드에서 정확하게 다시 받아쓰기", "Transcribe again in the cloud")
+                                  : L("정확하게 다시 받아쓰기", "Transcribe again"),
+                                  systemImage: "arrow.trianglehead.2.clockwise")
                         }
                     }
                     Button { copyTranscript() } label: {
@@ -874,6 +878,10 @@ struct SessionDetailView: View {
         let seconds = FinalPassRunner.billableAudioSeconds([session])
         guard seconds > 0 else { return "" }
         let minutes = max(1, Int((seconds / 60).rounded()))
+        guard FinalPassRunner.usesCloud(session) else {
+            return L("오디오 약 \(minutes)분을 이 기기에서 무료로 받아써요.",
+                     "About \(minutes) min of audio, transcribed on this device for free.")
+        }
         return L("다시 받아쓸 오디오는 약 \(minutes)분이에요. 채널별로 합산해 과금돼요.",
                  "About \(minutes) min of audio to transcribe again. Each channel is billed.")
     }
@@ -926,8 +934,8 @@ struct SessionDetailView: View {
     }
 
     private func transcribeAgain() {
-        FinalPassRunner.retry(record: session, ownerName: AppServices.shared.ownerName,
-                              languageHints: TranscriptionPrefs.languageHints, userInitiated: true)
+        FinalPassRunner.transcribeAgain(session, ownerName: AppServices.shared.ownerName,
+                                        languageHints: TranscriptionPrefs.languageHints)
     }
 
     private func copyTranscript() {

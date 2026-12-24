@@ -209,6 +209,7 @@
 		B17C82E6283FC92C1E7F3FED /* SatoshiToday-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 0EE1DCD501AC1B01993599E7 /* SatoshiToday-Medium.ttf */; };
 		B21429B28BC93C8E843B1C5B /* BrainEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8A2E73A6DB6F112E58F3F5A /* BrainEntry.swift */; };
 		B2479709FAC18C7B2D89FBAF /* CallLabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6D1849B6D1ACFACBAB57240 /* CallLabView.swift */; };
+		B2BBBD1279B3C41CE389FBDE /* CohereModelSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5C5918B5416FD4E2EAD63DC /* CohereModelSection.swift */; };
 		B39038945742E00A8AC54CDF /* ObsidianImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D3579E1E01B619CAAF06566 /* ObsidianImporter.swift */; };
 		B411D228C6EB91621320182B /* ArcaEdition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0965856119018122EAA4BBDC /* ArcaEdition.swift */; };
 		B4862408CD8D517265C1DAE0 /* VoiceTalk.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B747507721FFF3DF877DF6C /* VoiceTalk.swift */; };
@@ -631,6 +632,7 @@
 		E3F1F1C68072E4D647589884 /* PrivateMeetingCopiesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateMeetingCopiesView.swift; sourceTree = "<group>"; };
 		E4872CC9A2D40B7961816552 /* PhoneReactionChip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneReactionChip.swift; sourceTree = "<group>"; };
 		E4B720239B93720F36C620CB /* MacMiniHandoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacMiniHandoff.swift; sourceTree = "<group>"; };
+		E5C5918B5416FD4E2EAD63DC /* CohereModelSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CohereModelSection.swift; sourceTree = "<group>"; };
 		E6677A092DC162B22DA48BA6 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		E6B4B3F94BCBC98EA2405CEB /* SessionPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionPlayback.swift; sourceTree = "<group>"; };
 		E73E085FACD8737E55E64D84 /* Analytics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Analytics.swift; sourceTree = "<group>"; };
@@ -1193,6 +1195,7 @@
 				E841908447784DC1D91F05B1 /* AIAccountView.swift */,
 				1A1D09BE388A76F083A1E795 /* ArcaCloudSection.swift */,
 				A1956ADF926E05162B9B3CE6 /* CloudMemorySettings.swift */,
+				E5C5918B5416FD4E2EAD63DC /* CohereModelSection.swift */,
 				22414CF9E7B18F2E66FFE0F1 /* PrivateMeetingPairingView.swift */,
 				1EF72534D13FDB27BF262D84 /* ProfileView.swift */,
 				EE3D17BAB77EB7A2054C849E /* SettingsView.swift */,
@@ -1905,24 +1908,24 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				4198F00CF610372E4D469F75 /* ARCA */,
-				BEB38118D64A46CA93C377C1 /* ARCA-CallLab */,
-				EAC313EFFA38735D661F64A5 /* ArcaClip */,
-				8E0072F21DE126ECC6FB8900 /* ArcaSidebarUITests */,
-				D033CFF376733706A1D56D11 /* ArcaVoiceShare */,
-				310CF35C6A7E2CA054FF05FE /* ArcaVoiceWatch */,
-				2D37175D7CF4D57539D49BDE /* ArcaVoiceWidgets */,
-				F7470CD80B90888834286533 /* ArcaWatchWidgets */,
-				C7553D93EF0DECB8F7816A4B /* AudioRelayTests */,
-				2AEBF520FE2C396D5276739B /* GatewayUsageTests */,
 				A2C2CC5B65D2CE33A3A4B1C4 /* MarkdownTests */,
+				C7553D93EF0DECB8F7816A4B /* AudioRelayTests */,
 				7857543094B6F0B72D590378 /* NotesTests */,
-				EE60A481DD1B27A3D23B5830 /* OnDeviceChatTests */,
-				5A9833B228636F4B1AFD5F1C /* PhoneChangedFilesTests */,
 				40E1D0B29441322C1DD68916 /* PhoneMacLinkTests */,
+				2AEBF520FE2C396D5276739B /* GatewayUsageTests */,
+				5A9833B228636F4B1AFD5F1C /* PhoneChangedFilesTests */,
+				083E5BCD7723DC73E62F1588 /* PhoneWorkStepsTests */,
 				87F74205EC212408B4F4D771 /* PhoneReactionTests */,
 				A9A93D8D17143B5800F0CD5F /* PhoneThreadSectionsTests */,
-				083E5BCD7723DC73E62F1588 /* PhoneWorkStepsTests */,
+				EE60A481DD1B27A3D23B5830 /* OnDeviceChatTests */,
+				8E0072F21DE126ECC6FB8900 /* ArcaSidebarUITests */,
+				EAC313EFFA38735D661F64A5 /* ArcaClip */,
+				4198F00CF610372E4D469F75 /* ARCA */,
+				BEB38118D64A46CA93C377C1 /* ARCA-CallLab */,
+				2D37175D7CF4D57539D49BDE /* ArcaVoiceWidgets */,
+				D033CFF376733706A1D56D11 /* ArcaVoiceShare */,
+				310CF35C6A7E2CA054FF05FE /* ArcaVoiceWatch */,
+				F7470CD80B90888834286533 /* ArcaWatchWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -2087,6 +2090,7 @@
 				603CCDBAFFFACC2E366A4B2F /* ChatTaskPreviews.swift in Sources */,
 				AC0B00B87125A20CE97FEEA0 /* ChatToolbox.swift in Sources */,
 				BA6731D0AD20CB1E77B045DF /* CloudMemorySettings.swift in Sources */,
+				B2BBBD1279B3C41CE389FBDE /* CohereModelSection.swift in Sources */,
 				619AEF1295DEC7DE4574355C /* CompanionGenesis.swift in Sources */,
 				45BE7B009A03D2F1C25F3F13 /* CompanionProgress.swift in Sources */,
 				D71825136177A177803AC0E2 /* ConnectCardEditor.swift in Sources */,

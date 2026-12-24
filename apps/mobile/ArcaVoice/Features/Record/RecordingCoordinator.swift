@@ -102,6 +102,10 @@ final class RecordingCoordinator {
         UserDefaults.standard.string(forKey: "ownerName") ?? "Me"
     }
     var errorMessage: String?
+    /// Shown over the live transcript when the captions stop and the recording
+    /// doesn't: a model on this device can't run while the phone is locked or
+    /// too hot.
+    private(set) var captionNotice: String?
 
     private var captureSession: ContinuousCapture?
     /// Whether a "recording paused" notice is scheduled for the current gap.
@@ -109,6 +113,7 @@ final class RecordingCoordinator {
     private var routerTask: Task<Void, Never>?
     private var healthTask: Task<Void, Never>?
     private var transcriberTasks: [Task<Void, Never>] = []
+    private var preheat: Task<Void, Never>?
     private var directoryName: String?
     private var languageHints: [String] = []
     private var meetingApp: String?
@@ -185,6 +190,7 @@ final class RecordingCoordinator {
         var channels = engine.availableChannels
         if !includeSystemAudio { channels.remove(.systemAudio) }
 
+        let localChoice = EngineFactory.chosenLocalModel
         let dirName = UUID().uuidString
         let directory = SessionPaths.directory(for: dirName)
 
@@ -213,6 +219,9 @@ final class RecordingCoordinator {
                 DebugTrace.log("record: a capture was still open at start — closing it")
                 Task.detached { _ = try? await stale.stop() }
             }
+            // Before the row: nothing may find this recording and not know
+            // that it stays on this device.
+            if let localChoice { pinLocal(localChoice, in: directory) }
             captureSession = session
             directoryName = dirName
             startedAt = .now
@@ -233,6 +242,7 @@ final class RecordingCoordinator {
                 source: channels.contains(.systemAudio) ? .macMeeting : .voiceMemo,
                 directoryName: dirName)
             record.locallyAuthoredForSharing = true
+            record.onDeviceTranscriptionRaw = localChoice?.rawValue
             record.state = .recording
             record.meetingApp = meetingApp
             // Provisional assets: ChannelWriter's filenames are known up front.
@@ -254,7 +264,7 @@ final class RecordingCoordinator {
                 DebugTrace.log("record: could not persist the session row at start — \(error)")
             }
 
-            attachLivePipeline(session, channels: channels, locale: locale)
+            attachLivePipeline(session, channels: channels, locale: locale, localChoice: localChoice)
 
             liveActivity.start(title: L("회의를 녹음하는 중이에요", "Recording meeting"), startedAt: startedAt ?? .now)
             DebugTrace.log("record started, channels: \(channels.map(\.rawValue).sorted())")
@@ -268,14 +278,25 @@ final class RecordingCoordinator {
         }
     }
 
+    private func pinLocal(_ choice: CohereSelection, in directory: URL) {
+        do {
+            try choice.save(in: directory)
+        } catch {
+            DebugTrace.log("record: could not write the on-device choice beside the audio — \(error)")
+        }
+    }
+
     /// Health watch, channel routing, and live transcription for a capture —
     /// shared by a fresh start and a resume after a kill.
     private func attachLivePipeline(_ session: ContinuousCapture, channels: Set<CaptureChannel>,
-                                    locale: Locale) {
+                                    locale: Locale, localChoice: CohereSelection?) {
         healthTask?.cancel()
         routerTask?.cancel()
         for task in transcriberTasks { task.cancel() }
         transcriberTasks = []
+        preheat?.cancel()
+        preheat = nil
+        captionNotice = nil
         // Capture reports interruptions here so the surface can stop
         // claiming to record when the audio engine is down.
         healthTask = Task { @MainActor [weak self] in
@@ -327,20 +348,50 @@ final class RecordingCoordinator {
         // "auto" tries the user's languages side by side for the first
         // stretch and keeps the one it actually hears.
         TranscriptionPrefs.forgetDetected()
-        let transcriber = AutoLanguageTranscriber(
-            candidates: TranscriptionPrefs.liveCandidates, make: make,
-            decided: { locale in
-                TranscriptionPrefs.rememberDetected(locale)
-                DebugTrace.log("record: spoken language → \(locale.identifier)")
-            })
+        let model = localChoice.flatMap { EngineFactory.localModelPlan($0).live }
+        let transcriber: any LiveTranscriber
+        if let model {
+            // The capture is already writing to disk; loading never delays it.
+            preheat = Task {
+                try? await CohereDecoder.shared.prepare(model, from: model.folder) {
+                    UIApplication.shared.applicationState == .active
+                }
+            }
+            transcriber = EngineFactory.cohere(model, resumedOffset: session.resumedOffset) { [weak self] paused in
+                Task { @MainActor in
+                    guard let self, self.captureSession === session else { return }
+                    self.captionNotice = paused
+                        ? L("실시간 자막이 잠시 멈췄어요. 녹음은 계속돼요.", "Live captions paused. Still recording.") : nil
+                    if paused { self.volatileSegments.removeAll() }
+                }
+            }
+        } else {
+            transcriber = AutoLanguageTranscriber(
+                candidates: TranscriptionPrefs.liveCandidates, make: make,
+                decided: { locale in
+                    TranscriptionPrefs.rememberDetected(locale)
+                    DebugTrace.log("record: spoken language → \(locale.identifier)")
+                })
+        }
         for (channel, stream) in streams {
             let task = Task { [weak self] in
                 do {
                     for try await segment in transcriber.transcribe(stream, channel: channel, locale: locale) {
+                        // Cancelled means this capture is over or replaced.
+                        guard !Task.isCancelled else { return }
                         self?.ingest(segment)
                     }
                 } catch {
-                    self?.errorMessage = error.localizedDescription
+                    guard !Task.isCancelled else { return }
+                    guard model != nil else {
+                        self?.errorMessage = error.localizedDescription
+                        return
+                    }
+                    // The saved audio still gets its full pass after the stop.
+                    self?.volatileSegments[channel] = nil
+                    self?.captionNotice = L("실시간 자막을 보여줄 수 없어요. 녹음은 계속돼요.",
+                                            "Live captions aren't available. Still recording.")
+                    DebugTrace.log("record: live captions ended on \(channel.rawValue) — \(error)")
                 }
             }
             transcriberTasks.append(task)
@@ -384,7 +435,16 @@ final class RecordingCoordinator {
         captureHealth = .interrupted(reason: L("이어서 녹음하는 중이에요", "Resuming the recording"))
         DebugTrace.log("record: resuming killed recording \(record.directoryName) — \(Int(session.resumedOffset))s already on disk")
         BrainClient.track("recording_resumed")
-        attachLivePipeline(session, channels: channels, locale: locale)
+        let directory = SessionPaths.directory(for: record.directoryName)
+        let localChoice = CohereSelection.saved(in: directory, recording: record.onDeviceTranscriptionRaw)
+            ?? EngineFactory.chosenLocalModel
+        if let localChoice, record.onDeviceTranscriptionRaw == nil {
+            // Started by a version that didn't save the choice yet.
+            pinLocal(localChoice, in: directory)
+            record.onDeviceTranscriptionRaw = localChoice.rawValue
+            try? record.modelContext?.save()
+        }
+        attachLivePipeline(session, channels: channels, locale: locale, localChoice: localChoice)
         liveActivity.start(title: L("회의를 녹음하는 중이에요", "Recording meeting"), startedAt: record.createdAt)
         Task { await session.resume() }
     }
@@ -398,6 +458,8 @@ final class RecordingCoordinator {
             volatileSegments[segment.channel] = segment
         } else {
             volatileSegments[segment.channel] = nil
+            // An empty final only takes its draft line back.
+            guard !segment.text.isEmpty else { return }
             // Both channels heard the same voice (a room on speakerphone, the
             // speakers playing back into the mic): show the line once.
             let recent = finalizedSegments.suffix(40)
@@ -553,6 +615,8 @@ final class RecordingCoordinator {
             healthTask = nil
             routerTask?.cancel()
             micLevel = 0
+            preheat?.cancel()
+            preheat = nil
             // Let live transcribers finalize their tails — bounded, because a
             // wedged analyzer must not hold the whole app in "stopping".
             for task in transcriberTasks {
@@ -581,6 +645,8 @@ final class RecordingCoordinator {
                     source: .voiceMemo,
                     directoryName: directoryName)
                 record.locallyAuthoredForSharing = true
+                record.onDeviceTranscriptionRaw = CohereSelection.saved(
+                    in: SessionPaths.directory(for: directoryName))?.rawValue
                 modelContext.insert(record)
                 liveRecord = record
             }
@@ -649,6 +715,8 @@ final class RecordingCoordinator {
         micLevel = 0
         for task in transcriberTasks { task.cancel() }
         transcriberTasks = []
+        preheat?.cancel()
+        preheat = nil
         flushLiveState()
         let record = liveRecord
         if let record {

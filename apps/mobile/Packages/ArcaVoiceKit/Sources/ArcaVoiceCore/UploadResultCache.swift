@@ -181,11 +181,19 @@ public enum TranscriptionProgress {
         case monthlyLimit(asked: Date)
     }
 
+    private static let progressObserver = Mutex<(@Sendable (URL, Int, Int) -> Void)?>(nil)
+    private static let answerObserver = Mutex<(@Sendable (URL, Answer) -> Void)?>(nil)
     /// `(audio file, chunks done, chunks total)`, from any thread.
-    nonisolated(unsafe) public static var sink: (@Sendable (URL, Int, Int) -> Void)?
+    public static var sink: (@Sendable (URL, Int, Int) -> Void)? {
+        get { progressObserver.withLock { $0 } }
+        set { progressObserver.withLock { $0 = newValue } }
+    }
     /// `(audio file, answer)`, from any thread. Only what the server said just
     /// now: `sink` counts chunks from the cache as done, too.
-    nonisolated(unsafe) public static var answers: (@Sendable (URL, Answer) -> Void)?
+    public static var answers: (@Sendable (URL, Answer) -> Void)? {
+        get { answerObserver.withLock { $0 } }
+        set { answerObserver.withLock { $0 = newValue } }
+    }
     /// The recording being transcribed, for the stages that only see a piece
     /// of it: a chunk's file, or the text.
     @TaskLocal public static var recording: URL?

@@ -412,6 +412,7 @@ struct SettingsView: View {
             }
 
             transcriptionEngineSection
+            CohereModelSection(engine: transcriptionEngine)
 
             VoiceEnrollmentSection()
 
