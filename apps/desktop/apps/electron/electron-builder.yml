@@ -18,6 +18,8 @@ extraResources:
     to: whisper
   - from: resources/LICENSE-sonora
     to: harnessd/LICENSE-sonora
+  - from: resources/LICENSE-dtln-aec
+    to: harnessd/LICENSE-dtln-aec
   - from: resources/harnessd
     to: harnessd
     filter:

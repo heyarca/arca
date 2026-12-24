@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use cap_std::fs::{Dir, File};
 
-use super::{echo, error::TranscribeError};
+use super::{echo, error::TranscribeError, loudspeaker};
 use crate::{Channel, PartFile, SessionDir, caf, session_fs};
 
 const BYTES_PER_SAMPLE: u64 = 2;
@@ -36,6 +36,7 @@ enum Purpose {
     Raw,
     Speaker,
     Decoder,
+    Upload,
 }
 
 impl RecordingPcm {
@@ -103,7 +104,7 @@ impl RecordingPcm {
     }
 
     /// Local speaker analysis uses echo reduction without silence trimming
-    /// or level adjustments. Playback and uploads continue to use raw PCM.
+    /// or level adjustments. Playback continues to use raw PCM.
     pub fn read_for_recognition(
         &self,
         start: u64,
@@ -120,6 +121,16 @@ impl RecordingPcm {
         samples: u64,
     ) -> Result<DecoderAudio, TranscribeError> {
         self.read_parts(start, samples, Purpose::Decoder)
+    }
+
+    /// Transcription by a provider. The recording as it is, except where the
+    /// microphone clearly heard the other side of the call from the speaker.
+    pub fn read_for_upload(
+        &self,
+        start: u64,
+        samples: u64,
+    ) -> Result<DecoderAudio, TranscribeError> {
+        self.read_parts(start, samples, Purpose::Upload)
     }
 
     fn read_parts(
@@ -158,12 +169,13 @@ impl RecordingPcm {
                 // The other channel may still be writing, shorter or missing.
                 // An unavailable reference must never prevent local transcription.
                 if let Ok((reference, lead)) = playback(&dir, offset, take) {
-                    let levels = echo::suppress(
-                        &mut out[from..],
-                        &reference,
-                        lead,
-                        purpose == Purpose::Decoder,
-                    );
+                    let mic = &mut out[from..];
+                    // Parts too short to be sure of an echo go by the waveform alone.
+                    let levels = match loudspeaker::remove(mic, &reference, lead) {
+                        Some(levels) => levels,
+                        None if purpose == Purpose::Upload => Vec::new(),
+                        None => echo::suppress(mic, &reference, lead, purpose == Purpose::Decoder),
+                    };
                     if !levels.is_empty() {
                         // A part may start within the final 10 ms of its predecessor.
                         let first = from / echo::STEP;

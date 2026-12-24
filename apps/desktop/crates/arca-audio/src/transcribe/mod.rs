@@ -7,9 +7,11 @@
 
 mod client;
 mod consent;
+mod dtln;
 mod echo;
 mod error;
 mod job;
+mod loudspeaker;
 mod multipart;
 mod queue;
 mod run;

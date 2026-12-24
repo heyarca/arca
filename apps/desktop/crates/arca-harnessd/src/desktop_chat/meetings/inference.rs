@@ -462,7 +462,7 @@ impl Transcriber<'_> {
             Ok(capture) => capture,
             Err(e) => return (count, Err(e)),
         };
-        // The local engine is cut at a pause. An upload is the recording as it is.
+        // The local engine is cut at a pause. An upload is cut at a fixed length.
         let count = chunk_length(&capture.samples, on_device, count < left);
         capture.samples.truncate(count);
         let offset = ((track.offset + start) / 16) as i64;
@@ -894,11 +894,7 @@ pub(super) async fn read_capture(
         if local {
             pcm.read_for_decoder(frame, len)
         } else {
-            pcm.read(frame, len).map(|samples| DecoderAudio {
-                samples,
-                reduced_playback: false,
-                playback_rms: Vec::new(),
-            })
+            pcm.read_for_upload(frame, len)
         }
     })
     .await

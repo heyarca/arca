@@ -238,6 +238,41 @@ fn shared_clock_reads_across_missing_parts_but_never_extends_the_active_tail() {
 }
 
 #[test]
+fn an_upload_is_the_recording_unless_the_speaker_is_heard_in_it() {
+    // A voice with a wandering pitch, in syllables.
+    let playback: Vec<_> = (0..16_000 * 12)
+        .map(|i| {
+            let turn = std::f32::consts::TAU * i as f32 / 16_000.;
+            let bend = 3. * (0.7 * turn).sin() + 2. * (1.9 * turn).sin();
+            let tones = (1..24).map(|k| k as f32);
+            let tones = tones.map(|k| (k * (140. * turn + bend) + k).sin() / k);
+            (2_600. * tones.sum::<f32>() * (3.1 * turn).sin().max(0.)) as i16
+        })
+        .collect();
+    let mic: Vec<_> = std::iter::repeat_n(0, 903)
+        .chain(playback.iter().map(|s| s / 3))
+        .take(playback.len())
+        .collect();
+    let (dir, pcm) = recording_of(&mic);
+    let len = mic.len() as u64;
+    let system = dir.path().join("systemAudio.caf");
+    assert_eq!(pcm.read_for_upload(0, len).unwrap().samples, mic);
+    let unrelated: Vec<_> = playback.iter().rev().copied().collect();
+    write_part(&system, &unrelated);
+    let upload = pcm.read_for_upload(0, len).unwrap();
+    assert!(!upload.reduced_playback);
+    assert_eq!(upload.samples, mic);
+    write_part(&system, &playback);
+    let upload = pcm.read_for_upload(0, len).unwrap();
+    assert!(upload.reduced_playback);
+    let left = upload.samples.iter().filter(|s| s.unsigned_abs() > 100);
+    assert!(left.count() < 8_000);
+    assert_eq!(pcm.read(0, len).unwrap(), mic);
+    let remote = RecordingPcm::open(&[system]).unwrap();
+    assert_eq!(remote.read_for_upload(0, len).unwrap().samples, playback);
+}
+
+#[test]
 fn decoder_preserves_far_reply_after_playback_stops() {
     let (mut mic, mut playback) = playback_pair();
     mic.resize(16_000 * 18, 0);

@@ -5,3 +5,7 @@ resolver = "3"
 [workspace.package]
 edition = "2024"
 rust-version = "1.98.0"
+
+# The echo model is a hundred times slower without optimization.
+[profile.dev.package.arca-audio]
+opt-level = 2
