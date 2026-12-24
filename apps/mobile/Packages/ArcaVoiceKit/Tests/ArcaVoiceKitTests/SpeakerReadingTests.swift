@@ -335,7 +335,7 @@ import Testing
             }
             let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
             Self.asked.append(body)
-            let allowed = body["model"] as? String == "claude-sonnet-5-6"
+            let allowed = body["model"] as? String == "claude-sonnet-5-5"
             let reply = allowed
                 ? #"{"content":[{"type":"text","text":"{\"lines\":[{\"n\":1,\"to\":\"V1\"}],\"names\":[]}"}],"stop_reason":"end_turn"}"#
                 : #"{"error":{"type":"not_found_error","message":"model"}}"#
@@ -354,7 +354,7 @@ import Testing
                                          urlSession: URLSession(configuration: configuration))
         let reading = try await reader.read([line("V1", 0, "a"), line("V2", 3, "b")], participants: [])
         #expect(reading.voices == ["V1", "V1"])
-        #expect(OneModelOnly.asked.map { $0["model"] as? String } == ["claude-opus-5-6", "claude-sonnet-5-6"])
+        #expect(OneModelOnly.asked.map { $0["model"] as? String } == ["claude-sonnet-5-6", "claude-sonnet-5-5"])
         // The newest models refuse a forced tool call, and ARCA Cloud a longer answer.
         #expect(OneModelOnly.asked.allSatisfy { $0["tool_choice"] == nil && ($0["max_tokens"] as? Int ?? 0) <= 8_192 })
     }

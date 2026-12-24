@@ -5,9 +5,10 @@ import ArcaVoiceCore
 /// the lines whose voice contradicts the conversation. It can only change who
 /// said a line, never the words.
 ///
-/// Opus 5.6 reads because it is right more often. Words wrong or with the wrong
-/// person (tcpWER, 24 December 2026, Scribe v3, 37 recordings; here the 11 noisy
-/// English meetings nobody had tuned on and the 14 made Korean ones):
+/// Sonnet 5.6 reads because of its price: Opus 5.6 is right a little more often
+/// for twice the money. Words wrong or with the wrong person (tcpWER,
+/// 24 December 2026, Scribe v3, 37 recordings; here the 11 noisy English
+/// meetings nobody had tuned on and the 14 made Korean ones):
 ///
 ///                                      English   Korean   reading an hour
 ///     recognizer's names, Sonnet 5.6    33.8 %   11.6 %   $0.27
@@ -30,7 +31,7 @@ public struct ClaudeSpeakerReader: SpeakerReader {
     /// - Parameter models: the first one reads. The next is asked only when an
     ///   organization has no access to it.
     public init(apiKey: String,
-                models: [String] = ["claude-opus-5-6", "claude-sonnet-5-6"],
+                models: [String] = ["claude-sonnet-5-6", "claude-sonnet-5-5"],
                 endpoint: URL = ArcaCloud.anthropicMessagesURL,
                 urlSession: URLSession = .shared) {
         self.apiKey = apiKey
