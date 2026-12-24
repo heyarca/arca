@@ -14,12 +14,13 @@
   --ter: #8b95a1;
   --line: #f2f4f6;
   --field: #f7f8fa;
-  --accent: #f73b20;
-  --accent-press: #e2331a;
-  --tint: rgba(247, 59, 32, 0.06);
-  --tint-strong: rgba(247, 59, 32, 0.12);
+  --accent: #ff6000;
+  --accent-text: #b8400c; /* small text: #ff6000 is only 3:1 on white */
+  --accent-press: #eb5a00;
+  --tint: rgba(255, 96, 0, 0.06);
+  --tint-strong: rgba(255, 96, 0, 0.12);
   --shadow-card: 0 -4px 16px rgba(0, 0, 0, 0.04), 0 12px 32px rgba(0, 0, 0, 0.05);
-  --shadow-cta: 0 8px 24px rgba(247, 59, 32, 0.28);
+  --shadow-cta: 0 8px 24px rgba(255, 96, 0, 0.28);
 
   min-height: 100dvh;
   background: var(--canvas);
@@ -94,14 +95,14 @@
 }
 
 .a-nav-links a:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .a-nav-cta {
   padding: 10px 18px;
   border-radius: 12px;
   background: var(--accent);
-  color: #fff;
+  color: var(--ink);
   font-size: 14px;
   font-weight: 800;
   text-decoration: none;
@@ -125,7 +126,7 @@
   font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.16em;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .a-hero h1 {
@@ -199,7 +200,7 @@
   padding: 16px 28px;
   border-radius: 16px;
   background: var(--accent);
-  color: #fff;
+  color: var(--ink);
   font-size: 16px;
   font-weight: 800;
   text-decoration: none;
@@ -410,7 +411,7 @@
   place-items: center;
   border-radius: 50%;
   background: var(--accent);
-  color: #fff;
+  color: var(--ink);
   font-size: 11px;
   font-weight: 800;
 }
@@ -601,7 +602,7 @@
 
 .a-tier-hot {
   border: 2px solid var(--accent);
-  box-shadow: 0 18px 44px rgba(247, 59, 32, 0.16);
+  box-shadow: 0 18px 44px rgba(255, 96, 0, 0.16);
 }
 
 .a-tier-peek {
@@ -618,7 +619,7 @@
   padding: 5px 12px;
   border-radius: 9999px;
   background: var(--accent);
-  color: #fff;
+  color: var(--ink);
   font-size: 10.5px;
   font-weight: 800;
   letter-spacing: 0.12em;
@@ -669,7 +670,7 @@
   content: "✓";
   position: absolute;
   left: 0;
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 800;
 }
 
@@ -736,7 +737,7 @@
   font-size: 15.5px;
   font-weight: 800;
   font-family: inherit;
-  color: #fff;
+  color: var(--ink);
   cursor: pointer;
   background: var(--accent);
   box-shadow: var(--shadow-cta);
@@ -746,14 +747,14 @@
   margin: 26px 0 0;
   font-size: 16px;
   font-weight: 700;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .a-error {
   margin: 12px 0 0;
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* ── Footer ── */
@@ -772,7 +773,7 @@
 }
 
 .a-footer a {
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: none;
   font-weight: 700;
 }

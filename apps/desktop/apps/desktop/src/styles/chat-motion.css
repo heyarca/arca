@@ -33,7 +33,7 @@
 .work-row-meta { display: inline-flex; align-items: center; gap: 6px; color: var(--mute); font: 400 12px/16px var(--font); font-variant-numeric: tabular-nums; }
 .work-row-meta .add { color: #2f9e5b; } .work-row-meta .del { color: #d64545; }
 .work-status { width: 7px; height: 7px; border-radius: 50%; background: var(--line2); }
-.work-status[data-status="running"], .work-status[data-status="pending"], .work-status[data-status="waiting"] { background: #e8572a; }
+.work-status[data-status="running"], .work-status[data-status="pending"], .work-status[data-status="waiting"] { background: var(--ember); }
 .work-status[data-status="completed"] { background: #2f9e5b; }
 .work-status[data-status="failed"], .work-status[data-status="interrupted"], .work-status[data-status="cancelled"] { background: #d64545; }
 .work-output { grid-column: 2 / -1; margin: 2px 0 6px; padding: 8px 10px; max-height: 180px; overflow: auto; border-radius: 10px; background: var(--surface2); color: var(--dim); font: 400 var(--code-size, 12px)/17px var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -103,7 +103,7 @@
 .terminal-note { margin: 12px 14px; color: var(--mute); font: 400 13px/18px var(--font); }
 @media (prefers-reduced-motion: no-preference) { .terminal-panel { animation: fade-up .2s ease-out both; } }
 .changed-file-open { flex: 1; min-width: 0; display: flex; padding: 0; border: 0; background: none; text-align: start; cursor: pointer; }
-.changed-file-open code { color: var(--arca-markdown-link, #e8572a); text-decoration: underline; text-underline-offset: 2px; }
+.changed-file-open code { color: var(--arca-markdown-link, var(--o1)); text-decoration: underline; text-underline-offset: 2px; }
 
 .git-card { display: grid; gap: 8px; }
 .changed-files > .git-card { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }

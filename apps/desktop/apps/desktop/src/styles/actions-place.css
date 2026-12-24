@@ -62,7 +62,7 @@
 .todo-source { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; border: 0; }
 .todo-source .icon { width: 13px; height: 13px; flex: none; }
 .todo-source span { min-width: 0; overflow-wrap: anywhere; text-align: start; }
-button.todo-source { color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); cursor: pointer; transition: background .15s, transform .12s; }
+button.todo-source { color: var(--accentText); background: color-mix(in srgb, var(--accent) 10%, transparent); cursor: pointer; transition: background .15s, transform .12s; }
 button.todo-source:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 button.todo-source:active { transform: scale(.97); }
 button.todo-source:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }

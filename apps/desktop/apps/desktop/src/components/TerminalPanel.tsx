@@ -14,7 +14,7 @@ import "../styles/terminal-preview.css";
 function theme() {
   const css = getComputedStyle(document.documentElement);
   const pick = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
-  return { background: pick("--surface", "#f7f5f2"), foreground: pick("--ink", "#1d1b19"), cursor: "#e8572a", selectionBackground: "rgb(232 87 42 / 25%)" };
+  return { background: pick("--surface", "#f7f5f2"), foreground: pick("--ink", "#1d1b19"), cursor: "#ff6000", selectionBackground: "rgb(255 96 0 / 25%)" };
 }
 
 type PanelProps = { data: DesktopData; owner: string; threadId: string | null; folder: string | null; onClose(): void; onPreview(url: string): void;

@@ -30,14 +30,14 @@ export async function recapImage(doc: RecapDoc, text: ShareText): Promise<Blob |
   gradient.addColorStop(1, "#171310");
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, 1080, 1350);
-  ctx.fillStyle = "#e8572a";
+  ctx.fillStyle = "#ff6000";
   ctx.beginPath();
   ctx.arc(960, 120, 220, 0, Math.PI * 2);
   ctx.globalAlpha = 0.16;
   ctx.fill();
   ctx.globalAlpha = 1;
   ctx.textBaseline = "alphabetic";
-  ctx.fillStyle = "#e8572a";
+  ctx.fillStyle = "#ff6000";
   ctx.font = `700 40px ${font}`;
   ctx.fillText("Arca", 96, 150);
   ctx.fillStyle = "#fff8f1";

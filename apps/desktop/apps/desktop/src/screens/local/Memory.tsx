@@ -525,7 +525,7 @@ function MemoryGraphCanvas({ layout, nodes, allNodes, edges, hiddenKinds, select
     switch (kind) {
       case "user": return "#4c6fc0";
       case "preference": case "fact": return dim;
-      case "project": return themeColor("--ember", "#e8590c");
+      case "project": return themeColor("--ember", "#ff6000");
       case "insight": return o1;
       case "session": return ink;
     }

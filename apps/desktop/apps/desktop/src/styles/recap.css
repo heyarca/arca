@@ -1,5 +1,5 @@
 /* Recap story: full window, warm black and cream, one idea per card. Arrow keys, tap or autoplay (never with reduced motion). */
-.recap-story { --night: #171310; --paper: #fff8f1; --orange: #e8572a; position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; overflow: hidden; outline: none;
+.recap-story { --night: #171310; --paper: #fff8f1; --orange: #ff6000; position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; overflow: hidden; outline: none;
   background: radial-gradient(120% 90% at 85% -10%, #3a1d12 0%, var(--night) 55%); color: var(--paper); font-family: var(--font); animation: recap-in .35s ease-out; }
 .recap-story[data-card="kept"], .recap-story[data-card="project"] { background: radial-gradient(120% 90% at 10% 110%, #5a2412 0%, var(--night) 60%); }
 .recap-story[data-card="quote"] { background: #f4ebe1; color: #17130f; }

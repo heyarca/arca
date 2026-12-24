@@ -70,7 +70,7 @@ export default function ArcaDash() {
     <main style={{ fontFamily: "-apple-system, Pretendard, sans-serif", background: "#0b0d14", color: "#f4f1ea", minHeight: "100vh", padding: "56px 20px" }}>
       <div style={{ maxWidth: 640, margin: "0 auto", display: "grid", gap: 20 }}>
         <div>
-          <p style={{ letterSpacing: 3, fontSize: 11, fontWeight: 800, color: "#ff7a1a", margin: 0 }}>ARCA DASH</p>
+          <p style={{ letterSpacing: 3, fontSize: 11, fontWeight: 800, color: "#ff6000", margin: 0 }}>ARCA DASH</p>
           <h1 style={{ fontSize: 30, margin: "6px 0 4px" }}>베타 승인</h1>
           <p style={{ opacity: 0.6, margin: 0, lineHeight: 1.6 }}>
             신청은 메일·슬랙으로 도착합니다. 여기서 이메일을 넣으면 그 사람 전용 다운로드 링크(HMAC 서명, 기본 14일)가 만들어져요.
@@ -204,7 +204,7 @@ const inputStyle: React.CSSProperties = {
   fontSize: 14,
 };
 const btnStyle: React.CSSProperties = {
-  background: "#ff7a1a",
+  background: "#ff6000",
   color: "#000",
   border: 0,
   padding: "10px 16px",

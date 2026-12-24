@@ -66,7 +66,7 @@ button.meeting-share-chip { min-height: 30px; padding-inline-end: 10px; border: 
 .meeting-pdf-icon { flex: 0 0 auto; width: 28px; height: 34px; }
 .meeting-pdf-icon path { fill: var(--surface); stroke: var(--line2); stroke-width: 1.2; }
 .meeting-pdf-icon .meeting-pdf-fold { fill: var(--surface3); }
-.meeting-pdf-icon text { fill: var(--accent); font: 800 7.5px/1 var(--font); letter-spacing: .02em; }
+.meeting-pdf-icon text { fill: var(--accentText); font: 800 7.5px/1 var(--font); letter-spacing: .02em; }
 .meeting-pdf-text { display: grid; gap: 2px; min-width: 0; }
 .meeting-pdf-text strong { font: 600 14px/19px var(--font); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .meeting-pdf-text small { color: var(--mute); font: 400 12px/16px var(--font); font-variant-numeric: tabular-nums; }
@@ -90,4 +90,4 @@ button.meeting-share-chip { min-height: 30px; padding-inline-end: 10px; border: 
   .meeting-pdf-chip[aria-busy] small { animation: none; }
 }
 .meeting-share-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.meeting-share .text-button { padding: 0; border: 0; background: none; color: var(--accent); font-weight: 600; font-size: inherit; cursor: pointer; }
+.meeting-share .text-button { padding: 0; border: 0; background: none; color: var(--accentText); font-weight: 600; font-size: inherit; cursor: pointer; }

@@ -1,7 +1,20 @@
 import SwiftUI
 import NotchCore
 
-private let ember = Color(red: 0.91, green: 0.34, blue: 0.16)
+private let ember = Color(red: 1, green: 0.376, blue: 0)
+/// Text and glyphs on an ember fill: white is only 3:1 there.
+private let onEmber = Color(red: 0.063, green: 0.067, blue: 0.075)
+
+/// Ember as small text: darker on the light surface, where the key color is only 3:1.
+private struct EmberTextKey: EnvironmentKey {
+    static let defaultValue = ember
+}
+private extension EnvironmentValues {
+    var emberText: Color {
+        get { self[EmberTextKey.self] }
+        set { self[EmberTextKey.self] = newValue }
+    }
+}
 
 /// Flat top that merges with the notch (or the top edge), rounded bottom corners.
 private struct NotchShape: Shape {
@@ -38,6 +51,9 @@ struct NotchView: View {
     private var surface: Color { model.geometry.hasNotch || scheme == .dark ? .black : Color(white: 0.985) }
     private var ink: Color { model.geometry.hasNotch || scheme == .dark ? Color(white: 0.93) : Color(white: 0.1) }
     private var dim: Color { ink.opacity(0.55) }
+    private var emberText: Color {
+        model.geometry.hasNotch || scheme == .dark ? ember : Color(red: 0.722, green: 0.251, blue: 0.047)
+    }
 
     var body: some View {
         let size = model.shapeSize
@@ -64,6 +80,7 @@ struct NotchView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .environment(\.emberText, emberText)
         .onPreferenceChange(PanelHeight.self) { height in
             if height > 0, abs(height - model.panelHeight) > 0.5 { model.panelHeight = height }
         }
@@ -119,7 +136,7 @@ struct NotchView: View {
         } else if snap.needs > 0 {
             Text("\(snap.needs)")
                 .font(.system(size: 11, weight: .bold).monospacedDigit())
-                .foregroundStyle(.white)
+                .foregroundStyle(onEmber)
                 .frame(minWidth: 17, minHeight: 17)
                 .background(ember, in: Capsule())
                 .padding(.leading, model.geometry.hasNotch ? 6 : 0)
@@ -228,7 +245,7 @@ struct NotchView: View {
             if capture != nil, capture?.systemAudio == false {
                 VStack(alignment: .leading, spacing: 3) {
                     Label(copy.micOnlyRecording, systemImage: "mic.fill")
-                        .font(.system(size: 11, weight: .medium)).foregroundStyle(ember)
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(emberText)
                     Text(copy.micOnlyHint)
                         .font(.system(size: 11, weight: .medium)).foregroundStyle(dim)
                 }
@@ -236,7 +253,7 @@ struct NotchView: View {
                 .accessibilityElement(children: .combine)
             }
             if model.recordFailed {
-                Text(copy.recordFailed).font(.system(size: 11, weight: .medium)).foregroundStyle(ember).padding(.leading, 4)
+                Text(copy.recordFailed).font(.system(size: 11, weight: .medium)).foregroundStyle(emberText).padding(.leading, 4)
             }
             if capture != nil, model.snapshotting {
                 Label(copy.snapshotting, systemImage: "camera.fill")
@@ -244,7 +261,7 @@ struct NotchView: View {
             }
             if let flash = model.snapshotFlash {
                 Text(flash ? copy.snapshotSaved : copy.snapshotFailed).font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(flash ? dim : ember).padding(.leading, 4)
+                    .foregroundStyle(flash ? dim : emberText).padding(.leading, 4)
             }
             if capture != nil, model.snapshotNeedsPermission {
                 VStack(alignment: .leading, spacing: 6) {
@@ -310,7 +327,7 @@ struct NotchView: View {
             }
             HStack(spacing: 8) {
                 Button { model.meeting?.answer(listen: true) } label: {
-                    Text(copy.meetingListen).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                    Text(copy.meetingListen).font(.system(size: 12, weight: .semibold)).foregroundStyle(onEmber)
                         .padding(.horizontal, 14).frame(height: 28).background(Capsule().fill(ember))
                 }
                 .buttonStyle(PressStyle())
@@ -341,6 +358,7 @@ struct NotchView: View {
 }
 
 private struct Row: View {
+    @Environment(\.emberText) private var emberText
     let title: String
     let detail: String
     let dot: Color?
@@ -363,7 +381,7 @@ private struct Row: View {
                 if !detail.isEmpty {
                     Text(detail)
                         .font(.system(size: 12, weight: accent ? .semibold : .regular))
-                        .foregroundStyle(accent ? ember : dim)
+                        .foregroundStyle(accent ? emberText : dim)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: 170, alignment: .trailing)
@@ -381,6 +399,7 @@ private struct Row: View {
 
 /// A to-do: a check circle that marks it done, the rest of the row opens where it came from.
 private struct TodoRow: View {
+    @Environment(\.emberText) private var emberText
     let item: TodoItem
     let checked: Bool
     let copy: Copy
@@ -413,7 +432,7 @@ private struct TodoRow: View {
                     if let due = item.overdue ? copy.overdue : item.dueDay.map(copy.due) {
                         Text(due)
                             .font(.system(size: 12, weight: item.overdue ? .semibold : .regular))
-                            .foregroundStyle(item.overdue ? ember : dim)
+                            .foregroundStyle(item.overdue ? emberText : dim)
                             .lineLimit(1)
                     }
                 }
@@ -431,6 +450,7 @@ private struct TodoRow: View {
 
 /// One line to the main chat. Return sends; Escape folds the panel.
 private struct MessageField: View {
+    @Environment(\.emberText) private var emberText
     @ObservedObject var model: NotchModel
     let ink: Color
     let dim: Color
@@ -449,13 +469,13 @@ private struct MessageField: View {
             if let sent = model.sent {
                 Text(sent ? model.copy.sent : model.copy.sendFailed)
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(sent ? dim : ember)
+                    .foregroundStyle(sent ? dim : emberText)
                     .transition(.opacity)
             }
             Button { model.submit() } label: {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(ready ? Color.white : dim)
+                    .foregroundStyle(ready ? onEmber : dim)
                     .frame(width: 22, height: 22)
                     .background(Circle().fill(ready ? ember : ink.opacity(0.1)))
             }

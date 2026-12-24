@@ -130,7 +130,7 @@
 
 /* Needs you: one orange beacon over the head. Failed: a quiet red one. */
 .beacon { display: block; width: 12px; height: 12px; border-radius: 50%; translate: -50% -100%; background: var(--accent);
-  box-shadow: 0 0 0 2px var(--w-room), 0 3px 8px -2px rgb(232 87 42 / 60%); }
+  box-shadow: 0 0 0 2px var(--w-room), 0 3px 8px -2px rgb(255 96 0 / 60%); }
 .beacon::after { content: ""; position: absolute; left: 50%; top: 100%; width: 2px; height: 5px; margin-left: -1px; background: var(--accent); border-radius: 1px; }
 .beacon[data-kind="failed"] { width: 9px; height: 9px; background: #d6453d; box-shadow: 0 0 0 2px var(--w-room); }
 .beacon[data-kind="failed"]::after { display: none; }
@@ -144,7 +144,7 @@ button.floor-chip { cursor: pointer; }
 .floor-chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--mute); }
 .floor-chip b { font-weight: 700; font-variant-numeric: tabular-nums; }
 .floor-chip[data-kind="working"] i { background: var(--live); }
-.floor-chip[data-kind="approval"] { color: var(--accent); }
+.floor-chip[data-kind="approval"] { color: var(--accentText); }
 .floor-chip[data-kind="approval"] i { background: var(--accent); }
 .floor-chip[data-kind="failed"] i { background: #d6453d; }
 .floor-chip[data-kind="more"] { color: var(--dim); }
@@ -223,7 +223,7 @@ button.floor-chip { cursor: pointer; }
 
 /* Two agents that collide (one folder, or the same file): a dashed line between them on the floor. */
 .overlap-lines { position: absolute; display: block; pointer-events: none; overflow: visible; }
-.overlap-lines line { stroke: #e8572a; stroke-width: 2; stroke-dasharray: 5 5; stroke-linecap: round; opacity: .8; }
+.overlap-lines line { stroke: var(--ember); stroke-width: 2; stroke-dasharray: 5 5; stroke-linecap: round; opacity: .8; }
 
 @media (prefers-reduced-motion: no-preference) {
   .mini[data-status="working"] .mini-body { animation: mini-work 1.9s ease-in-out infinite; }

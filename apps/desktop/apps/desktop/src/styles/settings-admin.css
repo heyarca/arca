@@ -29,7 +29,7 @@
 .sa-bar > i { display: block; height: 100%; background: var(--agent); border-radius: 3px; }
 @media (prefers-reduced-motion: no-preference) { .sa-bar > i { transition: width .25s ease-out; } }
 .sa-kbd { display: inline-flex; align-items: center; min-height: 28px; padding: 0 10px; border: 1px solid var(--line2); border-radius: 8px; background: var(--control); color: var(--ink); font: 600 13px/18px var(--font); }
-.sa-kbd[data-recording="true"] { border-color: var(--agent); color: var(--agent); }
+.sa-kbd[data-recording="true"] { border-color: var(--agent); color: var(--accentText); }
 .sa-list { list-style: none; margin: 0; padding: 0; display: grid; }
 .sa-list > li { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 0; border-top: 1px solid var(--line); }
 .sa-list > li:first-child { border-top: 0; }

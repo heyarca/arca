@@ -132,7 +132,7 @@ struct ArcaToastStack: View {
                     withAnimation { toasts.removeAll { $0.id == toast.id } }
                 }
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(ArcaTheme.ember)
+                .foregroundStyle(ArcaTheme.o1)
             } else {
                 Button {
                     withAnimation { toasts.removeAll { $0.id == toast.id } }
