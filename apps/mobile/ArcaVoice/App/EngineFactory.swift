@@ -316,6 +316,10 @@ enum EngineFactory {
     }
 
     /// The downloaded speaker model when there is one, the built-in one if not.
-    static let voiceDiarizer: (any VoiceDiarizer)? =
-        NemotronVoiceDiarizer(folder: { SpeakerModel.installedFolder })
+    static let voiceDiarizer: (any VoiceDiarizer)? = speakerModel
+
+    private static let speakerModel = NemotronVoiceDiarizer(folder: { SpeakerModel.installedFolder })
+
+    /// Gets a newly downloaded speaker model ready for its first recording.
+    static func prepareSpeakerModel() async { try? await speakerModel.prepare() }
 }

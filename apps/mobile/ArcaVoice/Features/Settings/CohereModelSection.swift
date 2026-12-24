@@ -68,6 +68,8 @@ final class SpeechModelDownloads {
             do {
                 try await CohereModelStore.shared.installSpeakers(progress: follow(.speakers))
                 DebugTrace.log("speaker model: installed")
+                await EngineFactory.prepareSpeakerModel()
+                DebugTrace.log("speaker model: ready")
             } catch {
                 DebugTrace.log("speaker model: not installed, next opening tries again (\(error.localizedDescription))")
             }
@@ -94,7 +96,10 @@ final class SpeechModelDownloads {
                     refresh()
                 }
                 // Words without the people who said them are half a transcript.
-                if !speakers { try await CohereModelStore.shared.installSpeakers(progress: follow(.speakers)) }
+                if !speakers {
+                    try await CohereModelStore.shared.installSpeakers(progress: follow(.speakers))
+                    await EngineFactory.prepareSpeakerModel()
+                }
                 SpeakerAutoInstall().declined = false
                 try Task.checkCancellation()
                 // Downloading must never override a later switch to the cloud.

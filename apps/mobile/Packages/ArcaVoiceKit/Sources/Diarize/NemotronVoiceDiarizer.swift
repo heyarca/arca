@@ -71,12 +71,24 @@ public final class NemotronVoiceDiarizer: VoiceDiarizer {
         try await backup.voicePrints(fileURL: fileURL, spans: spans, started: started)
     }
 
-    private static func segments(of fileURL: URL, folder: URL) async throws -> [VoiceSegment] {
+    /// The first load translates the model for this phone's Neural Engine. That
+    /// takes most of a minute on an iPhone 17 Pro, better spent right after
+    /// the download than while somebody waits for notes.
+    public func prepare() async throws {
+        guard let folder = folder() else { return }
+        try await gate.run { _ = try await Self.load(from: folder) }
+    }
+
+    private static func load(from folder: URL) async throws -> (config: Nemotron3Config, models: Nemotron3Models) {
         guard let config = Nemotron3Config.preset(named: preset) else {
             throw Nemotron3Error.modelLoadFailed(preset)
         }
-        let models = try await Nemotron3Models.load(config: config, directory: folder,
-                                                    computeUnits: .cpuAndNeuralEngine)
+        return (config, try await Nemotron3Models.load(config: config, directory: folder,
+                                                       computeUnits: .cpuAndNeuralEngine))
+    }
+
+    private static func segments(of fileURL: URL, folder: URL) async throws -> [VoiceSegment] {
+        let (config, models) = try await load(from: folder)
         let diarizer = Nemotron3Diarizer(config: config, models: models)
         let (source, _) = try AudioSourceFactory().makeDiskBackedSource(from: fileURL, targetSampleRate: 16_000)
         defer { source.cleanup() }
