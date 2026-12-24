@@ -20,9 +20,10 @@ final class RecordingCoordinator {
     private(set) var isInertPreview = false
 
     /// Screenshot-only state: no capture engine, audio session, persistence or network.
-    func prepareInertRecordingPreview(health: CaptureHealth = .capturing) {
+    func prepareInertRecordingPreview(of directoryName: String? = nil, health: CaptureHealth = .capturing) {
         guard phase == .idle, !isStarting else { return }
         isInertPreview = true
+        self.directoryName = directoryName
         captureHealth = health
         startedAt = .now.addingTimeInterval(-1_122)
         micLevel = 0.35
@@ -40,6 +41,7 @@ final class RecordingCoordinator {
     func resetInertRecordingPreview() {
         guard isInertPreview else { return }
         isInertPreview = false
+        directoryName = nil
         startedAt = nil
         micLevel = 0
         finalizedSegments = []
@@ -245,6 +247,8 @@ final class RecordingCoordinator {
             record.onDeviceTranscriptionRaw = localChoice?.rawValue
             record.state = .recording
             record.meetingApp = meetingApp
+            // A killed recording goes on with the people it began with.
+            record.participants = plannedParticipants
             // Provisional assets: ChannelWriter's filenames are known up front.
             // stop() replaces them with what was actually written, and the
             // recovery scan drops any that never materialized.

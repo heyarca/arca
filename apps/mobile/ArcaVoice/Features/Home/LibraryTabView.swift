@@ -108,6 +108,8 @@ struct LibraryTabView: View {
             case "notetaker-live":
                 coordinator.prepareInertRecordingPreview()
                 coordinator.roughNotes = NotetakerPreviews.memo
+            case "recording-row":
+                coordinator.prepareInertRecordingPreview(of: LibraryCraftPreviews.seed(in: modelContext).directoryName)
             #endif
             case "notes": selectedSession = LibraryCraftPreviews.seed(in: modelContext)
             case "recording": coordinator.prepareInertRecordingPreview()

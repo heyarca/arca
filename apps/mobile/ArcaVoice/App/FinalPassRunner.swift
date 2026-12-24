@@ -211,6 +211,9 @@ enum FinalPassRunner {
             : unfinished.isSuspect(dir) ? .suspect(record.createdAt) : .backlog(record.createdAt)
         let notesOnly = engine == nil && owesOnlyNotes(record)
         let userWaits = urgent || announceFailure
+        // One that ran on while the app was updated counts as old. The user has
+        // just stopped it, so a retry must not wait for the yes to the old ones.
+        if userWaits, isHeld(record) { BacklogHold().allow(dir) }
         // Now, not when its turn comes: iOS says yes only while the app is in front.
         if userWaits, !notesOnly, runsHere(record, engine: engine) { BackgroundPass.shared.begin(token) }
         passTasks[dir] = Task { @MainActor in

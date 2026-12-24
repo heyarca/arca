@@ -135,6 +135,19 @@ final class NotetakerUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Report"].exists)
     }
 
+    /// The microphone would go on writing into a folder that is gone.
+    @MainActor func testARecordingCannotBeDeletedWhileItRuns() {
+        launch("recording-row")
+        XCTAssertTrue(app.buttons["notetaker-stop"].waitForExistence(timeout: 8))
+        tap(app.buttons["Back"])
+        let row = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Investor call")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.press(forDuration: 1)
+        let delete = app.buttons["Delete"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        XCTAssertFalse(delete.isEnabled)
+    }
+
     @MainActor func testNotesCanBeTypedWhileRecording() {
         launch("notetaker-live")
         XCTAssertTrue(app.buttons["notetaker-stop"].waitForExistence(timeout: 8))

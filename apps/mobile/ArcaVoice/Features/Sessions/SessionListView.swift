@@ -210,9 +210,13 @@ struct SessionListView: View {
         return out
     }
 
+    private static func isRunning(_ session: RecordingSession) -> Bool {
+        AppServices.shared.coordinator.activeDirectoryName == session.directoryName
+    }
+
     private func delete(_ session: RecordingSession) {
         let accountID = ArcaVoiceApp.activeAccountId
-        guard AccountStore.currentAccountId() == accountID else { return }
+        guard AccountStore.currentAccountId() == accountID, !Self.isRunning(session) else { return }
         let uid = session.directoryName
         FinalPassRunner.cancel(deleting: uid)
         if selection?.persistentModelID == session.persistentModelID { selection = nil }
@@ -286,6 +290,8 @@ struct SessionListView: View {
             Button(role: .destructive) { delete(session) } label: {
                 Label(L("삭제", "Delete"), systemImage: "trash")
             }
+            // The microphone would go on writing into a folder that is gone.
+            .disabled(Self.isRunning(session))
         }
     }
 
