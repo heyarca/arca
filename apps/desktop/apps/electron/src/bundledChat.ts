@@ -1,17 +1,35 @@
 import { readChatSignal, type ChatSignal } from "./chatAlerts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, realpath } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { lstat, mkdir, readFile, readlink, realpath } from "node:fs/promises";
+import { homedir } from "node:os";
+import { delimiter, join, relative, resolve, dirname } from "node:path";
 import { codexDirectory } from "./codexInstall";
 import { searchDirs } from "./providerLogin";
 import { createInterface } from "node:readline";
+
+/**
+ * The folder an account's chat daemon runs in. A December 2026 beta moved it to ~/.arca/u/<n>/state and
+ * left a link behind, and the daemon refuses a linked folder. Follow that link only when the target's
+ * own marker names this account's folder, so no other link can lead one account to another's data.
+ */
+export async function accountState(state: string, home = homedir()): Promise<string> {
+  const linked = await lstat(state).then(stat => stat.isSymbolicLink(), () => false);
+  if (!linked) return state;
+  const refused = new Error("the account's chat folder is a link Arca did not make");
+  const target = resolve(dirname(state), await readlink(state));
+  const users = join(await realpath(home), ".arca", "u");
+  if (!/^[0-9]+\/state$/.test(relative(users, target)) || await realpath(target).catch(() => null) !== target) throw refused;
+  const marker: unknown = await readFile(join(target, ".moved-from"), "utf8").then(JSON.parse).catch(() => null);
+  if (!marker || typeof marker !== "object" || !("from" in marker) || marker.from !== state) throw refused;
+  return target;
+}
 
 export async function startBundledChat(resources: string, profile: string, owner: { userId: string; organizationId: string } | null, onChild: (child: ChildProcess) => void, log: (line: string) => void, notify: (signal: ChatSignal) => void, recordingChanged: () => void) {
   const scope = createHash("sha256").update(owner ? JSON.stringify([owner.organizationId, owner.userId]) : "local").digest("hex");
   // Resolve the OS-provided app data anchor, not the account-specific children.
   await mkdir(profile, { recursive: true, mode: 0o700 });
-  const state = join(await realpath(profile), "chat", scope);
+  const state = await accountState(join(await realpath(profile), "chat", scope));
   await mkdir(state, { recursive: true, mode: 0o700 });
   const bearer = randomBytes(32).toString("hex");
   const child = spawn(join(resources, "harnessd", "arca-harnessd"), [
