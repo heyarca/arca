@@ -943,7 +943,7 @@ ul.highlights { padding: 0; margin: 16px 0 0; }
   --line: rgba(220, 80, 0, 0.24);
   --line-2: rgba(255, 237, 215, 0.16);
   --hairline: rgba(255, 237, 215, 0.08);
-  --accent: #ff7a1a;
+  --accent: #ff6000;
   --accent-deep: #ffedd7;
   --accent-soft: rgba(220, 80, 0, 0.18);
   --copper: #dc5000;
@@ -954,9 +954,9 @@ ul.highlights { padding: 0; margin: 16px 0 0; }
 
 body {
   background:
-    linear-gradient(180deg, rgba(255, 122, 26, 0.08), transparent 480px),
+    linear-gradient(180deg, rgba(255, 96, 0, 0.08), transparent 480px),
     radial-gradient(circle at 84% 12%, rgba(220, 80, 0, 0.18), transparent 28%),
-    radial-gradient(circle at 18% 0%, rgba(255, 122, 26, 0.16), transparent 34%),
+    radial-gradient(circle at 18% 0%, rgba(255, 96, 0, 0.16), transparent 34%),
     #000;
 }
 
@@ -1010,7 +1010,7 @@ body::before {
   right: 0;
   bottom: 0;
   height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(255, 122, 26, 0.75), transparent);
+  background: linear-gradient(90deg, transparent, rgba(255, 96, 0, 0.75), transparent);
 }
 
 .hero-orbit,
@@ -1080,7 +1080,7 @@ body::before {
   height: calc(12px + (var(--scroll, 0) * 46px));
   border-radius: 999px;
   background: linear-gradient(#ffedd7, var(--accent));
-  box-shadow: 0 0 16px rgba(255, 122, 26, 0.5);
+  box-shadow: 0 0 16px rgba(255, 96, 0, 0.5);
   animation: signalEqualize 1.2s ease-in-out infinite;
 }
 
@@ -1103,7 +1103,7 @@ body::before {
 
 .ring-two {
   inset: 18%;
-  border-color: rgba(255, 122, 26, 0.34);
+  border-color: rgba(255, 96, 0, 0.34);
   animation-duration: 12s;
   animation-direction: reverse;
 }
@@ -1130,7 +1130,7 @@ body::before {
   height: 10px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 28px rgba(255, 122, 26, 0.9);
+  box-shadow: 0 0 28px rgba(255, 96, 0, 0.9);
 }
 
 @keyframes orbitspin {
@@ -1162,12 +1162,12 @@ body::before {
   width: min(62%, 260px);
   background:
     radial-gradient(circle at 50% 34%, rgba(255, 237, 215, 0.26), transparent 31%),
-    radial-gradient(circle at 50% 62%, rgba(255, 122, 26, 0.42), transparent 48%),
+    radial-gradient(circle at 50% 62%, rgba(255, 96, 0, 0.42), transparent 48%),
     linear-gradient(145deg, #25150b, #050403 64%);
-  border-color: rgba(255, 122, 26, 0.5);
+  border-color: rgba(255, 96, 0, 0.5);
   box-shadow:
     0 0 0 1px rgba(255, 237, 215, 0.08) inset,
-    0 0 70px rgba(255, 122, 26, 0.36),
+    0 0 70px rgba(255, 96, 0, 0.36),
     0 30px 120px rgba(0, 0, 0, 0.72);
   animation: companionBob 5.5s ease-in-out infinite;
 }
@@ -1218,7 +1218,7 @@ body::before {
 
 .arca-companion .face-wave span {
   background: var(--accent);
-  box-shadow: 0 0 16px rgba(255, 122, 26, 0.72);
+  box-shadow: 0 0 16px rgba(255, 96, 0, 0.72);
 }
 
 .arca-hero-sales .eyebrow,
@@ -1241,7 +1241,7 @@ body::before {
 .arca-hero-sales h1 em {
   color: #ffedd7;
   font-style: normal;
-  text-shadow: 0 0 34px rgba(255, 122, 26, 0.45);
+  text-shadow: 0 0 34px rgba(255, 96, 0, 0.45);
 }
 
 .arca-hero-sales .lede {
@@ -1272,7 +1272,7 @@ body::before {
 
 .hero-actions a:hover {
   transform: translateY(-2px);
-  border-color: rgba(255, 122, 26, 0.72);
+  border-color: rgba(255, 96, 0, 0.72);
 }
 
 .intent-band {
@@ -1317,12 +1317,12 @@ body::before {
 .intent-actions a:first-child {
   background: var(--accent);
   color: #120804;
-  border-color: rgba(255, 122, 26, 0.72);
+  border-color: rgba(255, 96, 0, 0.72);
 }
 
 .intent-actions a:hover {
   transform: translateY(-2px);
-  border-color: rgba(255, 122, 26, 0.72);
+  border-color: rgba(255, 96, 0, 0.72);
 }
 
 .story-band,
@@ -1354,7 +1354,7 @@ body::before {
   border-radius: 34px;
   background:
     linear-gradient(120deg, rgba(255, 237, 215, 0.065), transparent 40%),
-    radial-gradient(circle at 75% 35%, rgba(255, 122, 26, 0.18), transparent 36%),
+    radial-gradient(circle at 75% 35%, rgba(255, 96, 0, 0.18), transparent 36%),
     #070403;
   box-shadow: var(--shadow-lift);
   overflow: hidden;
@@ -1410,7 +1410,7 @@ body::before {
   inset: 50% 4% auto 0;
   height: 1px;
   background: linear-gradient(90deg, transparent, var(--accent), transparent);
-  box-shadow: 0 0 22px rgba(255, 122, 26, 0.7);
+  box-shadow: 0 0 22px rgba(255, 96, 0, 0.7);
 }
 
 .frame-line::after {
@@ -1442,9 +1442,9 @@ body::before {
   border-radius: 50%;
   background:
     radial-gradient(circle, #ffedd7 0 7px, transparent 8px),
-    radial-gradient(circle, rgba(255, 122, 26, 0.78), transparent 54%);
+    radial-gradient(circle, rgba(255, 96, 0, 0.78), transparent 54%);
   border: 1px solid rgba(255, 237, 215, 0.28);
-  box-shadow: 0 0 54px rgba(255, 122, 26, 0.72);
+  box-shadow: 0 0 54px rgba(255, 96, 0, 0.72);
   animation: lensListen 2.6s ease-in-out infinite;
 }
 
@@ -1537,7 +1537,7 @@ body::before {
   height: 10px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 18px rgba(255, 122, 26, 0.65);
+  box-shadow: 0 0 18px rgba(255, 96, 0, 0.65);
   animation: nodePulse 2.4s ease-in-out infinite;
 }
 
@@ -1628,7 +1628,7 @@ body::before {
 .thread-button.active .thread-line {
   transform: scaleX(1.08);
   background: linear-gradient(90deg, transparent, var(--accent));
-  box-shadow: 0 0 18px rgba(255, 122, 26, 0.6);
+  box-shadow: 0 0 18px rgba(255, 96, 0, 0.6);
 }
 
 .thread-button:focus-visible {
@@ -1684,7 +1684,7 @@ body::before {
   border-radius: 32px;
   background:
     radial-gradient(circle at 78% 20%, rgba(220, 80, 0, 0.16), transparent 36%),
-    radial-gradient(circle at 18% 78%, rgba(255, 122, 26, 0.2), transparent 36%),
+    radial-gradient(circle at 18% 78%, rgba(255, 96, 0, 0.2), transparent 36%),
     rgba(255, 237, 215, 0.045);
   box-shadow: var(--shadow-soft);
 }

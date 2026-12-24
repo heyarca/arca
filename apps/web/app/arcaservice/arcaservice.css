@@ -17,7 +17,7 @@
   --line: rgba(220, 80, 0, 0.24);
   --line-2: rgba(255, 237, 215, 0.16);
   --hairline: rgba(255, 237, 215, 0.08);
-  --accent: #ff7a1a;
+  --accent: #ff6000;
   --accent-deep: #ffedd7;
   --accent-soft: rgba(220, 80, 0, 0.18);
   --copper: #dc5000;
@@ -28,9 +28,9 @@
   min-height: 100vh;
   color: var(--ink);
   background:
-    linear-gradient(180deg, rgba(255, 122, 26, 0.08), transparent 480px),
+    linear-gradient(180deg, rgba(255, 96, 0, 0.08), transparent 480px),
     radial-gradient(circle at 84% 12%, rgba(220, 80, 0, 0.18), transparent 28%),
-    radial-gradient(circle at 18% 0%, rgba(255, 122, 26, 0.16), transparent 34%),
+    radial-gradient(circle at 18% 0%, rgba(255, 96, 0, 0.16), transparent 34%),
     #000;
 }
 
@@ -573,7 +573,7 @@
 
 .loop-step--done .loop-step-num {
   background: var(--accent);
-  color: #fff;
+  color: #101113;
 }
 
 .loop-step-num {
@@ -596,7 +596,7 @@
 .loop-step--active .loop-step-num {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: #101113;
 }
 
 .loop-step-body {
@@ -808,14 +808,14 @@
   font-family: var(--serif);
   font-size: clamp(28px, 4vw, 40px);
   font-weight: 500;
-  color: #fff;
+  color: #101113;
   margin: 0 0 16px;
 }
 
 .svc-cta-sub {
   font-size: 16px;
   line-height: 1.65;
-  color: rgba(255,255,255,0.8);
+  color: #101113;
   margin: 0 0 36px;
 }
 
@@ -839,7 +839,7 @@
 
 .svc-btn--primary {
   background: #fff;
-  color: var(--accent);
+  color: #b8400c;
   box-shadow: 0 2px 12px rgba(0,0,0,0.12);
 }
 
@@ -849,12 +849,12 @@
 }
 
 .svc-btn--ghost {
-  border: 1.5px solid rgba(255,255,255,0.5);
-  color: #fff;
+  border: 1.5px solid rgba(16,17,19,0.5);
+  color: #101113;
 }
 
 .svc-btn--ghost:hover {
-  background: rgba(255,255,255,0.1);
+  background: rgba(16,17,19,0.08);
 }
 
 /* ── Footer ──────────────────────────────────────────────── */

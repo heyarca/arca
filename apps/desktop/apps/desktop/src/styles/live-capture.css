@@ -12,7 +12,7 @@
 .meeting-live-warning {
   margin: 0;
   font: 400 12.5px/1.45 var(--font);
-  color: var(--ember);
+  color: var(--o1);
 }
 .meeting-live-stage .meeting-back {
   align-self: flex-start;
@@ -79,7 +79,7 @@
   font: 400 15px/1.6 var(--font);
 }
 .meeting-draft-issue {
-  color: var(--ember);
+  color: var(--o1);
 }
 .meeting-draft-optin {
   display: flex;

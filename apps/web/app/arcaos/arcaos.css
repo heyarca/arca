@@ -16,7 +16,7 @@
   --line: rgba(220, 80, 0, 0.24);
   --line-2: rgba(255, 237, 215, 0.16);
   --hairline: rgba(255, 237, 215, 0.08);
-  --accent: #ff7a1a;
+  --accent: #ff6000;
   --accent-soft: rgba(220, 80, 0, 0.18);
   --copper: #dc5000;
   --copper-soft: rgba(220, 80, 0, 0.16);
@@ -39,7 +39,7 @@
   inset: 0;
   pointer-events: none;
   background:
-    radial-gradient(circle at 50% -10%, rgba(255, 122, 26, 0.14), transparent 44%),
+    radial-gradient(circle at 50% -10%, rgba(255, 96, 0, 0.14), transparent 44%),
     radial-gradient(circle at 12% 88%, rgba(220, 80, 0, 0.1), transparent 34%),
     #050201;
 }
@@ -76,10 +76,10 @@
   padding: 13px 28px;
   cursor: pointer;
   transition: transform 0.25s var(--ease), box-shadow 0.25s var(--ease), opacity 0.2s;
-  box-shadow: 0 8px 28px rgba(255, 122, 26, 0.28);
+  box-shadow: 0 8px 28px rgba(255, 96, 0, 0.28);
 }
 
-.os-cta:hover { transform: translateY(-2px); box-shadow: 0 12px 34px rgba(255, 122, 26, 0.38); }
+.os-cta:hover { transform: translateY(-2px); box-shadow: 0 12px 34px rgba(255, 96, 0, 0.38); }
 .os-cta:disabled { opacity: 0.4; cursor: default; transform: none; }
 .os-cta--sm { font-size: 13px; padding: 10px 20px; border-radius: 11px; }
 .os-cta--zone { background: linear-gradient(180deg, #3b4a74, #25304a); color: var(--ink); box-shadow: 0 8px 28px rgba(37, 48, 74, 0.5); }
@@ -383,7 +383,7 @@
   text-align: center;
 }
 
-.os-reveal-companion { filter: drop-shadow(0 18px 44px rgba(255, 122, 26, 0.2)); }
+.os-reveal-companion { filter: drop-shadow(0 18px 44px rgba(255, 96, 0, 0.2)); }
 
 .os-provider {
   font-family: var(--mono);
@@ -486,7 +486,7 @@
   align-items: center;
 }
 
-.os-hero-companion { flex: none; filter: drop-shadow(0 14px 36px rgba(255, 122, 26, 0.18)); }
+.os-hero-companion { flex: none; filter: drop-shadow(0 14px 36px rgba(255, 96, 0, 0.18)); }
 
 .os-hero-side { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; min-width: 0; }
 
@@ -660,7 +660,7 @@
 .os-segment { display: flex; gap: 10px; font-size: 13px; line-height: 1.6; }
 
 .os-segment-speaker { flex: none; font-weight: 600; font-size: 12px; padding-top: 1px; }
-.os-segment-speaker--0 { color: var(--accent); }
+.os-segment-speaker--0 { color: #ff7a1a; } /* speaker palette, not the key color */
 .os-segment-speaker--1 { color: var(--calm); }
 .os-segment-speaker--2 { color: #b99bff; }
 .os-segment-text { color: var(--ink-2); }

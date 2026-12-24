@@ -29,8 +29,9 @@ enum ArcaTheme {
     // The reference placeholder fails contrast; muted text remains readable.
     static let placeholder = mute
     static let o1 = Color.adaptive(light: 0xB8400C, dark: 0xFF914E)
-    static let ember = Color.adaptive(light: 0xE8590C, dark: 0xFF7A2E)
-    static let emberDeep = Color.adaptive(light: 0xE8590C, dark: 0xFF6000)
+    /// The Arca key color. Small text on light surfaces uses `o1`: this is only 3:1 on white.
+    static let ember = Color(hex: 0xFF6000)
+    static let emberDeep = ember
     static let rec = Color(hex: 0xFF4A1C)
     static let live = Color.adaptive(light: 0x23A55A, dark: 0x4CD98A)
 
@@ -214,7 +215,7 @@ struct ArcaPrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 16.5, weight: .semibold)).tracking(-0.3)
-            .foregroundStyle(.white)
+            .foregroundStyle(Color(hex: 0x101113))
             .frame(maxWidth: .infinity, minHeight: height)
             .background(LinearGradient(colors: [Color(hex: 0xFF8238), ArcaTheme.emberDeep],
                                        startPoint: .top, endPoint: .bottom),
