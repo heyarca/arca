@@ -55,11 +55,14 @@ public struct AppleFileTranscriber: FinalTranscriber {
         // Results come only where somebody speaks, and an hour of quiet has
         // none. How far the engine has listened also says that it works.
         let recording = TranscriptionProgress.recording
+        let length = Double(file.length) / file.fileFormat.sampleRate
         var reported: TimeInterval = 0
         await analyzer.setVolatileRangeChangedHandler { range, _, _ in
-            guard range.end.seconds >= reported + 60 else { return }
+            guard range.end.seconds >= reported + 15 else { return }
             reported = range.end.seconds
-            TranscriptionProgress.$recording.withValue(recording) { TranscriptionProgress.alive() }
+            TranscriptionProgress.$recording.withValue(recording) {
+                TranscriptionProgress.heard(range.end.seconds / max(1, length))
+            }
         }
 
         // Started before the analyzer runs: results stream out as the file is

@@ -29,6 +29,9 @@ public struct VoiceDiarization: Sendable {
 
 /// Splits a channel into voices and embeds clips of speech.
 public protocol VoiceDiarizer: Sendable {
+    /// Whether it may run while the words are still being written. One that
+    /// takes minutes of processor time would slow that down.
+    var worksAlongside: Bool { get }
     func diarize(fileURL: URL) async throws -> VoiceDiarization
     /// - Parameter started: called when the work begins. That can be a while
     ///   after the call, because recordings take turns.
@@ -38,6 +41,8 @@ public protocol VoiceDiarizer: Sendable {
 }
 
 extension VoiceDiarizer {
+    public var worksAlongside: Bool { false }
+
     public func diarize(fileURL: URL, started: @escaping @Sendable () -> Void) async throws -> VoiceDiarization {
         started()
         return try await diarize(fileURL: fileURL)
@@ -167,18 +172,53 @@ public enum VoicePrint {
     }
 }
 
+/// Finds who was talking at a time. An hour has thousands of words and of
+/// stretches of speech, so this keeps its place instead of searching anew.
+/// Ask in the order of time.
+struct VoiceTimeline {
+    private let segments: [VoiceSegment]
+    /// Every segment before this one ended a while ago.
+    private var first = 0
+    private var asked = -TimeInterval.infinity
+
+    init(_ segments: [VoiceSegment]) { self.segments = segments.sorted { $0.start < $1.start } }
+
+    /// - Parameter staying: keeps the word when it was talking as much as anyone.
+    mutating func voice(_ start: TimeInterval, _ end: TimeInterval, staying: String? = nil) -> String? {
+        if start < asked { first = 0 }
+        asked = start
+        // Lines can overlap a little and a gap has a voice on both sides.
+        while first < segments.count, segments[first].end < start - 30 { first += 1 }
+        let near = segments[first...].prefix { $0.start < end + 30 }
+        let cover = SpeakerLabeler.cover(start, end, by: near)
+        if let staying, let most = cover.values.max(), (cover[staying] ?? 0) >= most - 1e-6 { return staying }
+        return SpeakerLabeler.most(cover)
+            ?? SpeakerLabeler.nearestVoice(to: start, end, in: near.isEmpty ? segments : Array(near))
+    }
+}
+
 /// Puts voices onto transcript lines and names them.
 public enum SpeakerLabeler {
     /// The voice that covers most of `start..<end`, if any covers it at all.
     public static func voice(for start: TimeInterval, _ end: TimeInterval,
                              in segments: [VoiceSegment]) -> String? {
+        most(cover(start, end, by: segments))
+    }
+
+    /// Seconds each voice talks in `start..<end`.
+    static func cover(_ start: TimeInterval, _ end: TimeInterval,
+                      by segments: some Sequence<VoiceSegment>) -> [String: TimeInterval] {
         var cover: [String: TimeInterval] = [:]
         let end = max(end, start + 0.01)
         for segment in segments where segment.start < end && start < segment.end {
             cover[segment.voice, default: 0] += min(end, segment.end) - max(start, segment.start)
         }
+        return cover
+    }
+
+    static func most(_ cover: [String: TimeInterval]) -> String? {
         // Ties break on the id so the result does not depend on hash order.
-        return cover.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
+        cover.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
     }
 
     /// For a line no voice covers (a short filler the segmenter skipped):
@@ -215,24 +255,58 @@ public enum SpeakerLabeler {
     /// start order. Turns no voice covers go to the nearest voice in time.
     public static func label(_ turns: [SpeakerTurn], diarization: VoiceDiarization,
                              ownerVoice: String?, ownerName: String) -> [SpeakerTurn] {
-        // Stable on equal starts, so callers can map results back by order.
-        let ordered = turns.enumerated()
-            .sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }
-            .map(\.element)
-        let assigned: [String?] = ordered.map {
-            voice(for: $0.start, $0.end, in: diarization.segments)
-                ?? nearestVoice(to: $0.start, $0.end, in: diarization.segments)
+        let order = turns.indices.sorted { (turns[$0].start, $0) < (turns[$1].start, $1) }
+        let pieces = split(turns, diarization: diarization, ownerVoice: ownerVoice, ownerName: ownerName)
+        return order.flatMap { pieces[$0] }
+    }
+
+    /// The same for each turn on its own, in the order given. A turn whose
+    /// word times are known becomes several where the voice changes inside it.
+    static func split(_ turns: [SpeakerTurn], diarization: VoiceDiarization,
+                      ownerVoice: String?, ownerName: String) -> [[SpeakerTurn]] {
+        var voices = VoiceTimeline(diarization.segments)
+        var pieces = [[SpeakerTurn]](repeating: [], count: turns.count)
+        var heard: [String] = []
+        for index in turns.indices.sorted(by: { (turns[$0].start, $0) < (turns[$1].start, $1) }) {
+            pieces[index] = Self.pieces(of: turns[index], voices: &voices)
+            heard += pieces[index].compactMap(\.voice)
         }
-        let names = Self.names(voicesInOrder: assigned.compactMap { $0 },
-                               ownerVoice: ownerVoice, ownerName: ownerName)
-        return zip(ordered, assigned).map { turn, voice in
-            var turn = turn
-            if let voice, let name = names[voice] {
-                turn.speakerKey = name
-                turn.voice = voice
+        let names = Self.names(voicesInOrder: heard, ownerVoice: ownerVoice, ownerName: ownerName)
+        for index in pieces.indices {
+            for part in pieces[index].indices {
+                if let voice = pieces[index][part].voice, let name = names[voice] {
+                    pieces[index][part].speakerKey = name
+                }
             }
-            return turn
         }
+        return pieces
+    }
+
+    private static func pieces(of turn: SpeakerTurn, voices: inout VoiceTimeline) -> [SpeakerTurn] {
+        guard !turn.words.isEmpty else {
+            var turn = turn
+            turn.voice = voices.voice(turn.start, turn.end) ?? turn.voice
+            return [turn]
+        }
+        var pieces: [SpeakerTurn] = []
+        for word in turn.words {
+            let voice = voices.voice(word.start, word.end, staying: pieces.last?.voice)
+            if var last = pieces.last, last.voice == voice {
+                last.text += " " + word.text
+                last.end = max(last.end, word.end)
+                last.words.append(word)
+                pieces[pieces.count - 1] = last
+            } else {
+                var piece = turn
+                piece.voice = voice
+                piece.text = word.text
+                piece.start = word.start
+                piece.end = word.end
+                piece.words = [word]
+                pieces.append(piece)
+            }
+        }
+        return pieces
     }
 }
 
@@ -241,9 +315,9 @@ public enum SpeakerLabeler {
 /// which runs it over a stored transcript without transcribing again.
 public struct MeetingSpeakerPass: Sendable {
     public struct Result: Sendable {
-        /// One entry per input turn, in input order; nil where the turn was
-        /// the other channel's copy.
-        public var turns: [SpeakerTurn?]
+        /// One entry per input turn, in input order: none where the turn was
+        /// the other channel's copy, several where voices shared it.
+        public var turns: [[SpeakerTurn]]
         public var droppedCopies: Int
         /// Voices heard on the microphone (0 when diarization didn't run).
         public var micVoices: Int
@@ -254,7 +328,7 @@ public struct MeetingSpeakerPass: Sendable {
         public var voicedChannels: Set<CaptureChannel> = []
         public var diarizationError: String?
 
-        public var kept: [SpeakerTurn] { turns.compactMap { $0 } }
+        public var kept: [SpeakerTurn] { turns.flatMap { $0 } }
     }
 
     public var diarizer: (any VoiceDiarizer)?
@@ -272,17 +346,36 @@ public struct MeetingSpeakerPass: Sendable {
         self.timeLimit = timeLimit
     }
 
-    public func run(_ turns: [SpeakerTurn], micFile: URL?, ownerName: String) async -> Result {
+    /// The microphone's voices, being told apart while the words are written.
+    public struct Head: Sendable {
+        fileprivate let task: Task<VoiceDiarization, any Error>
+        fileprivate let begun: AsyncStream<Void>
+        public func cancel() { task.cancel() }
+    }
+
+    /// Nil when the diarizer had better wait for the words.
+    public func headStart(micFile: URL?) -> Head? {
+        guard let diarizer, diarizer.worksAlongside, let micFile else { return nil }
+        let (begun, begin) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        let task = Task {
+            defer { begin.finish() }
+            return try await diarizer.diarize(fileURL: micFile, started: { begin.yield() })
+        }
+        return Head(task: task, begun: begun)
+    }
+
+    /// - Parameter head: what `headStart` gave for the same file.
+    public func run(_ turns: [SpeakerTurn], micFile: URL?, ownerName: String, head: Head? = nil) async -> Result {
         // Dedup keeps order, so the survivors map back by walking both lists.
         let (survivors, kept) = ChannelDedup.dedup(turns)
-        var output: [SpeakerTurn?] = []
+        var output: [[SpeakerTurn]] = []
         var cursor = 0
         for turn in turns {
             if cursor < survivors.count, Self.same(survivors[cursor], turn) {
-                output.append(turn)
+                output.append([turn])
                 cursor += 1
             } else {
-                output.append(nil)
+                output.append([])
             }
         }
         var result = Result(turns: output, droppedCopies: turns.count - survivors.count,
@@ -291,12 +384,15 @@ public struct MeetingSpeakerPass: Sendable {
         // A room copy's leftovers are room sound the mic transcript missed:
         // they belong to whichever voice the mic heard then, not to "Other".
         let channels: Set<CaptureChannel> = kept == .microphone ? [.microphone, .systemAudio] : [.microphone]
-        let micIndices = output.indices.filter { output[$0].map { channels.contains($0.channel) } ?? false }
+        let micIndices = output.indices.filter { output[$0].contains { channels.contains($0.channel) } }
         guard let diarizer, let micFile, !micIndices.isEmpty else { return result }
         let diarization: VoiceDiarization
         do {
             diarization = try await withDeadline(seconds: timeLimit) { restart in
-                try await diarizer.diarize(fileURL: micFile, started: restart)
+                guard let head else { return try await diarizer.diarize(fileURL: micFile, started: restart) }
+                for await _ in head.begun { break }
+                restart()
+                return try await withTaskCancellationHandler { try await head.task.value } onCancel: { head.cancel() }
             }
         } catch {
             result.diarizationError = error.localizedDescription
@@ -308,12 +404,9 @@ public struct MeetingSpeakerPass: Sendable {
         guard voices.count >= 2 else { return result }
         let owner = VoicePrint.ownerVoice(in: diarization.prints, enrolled: ownerPrint)
         result.ownerMatched = owner != nil
-        let micTurns = micIndices.compactMap { output[$0] }
-        let labeled = SpeakerLabeler.label(micTurns, diarization: diarization,
-                                           ownerVoice: owner, ownerName: ownerName)
-        // `label` sorts by start; put the results back where they came from.
-        let order = micIndices.sorted { (output[$0]!.start, $0) < (output[$1]!.start, $1) }
-        for (index, turn) in zip(order, labeled) { output[index] = turn }
+        let pieces = SpeakerLabeler.split(micIndices.flatMap { output[$0] }, diarization: diarization,
+                                          ownerVoice: owner, ownerName: ownerName)
+        for (index, piece) in zip(micIndices, pieces) { output[index] = piece }
         result.turns = output
         result.voicedChannels = channels
         return result

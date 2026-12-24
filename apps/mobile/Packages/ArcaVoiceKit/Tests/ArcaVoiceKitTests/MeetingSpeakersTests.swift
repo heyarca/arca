@@ -159,8 +159,28 @@ private struct FakeDiarizer: VoiceDiarizer {
         #expect(result.micVoices == 2)
         #expect(result.ownerMatched)
         #expect(result.turns.count == 4)
-        #expect(result.turns[1] == nil && result.turns[3] == nil)
+        #expect(result.turns[1].isEmpty && result.turns[3].isEmpty)
         #expect(result.kept.map(\.speakerKey) == ["Speaker 2", "Min"])
+    }
+
+    /// Two people in one sentence: the line is cut where the voice changes,
+    /// and a word nobody was heard on stays with the nearest voice.
+    @Test func aSharedLineIsCutAtTheWord() async {
+        let diarizer = FakeDiarizer(result: VoiceDiarization(
+            segments: [VoiceSegment(voice: "S1", start: 0, end: 2.1), VoiceSegment(voice: "S2", start: 2, end: 6)],
+            prints: [:]))
+        var line = turn("are you coming yes I am", 0, 5, .microphone)
+        line.words = zip(line.text.split(separator: " "), [0.0, 0.7, 1.4, 2.2, 3, 6.5]).map {
+            SpokenWord(text: String($0), start: $1, end: $1 + 0.6)
+        }
+        let result = await MeetingSpeakerPass(diarizer: diarizer, ownerPrint: nil)
+            .run([line, turn("no words here", 7, 8, .microphone)],
+                 micFile: URL(fileURLWithPath: "/dev/null"), ownerName: "Min")
+        #expect(result.turns.map(\.count) == [2, 1])
+        #expect(result.kept.map(\.text) == ["are you coming", "yes I am", "no words here"])
+        #expect(result.kept.map(\.speakerKey) == ["Speaker 1", "Speaker 2", "Speaker 2"])
+        #expect(result.kept[1].start == 2.2)
+        #expect(result.kept[1].words.count == 3)
     }
 
     @Test func oneVoiceLeavesChannelLabels() async {

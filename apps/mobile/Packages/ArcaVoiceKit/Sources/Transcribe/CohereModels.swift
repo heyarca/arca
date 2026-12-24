@@ -66,9 +66,16 @@ public enum CohereAssetError: LocalizedError {
 }
 
 struct CohereAsset: Sendable {
+    /// Its path in the model's folder.
     let name: String
+    /// The folder it has in the repository besides that.
+    var remote = ""
     let bytes: Int
     let sha256: String
+
+    func isIn(_ folder: URL) -> Bool {
+        (try? folder.appendingPathComponent(name).resourceValues(forKeys: [.fileSizeKey]).fileSize) == bytes
+    }
 
     func verify(_ file: URL) throws {
         guard try file.resourceValues(forKeys: [.fileSizeKey]).fileSize == bytes else {
@@ -87,7 +94,15 @@ struct CohereAsset: Sendable {
     }
 }
 
-extension CohereModel {
+/// One downloadable model: where it comes from and what has to arrive.
+struct ModelFiles: Sendable {
+    let folder: URL
+    let baseURL: URL
+    let assets: [CohereAsset]
+
+    /// Only fully verified directories are published to this path.
+    var installed: Bool { assets.allSatisfy { $0.isIn(folder) } }
+
     func fits(bytesAvailable: Int64) -> Bool {
         let required = assets.reduce(0) { $0 + $1.bytes } + 512 * 1_024 * 1_024
         return bytesAvailable >= Int64(required)
@@ -99,47 +114,85 @@ extension CohereModel {
         guard let filesystem else { return false }
         return fits(bytesAvailable: filesystem)
     }
+}
+
+extension CohereModel {
+    var files: ModelFiles {
+        ModelFiles(folder: folder, baseURL: baseURL, assets: assets + (self == .full ? [Self.wordTimes] : []))
+    }
+
+    /// What the large model's word times need. A download without it still
+    /// transcribes, so its absence doesn't make an earlier one count as missing.
+    static let wordTimes = CohereAsset(name: "alignment.json", bytes: 599_106,
+                                       sha256: "8d9588869cf05c4244e33fd797fafb38677d30ff9fc18f27f50a805d228551f3")
+
+    static func timesWords(in folder: URL) -> Bool { wordTimes.isIn(folder) }
+
+    /// Whether an installed model can say when each word was spoken.
+    var timesWords: Bool { self == .nano || Self.timesWords(in: folder) }
 
     var revision: String {
         switch self {
-        case .nano: "e8dfa935828fb05f1bd5cb79ab25fa544ba460f4"
+        case .nano: "e7abe35295a4d6e7cea3d8c81655f7223f10b31f"
         case .full: "28653b354d35fb964ddb6d894d9990d6422f0dc0"
         }
     }
 
     var baseURL: URL {
         let repository = self == .nano
-            ? "mmimazin/cohere-transcribe-2.0-nano-ios" : "Muesli-HQ/cohere-transcribe-2.0-metal-q8q4"
-        let prefix = self == .nano ? "8bit/" : ""
+            ? "FluidInference/cohere-transcribe-2.0-nano-coreml" : "Muesli-HQ/cohere-transcribe-2.0-metal-q8q4"
+        let prefix = self == .nano ? "q8/" : ""
         return URL(string: "https://huggingface.co/\(repository)/resolve/\(revision)/\(prefix)")!
     }
 
-    var assets: [CohereAsset] {
-        [
-            CohereAsset(name: "index.json", bytes: self == .nano ? 93_690 : 181_231,
-                        sha256: self == .nano
-                            ? "af3daac0b9a218d74a8322bbe0f0896d6de3fcbc5a801ad195973d39fe0bb9e0"
-                            : "2d61820cee343bec6c8cc7f587ccc87dd4fb8d1ba2fa9dd4dc4095bdf3ce2838"),
-            CohereAsset(name: "vocab.json", bytes: 170_589,
-                        sha256: "71fdbd5e26b07d5310d59ab46e3dda6e2bc9f143e9ed21a4c47b14ab1604517e"),
-            CohereAsset(name: "weights.bin", bytes: weightsSize,
-                        sha256: self == .nano
-                            ? "611d35c61de34ddea2b4671a5b60ee4dd01d93dd563df1a953e6f509bd55629e"
-                            : "86679bb806e381f26bdfd236b4a13e85e1845bccf8cea9a63557d2a0a9503a36")
-        ]
-    }
+    var assets: [CohereAsset] { self == .nano ? Self.nanoAssets : Self.fullAssets }
+
+    private static let fullAssets = [
+        CohereAsset(name: "index.json", bytes: 181_231,
+                    sha256: "2d61820cee343bec6c8cc7f587ccc87dd4fb8d1ba2fa9dd4dc4095bdf3ce2838"),
+        CohereAsset(name: "vocab.json", bytes: 170_589,
+                    sha256: "71fdbd5e26b07d5310d59ab46e3dda6e2bc9f143e9ed21a4c47b14ab1604517e"),
+        CohereAsset(name: "weights.bin", bytes: CohereModel.full.weightsSize,
+                    sha256: "86679bb806e381f26bdfd236b4a13e85e1845bccf8cea9a63557d2a0a9503a36"),
+    ]
+
+    /// The fourth decoder: on an iPhone 12 mini the fifth takes 60% longer.
+    private static let nanoAssets = [
+        CohereAsset(name: "alignment_tokenizer.json", bytes: 1_639_617,
+                    sha256: "f8cc0473d6eddf38289a2084c3a12bbf211911ff95819fe5f3ee43c113bb1587"),
+        CohereAsset(name: "vocab.json", bytes: 322_131,
+                    sha256: "43439bf10b6818ed8df748a119abd0c8bd8d4d783baf5fa470d3a16903311076"),
+        CohereAsset(name: "cohere_alignment_head.mlmodelc/analytics/coremldata.bin", bytes: 243,
+                    sha256: "80194757ad5bf93ade57a102ee9c1dd9af4537eb0d7090d47fcd88b0c2100f4f"),
+        CohereAsset(name: "cohere_alignment_head.mlmodelc/coremldata.bin", bytes: 738,
+                    sha256: "3477c0b78200a83872070a506e9dd0ab75118866750d23a3dccd5e35e4960abe"),
+        CohereAsset(name: "cohere_alignment_head.mlmodelc/model.mil", bytes: 55_308,
+                    sha256: "7574ddbac4741b9bcd635998a5f2f1111e0d191db3e5e971de5c6fc900e54561"),
+        CohereAsset(name: "cohere_alignment_head.mlmodelc/weights/weight.bin", bytes: 53_796_416,
+                    sha256: "f7d7d7f7b0554a406c1955d85b8a018df8e9460b08c18aae1d60f19a93540f2e"),
+        CohereAsset(name: "cohere_decoder_cache_external_v4.mlmodelc/analytics/coremldata.bin", bytes: 243,
+                    sha256: "a41164899ccfa5303fe62d87796f4bf5df43bb415d72abc46f7b88c8b9d0cb08"),
+        CohereAsset(name: "cohere_decoder_cache_external_v4.mlmodelc/coremldata.bin", bytes: 1_127,
+                    sha256: "00c43be36ed504cc3a3b32c1e7b16e8ed41c9d8e55fdcf4a16f7def5a191cbba"),
+        CohereAsset(name: "cohere_decoder_cache_external_v4.mlmodelc/model.mil", bytes: 193_766,
+                    sha256: "e01bc229146924fb5a8f5aa72f104dfd263ebe360189cc4a99815296ce29d386"),
+        CohereAsset(name: "cohere_decoder_cache_external_v4.mlmodelc/weights/weight.bin", bytes: 167_981_120,
+                    sha256: "466109cd7329c4c821a9dcd6fe100280aa07a64c7f2882a40788243d6403417f"),
+        CohereAsset(name: "cohere_encoder_v3.mlmodelc/analytics/coremldata.bin", bytes: 243,
+                    sha256: "c467108ec9242bedfdc18019cd433fd7af1aeaeee579b1ca7282f7cb78cc0287"),
+        CohereAsset(name: "cohere_encoder_v3.mlmodelc/coremldata.bin", bytes: 758,
+                    sha256: "a8a91233101c67e7cf5b20651960075b78cb84ddfefe5ddcbf2ff364c1505192"),
+        CohereAsset(name: "cohere_encoder_v3.mlmodelc/model.mil", bytes: 1_276_775,
+                    sha256: "f3e39a468d1056b3aaab655dc1d4a56fc51052c50f5ca75c647e4e72e7b1461a"),
+        CohereAsset(name: "cohere_encoder_v3.mlmodelc/weights/weight.bin", bytes: 359_977_728,
+                    sha256: "6c7432dab450c7ada136c3b7efaceaac68cbddfba32c0cf664b07e79c8229475"),
+    ]
 
     public var folder: URL {
         URL.applicationSupportDirectory.appending(path: "SpeechModels/\(rawValue)-\(revision)", directoryHint: .isDirectory)
     }
 
-    /// Only fully verified directories are published to this path.
-    public var installed: Bool {
-        assets.allSatisfy { asset in
-            let url = folder.appendingPathComponent(asset.name)
-            return (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) == asset.bytes
-        }
-    }
+    public var installed: Bool { ModelFiles(folder: folder, baseURL: baseURL, assets: assets).installed }
 }
 
 public actor CohereModelStore {
@@ -152,7 +205,50 @@ public actor CohereModelStore {
         guard !model.installed else { return }
         installing = true
         defer { installing = false }
+        try await install(model.files, progress: progress)
+        // The first start translates the model for this phone's Neural Engine.
+        // Better now than when a recording waits for it.
+        if model == .nano { try? await NanoDecoder.shared.prepare(from: model.folder) }
+    }
 
+    /// The speaker model, and the word times that a Cohere model from an
+    /// earlier download lacks.
+    public func installSpeakers(progress: @escaping @Sendable (Double) -> Void) async throws {
+        guard !installing else { throw CohereAssetError.busy }
+        installing = true
+        defer { installing = false }
+        for model in CohereModel.allCases where model.installed && !model.timesWords {
+            let file = model.folder.deletingLastPathComponent().appendingPathComponent(".incoming-words")
+            try? FileManager.default.removeItem(at: file)
+            defer { try? FileManager.default.removeItem(at: file) }
+            try await Self.fetch(CohereModel.wordTimes, from: model.baseURL, to: file)
+            let place = model.folder.appendingPathComponent(CohereModel.wordTimes.name)
+            try? FileManager.default.removeItem(at: place)
+            try FileManager.default.moveItem(at: file, to: place)
+        }
+        if !SpeakerModel.files.installed { try await install(SpeakerModel.files, progress: progress) }
+    }
+
+    public func removeSpeakers() throws {
+        guard !installing else { throw CohereAssetError.busy }
+        guard FileManager.default.fileExists(atPath: SpeakerModel.files.folder.path) else { return }
+        try FileManager.default.removeItem(at: SpeakerModel.files.folder)
+    }
+
+    private static func fetch(_ asset: CohereAsset, from base: URL, to file: URL,
+                              progress: (@Sendable (Double) -> Void)? = nil) async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.allowsCellularAccess = false
+        config.allowsExpensiveNetworkAccess = false
+        config.timeoutIntervalForResource = 3_600
+        try Task.checkCancellation()
+        let transfer = ModelTransfer(file: file, size: asset.bytes, progress: progress)
+        try await transfer.fetch(base.appendingPathComponent(asset.remote + asset.name), configuration: config)
+        try Task.checkCancellation()
+        try asset.verify(file)
+    }
+
+    private func install(_ model: ModelFiles, progress: @escaping @Sendable (Double) -> Void) async throws {
         let fm = FileManager.default
         var root = model.folder.deletingLastPathComponent()
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
@@ -170,19 +266,12 @@ public actor CohereModelStore {
         try fm.createDirectory(at: staging, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: staging) }
 
-        let config = URLSessionConfiguration.ephemeral
-        config.allowsCellularAccess = false
-        config.allowsExpensiveNetworkAccess = false
-        config.timeoutIntervalForResource = 3_600
+        let largest = model.assets.max { $0.bytes < $1.bytes }?.name
         for asset in model.assets {
-            try Task.checkCancellation()
-            let url = model.baseURL.appendingPathComponent(asset.name)
             let file = staging.appendingPathComponent(asset.name)
-            let transfer = ModelTransfer(file: file, size: asset.bytes,
-                                         progress: asset.name == "weights.bin" ? progress : nil)
-            try await transfer.fetch(url, configuration: config)
-            try Task.checkCancellation()
-            try asset.verify(file)
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try await Self.fetch(asset, from: model.baseURL, to: file,
+                                 progress: asset.name == largest ? progress : nil)
         }
         try Task.checkCancellation()
         if fm.fileExists(atPath: model.folder.path) {
@@ -197,6 +286,7 @@ public actor CohereModelStore {
         installing = true
         defer { installing = false }
         await CohereDecoder.shared.unload()
+        await NanoDecoder.shared.unload()
         guard FileManager.default.fileExists(atPath: model.folder.path) else { return }
         try FileManager.default.removeItem(at: model.folder)
     }

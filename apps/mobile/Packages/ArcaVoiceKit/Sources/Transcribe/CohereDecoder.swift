@@ -1,3 +1,4 @@
+import ArcaVoiceCore
 import Foundation
 import Metal
 import Synchronization
@@ -11,12 +12,13 @@ import UIKit
 public enum CohereModel: String, CaseIterable, Sendable {
     case nano, full
 
-    public var weightsSize: Int { self == .nano ? 484_884_480 : 2_192_146_432 }
+    public var weightsSize: Int { self == .nano ? 359_977_728 : 2_192_146_432 }
 
     public var supported: Bool {
         #if targetEnvironment(simulator)
         return false
         #else
+        if self == .nano { return NanoDecoder.available }
         guard #available(iOS 26, macOS 26, *), let gpu = MTLCreateSystemDefaultDevice() else { return false }
         return gpu.supportsFamily(.apple9) && gpu.maxBufferLength >= weightsSize
         #endif
@@ -83,8 +85,8 @@ final class CohereActivity: Sendable {
     }
 }
 
-/// One GPU owner for both passes. Switching models releases the old mapping
-/// before opening the next. No inference runs on the audio or main thread.
+/// One GPU owner for the large model; Nano goes on to `NanoDecoder`. No
+/// inference runs on the audio or main thread.
 public actor CohereDecoder {
     public static let shared = CohereDecoder()
     public enum Unavailable: Error { case unsupported, resources, inactive }
@@ -142,13 +144,17 @@ public actor CohereDecoder {
 
     public func prepare(_ model: CohereModel, from folder: URL,
                         allowed: @MainActor @Sendable () -> Bool) async throws {
+        if model == .nano { return try await NanoDecoder.shared.prepare(from: folder) }
         let ticket = try await CohereActivity.current(allowed: allowed)
         _ = try load(model, from: folder, ticket: ticket)
         releaseWhenIdle()
     }
 
-    func decode(_ input: [Float], language: String, model: CohereModel, folder: URL,
-                allowed: @MainActor @Sendable () -> Bool) async throws -> String {
+    func decode(_ input: [Float], language: String, model: CohereModel, folder: URL, timed: Bool = false,
+                allowed: @MainActor @Sendable () -> Bool) async throws -> CohereReply {
+        if model == .nano {
+            return try await NanoDecoder.shared.decode(input, language: language, folder: folder, timed: timed)
+        }
         let ticket: CohereActivity.Ticket
         do {
             ticket = try await CohereActivity.current(allowed: allowed)
@@ -160,7 +166,13 @@ public actor CohereDecoder {
             let engine = try load(model, from: folder, ticket: ticket)
             defer { releaseWhenIdle() }
             let result = try autoreleasepool {
-                try engine.transcribe(input, mode: .verbatim, language: language).text
+                // Chinese and Japanese have no word times, and a download
+                // from before the app asked for them lacks a file.
+                let timed = timed && !["zh", "ja"].contains(language) && CohereModel.timesWords(in: folder)
+                let reply = try engine.transcribe(input, mode: .verbatim, language: language, timestamps: timed)
+                return CohereReply(text: reply.text, words: reply.words.map {
+                    SpokenWord(text: $0.text, start: $0.start, end: $0.end)
+                })
             }
             try Task.checkCancellation()
             try ticket.check()
@@ -184,9 +196,9 @@ extension CohereTranscriber {
     public init(model: CohereModel, folder: URL, language: String, resumedOffset: Double = 0,
                 previewPaused: @escaping @Sendable (Bool) -> Void = { _ in },
                 allowed: @escaping @MainActor @Sendable () -> Bool) {
-        self.init(language: language, resumedOffset: resumedOffset, previewPaused: previewPaused) { samples, code in
-            try await CohereDecoder.shared.decode(samples, language: code, model: model,
-                                                   folder: folder, allowed: allowed)
+        self.init(language: language, resumedOffset: resumedOffset, previewPaused: previewPaused) { samples, code, timed in
+            try await CohereDecoder.shared.decode(samples, language: code, model: model, folder: folder,
+                                                  timed: timed, allowed: allowed)
         }
     }
 }

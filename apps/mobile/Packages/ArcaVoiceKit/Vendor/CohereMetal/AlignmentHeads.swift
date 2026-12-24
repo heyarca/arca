@@ -37,8 +37,8 @@ final class AlignmentHeads {
     private let ctcW, ctcB, encW, encB, sub, melW, melB, clsW, clsB: Int
 
     init(gpu: GPU, model: Model) throws {
-        guard model.config.encoder.dim == 768 else {
-            throw EngineError.badModel("word timestamps and forced alignment support Nano only")
+        guard [768, 1280].contains(model.config.encoder.dim) else {
+            throw EngineError.badModel("word timestamps and forced alignment support Nano and 2B only")
         }
         guard let align = try JSONDecoder().decode(Index.self, from: Data(contentsOf: model.folder.appendingPathComponent("index.json"))).config.align,
               model.entries["align.ctc.w"] != nil else {

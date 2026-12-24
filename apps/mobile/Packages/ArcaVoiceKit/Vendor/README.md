@@ -20,5 +20,6 @@ clip before it.
 All command buffers, including initialization and beam search, go through
 the engine's submission closure. The iOS client binds it to an active
 foreground generation. A lock invalidates old submissions even after unlock.
+Word timestamps also accept 2B's encoder width.
 A failed Metal buffer allocation reports resource pressure separately from
 invalid files and shader failures. The app uses the default GPU encoder.

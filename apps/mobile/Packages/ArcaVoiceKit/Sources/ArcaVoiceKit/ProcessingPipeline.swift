@@ -138,6 +138,8 @@ public struct ProcessingPipeline: Sendable {
         // separate until they have run — grouping first would glue two
         // people's lines together.
         let groupSegments = speakerAttributor == nil && speakerPass == nil
+        let voices = speakerPass?.headStart(micFile: files[.microphone])
+        defer { voices?.cancel() }
         let outcomes = await withTaskGroup(of: ChannelOutcome.self) { group in
             for (channel, url) in files {
                 let transcriber = finalTranscriber
@@ -237,7 +239,8 @@ public struct ProcessingPipeline: Sendable {
         var attributionError: String?
         if source == .finalPass, let speakerPass {
             let all = channelTurns.values.flatMap { $0 }.sorted { $0.start < $1.start }
-            let result = await speakerPass.run(all, micFile: files[.microphone], ownerName: ownerName)
+            let result = await speakerPass.run(all, micFile: files[.microphone], ownerName: ownerName,
+                                               head: voices)
             try Task.checkCancellation()
             droppedCopies = result.droppedCopies
             micVoices = result.micVoices
@@ -342,12 +345,33 @@ public struct ProcessingPipeline: Sendable {
             // Whisper sometimes returns half a minute of back-and-forth as one
             // segment, and attribution can only name whole lines — so for it,
             // lines are sentences.
+            let words = grouped ? [] : SpokenWord.fit(segment.words, to: text,
+                                                      within: segment.start...max(segment.start, segment.end))
+            if !words.isEmpty {
+                return sentences(words).map {
+                    SpeakerTurn(speakerKey: key, text: $0.map(\.text).joined(separator: " "),
+                                start: $0[0].start, end: max($0[0].start, $0[$0.count - 1].end), channel: channel,
+                                voice: segment.speakerLabel, words: $0)
+                }
+            }
             let pieces = grouped ? [(text, segment.start, segment.end)]
                 : sentences(text, start: segment.start, end: segment.end)
             return pieces.map { SpeakerTurn(speakerKey: key, text: $0.0, start: $0.1, end: $0.2, channel: channel,
                                             voice: segment.speakerLabel) }
         }
         return grouped ? Self.grouped(turns) : turns
+    }
+
+    private static let sentenceEnds: Set<Character> = [".", "?", "!", "。", "？", "！"]
+
+    /// Splits after the words that end a sentence.
+    static func sentences(_ words: [SpokenWord]) -> [[SpokenWord]] {
+        var parts: [[SpokenWord]] = [[]]
+        for word in words {
+            parts[parts.count - 1].append(word)
+            if let last = word.text.last, sentenceEnds.contains(last) { parts.append([]) }
+        }
+        return parts.filter { !$0.isEmpty }
     }
 
     /// Splits at sentence ends, sharing out the time by length.
@@ -358,7 +382,7 @@ public struct ProcessingPipeline: Sendable {
         let characters = Array(text)
         for (index, character) in characters.enumerated() {
             current.append(character)
-            let atBoundary = ".?!。？！".contains(character)
+            let atBoundary = sentenceEnds.contains(character)
                 && (index + 1 == characters.count || characters[index + 1].isWhitespace)
             if atBoundary {
                 let piece = current.trimmingCharacters(in: .whitespaces)
@@ -402,6 +426,7 @@ public struct ProcessingPipeline: Sendable {
                last.channel == turn.channel, last.voice == turn.voice, turn.start - last.end < 2.0 {
                 last.text += " " + turn.text
                 last.end = max(last.end, turn.end)
+                last.words = []
                 result[result.count - 1] = last
             } else {
                 result.append(turn)

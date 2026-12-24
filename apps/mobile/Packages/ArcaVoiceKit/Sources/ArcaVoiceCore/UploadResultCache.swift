@@ -182,11 +182,17 @@ public enum TranscriptionProgress {
     }
 
     private static let progressObserver = Mutex<(@Sendable (URL, Int, Int) -> Void)?>(nil)
+    private static let heardObserver = Mutex<(@Sendable (URL, Double) -> Void)?>(nil)
     private static let answerObserver = Mutex<(@Sendable (URL, Answer) -> Void)?>(nil)
     /// `(audio file, chunks done, chunks total)`, from any thread.
     public static var sink: (@Sendable (URL, Int, Int) -> Void)? {
         get { progressObserver.withLock { $0 } }
         set { progressObserver.withLock { $0 = newValue } }
+    }
+    /// `(audio file, part of it listened to on this device)`, from any thread.
+    public static var listening: (@Sendable (URL, Double) -> Void)? {
+        get { heardObserver.withLock { $0 } }
+        set { heardObserver.withLock { $0 = newValue } }
     }
     /// `(audio file, answer)`, from any thread. Only what the server said just
     /// now: `sink` counts chunks from the cache as done, too.
@@ -206,6 +212,13 @@ public enum TranscriptionProgress {
     /// stage looks the same as one that hangs.
     public static func alive() {
         if let recording { sink?(recording, 0, 0) }
+    }
+
+    /// How much of the recording this device has listened to, 0 to 1. Also a
+    /// sign of life.
+    public static func heard(_ part: Double) {
+        alive()
+        if let recording { listening?(recording, min(1, max(0, part))) }
     }
 
     public static func answered(_ answer: Answer) {

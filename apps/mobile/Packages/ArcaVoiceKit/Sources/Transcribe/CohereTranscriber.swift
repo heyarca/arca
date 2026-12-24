@@ -2,10 +2,18 @@ import AVFoundation
 import ArcaVoiceCore
 import Foundation
 
+/// What the model wrote for one clip. The words count from the clip's start
+/// and are empty when nobody asked for their times.
+struct CohereReply: Sendable {
+    var text: String
+    var words: [SpokenWord] = []
+}
+
 /// The file pass always starts from saved audio. Live results are drafts, so
 /// a slow preview or a suspended GPU cannot truncate the recording.
 public struct CohereTranscriber: LiveTranscriber, FinalTranscriber {
-    typealias Decode = @Sendable ([Float], String) async throws -> String
+    /// Samples, language, and whether to time the words.
+    typealias Decode = @Sendable ([Float], String, Bool) async throws -> CohereReply
     private let decode: Decode
     private let language: String
     private let resumedOffset: Double
@@ -21,18 +29,34 @@ public struct CohereTranscriber: LiveTranscriber, FinalTranscriber {
         self.resumedOffset = resumedOffset
     }
 
-    private func text(_ samples: [Float]) async throws -> String {
+    init(language: String, resumedOffset: Double = 0,
+         previewPaused: @escaping @Sendable (Bool) -> Void = { _ in },
+         decode: @escaping @Sendable ([Float], String) async throws -> String) {
+        self.init(language: language, resumedOffset: resumedOffset, previewPaused: previewPaused) { samples, code, _ in
+            CohereReply(text: try await decode(samples, code))
+        }
+    }
+
+    private func reply(_ samples: [Float], timed: Bool) async throws -> CohereReply {
         try Task.checkCancellation()
         var audio = CohereSpeechWindow.leveled(samples)
+        var lead = 0.0
         if CohereSpeechWindow.isDoubtful(samples) {
             // The model likes to write "Okay." or "Yeah." for a breath. With
             // silence around the sound it writes a word only if there is one.
             let silence = [Float](repeating: 0, count: 8_000)
             audio = silence + audio + silence
+            lead = Double(silence.count) / 16_000
         }
-        let words = try await decode(audio, language)
+        var reply = try await decode(audio, language, timed)
         try Task.checkCancellation()
-        return words.trimmingCharacters(in: .whitespacesAndNewlines)
+        reply.text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let length = Double(samples.count) / 16_000
+        for index in reply.words.indices {
+            reply.words[index].start = min(length, max(0, reply.words[index].start - lead))
+            reply.words[index].end = min(length, max(0, reply.words[index].end - lead))
+        }
+        return reply
     }
 
     /// The model may write only one of two languages in a clip, so a reply in
@@ -40,22 +64,27 @@ public struct CohereTranscriber: LiveTranscriber, FinalTranscriber {
     /// short for the speech. Listen again in two parts, and keep them only if
     /// they say clearly more.
     private func segments(_ clip: CohereSpeechWindow.Clip) async throws -> [Transcript.Segment] {
-        let words = try await text(clip.samples)
-        guard !words.isEmpty else { return [] }
-        var best = [Transcript.Segment(text: words, start: clip.start, end: clip.end)]
+        func segment(_ reply: CohereReply, _ start: Double, _ end: Double) -> Transcript.Segment {
+            Transcript.Segment(text: reply.text, start: start, end: end, words: reply.words.map {
+                SpokenWord(text: $0.text, start: start + $0.start, end: start + $0.end)
+            })
+        }
+        let whole = try await reply(clip.samples, timed: true)
+        guard !whole.text.isEmpty else { return [] }
+        var best = [segment(whole, clip.start, clip.end)]
         guard clip.samples.count >= 4 * 16_000 else { return best }
         let leveled = CohereSpeechWindow.leveled(clip.samples)
-        let said = CohereSpeechWindow.secondsToSay(words)
+        let said = CohereSpeechWindow.secondsToSay(whole.text)
         guard said < 0.9 * CohereSpeechWindow.voiced(leveled) else { return best }
         var most = 1.2 * said
         for cut in CohereSpeechWindow.quietPoints(leveled, count: 2) {
-            let first = try await text(Array(clip.samples[..<cut]))
-            let second = try await text(Array(clip.samples[cut...]))
-            let both = CohereSpeechWindow.secondsToSay(first + second)
+            let first = try await reply(Array(clip.samples[..<cut]), timed: true)
+            let second = try await reply(Array(clip.samples[cut...]), timed: true)
+            let both = CohereSpeechWindow.secondsToSay(first.text + second.text)
             guard both > most else { continue }
             most = both
             let middle = clip.start + Double(cut) / 16_000
-            best = [.init(text: first, start: clip.start, end: middle), .init(text: second, start: middle, end: clip.end)]
+            best = [segment(first, clip.start, middle), segment(second, middle, clip.end)]
         }
         return best.filter { !$0.text.isEmpty }
     }
@@ -71,7 +100,7 @@ public struct CohereTranscriber: LiveTranscriber, FinalTranscriber {
                     func emit(_ clip: CohereSpeechWindow.Clip) async throws {
                         let words: String
                         do {
-                            words = try await text(clip.samples)
+                            words = try await reply(clip.samples, timed: false).text
                         } catch let reason as CohereDecoder.Unavailable where reason != .unsupported {
                             // Do not end the capture stream when the phone locks.
                             if !paused { previewPaused(true) }
@@ -123,7 +152,7 @@ public struct CohereTranscriber: LiveTranscriber, FinalTranscriber {
         var frames = 0
         func emit(_ clip: CohereSpeechWindow.Clip) async throws {
             segments += try await self.segments(clip)
-            TranscriptionProgress.alive()
+            TranscriptionProgress.heard(Double(file.framePosition) / Double(max(1, file.length)))
         }
         while file.framePosition < file.length {
             try Task.checkCancellation()

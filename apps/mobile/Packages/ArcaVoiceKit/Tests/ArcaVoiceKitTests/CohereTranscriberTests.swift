@@ -97,6 +97,38 @@ struct CohereTranscriberTests {
         #expect(transcript.segments.last?.end == 6)
     }
 
+    /// Words count from the start of the recording, also behind a pause and
+    /// behind the silence put around a sound that may be a breath.
+    @Test func wordsKeepTheirPlaceInTheRecording() async throws {
+        let voice = [Float](repeating: 0.03, count: 40_000), pause = [Float](repeating: 0, count: rate / 2)
+        let location = try saved(voice + pause + breath(seconds: 0.4, level: 0.01))
+        defer { try? FileManager.default.removeItem(at: location) }
+        let recognizer = CohereTranscriber(language: "en") { samples, _, timed in
+            #expect(timed)
+            let padded = samples.prefix(8_000).allSatisfy { $0 == 0 }
+            return CohereReply(text: "one two", words: [
+                SpokenWord(text: "one", start: padded ? 0.5 : 0.1, end: padded ? 0.7 : 0.4),
+                SpokenWord(text: "two", start: padded ? 0.8 : 0.5, end: 9)])
+        }
+        let segments = try await recognizer.transcribe(fileURL: location, channel: .microphone, hints: .init()).segments
+        #expect(segments.count == 2)
+        for segment in segments {
+            #expect(segment.words.map(\.text) == ["one", "two"])
+            #expect(segment.words.allSatisfy { $0.start >= segment.start && $0.end <= segment.end + 1e-9 })
+        }
+        #expect(abs((segments.first?.words.first?.start ?? 0) - 0.1) < 1e-9)
+        #expect(abs((segments.last?.words.first?.start ?? 0) - (segments.last?.start ?? 1)) < 1e-9)
+    }
+
+    @Test func captionsDoNotAskForWordTimes() async throws {
+        let recognizer = CohereTranscriber(language: "en") { _, _, timed in
+            #expect(!timed)
+            return CohereReply(text: "caption")
+        }
+        let events = try await results([audio([Float](repeating: 0.1, count: 40_000), at: 0)], using: recognizer)
+        #expect(events.last?.text == "caption")
+    }
+
     fileprivate func saved(_ samples: [Float]) throws -> URL {
         let location = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).caf")
         let buffer = try audio(samples, at: 0).buffer
@@ -385,7 +417,14 @@ extension FinalPassResumeTests {
             guard file == location else { return }
             signs.withLock { $0.append(decoded.withLock { $0 }) }
         }
-        defer { TranscriptionProgress.sink = nil }
+        let heard = Mutex<[Double]>([])
+        TranscriptionProgress.listening = { file, part in
+            if file == location { heard.withLock { $0.append(part) } }
+        }
+        defer {
+            TranscriptionProgress.sink = nil
+            TranscriptionProgress.listening = nil
+        }
         let recognizer = CohereTranscriber(language: "auto") { _, _ in
             decoded.withLock { $0 += 1; return $0 == 2 ? "" : "words" }
         }
@@ -394,5 +433,7 @@ extension FinalPassResumeTests {
         }
         #expect(transcript.segments.count == 2)
         #expect(signs.withLock { $0 } == [1, 2, 3], "also after a clip without words")
+        let parts = heard.withLock { $0 }
+        #expect(parts.count == 3 && parts == parts.sorted() && parts.last == 1, "the lock screen shows how far it is")
     }
 }

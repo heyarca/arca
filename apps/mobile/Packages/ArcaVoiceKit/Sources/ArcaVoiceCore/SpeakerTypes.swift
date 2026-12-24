@@ -11,15 +11,19 @@ public struct SpeakerTurn: Sendable {
     /// voice), when it diarized. Survives the merge, which files every mic
     /// line under the owner, so attribution can still tell voices apart.
     public var voice: String?
+    /// The words of `text` one by one, when their times are known. A line two
+    /// people share is split between them by these.
+    public var words: [SpokenWord]
 
     public init(speakerKey: String, text: String, start: TimeInterval,
-                end: TimeInterval, channel: CaptureChannel, voice: String? = nil) {
+                end: TimeInterval, channel: CaptureChannel, voice: String? = nil, words: [SpokenWord] = []) {
         self.speakerKey = speakerKey
         self.text = text
         self.start = start
         self.end = end
         self.channel = channel
         self.voice = voice
+        self.words = words
     }
 }
 
