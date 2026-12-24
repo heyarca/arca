@@ -20,7 +20,8 @@ mod main_chat;
 pub(super) mod models;
 mod news;
 mod owner;
-mod recordings;
+pub(super) mod promises;
+pub(super) mod recordings;
 mod speak;
 mod tasks;
 
@@ -30,7 +31,7 @@ pub(super) use main_chat::{
     Picked, claim_main, forget, is_main, messages, model as main_model, one_line, open_main,
     own_message, pick, pick_for, pick_model, show_main, show_row,
 };
-pub(super) use owner::is_owner;
+pub(super) use owner::{is_owner, only_owner};
 pub(super) use tasks::{
     End, Job, ended_work, follow_job, label_work, launch, open_turn, progress, settle_turn,
     task_text, turn_ended, without_rules, working_on,
@@ -496,7 +497,7 @@ async fn compose(
     let text =
         speak::clean(&reply, &known).ok_or(Failure("the model answered with nothing usable"))?;
     // It may have taken a while: a run may be going now, or a to-do may be done or moved.
-    let changed = !records::unchanged(&s.memory, &news.told.deadlines, now);
+    let changed = !records::unchanged(&s.memory, &news.checked, now);
     if changed || busy(&s.detail(&main).await?) {
         return Ok(Written::Later);
     }
@@ -560,14 +561,34 @@ async fn tell(
         Err(why) => {
             return stored(b, |store| {
                 store.end_events(&ids, "quiet", why, at)?;
-                store.note_told(&news.told, "quiet", at)
+                store.note_told(&news.told, "quiet", at)?;
+                b.cloud_changed.notify_one();
+                Ok(())
             });
         }
+    };
+    // Keep references even when an older offer falls outside the next turn's short to-do list.
+    let references: Vec<_> = news
+        .data
+        .iter()
+        .flat_map(|row| {
+            ["waitingFor", "maybeDone", "stillOpenWithThem"]
+                .into_iter()
+                .flat_map(|key| row[key].as_array().into_iter().flatten())
+        })
+        .map(|item| json!({"id":item["id"],"what":item["what"]}))
+        .collect();
+    let reasons = if references.is_empty() {
+        serde_json::to_string(&news.reasons).unwrap_or_else(|_| "[]".into())
+    } else {
+        let mut reasons = json!(news.reasons);
+        reasons[0]["promises"] = json!(references);
+        reasons.to_string()
     };
     let message = ArcaMessage {
         id: message_id(&ids),
         thread: main,
-        reasons: serde_json::to_string(&news.reasons).unwrap_or_else(|_| "[]".into()),
+        reasons,
         markdown: text,
         created_at: at,
         carried_by: None,
@@ -581,6 +602,7 @@ async fn tell(
         // Told already, by this message or another one.
         Some(false) => Ok(()),
         Some(true) => {
+            b.cloud_changed.notify_one();
             eprintln!("Arca loop: a message told {} event(s)", ids.len());
             let alert = settings.notifications && !quiet;
             b.notifier().arca_spoke(&message.thread, &message.id, alert);

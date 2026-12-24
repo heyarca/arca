@@ -2,7 +2,7 @@
 // tool call per owner. docs/ARCA-BRAIN.md §5.
 
 import { compatClient } from "@/lib/anthropic-compat";
-import { and, asc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import { db } from "@/lib/db/client";
 import { memoryEntries, memoryEntryPeople, memoryPages, memoryRuns, memoryViews, people } from "@/lib/db/schema";
@@ -198,8 +198,6 @@ async function consolidateOwner(client: DbClient, anthropic: ReturnType<typeof c
   }
 
   const startedAt = new Date();
-  // Only entries loaded into this batch are eligible to be marked
-  // consolidated — anything created after this point waits for the next run.
   const cutoff = pending.reduce((max, e) => (e.createdAt > max ? e.createdAt : max), pending[0].createdAt);
 
   try {
@@ -291,68 +289,71 @@ async function consolidateOwner(client: DbClient, anthropic: ReturnType<typeof c
       throw new Error(`model wrote no pages or views for ${pending.length} entries; batch left pending`);
     }
 
-    // Live people only: a retired row maps to its root's slug too, and must
-    // never become the binding of a newly written page.
-    const liveIds = new Set((await client.select({ id: people.id }).from(people)
-      .where(and(eq(people.owner, owner), isNull(people.mergedInto)))).map((r) => r.id));
-    const personBySlug = new Map<string, string>();
-    for (const [id, slug] of slugByPerson) if (liveIds.has(id)) personBySlug.set(slug, id);
-    for (const page of sanitized.pages) {
-      await client
-        .insert(memoryPages)
-        .values({
-          owner,
-          slug: page.slug,
-          title: page.title,
-          summary: page.summary,
-          body: page.body,
-          edges: page.edges,
-          originDate: page.origin_date ? new Date(page.origin_date) : null,
-          updatedAt: new Date(),
-          // First write of a met person's page binds it. On conflict the
-          // `set` below leaves person_id alone, so a rewrite never unbinds.
-          personId: personBySlug.get(page.slug) ?? null,
-        })
-        .onConflictDoUpdate({
-          target: [memoryPages.owner, memoryPages.slug],
-          set: {
+    await client.transaction(async (tx) => {
+      // The model took minutes. If the owner erased or forgot any of these entries meanwhile, what it
+      // wrote from them must not be saved. The lock makes an erase that starts now wait for this save.
+      const kept = await tx.select({ id: memoryEntries.id }).from(memoryEntries)
+        .where(and(eq(memoryEntries.owner, owner), inArray(memoryEntries.id, pending.map((e) => e.id)), isNull(memoryEntries.deletedAt)))
+        .orderBy(asc(memoryEntries.id)).for("no key update");
+      if (kept.length !== pending.length) throw new Error("entries were removed meanwhile; nothing saved");
+
+      // Live people only: a retired row maps to its root's slug too, and must
+      // never become the binding of a newly written page.
+      const liveIds = new Set((await tx.select({ id: people.id }).from(people)
+        .where(and(eq(people.owner, owner), isNull(people.mergedInto)))).map((r) => r.id));
+      const personBySlug = new Map<string, string>();
+      for (const [id, slug] of slugByPerson) if (liveIds.has(id)) personBySlug.set(slug, id);
+      for (const page of sanitized.pages) {
+        await tx
+          .insert(memoryPages)
+          .values({
+            owner,
+            slug: page.slug,
             title: page.title,
             summary: page.summary,
             body: page.body,
             edges: page.edges,
             originDate: page.origin_date ? new Date(page.origin_date) : null,
             updatedAt: new Date(),
-          },
-        });
-    }
-
-    for (const [name, body] of Object.entries(sanitized.views)) {
-      await client
-        .insert(memoryViews)
-        .values({ owner, name, body, updatedAt: new Date() })
-        .onConflictDoUpdate({
-          target: [memoryViews.owner, memoryViews.name],
-          set: { body, updatedAt: new Date() },
-        });
-    }
-
-    if (sanitized.deleteSlugs.length > 0) {
-      for (const slug of sanitized.deleteSlugs) {
-        await client.delete(memoryPages).where(and(eq(memoryPages.owner, owner), eq(memoryPages.slug, slug)));
+            // First write of a met person's page binds it. On conflict the
+            // `set` below leaves person_id alone, so a rewrite never unbinds.
+            personId: personBySlug.get(page.slug) ?? null,
+          })
+          .onConflictDoUpdate({
+            target: [memoryPages.owner, memoryPages.slug],
+            set: {
+              title: page.title,
+              summary: page.summary,
+              body: page.body,
+              edges: page.edges,
+              originDate: page.origin_date ? new Date(page.origin_date) : null,
+              updatedAt: new Date(),
+            },
+          });
       }
-    }
 
-    await client
-      .update(memoryEntries)
-      .set({ consolidatedAt: new Date() })
-      .where(
-        and(
-          eq(memoryEntries.owner, owner),
-          isNull(memoryEntries.consolidatedAt),
-          isNull(memoryEntries.deletedAt),
-          lte(memoryEntries.createdAt, cutoff),
-        ),
-      );
+      for (const [name, body] of Object.entries(sanitized.views)) {
+        await tx
+          .insert(memoryViews)
+          .values({ owner, name, body, updatedAt: new Date() })
+          .onConflictDoUpdate({
+            target: [memoryViews.owner, memoryViews.name],
+            set: { body, updatedAt: new Date() },
+          });
+      }
+
+      if (sanitized.deleteSlugs.length > 0) {
+        for (const slug of sanitized.deleteSlugs) {
+          await tx.delete(memoryPages).where(and(eq(memoryPages.owner, owner), eq(memoryPages.slug, slug)));
+        }
+      }
+
+      await tx
+        .update(memoryEntries)
+        .set({ consolidatedAt: new Date() })
+        // By id: a Date drops the microseconds, so comparing times left the newest entry pending.
+        .where(inArray(memoryEntries.id, kept.map((e) => e.id)));
+    });
 
     const error = sanitized.errors.length > 0 ? sanitized.errors.join("; ") : undefined;
     await client.insert(memoryRuns).values({

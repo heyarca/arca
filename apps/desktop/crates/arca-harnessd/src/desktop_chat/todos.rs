@@ -183,11 +183,35 @@ impl Memory {
         id: &str,
         action: &StateAction,
     ) -> std::result::Result<Value, Refusal> {
-        let p = self
+        self.change_state(id, action, None)
+    }
+
+    pub(super) fn answer_promise(
+        &self,
+        command: &str,
+        id: &str,
+        action: &StateAction,
+    ) -> std::result::Result<(), Refusal> {
+        if command.is_empty() || matches!(action, StateAction::Wake | StateAction::Reopen) {
+            return Err(Refusal::NotTodo);
+        }
+        let receipt = commit("promise-answer", command);
+        if self.store.review_answer_replayed(&receipt)? {
+            return Ok(());
+        }
+        self.change_state(id, action, Some(&receipt)).map(|_| ())
+    }
+
+    fn change_state(
+        &self,
+        id: &str,
+        action: &StateAction,
+        answer: Option<&arca_brain::Commit>,
+    ) -> std::result::Result<Value, Refusal> {
+        let (p, _) = self
             .store
-            .list_promises(None)?
-            .into_iter()
-            .find(|p| p.id == id)
+            .promise_deadline_heads(&[id])?
+            .pop()
             .ok_or(Refusal::NotFound)?;
         if p.promisor_id == self.arca {
             return Err(Refusal::Arca);
@@ -195,17 +219,28 @@ impl Memory {
         // Discard and reopen are only for to-dos the owner typed here.
         // Reopen targets a done promise, so it is checked before the closed
         // gate below; the store refuses reopening anything but a done row.
-        if matches!(action, StateAction::Discard | StateAction::Reopen) && !self.is_manual_todo(&p)
+        if answer.is_none()
+            && matches!(action, StateAction::Discard | StateAction::Reopen)
+            && !self.is_manual_todo(&p)
         {
             return Err(Refusal::NotTodo);
         }
         if !matches!(action, StateAction::Reopen)
-            && matches!(p.status, PromiseStatus::Done | PromiseStatus::Broken)
+            && matches!(
+                p.status,
+                PromiseStatus::Done | PromiseStatus::Broken | PromiseStatus::Discarded
+            )
         {
             return Err(Refusal::Closed);
         }
         let step = |op: &str, next: PromiseState| -> std::result::Result<Promise, Refusal> {
             let key = format!("todo-{op}\u{1f}{id}\u{1f}{}", p.seq);
+            if let Some(receipt) = answer {
+                return Ok(self
+                    .store
+                    .answer_promise(receipt, id, p.seq, Some(next))?
+                    .value);
+            }
             Ok(self
                 .store
                 .set_promise_state(&commit("todo-state", &key), id, p.seq, next)?
@@ -271,7 +306,10 @@ impl Memory {
             StateAction::Snooze(until) => step("snooze", PromiseState::Snoozed { until: *until })?,
             StateAction::Wake if p.status == PromiseStatus::Open => p.clone(),
             StateAction::Wake => step("wake", PromiseState::Open)?,
-            StateAction::Discard => scoped("discard")?,
+            StateAction::Discard => match answer {
+                Some(receipt) => self.store.answer_promise(receipt, id, p.seq, None)?.value,
+                None => scoped("discard")?,
+            },
             StateAction::Reopen => scoped("reopen")?,
         };
         Ok(self.promise_json(&next))
@@ -959,5 +997,66 @@ mod tests {
             state_action(&json!({"action":"reopen"}), now),
             Ok(StateAction::Reopen)
         );
+    }
+
+    #[test]
+    fn phone_and_chat_answers_share_evidence_and_replay_after_a_review() {
+        for kind in ["meeting", "chat", "todo"] {
+            for (action, expected) in [
+                (StateAction::Done, "done"),
+                (StateAction::Discard, "discarded"),
+                (StateAction::Snooze(now_ms() + 100_000), "snoozed"),
+            ] {
+                let m = memory();
+                let id = match kind {
+                    "meeting" => {
+                        foreign_promise(&m, EventChannel::Recording, "transcript", "local")
+                    }
+                    "chat" => foreign_promise(&m, EventChannel::T3, "turn", "desktop-chat"),
+                    _ => m.add_todo(&todo("t", "Call", None)).unwrap()["id"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned(),
+                };
+                m.store
+                    .open_review(&commit("review", &id), "promise_owner", &id, "unclear")
+                    .unwrap();
+                m.answer_promise("one", &id, &action).ok().unwrap();
+                assert_eq!(status_of(&m, &id), expected);
+                assert!(m.store.review_resolved("promise_owner", &id).unwrap());
+                let before = m.store.current_seq().unwrap();
+                m.answer_promise("one", &id, &action).ok().unwrap();
+                assert!(matches!(
+                    m.answer_promise("two", "unknown", &action),
+                    Err(Refusal::NotFound)
+                ));
+                if expected != "snoozed" {
+                    assert!(matches!(
+                        m.answer_promise("two", &id, &StateAction::Done),
+                        Err(Refusal::Closed)
+                    ));
+                }
+                assert_eq!(before, m.store.current_seq().unwrap());
+                let head = m.store.list_promises(None).unwrap().pop().unwrap();
+                if expected == "done" {
+                    assert_eq!(
+                        m.store
+                            .event_text(&head.evidence_event_id.unwrap())
+                            .unwrap()
+                            .unwrap(),
+                        "Marked done by you"
+                    );
+                }
+            }
+        }
+        let m = memory();
+        let asks = super::super::asks::parse_asks(
+            r#"{"asks":[{"action":"Create a.txt","quote":"a.txt"}]}"#,
+        );
+        let ids = m.record_asks("t1", "m1", "create a.txt", asks).unwrap();
+        assert!(matches!(
+            m.answer_promise("no", &ids[0], &StateAction::Done),
+            Err(Refusal::Arca)
+        ));
     }
 }

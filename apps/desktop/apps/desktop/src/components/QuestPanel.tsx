@@ -26,10 +26,11 @@ function readOpen() {
 }
 
 /** Beside the chat, opened from its corner: the promises still open, what Arca took on, and what is left of each AI plan. */
-export function QuestPanel({ data, onOpenChat, onOpenPromise }: {
+export function QuestPanel({ data, onOpenChat, onOpenPromise, onOpenRecording }: {
   data: DesktopData;
   onOpenChat: (id: string) => void;
   onOpenPromise: (id: string) => void;
+  onOpenRecording: (id: string) => void;
 }) {
   const { lang, t } = useLanguage();
   const [open, setOpen] = useState(readOpen);
@@ -41,6 +42,17 @@ export function QuestPanel({ data, onOpenChat, onOpenPromise }: {
   useEffect(() => open ? pollWhileVisible(() => setMinute(Date.now()), 60_000) : undefined, [open]);
   // Other people's promises pile up in the index, and a streaming reply renders this panel over and over.
   const promises = useMemo(() => index ? openOwnerPromises(index, new Date(minute), ownerName) : [], [index, ownerName, minute]);
+  const unclearRecordings = useMemo(() => {
+    const groups = new Map<string, { id: string; title: string | null; count: number }>();
+    for (const p of index?.promises ?? []) {
+      const id = p.source?.meetingId;
+      if (!id || !p.unclearWhose || (p.status !== "open" && p.status !== "snoozed")) continue;
+      const group = groups.get(id) ?? { id, title: p.source?.title ?? null, count: 0 };
+      group.count++;
+      groups.set(id, group);
+    }
+    return [...groups.values()];
+  }, [index]);
   const [providers, setProviders] = useState<ChatProvider[]>([]);
   const [asks, setAsks] = useState<ChatAsk[]>([]);
   // What the person asked Arca in chat and is still open, a due date first.
@@ -105,6 +117,14 @@ export function QuestPanel({ data, onOpenChat, onOpenPromise }: {
           : !index ? <p className="quest-note" role="status">{t("loading")}</p>
             : promises.length === 0 && <p className="quest-note">{t(newHere ? "questTodayNew" : "questTodayEmpty")}</p>}
       </QuestSection>
+      {unclearRecordings.length > 0 && <QuestSection title={t("questOwnership")}>
+        <QuestItems limit={6}>{unclearRecordings.map(row => <li key={row.id}>
+          <button type="button" className="quest-item" onClick={() => onOpenRecording(row.id)}>
+            <span className="quest-item-title">{row.title || t("meetingUntitled")}</span>
+            <span className="quest-item-meta">{t("questOwnershipCount").replace("{count}", String(row.count))}</span>
+          </button>
+        </li>)}</QuestItems>
+      </QuestSection>}
       {asks.length > 0 && <QuestSection title={t("questAsks")}>
         <QuestItems limit={6}>{asks.map(ask => <li key={ask.id}>
           <button type="button" className="quest-item" onClick={() => onOpenChat(ask.threadId)}>

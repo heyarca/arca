@@ -10,6 +10,22 @@ struct ActionsPageContent: View {
     let onEvent: (ActionsEvent) -> Void
 
     var body: some View {
+        ScrollViewReader { proxy in
+            page
+                #if os(iOS)
+                .task { await PhoneMemory.shared.refresh() }
+                .task(id: PhoneMemory.shared.focus) {
+                    guard let target = PhoneMemory.shared.focus else { return }
+                    await Task.yield()
+                    proxy.scrollTo("promises", anchor: .top)
+                    if PhoneMemory.shared.focus == target { PhoneMemory.shared.focus = nil }
+                }
+                .safeAreaInset(edge: .bottom) { PromiseUndo() }
+                #endif
+        }
+    }
+
+    private var page: some View {
         ScrollView {
             #if os(iOS)
             PhoneMacApprovalsSection().padding(.top, 8)
@@ -58,14 +74,18 @@ struct ActionsSections: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            if board.isEmpty {
-                emptyState
-            } else {
-                needsYouSection
-                workingSection
-                doneSection
-                projectsSection
-            }
+            needsYouSection
+            #if os(iOS)
+            let rows = PhoneMemory.shared.copy.promises(openItems: board.openTitles)
+            if !rows.isEmpty {
+                PromiseSection(rows: rows).id("promises")
+            } else if board.isEmpty { emptyState }
+            #else
+            if board.isEmpty { emptyState }
+            #endif
+            workingSection
+            doneSection
+            projectsSection
             completedRow
         }
         .frame(maxWidth: 408, alignment: .leading)

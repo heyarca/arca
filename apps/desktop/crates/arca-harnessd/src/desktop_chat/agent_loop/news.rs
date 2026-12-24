@@ -5,6 +5,7 @@ use super::super::captain;
 use super::super::*;
 use super::blocks::Reason;
 use super::context::{local_time, todo_line};
+use super::promises::Signals;
 use super::recordings::{self, Recording, clip, when};
 use crate::desktop_chat::briefing::events::{Event, EventKind, Told};
 use crate::desktop_chat::briefing::evidence::{BriefingSource, ExternalEvidence, SourceChannel};
@@ -26,6 +27,8 @@ pub(super) struct News {
     pub data: Vec<Value>,
     pub reasons: Vec<Reason>,
     pub told: Told,
+    /// Dates to recheck after writing, independent of what suppresses a later message.
+    pub checked: Vec<(String, String)>,
     /// Addresses the evidence itself names. A message may show no other.
     pub links: BTreeSet<String>,
     /// Events there is nothing left to say about, with why.
@@ -77,48 +80,130 @@ struct Saved {
     due: Option<String>,
     /// The person owes it, by whatever name the recording has for them.
     theirs: bool,
+    unclear: bool,
+    person: Option<String>,
 }
-struct Ledger(HashMap<String, Saved>);
+#[derive(Default)]
+pub(super) struct Ledger(HashMap<String, Saved>);
 
 impl Ledger {
-    fn read(memory: &Memory, tz: &TimeZone) -> Self {
-        let rows = memory.store.list_promises(None).unwrap_or_default();
-        Self(
-            rows.into_iter()
-                .map(|p| {
-                    let due = p.due_at.map(|at| when(at, tz));
-                    let saved = Saved {
-                        open: matches!(p.status, PromiseStatus::Open | PromiseStatus::Snoozed),
-                        due: due.or(p.due_local_date),
-                        theirs: p.promisor_id == memory.owner,
-                    };
-                    (p.id, saved)
-                })
-                .collect(),
-        )
+    pub(super) fn read(
+        memory: &Memory,
+        names: &[String],
+        now: i64,
+        tz: &TimeZone,
+        recordings: &[Arc<Recording>],
+    ) -> Result<(Vec<Commitment>, Self)> {
+        let rows = memory
+            .store
+            .list_promises(None)
+            .map_err(|_| Failure("could not read promises"))?;
+        let reviews = memory.review_ids();
+        let titles: HashMap<_, _> = recordings
+            .iter()
+            .map(|r| (r.id.as_str(), &r.title))
+            .collect();
+        let open = match reviews.as_ref() {
+            Some(ids) => records::visible_commitments(memory, names, now, &rows, ids, |id| {
+                (*titles.get(id.to_lowercase().as_str())?).clone()
+            })?,
+            None => vec![],
+        };
+        let mut ledger = Self::default();
+        for p in rows {
+            let theirs = p.promisor_id == memory.owner;
+            let person = if theirs {
+                None
+            } else {
+                memory
+                    .store
+                    .get_entity(&p.promisor_id)
+                    .ok()
+                    .filter(|e| e.kind == arca_brain::EntityKind::Person)
+                    .map(|e| e.display_name)
+            };
+            ledger.0.insert(
+                p.id.clone(),
+                Saved {
+                    open: matches!(p.status, PromiseStatus::Open | PromiseStatus::Snoozed),
+                    due: p.due_at.map(|at| when(at, tz)).or(p.due_local_date),
+                    theirs,
+                    unclear: reviews.as_ref().is_none_or(|ids| ids.contains(&p.id))
+                        || (!theirs && person.is_none()),
+                    person,
+                },
+            );
+        }
+        Ok((open, ledger))
+    }
+
+    /// Both the recording announcement and a later chat turn use the answer,
+    /// even when the original extraction still says "Me".
+    pub(super) fn action<'a>(
+        &'a self,
+        a: &'a recordings::Action,
+        names: &[String],
+    ) -> Option<(&'a str, Option<&'a str>)> {
+        let Some(saved) = a.receipt.as_ref().and_then(|id| self.0.get(id)) else {
+            let who = if a.receipt.is_some() || records::mine(&a.who, names) == Some(true) {
+                ""
+            } else {
+                &a.who
+            };
+            return Some((who, a.due.as_deref()));
+        };
+        if !saved.open {
+            return None;
+        }
+        let who = if saved.unclear {
+            ""
+        } else if saved.theirs {
+            "the owner"
+        } else {
+            saved.person.as_deref().unwrap_or(&a.who)
+        };
+        Some((who, saved.due.as_deref()))
     }
 }
 
-fn recording(r: &Recording, names: &[String], ledger: &Ledger, tz: &TimeZone) -> Value {
-    let (mut mine, mut others) = (vec![], vec![]);
+fn recording(
+    r: &Recording,
+    names: &[String],
+    ledger: &Ledger,
+    tz: &TimeZone,
+    checked: &[(String, String)],
+) -> Value {
+    let (mut mine, mut others, mut unclear) = (vec![], vec![], vec![]);
     for a in &r.actions {
-        let saved = a.receipt.as_ref().and_then(|id| ledger.0.get(id));
-        if saved.is_some_and(|s| !s.open) {
+        if a.receipt
+            .as_ref()
+            .is_some_and(|id| checked.iter().any(|(other, _)| id == other))
+        {
             continue;
         }
-        let due = saved.map_or(a.due.clone(), |s| s.due.clone());
+        let Some((who, due)) = ledger.action(a, names) else {
+            continue;
+        };
         let mut item = json!({"what":clip(&a.what, 200),"due":due});
-        if saved.is_some_and(|s| s.theirs) || records::mine(&a.who, names) == Some(true) {
+        if who.is_empty() {
+            unclear.push(item);
+        } else if a
+            .receipt
+            .as_ref()
+            .and_then(|id| ledger.0.get(id))
+            .is_some_and(|s| s.theirs)
+        {
             mine.push(item);
         } else {
-            item["who"] = json!(a.who);
+            item["who"] = json!(who);
             others.push(item);
         }
     }
+    unclear.truncate(6);
     mine.truncate(6);
     others.truncate(4);
     let mut row = json!({"title":r.title,"recordedAt":when(r.created_at, tz),"theirToDos":mine,
-        "otherPeoplesToDos":others,"minutes":(r.duration_ms + 30_000) / 60_000});
+        "otherPeoplesToDos":others,"unclearWhose":unclear,"minutes":(r.duration_ms + 30_000) / 60_000});
     if r.has_notes {
         let decisions = r.decisions.iter().take(4).map(|d| clip(d, 160));
         row["event"] = json!("a recording finished and its notes are ready");
@@ -134,14 +219,25 @@ fn recording(r: &Recording, names: &[String], ledger: &Ledger, tz: &TimeZone) ->
 
 // --- Dates -----------------------------------------------------------------------------------
 
+pub(super) const MAX_DATES: usize = 8;
+
+pub(super) fn due_window(c: &Commitment) -> Option<(i64, i64)> {
+    let at = c.at?;
+    (c.mine != Some(false)).then(|| {
+        (
+            at.saturating_sub(DAY),
+            at.saturating_add(super::promises::LONG_OVERDUE),
+        )
+    })
+}
+
 /// What is due for the morning: theirs or unclear whose, overdue by up to a week or due within a
 /// day, and not told before with this date.
 fn due_today<'a>(open: &'a [Commitment], store: &Store, now: i64) -> Vec<&'a Commitment> {
     open.iter()
-        .filter(|c| c.mine != Some(false))
-        .filter(|c| c.at.is_some_and(|at| at > now - 7 * DAY && at <= now + DAY))
+        .filter(|c| due_window(c).is_some_and(|(start, end)| (start..end).contains(&now)))
         .filter(|c| !store.dedup_seen(&c.id, &c.revision).unwrap_or(true))
-        .take(8)
+        .take(MAX_DATES)
         .collect()
 }
 
@@ -224,6 +320,10 @@ struct Morning<'a> {
     since: i64,
     threads: &'a [Value],
     external: &'a ExternalEvidence,
+    recordings: &'a [Arc<Recording>],
+    signals: &'a Signals,
+    /// Other events told in the same message.
+    others: usize,
 }
 
 fn morning(
@@ -232,15 +332,17 @@ fn morning(
     open: &[Commitment],
     store: &Store,
     m: &Morning<'_>,
-    told: &mut Told,
+    news: &mut News,
 ) -> Option<Value> {
     let (now, tz) = (m.now, m.tz);
-    let due = due_items(&due_today(open, store, now), tz, told);
+    let due = due_items(&due_today(open, store, now), tz, &mut news.told);
+    news.checked.extend_from_slice(&news.told.deadlines);
+    let (waiting, fading) = m.signals.morning(open, store, m.others, now, tz, news);
     let told_already = |id: String| {
         let event = store.event(&id).ok().flatten();
         event.is_some_and(|e| e.status == "said")
     };
-    let recordings: Vec<Value> = recordings::all(&s.state)
+    let recordings: Vec<Value> = m.recordings
         .iter()
         .filter(|r| r.created_at > m.since && r.outcome().is_some())
         .take(6)
@@ -274,7 +376,7 @@ fn morning(
             .content_seen(std::slice::from_ref(&print))
             .is_ok_and(|seen| seen.is_empty());
         if new {
-            told.content.push(print);
+            news.told.content.push(print);
         }
         new
     };
@@ -291,6 +393,8 @@ fn morning(
     let diary = records::diary(&s.memory, settings, &date, now);
     let weather = web(SourceChannel::Weather).next();
     if due.is_empty()
+        && waiting.is_empty()
+        && fading.is_empty()
         && !new(&recordings)
         && !new(&work)
         && interests.is_empty()
@@ -302,7 +406,7 @@ fn morning(
     }
     let short = |c: &&BriefingSource| json!({"title":clip(&c.title, 120),"text":clip(&c.excerpt, 240),"address":c.url});
     Some(
-        json!({"event":"it is morning","due":due,"recordingsSinceYesterday":recordings,"workInOtherThreads":work,
+        json!({"event":"it is morning","due":due,"waitingFor":waiting,"maybeDone":fading,"recordingsSinceYesterday":recordings,"workInOtherThreads":work,
         "yesterday":diary.map(|d| clip(&d.excerpt, 700)),"aboutTheirInterests":interests.iter().map(short).collect::<Vec<_>>(),
         "weather":weather.map(|w| json!({"place":w.title,"now":w.excerpt})),"news":news.iter().map(short).collect::<Vec<_>>()}),
     )
@@ -370,18 +474,38 @@ pub(super) async fn gather(
             .await;
         threads = finished_threads(s, since).await;
     }
-    let (s, settings, events) = (s.clone(), settings.clone(), events.to_vec());
+    let (s, settings, mut events) = (s.clone(), settings.clone(), events.to_vec());
     let read = move || {
         let names = records::owner_names(&s.state, &s.memory, &settings);
-        let open = records::commitments(&s.memory, &names, now)?;
-        let ledger = Ledger::read(&s.memory, &tz);
+        let needs_people = morning_due || events.iter().any(|e| e.kind == EventKind::Recording);
+        let rows = recordings::all(&s.state);
+        let (open, ledger) = Ledger::read(&s.memory, &names, now, &tz, &rows)?;
+        let signals = if needs_people && !open.is_empty() {
+            Signals::read(&s.memory, &names, &rows)
+        } else {
+            Signals::default()
+        };
+        // Reserve morning and deadline items before mentioning older promises in a recording.
+        events.sort_by_key(|e| match e.kind {
+            EventKind::Morning => 0,
+            EventKind::Deadline => 1,
+            _ => 2,
+        });
         let book = captain::load(&s.state);
         let store = s.briefing.store.lock().map_err(|_| FAILED)?;
         let mut news = News::default();
         let (mut heard, mut tasks) = (BTreeSet::new(), 0);
+        let mut morning_read = false;
+        let others = events.iter().filter(|e| e.kind != EventKind::Morning);
+        let others = others.count();
+        let fresh: BTreeSet<String> = events
+            .iter()
+            .filter(|e| e.kind == EventKind::Recording)
+            .map(|e| e.subject.to_lowercase())
+            .collect();
         for e in &events {
             match e.kind {
-                EventKind::Recording => match recordings::one(&s.state, &e.subject) {
+                EventKind::Recording => match rows.iter().find(|r| r.id == e.subject) {
                     None => news.gone.push((e.id.clone(), "deleted")),
                     // Its transcript and its notes waited together: one piece of news.
                     Some(r) if !heard.insert(r.id.clone()) => {}
@@ -389,12 +513,11 @@ pub(super) async fn gather(
                         json!({"event":"another recording finished","title":r.title,"recordedAt":when(r.created_at, &tz)}),
                         e.kind, r.title.clone(), None,
                     ),
-                    Some(r) => news.add(
-                        recording(&r, &names, &ledger, &tz),
-                        e.kind,
-                        r.title.clone(),
-                        Some(if r.has_notes { "notes" } else { "transcript" }),
-                    ),
+                    Some(r) => {
+                        let mut data = recording(r, &names, &ledger, &tz, &news.checked);
+                        data["stillOpenWithThem"] = json!(signals.with_them(r, &fresh, &open, &tz, &mut news));
+                        news.add(data, e.kind, r.title.clone(), Some(if r.has_notes { "notes" } else { "transcript" }));
+                    }
                 },
                 EventKind::Task => match book.part(&e.subject) {
                     Some((run, t)) if matches!(t.status.as_str(), "done" | "failed") => {
@@ -409,18 +532,22 @@ pub(super) async fn gather(
                     _ => news.gone.push((e.id.clone(), "deleted")),
                 },
                 EventKind::Deadline => {
-                    let due = due_soon(&open, &store, now, &tz);
+                    let mut due = due_soon(&open, &store, now, &tz);
+                    due.retain(|c| !news.checked.iter().any(|(id, _)| *id == c.id));
                     if due.is_empty() {
                         news.gone.push((e.id.clone(), "nothingNew"));
                         continue;
                     }
                     let title = due.first().map(|c| clip(&c.what, 80));
+                    news.checked.extend(due.iter().map(|c| (c.id.clone(), c.revision.clone())));
                     let items = due_items(&due, &tz, &mut news.told);
                     news.add(json!({"event":"something is due soon","due":items}), e.kind, title, None);
                 }
                 EventKind::Morning => {
-                    let m = Morning { now, tz: &tz, since, threads: &threads, external: &external };
-                    match morning(&s, &settings, &open, &store, &m, &mut news.told) {
+                    if morning_read { continue }
+                    morning_read = true;
+                    let m = Morning { now, tz: &tz, since, threads: &threads, external: &external, recordings: &rows, signals: &signals, others };
+                    match morning(&s, &settings, &open, &store, &m, &mut news) {
                         Some(data) => news.add(data, e.kind, None, None),
                         None => news.gone.push((e.id.clone(), "nothingNew")),
                     }

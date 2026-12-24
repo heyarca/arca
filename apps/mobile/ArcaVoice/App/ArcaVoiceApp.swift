@@ -112,6 +112,9 @@ struct ArcaVoiceApp: App {
                 // rebuild the tree. Keyed on a counter that only changes when the
                 // user actually picks a different language — never on launch.
                 .id(language.generation)
+                #if DEBUG && targetEnvironment(simulator)
+                .preferredColorScheme(SidebarFixtureMode.isActive && UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" ? .dark : nil)
+                #endif
                 .tint(ArcaTheme.emberDeep)
                 // Relative times, dates and pickers follow ARCA's language, not
                 // the phone's — a Korean ARCA on an English iPhone said "13 sec".
@@ -332,10 +335,21 @@ final class ArcaAppDelegate: NSObject, UIApplicationDelegate, UNUserNotification
         PhoneRelay.shared.receivedToken(deviceToken)
     }
 
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        let info = notification.request.content.userInfo
+        if info["kind"] as? String == "promise", let account = info["account"] as? String {
+            await PhoneMemory.shared.notification(account: account, tapped: false)
+        }
+        return []
+    }
+
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                              withCompletionHandler completion: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
-        if let host = info["host"] as? String, let thread = info["thread"] as? String, let account = info["account"] as? String {
+        if info["kind"] as? String == "promise", let account = info["account"] as? String {
+            Task { @MainActor in PhoneMemory.shared.notification(account: account, tapped: true) }
+        } else if let host = info["host"] as? String, let thread = info["thread"] as? String, let account = info["account"] as? String {
             Task { @MainActor in PhoneRelay.shared.tapped(host: host, thread: thread, account: account) }
         } else if let uid = info["sessionUID"] as? String {
             // "회의록이 준비됐어요" → that meeting, where the approve card is.

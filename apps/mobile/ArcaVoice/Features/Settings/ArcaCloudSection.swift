@@ -37,6 +37,7 @@ struct ArcaCloudSection: View {
                     .foregroundStyle(ArcaTheme.o1)
             }
             statusRow
+            if status?.linked == true { CloudMemoryLink() }
 
             if let code {
                 codeRow(code)
@@ -45,7 +46,7 @@ struct ArcaCloudSection: View {
                 } label: {
                     Label(L("계정 연결 페이지 열기", "Open account linking"), systemImage: "safari")
                 }
-            } else if !loading {
+            } else if !loading && !SidebarFixtureMode.isActive {
                 Button(L("기기 연결 코드 만들기", "Generate device link code"), action: generateCode)
             }
 
@@ -150,7 +151,11 @@ struct ArcaCloudSection: View {
     }
 
     private func load() async {
-        guard !SidebarFixtureMode.isActive else { loading = false; return }
+        guard !SidebarFixtureMode.isActive else {
+            if PhoneMemory.shared.copy.owner != nil { status = .init(linked: true, email: "hana@example.test") }
+            loading = false
+            return
+        }
         loading = true
         code = ArcaCloudAccount.storedToken
         status = await ArcaCloudAccount.refreshLinkStatus()

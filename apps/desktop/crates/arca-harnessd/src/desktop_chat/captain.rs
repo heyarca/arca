@@ -140,6 +140,9 @@ pub(super) struct Book {
     /// The person's messages in the main chat whose replies have not been read for tasks yet.
     #[serde(default)]
     pub open_turns: Vec<OpenTurn>,
+    /// Promises the last reply said were closed or postponed, and were not. The next turn is told.
+    #[serde(default)]
+    pub refused: Vec<String>,
     /// Threads in which only a message of Arca's is written (`agent_loop/draft.rs`). No client sees
     /// them. An id is saved before its thread is made, so one a crash left behind is deleted.
     #[serde(default)]
@@ -159,6 +162,7 @@ impl Default for Book {
             notes: vec![],
             runs: vec![],
             open_turns: vec![],
+            refused: vec![],
             drafts: vec![],
             worktree_when_busy: true,
         }

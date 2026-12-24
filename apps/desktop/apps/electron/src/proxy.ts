@@ -11,12 +11,13 @@
 import { randomBytes } from "node:crypto";
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import type { HarnessTarget } from "./harnessEndpoint";
+import { memoryMethods } from "./cloudMemoryRoutes";
 import { SWIFT_IMPORT_PATH } from "./swiftArchiveRoute";
 
 export type HarnessProxyOptions = {
   target: HarnessTarget;
   bearer: string | null;
-  // Only the bundled private daemon serves recording media.
+  // The bundled private daemon owns recording media and cloud memory.
   recordingMedia?: boolean;
   // Ephemeral by default; the bound port is on the returned proxy.
   port?: number;
@@ -48,7 +49,7 @@ const RECORDING_CORS_HEADERS = {
 
 // Headers that describe this hop, not the caller's intent, and must not be
 // forwarded to the daemon.
-const HOP_HEADERS = new Set(["host", "connection", "keep-alive", "transfer-encoding", "upgrade"]);
+const HOP_HEADERS = new Set(["x-arca-window", "host", "connection", "keep-alive", "transfer-encoding", "upgrade"]);
 
 export function startHarnessProxy(options: HarnessProxyOptions): Promise<HarnessProxy> {
   const prefix = "/" + randomBytes(32).toString("hex");
@@ -66,10 +67,14 @@ export function startHarnessProxy(options: HarnessProxyOptions): Promise<Harness
       return;
     }
     clientRequest.url = path.slice(prefix.length) || "/";
-    // Unlike ordinary Library actions, this route is called only by the
-    // trusted main process after an approved archive record is verified.
+    const methods = memoryMethods(clientRequest.url);
+    const preflight = clientRequest.method === "OPTIONS";
+    const method = preflight ? clientRequest.headers["access-control-request-method"] : clientRequest.method;
     try {
-      if (decodeURIComponent(new URL(clientRequest.url, "http://127.0.0.1").pathname) === SWIFT_IMPORT_PATH) {
+      const route = decodeURIComponent(new URL(clientRequest.url, "http://127.0.0.1").pathname);
+      // Swift imports stay host-only. Never let an alternate spelling bypass the window check.
+      if (route === SWIFT_IMPORT_PATH || (!methods && (method === "DELETE" ||
+          route.startsWith("/v3/memory/cloud") || route.endsWith("/device-only")))) {
         clientResponse.writeHead(404).end();
         return;
       }
@@ -77,12 +82,23 @@ export function startHarnessProxy(options: HarnessProxyOptions): Promise<Harness
       clientResponse.writeHead(400).end();
       return;
     }
+    if (methods && (!options.recordingMedia || options.target.host !== "127.0.0.1" ||
+        clientRequest.headers.origin !== "null" || !methods.includes(String(method)) ||
+        (!preflight && clientRequest.headers["x-arca-window"] !== "1"))) {
+      clientResponse.writeHead(404).end();
+      return;
+    }
     const recording = RECORDING_MEDIA_PATH.test(clientRequest.url);
     if (recording && (!options.recordingMedia || options.target.host !== "127.0.0.1" || clientRequest.headers.origin !== "null")) {
       clientResponse.writeHead(404, { "cache-control": "private, no-store" }).end();
       return;
     }
-    const responseHeaders = recording ? RECORDING_CORS_HEADERS : CORS_HEADERS;
+    const responseHeaders = methods ? {
+      "access-control-allow-origin": "null",
+      "access-control-allow-methods": [...methods, "OPTIONS"].join(", "),
+      "access-control-allow-headers": "Content-Type",
+      "cache-control": "private, no-store",
+    } : recording ? RECORDING_CORS_HEADERS : CORS_HEADERS;
     for (const [name, value] of Object.entries(responseHeaders)) clientResponse.setHeader(name, value);
     forward(clientRequest, clientResponse, options).catch(() => {
       if (!clientResponse.headersSent) {

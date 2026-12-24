@@ -27,6 +27,10 @@ pub(super) struct DueEdit {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PromiseHead {
+    #[serde(skip)]
+    pub(super) promisor: String,
+    #[serde(skip)]
+    pub(super) span: arca_brain::SourceSpan,
     pub seq: i64,
     pub status: String,
     pub due_at: Option<i64>,
@@ -39,6 +43,8 @@ pub(super) struct PromiseHead {
 impl PromiseHead {
     pub fn new(p: &arca_brain::Promise) -> Self {
         Self {
+            promisor: p.promisor_id.clone(),
+            span: p.source_span.clone(),
             seq: p.seq,
             status: p.status.as_str().to_owned(),
             due_at: p.due_at,
@@ -103,6 +109,7 @@ pub(super) fn effective_notes(s: &Meetings, m: &Meeting) -> Result<Option<Notes>
     let heads = heads(s, m)?;
     Ok(m.notes.clone().map(|mut notes| {
         notes.promises = sync::effective_actions(m, &heads);
+        ownership::name_answers(s, &heads, &mut notes.promises);
         notes
     }))
 }

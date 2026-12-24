@@ -159,3 +159,52 @@ test("workerd isolates accounts, streams frames, queues a private alert, replace
   send(unlinked, { type: "renew", credential: "d1.mac2.sig" });
   assert.equal((await unlinkedClosed)[0].code, 1008);
 });
+
+test("wake requires its own key and queues one fixed alert per compatible phone in this account", async t => {
+  const pushes = [];
+  const pem = generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "pkcs8", format: "pem" });
+  const options = {
+    modules: true, scriptPath: fileURLToPath(new URL("./worker.mjs", import.meta.url)),
+    modulesRules: [{ type: "ESModule", include: ["**/*.mjs"] }], compatibilityDate: "2026-02-01",
+    durableObjects: { ACCOUNTS: { className: "Account", useSQLite: true }, INSTALLS: { className: "Install", useSQLite: true } },
+    bindings: { IDENTITY_ORIGIN: "https://identity.invalid", APNS_TOPIC: "test", APNS_TEAM_ID: "test", APNS_KEY_ID: "test", APNS_PRIVATE_KEY: pem },
+    outboundService: async request => {
+      const url = new URL(request.url);
+      if (url.host === "identity.invalid") {
+        const deviceId = request.headers.get("x-arca-device").split(".")[1];
+        return Response.json({ linked: true, deviceId, userId: deviceId === "other" ? "B" : "A" });
+      }
+      pushes.push([url.pathname.split("/").pop(), await request.json()]);
+      return new Response(null, { headers: { "apns-id": "fixture" } });
+    },
+  };
+  const em = new Miniflare(options);
+  t.after(() => em.dispose());
+  const wake = (key = "test", extra = {}) => em.dispatchFetch("https://relay.invalid/wake", {
+    method: "POST", headers: { authorization: "Bearer " + key },
+    body: JSON.stringify({ account: "A", event: "day1", ...extra }),
+  });
+  assert.equal((await wake("undefined")).status, 401);
+  await em.setOptions({ ...options, bindings: { ...options.bindings, WAKE_KEY: "test" } });
+  assert.equal((await wake("nope")).status, 401);
+  assert.equal((await wake("test", { text: "private" })).status, 400);
+  assert.equal((await em.dispatchFetch("https://relay.invalid/push", {
+    method: "PUT", headers: { "x-arca-device": "d1.first.sig" }, body: "x".repeat(1025),
+  })).status, 413);
+  for (const [device, lang, byte] of [["old", undefined, "aa"], ["other", "ko", "bb"], ["first", "ko", "cc"], ["second", "en", "dd"], ["bad", "xx", "ee"]]) {
+    const res = await em.dispatchFetch("https://relay.invalid/push", {
+      method: "PUT", headers: { "x-arca-device": "d1." + device + ".sig" },
+      body: JSON.stringify({ lang, token: byte.repeat(32), sandbox: true }),
+    });
+    assert.equal(res.status, lang === "xx" ? 400 : 200);
+  }
+  for (const response of await Promise.all([wake(), wake()])) assert.equal(response.status, 202);
+  for (let i = 0; i < 80 && pushes.length < 2; i++) await new Promise(r => setTimeout(r, 100));
+  assert.equal((await wake()).status, 202);
+  await new Promise(r => setTimeout(r, 400));
+  const alert = title => ({ aps: { alert: { title }, sound: "default" }, account: "A", kind: "promise" });
+  assert.deepEqual(pushes.sort(), [
+    ["cc".repeat(32), alert("Arca · 챙길 약속이 있어요")],
+    ["dd".repeat(32), alert("Arca · Something you promised is due")],
+  ]);
+});

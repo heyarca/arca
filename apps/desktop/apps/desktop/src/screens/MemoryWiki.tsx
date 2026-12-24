@@ -9,7 +9,7 @@ import type { DesktopData } from "../data/contract";
 import { MeetingHandoffContext } from "../data/meetingHandoff";
 import { isSelfWord } from "../data/meetingOwner";
 import {
-  buildSection, comparePromises, decisionHistory, earlierValues, entityName, hasMemory, isListed, isOverdue, isOwner, isOwnersPromise, searchIndex, sortedDecisions, timezoneOffset,
+  buildSection, comparePromises, decisionHistory, earlierValues, entityName, hasMemory, isListed, isOverdue, isOwnersPromise, isPromisedToOwner, searchIndex, sortedDecisions, timezoneOffset,
 } from "../data/memory";
 import type { MemoryClaim, MemoryData, MemoryDay, MemoryEpisode, MemoryIndex, MemoryKind, MemoryPage, MemoryPromise, MemorySource, SectionRow } from "../data/memory";
 import { prepareNoteMarkdown } from "../data/notes";
@@ -21,6 +21,7 @@ import type { MyNoteRow } from "../data/myNotes";
 import { useMyNotes } from "../data/useMyNotes";
 import { MyNotePage, MyNotesList, NoteCapturePage } from "../components/notes/MyNotes";
 import type { CaptureApi } from "../components/notes/QuickCapture";
+import { CloudOffer } from "../components/CloudMemory";
 import { ImportedGroup } from "../components/MemoryImport";
 import type { ImportedDocument } from "../data/memoryImport";
 import { locale } from "../strings/catalog";
@@ -73,7 +74,7 @@ const useOwnerName = () => useContext(MeetingHandoffContext)?.ownerName ?? null;
 /** What a promise is to the person using Arca, and who else is in it: who owes it first when it is between two others. */
 function sides(index: MemoryIndex, p: MemoryPromise, ownerName: string | null) {
   const mine = isOwnersPromise(index, p, ownerName);
-  const forMe = !mine && isOwner(index, p.beneficiaryId, ownerName);
+  const forMe = !mine && isPromisedToOwner(index, p, ownerName);
   // A side nobody named is a topic, not someone.
   const others = [...(mine ? [] : [p.promisorId]), ...(forMe ? [] : [p.beneficiaryId])]
     .flatMap((id) => index.entries.filter((e) => e.id === id && e.kind !== "topic" && isListed(index, e, ownerName)));
@@ -94,8 +95,8 @@ function countLabel(count: number, t: (key: StringKey) => string) {
   return count === 1 ? t("memoryPromiseCountOne") : fill(t("memoryPromiseCount"), { count: String(count) });
 }
 
-export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, initialPersonId, initialNoteId, onOpenChat, onOpenLibrary, chrome, newNote = 0, onNewNoteTaken }: {
-  data: DesktopData; initialSegment?: MemorySegment; initialPromiseId?: string; initialPersonId?: string; onOpenChat?: (threadId: string) => void;
+export function MemoryWiki({ data, account, initialSegment = "people", initialPromiseId, initialPersonId, initialNoteId, onOpenChat, onOpenLibrary, chrome, newNote = 0, onNewNoteTaken }: {
+  data: DesktopData; account?: string; initialSegment?: MemorySegment; initialPromiseId?: string; initialPersonId?: string; onOpenChat?: (threadId: string) => void;
   /** Opens the Notes segment on one own note (a chat reply saved with Save). */
   initialNoteId?: string;
   /** A ⌘I request (a count; 0 is none): open a new blank note. */
@@ -209,6 +210,7 @@ export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, 
       <nav className="memory-list" aria-label={searching ? t("memorySearch") : t(SEGMENTS.find((s) => s.id === segment)!.label)}>{list}</nav>
     </aside>
     <article className="swiftLib-detail memory-detail" aria-live="polite">
+      {account && data.cloudMemory && <CloudOffer key={account} api={data.cloudMemory} account={account} />}
       {banner}
       {selection && <button type="button" className="memory-back" onClick={() => setSelection(null)}><Icon name="back" />{t("memoryBack")}</button>}
       {page}
