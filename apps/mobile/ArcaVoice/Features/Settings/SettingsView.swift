@@ -35,6 +35,7 @@ struct SettingsView: View {
     @AppStorage("dayTrackerIntervalMin") private var dayTrackerIntervalMin = 5
     @AppStorage("dayTrackerDigestHour") private var dayTrackerDigestHour = 21
     @AppStorage(ArcaLang.defaultsKey) private var appLanguage = "system"
+    @AppStorage(RecordingPage.settingKey) private var usesNotetaker = true
     @AppStorage(DocumentVault.defaultsKey) private var documentVaultPath = ""
     @State private var emailRecipient = ""
     @State private var obsidianVaultPath = ""
@@ -500,6 +501,9 @@ struct SettingsView: View {
                 PrivateMeetingPairingView()
             } label: {
                 Label(L("비공개 회의 사본", "Private meeting copies"), systemImage: "iphone.and.arrow.forward")
+            }
+            Toggle(isOn: $usesNotetaker) {
+                Label(L("새 노트 화면", "New notes page"), systemImage: "text.book.closed")
             }
         }
         Section {

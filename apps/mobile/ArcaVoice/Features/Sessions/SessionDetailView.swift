@@ -943,63 +943,9 @@ struct SessionDetailView: View {
         UIPasteboard.general.string = text
     }
 
-    private func renameSpeaker(oldName: String, newName: String) {
-        for segment in session.segments where displayName(for: segment) == oldName {
-            if segment.relaySpeakerName != nil {
-                segment.relaySpeakerName = newName
-            } else {
-                segment.speakerKey = newName
-            }
-        }
-        if let note = session.note,
-           let data = note.actionItemsJSON,
-           var items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data) {
-            var changed = false
-            for index in items.indices where items[index].assigneeName == oldName {
-                items[index].assigneeName = newName
-                changed = true
-            }
-            if changed {
-                note.actionItemsJSON = try? JSONEncoder().encode(items)
-            }
-        }
-
-    }
-
     private func saveSpeaker(oldName: String, newName: String, email: String?) {
-        let trimmedName = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedEmail = email?.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else { return }
-        renameSpeaker(oldName: oldName, newName: trimmedName)
-
-        let record = speakerRecords.first {
-            $0.name.caseInsensitiveCompare(oldName) == .orderedSame
-                || $0.name.caseInsensitiveCompare(trimmedName) == .orderedSame
-        } ?? SpeakerRecord(name: trimmedName, colorHex: SessionSpeakerStyle.hexColor(for: trimmedName))
-        record.name = trimmedName
-        record.colorHex = record.colorHex.isEmpty ? SessionSpeakerStyle.hexColor(for: trimmedName) : record.colorHex
-        record.email = trimmedEmail?.isEmpty == false ? trimmedEmail : nil
-        if record.modelContext == nil {
-            modelContext.insert(record)
-        }
-
-        session.touch()
-        try? modelContext.save()
-        linkSpeakerToPerson(name: trimmedName, email: record.email)
-    }
-
-    /// docs/ARCA-PEOPLE.md §6 step 4: a speaker named with an email becomes
-    /// (or matches) a person in ARCA Brain, with this meeting as an encounter.
-    /// Name-only speakers are not sent — with no identity the server could not
-    /// tell this 김철수 from last week's, and each meeting would mint another
-    /// row. Fire-and-forget: the local rename already happened.
-    private func linkSpeakerToPerson(name: String, email: String?) {
-        guard let email, !email.isEmpty, PeopleClient.isAvailable else { return }
-        let ref = session.directoryName
-        let at = session.createdAt
-        Task.detached {
-            _ = await PeopleClient.linkSpeaker(name: name, email: email, meetingRef: ref, meetingAt: at)
-        }
+        SpeakerNaming.save(session, oldName: oldName, newName: newName, email: email, editsPerson: true,
+                           records: speakerRecords, context: modelContext)
     }
 
     private func addParticipantOnly(name: String, email: String) {
