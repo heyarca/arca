@@ -256,6 +256,14 @@ final class PhoneWatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
                 duration: duration))
             record.note = SessionNote()
             context.insert(record)
+            // An old one that was still on the watch belongs to the backlog.
+            guard !FinalPassRunner.isHeld(record) else {
+                record.state = .ready
+                record.qualityPassPending = true
+                try? context.save()
+                NotificationCenter.default.post(name: FinalPassRunner.backlogHoldChanged, object: nil)
+                return
+            }
             try? context.save()
 
             FinalPassRunner.run(

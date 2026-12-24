@@ -1344,18 +1344,59 @@ enum FinalPassRunner {
     /// `SessionRecovery.needsFinalPass`.
     static func retryFailed(context: ModelContext, ownerName: String,
                             languageHints: [String]) {
-        let sessions = (try? context.fetch(FetchDescriptor<RecordingSession>())) ?? []
-        for record in sessions {
-            // `qualityPassPending` too: it's what orphan recovery sets on a
-            // recording revived after a kill, and this runs right after that
-            // recovery at launch. Without it the revived recording waited for
-            // the next network change before anything transcribed it.
-            guard record.qualityPassPending || SessionRecovery.needsFinalPass(
-                state: record.state,
-                processingError: record.processingError,
-                hasAudio: !record.audioAssets.isEmpty) else { continue }
+        let owed = owedRecordings(context: context)
+        // Here, because this runs right after orphan recovery at launch: hours
+        // of audio it has just adopted count too.
+        let hold = BacklogHold()
+        if !hold.isDecided, AccountStore.currentAccountId() == ArcaVoiceApp.activeAccountId {
+            // Whether the cloud is in use is asked later, for each recording. A
+            // key that can't be read at this launch would make it look unused.
+            let seconds = billableAudioSeconds(owed.filter { !staysOnDevice($0) })
+            hold.decide(owedSeconds: seconds)
+            DebugTrace.log("backlog: \(owed.count) owed, \(Int(seconds))s, \(hold.isHolding ? "held until the user says yes" : "goes on")")
+            NotificationCenter.default.post(name: backlogHoldChanged, object: nil)
+        }
+        for record in owed {
             retry(record: record, ownerName: ownerName, languageHints: languageHints)
         }
+    }
+
+    private static func owedRecordings(context: ModelContext) -> [RecordingSession] {
+        ((try? context.fetch(FetchDescriptor<RecordingSession>())) ?? []).filter { record in
+            // `qualityPassPending` too: it's what orphan recovery sets on a
+            // recording revived after a kill, and the retry runs right after
+            // that recovery at launch. Without it the revived recording waited
+            // for the next network change before anything transcribed it.
+            record.qualityPassPending || SessionRecovery.needsFinalPass(
+                state: record.state,
+                processingError: record.processingError,
+                hasAudio: !record.audioAssets.isEmpty)
+        }
+    }
+
+    // MARK: - Old recordings that wait for a yes
+
+    static let backlogHoldChanged = Notification.Name("arcaBacklogHoldChanged")
+
+    static func isHeld(_ record: RecordingSession) -> Bool {
+        usesCloud(record) && BacklogHold().holds(record.directoryName, createdAt: record.createdAt)
+    }
+
+    /// Recordings from before this version that no automatic pass uploads.
+    static func heldBacklog(context: ModelContext) -> (count: Int, seconds: Double) {
+        guard BacklogHold().isHolding else { return (0, 0) }
+        let held = owedRecordings(context: context).filter {
+            isHeld($0) && inFlight[$0.directoryName] == nil && hasRecoverableAudio($0)
+        }
+        return (held.count, billableAudioSeconds(held))
+    }
+
+    /// The user said yes to uploading them.
+    static func releaseBacklog(context: ModelContext, ownerName: String, languageHints: [String]) {
+        BacklogHold().release()
+        CloudMonthlyLimit().lift()
+        NotificationCenter.default.post(name: backlogHoldChanged, object: nil)
+        retryFailed(context: context, ownerName: ownerName, languageHints: languageHints)
     }
 
     /// Re-runs the pass for one recording. Returns false when there's nothing to
@@ -1389,6 +1430,11 @@ enum FinalPassRunner {
             return false
         }
         guard record.state != .processing || stalled else { return false }
+        if userInitiated {
+            BacklogHold().allow(record.directoryName)
+        } else if engine != .localFree, isHeld(record) {
+            return false
+        }
         let previous = attempts[record.directoryName]
         if !userInitiated, !stalled, engine == nil, let previous,
            Date.now.timeIntervalSince(previous.last) < retryDelay(afterAttempts: previous.count) {
@@ -1634,6 +1680,7 @@ enum FinalPassRunner {
             // Asked for, so no waiting out a backoff. But thirty of them don't
             // go ahead of the meeting that ends in the meantime.
             attempts[record.directoryName] = nil
+            BacklogHold().allow(record.directoryName)
             if retry(record: record, ownerName: ownerName,
                      languageHints: languageHints, engine: engine) {
                 started += 1

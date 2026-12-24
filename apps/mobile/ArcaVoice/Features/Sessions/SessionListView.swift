@@ -335,9 +335,14 @@ struct LibraryRecordingWarnings: View, Equatable {
     @State private var engine: TranscriptionEngine = .localFree
     @State private var hasFinalPassKey = false
     @State private var saveRevision = 0
+    @State private var held: (count: Int, seconds: Double) = (0, 0)
+    @State private var confirmsBacklog = false
 
     var body: some View {
         notices
+            .onReceive(NotificationCenter.default.publisher(for: FinalPassRunner.backlogHoldChanged)) { _ in
+                saveRevision += 1
+            }
             .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)) { notification in
                 guard let context = notification.object as? ModelContext,
                       context.container === modelContext.container else { return }
@@ -345,6 +350,7 @@ struct LibraryRecordingWarnings: View, Equatable {
             }
             .task(id: [revision, saveRevision]) {
                 guard revision > 0 else { return }
+                held = FinalPassRunner.heldBacklog(context: modelContext)
                 let container = modelContext.container
                 let root = SessionPaths.sessionsRoot
                 let worker = Task.detached(priority: .utility) {
@@ -365,9 +371,11 @@ struct LibraryRecordingWarnings: View, Equatable {
     }
 
     @ViewBuilder private var notices: some View {
-        if warnings.recoverableCount > 0 || warnings.silentCount > 0 {
+        if held.count > 0 || warnings.recoverableCount > 0 || warnings.silentCount > 0 {
             VStack(alignment: .leading, spacing: 12) {
-                if warnings.recoverableCount > 0 {
+                if held.count > 0 {
+                    backlogBanner
+                } else if warnings.recoverableCount > 0 {
                     let seconds = warnings.billableSeconds + (engine == .localFree ? warnings.onDeviceSeconds : 0)
                     let minutes = max(1, Int((seconds / 60).rounded()))
                     recoveryBanner(count: warnings.recoverableCount, minutes: minutes, engine: engine,
@@ -388,6 +396,43 @@ struct LibraryRecordingWarnings: View, Equatable {
             }
             .padding(.bottom, 12)
         }
+    }
+
+    private var backlogBanner: some View {
+        let amount = Self.length(held.seconds)
+        return VStack(alignment: .leading, spacing: 8) {
+            Label(L("예전 녹음 \(held.count)개가 받아쓰기를 기다려요",
+                    held.count == 1 ? "1 older recording is waiting to be transcribed" : "\(held.count) older recordings are waiting to be transcribed"),
+                  systemImage: "tray.full")
+                .arcaText(.headline)
+            Text(L("합쳐서 약 \(amount)이에요. 클라우드로 보내면 비용이 들어서, 허락하기 전에는 보내지 않아요. 하나씩 보내려면 그 녹음을 열어 주세요.",
+                   "About \(amount) in all. Sending them to the cloud costs money, so nothing is sent until you say so. To send just one, open that recording."))
+                .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                .fixedSize(horizontal: false, vertical: true)
+            Button { confirmsBacklog = true } label: {
+                ArcaInsetPill { Text(L("모두 받아쓰기", "Transcribe all")) }.contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("library-backlog-transcribe-all")
+        }
+        .confirmationDialog(L("녹음 약 \(amount)을 클라우드로 보낼까요?", "Send about \(amount) of recordings to the cloud?"),
+                            isPresented: $confirmsBacklog, titleVisibility: .visible) {
+            Button(L("모두 보내기", "Send all")) {
+                FinalPassRunner.releaseBacklog(context: modelContext, ownerName: AppServices.shared.ownerName,
+                                               languageHints: TranscriptionPrefs.languageHints)
+            }
+            Button(L("나중에", "Not now"), role: .cancel) {}
+        } message: {
+            Text(L("받아쓰기와 정리에 비용이 들고, 채널마다 따로 계산해요. 이번 달 한도를 넘는 녹음은 다음 달에 이어서 해요.",
+                   "Transcripts and notes are billed, each channel separately. Recordings over this month's limit continue next month."))
+        }
+    }
+
+    static func length(_ seconds: Double) -> String {
+        let minutes = max(1, Int((seconds / 60).rounded()))
+        guard minutes >= 60 else { return L("\(minutes)분", "\(minutes) min") }
+        let hours = Int((seconds / 3600).rounded())
+        return L("\(hours)시간", hours == 1 ? "1 hour" : "\(hours) hours")
     }
 }
 

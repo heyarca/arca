@@ -116,6 +116,16 @@ struct LibraryTabView: View {
                 if UserDefaults.standard.string(forKey: "arcaLibraryPreview") != "draft-list" {
                     selectedSession = session
                 }
+            #if targetEnvironment(simulator)
+            case "backlog" where SidebarFixtureMode.isActive:
+                let session = LibraryCraftPreviews.seed(in: modelContext)
+                do {
+                    try LibraryCraftPreviews.addAudio(to: session, deleted: false)
+                    session.segments = []
+                    session.qualityPassPending = true
+                    try modelContext.save()
+                } catch { print("Library backlog fixture failed: \(error)") }
+            #endif
             case "audio", "deleted", "recoverable":
                 let session = LibraryCraftPreviews.seed(in: modelContext)
                 do {

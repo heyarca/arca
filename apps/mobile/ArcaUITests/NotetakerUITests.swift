@@ -34,6 +34,19 @@ final class NotetakerUITests: XCTestCase {
         add(shot)
     }
 
+    /// Nothing is sent before the second, explicit yes.
+    @MainActor func testOlderRecordingsAskBeforeTheyGoToTheCloud() {
+        launch("backlog", ["-transcriptionEngine", "cloudDiarized", "-cloudBacklogHold", "held",
+                           "-cloudBacklogHoldBefore", "4000000000"])
+        XCTAssertTrue(text(containing: "1 older recording is waiting").waitForExistence(timeout: 8))
+        XCTAssertTrue(text(containing: "nothing is sent until you say so").exists)
+        XCTAssertFalse(app.buttons["Rebuild all"].exists)
+        keepScreenshot("backlog")
+        tap(app.buttons["library-backlog-transcribe-all"])
+        XCTAssertTrue(app.buttons["Send all"].waitForExistence(timeout: 5))
+        keepScreenshot("backlog-confirm")
+    }
+
     @MainActor func testNamingAVoiceOnceChangesReportAndTranscript() {
         launch()
         XCTAssertTrue(text(containing: "Speaker 3 compared both").waitForExistence(timeout: 8))
