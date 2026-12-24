@@ -425,11 +425,7 @@ struct NotetakerPage: View {
         isSummarizing = true
         Task { @MainActor in
             defer { isSummarizing = false }
-            do {
-                _ = try await SessionResummarizer.resummarize(session, using: FinalPassRunner.writer(for: session))
-                // The app's own words: a better transcript may replace them.
-                FinalPassRunner.rememberNotes(of: session)
-            } catch { summaryError = error.localizedDescription }
+            do { try await FinalPassRunner.rewriteNotes(of: session) } catch { summaryError = error.localizedDescription }
         }
     }
 

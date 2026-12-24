@@ -136,7 +136,6 @@ final class AppServices {
                 self.installModelsIfDue()
             }
         }
-        Task { @MainActor in await self.backfillDetailedSummaries() }
 
     }
 
@@ -192,32 +191,6 @@ final class AppServices {
         FinalPassRunner.retryFailed(context: mainContext,
                                     ownerName: ownerName,
                                     languageHints: TranscriptionPrefs.languageHints)
-    }
-
-    /// Key for the one-shot sweep below. Bumping the version re-runs it once.
-    private static let detailedSummaryBackfillKey = "didBackfillDetailedSummaryV1"
-
-    /// Re-summarizes every stored meeting once, so notes written under the old
-    /// shallow prompt/schema get the detailed treatment without the user having
-    /// to open each meeting and ask.
-    ///
-    /// Runs at most once ever, and the flag is set *before* the sweep starts: a
-    /// crash or a force-quit halfway through must not restart it on the next
-    /// launch and re-bill the whole library. Anything it misses is still
-    /// reachable from 세션 상세 → "다시 요약".
-    func backfillDetailedSummaries() async {
-        guard let mainContext else { return }
-        let defaults = UserDefaults.standard
-        guard !defaults.bool(forKey: Self.detailedSummaryBackfillKey) else { return }
-        // Never this device's own model: these notes would come out worse.
-        guard EngineFactory.transcriptionEngine == .cloudDiarized,
-              let summarizer = EngineFactory.cloudSummarizer() else { return }
-        defaults.set(true, forKey: Self.detailedSummaryBackfillKey)
-
-        let report = await SessionResummarizer.backfillDetailedSummaries(
-            context: mainContext,
-            summarizer: summarizer,
-            log: { DebugTrace.log($0) })
     }
 
     func startRecording(meetingApp: String? = nil,

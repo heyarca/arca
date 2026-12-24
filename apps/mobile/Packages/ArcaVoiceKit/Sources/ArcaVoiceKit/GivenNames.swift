@@ -1,6 +1,7 @@
 import ArcaVoiceCore
 import Foundation
 import Store
+import SwiftData
 
 /// A name somebody gave a voice, or single lines of it. A better transcript
 /// replaces the lines and counts the voices anew, so the name is found again
@@ -46,8 +47,17 @@ public struct GivenName: Codable, Equatable, Sendable {
     /// How many seconds of a line lie where this name was given.
     fileprivate func seconds(of line: Span) -> TimeInterval { spans.reduce(0) { $0 + $1.shared(with: line) } }
 
+    fileprivate func covers(_ line: Span) -> Bool { seconds(of: line) >= 0.5 * (line.end - line.start) }
+
     fileprivate func isMostly(in other: GivenName) -> Bool {
         spans.reduce(0) { $0 + other.seconds(of: $1) } >= 0.5 * spans.reduce(0) { $0 + max(0, $1.end - $1.start) }
+    }
+}
+
+private extension [GivenName] {
+    /// The later name for a voice is the right one.
+    mutating func dropCorrected(by given: GivenName) {
+        removeAll { $0.reach != .lines && $0.isMostly(in: given) }
     }
 }
 
@@ -75,7 +85,7 @@ extension StoredSpeakers {
         // A name is no work on the notes. A better version can still replace them.
         let notesAreOurs = owed.notes != nil && !owed.wereEdited(record.note)
         let labelled = record.segments.filter { record.speakerLabel(for: $0) == old }
-        let isVoice = labelled.contains { !isUnnamed($0) && !channelLabels.contains($0.speakerKey ?? "") }
+        let isVoice = labelled.contains(where: isVoice)
         let everything = shown?.all ?? labelled.map(GivenName.Span.init)
         let given = if onlySample, let shown {
             GivenName(name, to: shown.sample, reach: .lines)
@@ -94,8 +104,7 @@ extension StoredSpeakers {
         }
         var names = owed.names ?? []
         if given.reach != .lines {
-            // Corrected: the later name is the right one.
-            names.removeAll { $0.reach != .lines && $0.isMostly(in: given) }
+            names.dropCorrected(by: given)
             for index in names.indices where names[index].reach == .lines && names[index].name == old {
                 names[index].name = name
             }
@@ -103,6 +112,44 @@ extension StoredSpeakers {
         owed.names = names + [given]
         if notesAreOurs, let note = record.note { owed.notes = OwedPass.digest(of: note) }
         owed.save(to: directory)
+    }
+
+    /// Keeps names that are nowhere but on the lines: given on another device, or
+    /// typed in a version that wrote them nowhere else. Called before the lines
+    /// are replaced, and before a model puts its guesses on them.
+    /// - Parameter directory: the recording's folder.
+    public static func keepNames(on record: RecordingSession, ownerName: String, keptIn directory: URL) {
+        var owed = OwedPass.load(from: directory)
+        // That version also remembered every typed name as a person. Looked up
+        // once per recording: later, such a name can be a model's guess.
+        let isFirstLook = owed.names == nil && record.qualityPassPending
+        let people = isFirstLook
+            ? ((try? record.modelContext?.fetch(FetchDescriptor<SpeakerRecord>())) ?? []).map { $0.name.lowercased() } : []
+        var names = owed.names ?? []
+        for (name, lines) in Dictionary(grouping: record.segments, by: record.speakerLabel(for:)).sorted(by: { $0.key < $1.key })
+        where SpeakerLabel.isName(name) && !channelLabels.contains(name) {
+            // The Mac labels every line once somebody has named one there. What
+            // this device had called a voice comes back equal to its key.
+            let isFromElsewhere = lines.contains { $0.relaySpeakerName != nil && $0.relaySpeakerName != $0.speakerKey }
+            guard isFromElsewhere || name != ownerName && people.contains(name.lowercased()) else { continue }
+            let spans = lines.map(GivenName.Span.init)
+            guard !spans.allSatisfy({ span in names.contains { $0.name == name && $0.covers(span) } }) else { continue }
+            let channels = Set(spans.map(\.channel))
+            let hasVoices = record.segments.contains {
+                channels.contains($0.channelRaw) && record.speakerLabel(for: $0) != name && isVoice($0)
+            }
+            let given = GivenName(name, to: spans, reach: hasVoices ? .voice : .channel)
+            names.dropCorrected(by: given)
+            names.append(given)
+        }
+        guard isFirstLook || names != owed.names ?? [] else { return }
+        owed.names = names
+        owed.save(to: directory)
+    }
+
+    /// Whether this line's voice has been told apart from the others.
+    private static func isVoice(_ line: StoredSegment) -> Bool {
+        !isUnnamed(line) && !channelLabels.contains(line.speakerKey ?? "")
     }
 
     /// Puts the names back on lines that have replaced the ones they were given
@@ -145,7 +192,7 @@ extension StoredSpeakers {
         let same = record.segments.filter { given.spans.contains(.init($0)) }
         if same.count >= given.spans.count { return same }
         let covered = record.segments.filter {
-            $0.end > $0.start && given.seconds(of: .init($0)) >= 0.5 * ($0.end - $0.start)
+            $0.end > $0.start && given.covers(.init($0))
         }
         // A "yes" that somebody else said in the middle of it stays theirs.
         return Dictionary(grouping: covered, by: record.speakerLabel(for:)).values

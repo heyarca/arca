@@ -52,6 +52,9 @@ public final class RecordingSession {
     public var meetingLibraryOriginHost: String?
     /// Last local mutation — relay merge is last-writer-wins.
     public var updatedAt: Date = Date.now
+    /// The names the notes have followed since the recording was loaded, for
+    /// `notesChanged(since:)`. Not stored.
+    @Transient var notesRenames: [(old: String, new: String)] = []
 
     @Relationship(deleteRule: .cascade) public var audioAssets: [AudioAsset]
     @Relationship(deleteRule: .cascade) public var segments: [StoredSegment]

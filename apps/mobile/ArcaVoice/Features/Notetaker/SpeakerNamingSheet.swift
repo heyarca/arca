@@ -17,8 +17,9 @@ enum SpeakerNaming {
         let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         let email = email?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        StoredSpeakers.rename(oldName, to: name, in: session, shown: shown, onlySample: onlyTheseLines,
-                              keptIn: SessionPaths.directory(for: session.directoryName))
+        let folder = SessionPaths.directory(for: session.directoryName)
+        StoredSpeakers.keepNames(on: session, ownerName: AppServices.shared.ownerName, keptIn: folder)
+        StoredSpeakers.rename(oldName, to: name, in: session, shown: shown, onlySample: onlyTheseLines, keptIn: folder)
 
         let record = SpeakerRecord.known(as: name, before: oldName, editsPerson: editsPerson, in: records)
             ?? SpeakerRecord(name: name, colorHex: SessionSpeakerStyle.hexColor(for: name))

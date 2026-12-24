@@ -17,11 +17,12 @@ public enum SessionResummarizer {
     /// Segment `speakerKey` already holds the resolved display name once the
     /// quality pass has run, so it is used directly; a segment with no key
     /// falls back to the channel label used everywhere else ("Me"/"Other").
+    /// On lines from the Mac the key can be an identifier. Their name comes with them.
     public static func transcript(from record: RecordingSession) -> AttributedTranscript {
         let turns = orderedSegments(record)
             .map { segment -> SpeakerTurn in
                 let channel = CaptureChannel(rawValue: segment.channelRaw) ?? .microphone
-                let key = segment.speakerKey ?? (channel == .microphone ? "Me" : "Other")
+                let key = segment.relaySpeakerName ?? segment.speakerKey ?? (channel == .microphone ? "Me" : "Other")
                 return SpeakerTurn(
                     speakerKey: key,
                     text: segment.text,
@@ -45,14 +46,19 @@ public enum SessionResummarizer {
         record.segments.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
-    /// Regenerates this session's note in place, replacing the old one.
+    /// Regenerates this session's note in place, replacing the old one. Throws
+    /// `notesChanged` when somebody has corrected the old one meanwhile: that stays.
+    /// - Parameter before: the notes that may be replaced. The ones there now, if nil.
     @discardableResult
     public static func resummarize(
         _ record: RecordingSession,
-        using summarizer: any Summarizer
+        using summarizer: any Summarizer,
+        replacing before: NotesMark? = nil
     ) async throws -> MeetingNotes {
+        let before = before ?? record.notesMark
         let rebuilt = transcript(from: record), marks = record.speakerMarks
         guard !rebuilt.turns.isEmpty else { throw ResummarizeError.noStoredTranscript }
+        guard !record.notesChanged(since: before) else { throw ResummarizeError.notesChanged }
 
         let rough = record.note?.roughMarkdown ?? ""
         let userNotes = rough.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : rough
@@ -60,6 +66,7 @@ public enum SessionResummarizer {
         var notes = try await summarizer.summarize(rebuilt, userNotes: userNotes, style: style)
         // Cancelled can mean that the recording was deleted.
         try Task.checkCancellation()
+        guard !record.notesChanged(since: before) else { throw ResummarizeError.notesChanged }
         notes.actionItems = ActionEvidence.check(notes.actionItems, transcript: rebuilt, ownerName: "")
 
         let note = record.note ?? SessionNote(roughMarkdown: rough)
@@ -72,8 +79,8 @@ public enum SessionResummarizer {
         record.note = note
         notes.title = record.renameNotes(since: marks, in: notes.title)
         notes.summaryMarkdown = note.summaryMarkdown ?? ""
-        // The title is deliberately left alone: a backfill silently renaming a
-        // library of past meetings is not what the user asked for.
+        // The title is deliberately left alone: whoever asks for new notes
+        // hasn't asked for another name for the meeting.
         record.touch()
         try record.modelContext?.save()
         return notes
@@ -102,56 +109,6 @@ public enum SessionResummarizer {
         return relinked
     }
 
-    // MARK: - One-time bulk backfill
-
-    public struct BackfillReport: Sendable, Equatable {
-        public var regenerated: Int = 0
-        /// Had a note but no stored transcript left to work from.
-        public var skipped: Int = 0
-        public var failures: [String] = []
-    }
-
-    /// Re-summarizes every session that already carries a note written by the
-    /// old shallow schema.
-    ///
-    /// Sequential with a pause between sessions on purpose — a library of a
-    /// hundred meetings fired concurrently would hit the provider's rate limit
-    /// and stall behind retries. Each session is awaited, so the main thread is
-    /// never blocked; failures are collected and the sweep keeps going.
-    public static func backfillDetailedSummaries(
-        context: ModelContext,
-        summarizer: any Summarizer,
-        throttle: Duration = .seconds(2),
-        log: ((String) -> Void)? = nil
-    ) async -> BackfillReport {
-        var report = BackfillReport()
-        let sessions = (try? context.fetch(FetchDescriptor<RecordingSession>())) ?? []
-        let candidates = sessions.filter { record in
-            guard let note = record.note, let summary = note.summaryMarkdown else { return false }
-            return !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-        guard !candidates.isEmpty else { return report }
-        log?("detailed-summary backfill: \(candidates.count) session(s) to redo")
-
-        for record in candidates {
-            guard canResummarize(record) else {
-                report.skipped += 1
-                log?("detailed-summary backfill: skipped \(record.directoryName) — no stored transcript")
-                continue
-            }
-            do {
-                _ = try await resummarize(record, using: summarizer)
-                report.regenerated += 1
-            } catch {
-                report.failures.append("\(record.directoryName): \(error.localizedDescription)")
-                log?("detailed-summary backfill: failed \(record.directoryName) — \(error.localizedDescription)")
-            }
-            try? await Task.sleep(for: throttle)
-        }
-        log?("detailed-summary backfill: \(report.regenerated) redone, \(report.skipped) skipped, \(report.failures.count) failed")
-        return report
-    }
-
     private static func decodeActionItems(_ data: Data?) -> [MeetingNotes.ActionItem] {
         guard let data,
               let items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data) else {
@@ -163,11 +120,16 @@ public enum SessionResummarizer {
 
 public enum ResummarizeError: Error, LocalizedError {
     case noStoredTranscript
+    /// Somebody corrected the notes while new ones were being written.
+    case notesChanged
 
     public var errorDescription: String? {
         switch self {
         case .noStoredTranscript:
-            return "이 녹음에는 다시 요약할 받아쓰기가 없어요."
+            return L("이 녹음에는 다시 요약할 받아쓰기가 없어요.", "This recording has no transcript to summarize.")
+        case .notesChanged:
+            return L("쓰는 동안 회의록이 바뀌어서, 고친 내용을 그대로 뒀어요. 새로 쓰려면 다시 눌러 주세요.",
+                     "The notes changed while I was writing, so I kept those changes. Try again if you want new ones.")
         }
     }
 }

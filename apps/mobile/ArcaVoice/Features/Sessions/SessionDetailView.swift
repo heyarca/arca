@@ -281,16 +281,6 @@ struct SessionDetailView: View {
                         }
                     }
 
-                    if isResummarizing {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small)
-                            Text(L("다시 요약하는 중이에요", "Summarizing again"))
-                                .arcaText(.caption)
-                        }
-                        .foregroundStyle(ArcaTheme.mute)
-                        .accessibilityElement(children: .combine)
-                    }
-
                     // Nothing was captured: one line above says so, nothing else to read.
                     if !isSilent {
                     if meetingNotes != nil || !session.segments.isEmpty { actionRow }
@@ -928,8 +918,7 @@ struct SessionDetailView: View {
         Task { @MainActor in
             defer { isResummarizing = false }
             do {
-                _ = try await SessionResummarizer.resummarize(session, using: FinalPassRunner.writer(for: session))
-                FinalPassRunner.rememberNotes(of: session)
+                try await FinalPassRunner.rewriteNotes(of: session)
             } catch {
                 resummarizeError = error.localizedDescription
             }

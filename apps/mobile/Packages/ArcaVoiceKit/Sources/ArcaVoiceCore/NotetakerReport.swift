@@ -125,6 +125,9 @@ public enum SpeakerLabel {
         LibraryCard.isGenericSpeaker(label) && !["me", "나"].contains(label.lowercased())
     }
 
+    /// False for "Me", "Other" and every other label that stands in for a name.
+    public static func isName(_ label: String) -> Bool { !LibraryCard.isGenericSpeaker(label) }
+
     /// Puts a name where written notes say "화자 2" or "Speaker 2".
     ///
     /// Only numbered or lettered labels are replaced: they cannot be part of

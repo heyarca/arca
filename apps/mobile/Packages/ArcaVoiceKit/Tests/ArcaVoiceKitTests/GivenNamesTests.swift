@@ -184,6 +184,95 @@ import Testing
         #expect(!StoredSpeakers.areUnnamed(meeting.record.segments))
     }
 
+    // MARK: Names nobody has kept yet
+
+    /// The Mac names one voice. From then on it labels every line, and what this
+    /// phone had called a voice comes back equal to its key.
+    private static func fromTheMac(_ meeting: Meeting, calling voice: String, _ name: String) {
+        for row in meeting.rows { row.relaySpeakerName = row.speakerKey == voice ? name : row.speakerKey }
+    }
+
+    private static let next: [Row] = [(0.6, 4.7, "Speaker 1"), (5.5, 9.6, "Speaker 2"),
+                                      (10.6, 14.5, "Speaker 1"), (15.6, 19.7, "Speaker 2")]
+
+    @Test func aNameFromTheMacFollowsItsVoice() throws {
+        let meeting = try Meeting(Self.two)
+        Self.fromTheMac(meeting, calling: "Speaker 2", "Haneul")
+        StoredSpeakers.keepNames(on: meeting.record, ownerName: "Minseo", keptIn: meeting.folder)
+        #expect(OwedPass.load(from: meeting.folder).names?.map(\.name) == ["Haneul"])
+        meeting.replace(with: Self.next)
+        meeting.giveBack()
+        #expect(meeting.names == ["Speaker 1", "Haneul", "Speaker 1", "Haneul"])
+
+        // This phone's own guess comes back from the Mac too. It stays a guess.
+        let guessed = try Meeting([(0, 4, "Jiwoo"), (5, 9, "Speaker 2")])
+        Self.fromTheMac(guessed, calling: "Speaker 2", "Haneul")
+        StoredSpeakers.keepNames(on: guessed.record, ownerName: "Minseo", keptIn: guessed.folder)
+        #expect(OwedPass.load(from: guessed.folder).names?.map(\.name) == ["Haneul"])
+
+        // Corrected here: the later name is the right one.
+        meeting.replace(with: Self.two)
+        Self.fromTheMac(meeting, calling: "Speaker 2", "Hanuel")
+        StoredSpeakers.keepNames(on: meeting.record, ownerName: "Minseo", keptIn: meeting.folder)
+        StoredSpeakers.rename("Hanuel", to: "Haneul", in: meeting.record, keptIn: meeting.folder)
+        StoredSpeakers.keepNames(on: meeting.record, ownerName: "Minseo", keptIn: meeting.folder)
+        #expect(OwedPass.load(from: meeting.folder).names?.map(\.name) == ["Haneul"])
+    }
+
+    /// The Mac knows no voices in a draft: it can only name everybody at once.
+    @Test func aNameFromTheMacForTheWholeMicrophoneNeedsOnePerson() throws {
+        for (next, names) in [(Self.next, ["Speaker 1", "Speaker 2", "Speaker 1", "Speaker 2"]),
+                              (Self.next.map { ($0.start, $0.end, "Speaker 1") }, Array(repeating: "Haneul", count: 4))] {
+            let meeting = try Meeting(Self.two.map { ($0.start, $0.end, nil) })
+            for row in meeting.rows { (row.speakerKey, row.relaySpeakerName) = ("3f9c", "Haneul") }
+            StoredSpeakers.keepNames(on: meeting.record, ownerName: "Minseo", keptIn: meeting.folder)
+            meeting.replace(with: next)
+            meeting.giveBack()
+            #expect(meeting.names == names)
+        }
+    }
+
+    /// The version before wrote a typed name on the lines, and nowhere else but
+    /// among the people it remembers.
+    @Test func aNameTypedInAnOlderVersionFollowsItsVoice() throws {
+        let rows: [Row] = [(0, 4, "Minseo"), (5, 9, "Haneul"), (10, 14, "Jiwoo"), (15, 19, "Speaker 3")]
+        let meeting = try Meeting(rows)
+        for name in ["Haneul", "Minseo", "Somebody else"] {
+            meeting.record.modelContext?.insert(SpeakerRecord(name: name, colorHex: ""))
+        }
+        meeting.record.qualityPassPending = true
+        StoredSpeakers.keepNames(on: meeting.record, ownerName: "Minseo", keptIn: meeting.folder)
+        #expect(OwedPass.load(from: meeting.folder).names?.map(\.name) == ["Haneul"],
+                "not the owner's, not a guess from the talk, and no label")
+        meeting.replace(with: [(0.6, 4.7, "Speaker 1"), (5.5, 9.6, "Speaker 2"), (10.6, 14.5, "Speaker 3"), (15.6, 19.7, "Speaker 4")])
+        meeting.giveBack()
+        #expect(meeting.names == ["Speaker 1", "Haneul", "Speaker 3", "Speaker 4"])
+    }
+
+    /// Later on, a name on the lines can be a model's guess at somebody known.
+    @Test func onlyTheFirstLookTakesNamesFromTheLines() throws {
+        let meeting = try Meeting(Self.two)
+        meeting.record.modelContext?.insert(SpeakerRecord(name: "Haneul", colorHex: ""))
+        meeting.record.qualityPassPending = true
+        StoredSpeakers.keepNames(on: meeting.record, ownerName: "Minseo", keptIn: meeting.folder)
+        #expect(OwedPass.load(from: meeting.folder).names == [])
+        meeting.rows[1].speakerKey = "Haneul"
+        StoredSpeakers.keepNames(on: meeting.record, ownerName: "Minseo", keptIn: meeting.folder)
+        #expect(OwedPass.load(from: meeting.folder).names == [])
+
+        // Neither does it look at a recording that is finished.
+        let finished = try Meeting([(0, 4, "Haneul"), (5, 9, "Speaker 2")])
+        finished.record.modelContext?.insert(SpeakerRecord(name: "Haneul", colorHex: ""))
+        StoredSpeakers.keepNames(on: finished.record, ownerName: "Minseo", keptIn: finished.folder)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: finished.folder.path).isEmpty)
+    }
+
+    @Test func aModelReadsTheNameAndNotTheKeyOfALineFromTheMac() throws {
+        let meeting = try Meeting([(0, 4, "3f9c"), (5, 9, "Speaker 2")])
+        meeting.rows[0].relaySpeakerName = "Haneul"
+        #expect(SessionResummarizer.transcript(from: meeting.record).turns.map(\.speakerKey) == ["Haneul", "Speaker 2"])
+    }
+
     // MARK: Notes that were being written meanwhile
 
     private struct Writer: Summarizer {
@@ -206,6 +295,76 @@ import Testing
         #expect(record.note?.summaryMarkdown == "Speaker 1 asks. Haneul sends the plan.")
         let items = try JSONDecoder().decode([MeetingNotes.ActionItem].self, from: #require(record.note?.actionItemsJSON))
         #expect(items.map(\.assigneeName) == ["Haneul"])
+    }
+
+    /// Corrected at once: neither name is work on the notes.
+    @Test func namesGivenMeanwhileDoNotStopTheNotes() async throws {
+        let meeting = try Meeting(Self.two)
+        meeting.record.note = try Self.draft()
+        nonisolated(unsafe) let record = meeting.record
+        let folder = meeting.folder
+        _ = try await SessionResummarizer.resummarize(record, using: Writer(meanwhile: {
+            StoredSpeakers.rename("Speaker 2", to: "Hanuel", in: record, keptIn: folder)
+            StoredSpeakers.rename("Hanuel", to: "Haneul", in: record, keptIn: folder)
+        }))
+        #expect(record.note?.summaryMarkdown == "Speaker 1 asks. Haneul sends the plan.")
+    }
+
+    private static func draft() throws -> SessionNote {
+        let note = SessionNote()
+        note.summaryMarkdown = "Speaker 2 has a plan."
+        note.decisionsJSON = try JSONEncoder().encode(["Ship it (결정: Speaker 2)"])
+        note.actionItemsJSON = try JSONEncoder().encode([MeetingNotes.ActionItem(text: "Send the plan", assigneeName: "Speaker 2")])
+        return note
+    }
+
+    @Test func notesSomebodyCorrectsWhileNewOnesAreWrittenStay() async throws {
+        typealias Item = MeetingNotes.ActionItem
+        let edits: [@MainActor @Sendable (SessionNote) -> Void] = [
+            { $0.summaryMarkdown = "Speaker 2 has a better plan." },
+            { $0.decisionsJSON = try? JSONEncoder().encode(["Ship it on Monday"]) },
+            { $0.actionItemsJSON = try? JSONEncoder().encode([Item(text: "Send the plan", assigneeName: "Haneul")]) },
+        ]
+        for edit in edits {
+            let meeting = try Meeting(Self.two)
+            let note = try Self.draft()
+            meeting.record.note = note
+            nonisolated(unsafe) let unsafe = note
+            await #expect(throws: ResummarizeError.notesChanged) {
+                try await SessionResummarizer.resummarize(meeting.record, using: Writer(meanwhile: { edit(unsafe) }))
+            }
+            let wanted = try Self.draft()
+            edit(wanted)
+            #expect(NoteContent(note) == NoteContent(wanted))
+        }
+    }
+
+    /// Telling the voices apart comes first and takes minutes. The model isn't
+    /// even asked when somebody has used them.
+    @Test func correctionsFromBeforeTheWritingCountToo() async throws {
+        let meeting = try Meeting(Self.two)
+        meeting.record.note = try Self.draft()
+        let before = meeting.record.notesMark
+        meeting.record.note?.summaryMarkdown = "My own words."
+        await #expect(throws: ResummarizeError.notesChanged) {
+            try await SessionResummarizer.resummarize(meeting.record, using: Writer(meanwhile: { Issue.record("asked the model") }),
+                                                      replacing: before)
+        }
+        #expect(meeting.record.note?.summaryMarkdown == "My own words.")
+    }
+
+    @Test func filingATaskMeanwhileIsNoCorrection() async throws {
+        let meeting = try Meeting(Self.two)
+        let note = try Self.draft()
+        meeting.record.note = note
+        nonisolated(unsafe) let unsafe = note
+        _ = try await SessionResummarizer.resummarize(meeting.record, using: Writer(meanwhile: {
+            unsafe.actionItemsJSON = try? JSONEncoder().encode([
+                MeetingNotes.ActionItem(id: UUID(), text: "Send the plan", assigneeName: "Speaker 2", todoTaskUID: "task")])
+        }))
+        let items = try JSONDecoder().decode([MeetingNotes.ActionItem].self, from: #require(note.actionItemsJSON))
+        #expect(items.map(\.todoTaskUID) == ["task"], "and the new notes keep the link")
+        #expect(note.summaryMarkdown == "Speaker 1 asks. Speaker 2 sends the plan.")
     }
 
     @Test func crossingNamesInNotesDoNotBecomeOnePerson() throws {

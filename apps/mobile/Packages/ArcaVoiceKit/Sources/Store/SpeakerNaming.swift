@@ -34,6 +34,7 @@ extension RecordingSession {
     }
 
     private func renameInNotes(_ old: String, to new: String) {
+        notesRenames.append((old, new))
         func renamed(_ text: String) -> String { SpeakerLabel.rename(old, to: new, in: text) }
         title = renamed(title)
         guard let note else { return }
@@ -53,12 +54,7 @@ extension RecordingSession {
         }
         if let data = note.actionItemsJSON,
            let items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data) {
-            let next = items.map {
-                var item = $0
-                item.text = renamed(item.text)
-                item.assigneeName = item.assigneeName.map { $0 == old ? new : renamed($0) }
-                return item
-            }
+            let next = items.map { $0.renamed(old, to: new) }
             if next != items { note.actionItemsJSON = try? JSONEncoder().encode(next) }
         }
     }
@@ -113,6 +109,6 @@ public struct SpeakerMark {
     }
 
     /// How a transcript for the notes calls this speaker.
-    var label: String { key ?? (line.channelRaw == CaptureChannel.microphone.rawValue ? "Me" : "Other") }
+    var label: String { relayed ?? key ?? (line.channelRaw == CaptureChannel.microphone.rawValue ? "Me" : "Other") }
     var isUnchanged: Bool { line.speakerKey == key && line.relaySpeakerName == relayed }
 }

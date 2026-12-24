@@ -12,12 +12,13 @@ public struct OwedPass: Codable, Equatable, Sendable {
     /// a finished chunk is kept under: with other ones, every chunk would be
     /// uploaded, and paid for, again.
     public var hints: TranscriptHints?
-    /// `digest(of:)` for the notes as the app wrote them.
+    /// `digest(of:)` for the notes as the app wrote them, or `edited`.
     public var notes: String?
     /// The stored words are this device's own, because it had no access to the
     /// cloud the user picked. They are for the meantime.
     public var awaitsCloud: Bool?
-    /// The names somebody gave the voices.
+    /// The names somebody gave the voices. Nil until `StoredSpeakers.keepNames`
+    /// has looked for older ones on the lines.
     public var names: [GivenName]?
 
     public init(hints: TranscriptHints? = nil, notes: String? = nil, awaitsCloud: Bool? = nil,
@@ -54,6 +55,18 @@ public struct OwedPass: Codable, Equatable, Sendable {
         OwedPass(names: names).save(to: directory)
     }
 
+    /// Stands in for a digest and is equal to none.
+    private static let edited = "edited"
+
+    /// Somebody has changed the notes. The next attempt has to know, also when
+    /// nothing was kept that it could compare them with.
+    public static func notesWereEdited(in directory: URL) {
+        var owed = load(from: directory)
+        guard owed.notes == nil else { return }
+        owed.notes = edited
+        owed.save(to: directory)
+    }
+
     /// Whether somebody changed the notes since the app wrote them, here or on
     /// another device. No if nothing was kept to compare with.
     public func wereEdited(_ note: SessionNote?) -> Bool {
@@ -61,26 +74,10 @@ public struct OwedPass: Codable, Equatable, Sendable {
         return Self.digest(of: note) != notes
     }
 
-    /// Everything in a note that a person can change. A to-do's links and the
-    /// evidence behind it are the app's own.
     public static func digest(of note: SessionNote) -> String {
-        struct Content: Encodable {
-            let summary: String
-            let decisions: [String]
-            let actionItems: [MeetingNotes.ActionItem]
-        }
-        let items = note.actionItemsJSON
-            .flatMap { try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: $0) } ?? []
-        let content = Content(
-            summary: note.summaryMarkdown ?? "",
-            decisions: MeetingNoteMarkdown.decodeDecisions(from: note.decisionsJSON),
-            actionItems: items.map {
-                MeetingNotes.ActionItem(text: $0.text, assigneeName: $0.assigneeName, due: $0.due,
-                                        dueText: $0.dueText, dueDay: $0.dueDay, dueCleared: $0.dueCleared)
-            })
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        let data = (try? encoder.encode(content)) ?? Data()
+        let data = (try? encoder.encode(NoteContent(note))) ?? Data()
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }

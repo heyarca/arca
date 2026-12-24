@@ -61,6 +61,30 @@ import ArcaVoiceKit
         for note in edited { #expect(owed.wereEdited(note)) }
     }
 
+    /// Digests lie beside recordings from earlier versions. With another value,
+    /// every note in them counts as edited and is never replaced.
+    @Test func theDigestIsTheSameInEveryVersion() throws {
+        let full = try note(items: [.init(text: "Send the draft", assigneeName: "Jiwoo", due: Date(timeIntervalSince1970: 1_798_156_800),
+                                          dueText: "Friday", dueDay: "2026-12-25", dueCleared: false),
+                                    .init(text: "Book the room")])
+        #expect(OwedPass.digest(of: full) == "853858c6e0b01c72d89a703e07c8cb3e19c15ef61a8aa05aae54a95734e1ba64")
+        #expect(OwedPass.digest(of: SessionNote()) == "fbcce52c4af16e12e42a8b848d0a2eda1311d5845083f165d090837c9fa93180")
+    }
+
+    /// The pass that follows must know, also without anything to compare with.
+    @Test func anEditSomebodySawBeingMadeIsRemembered() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("arca-owed-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let written = try note()
+        OwedPass.notesWereEdited(in: folder)
+        #expect(OwedPass.load(from: folder).wereEdited(written))
+        // With a digest, that decides: an edit can also be taken back.
+        OwedPass(notes: OwedPass.digest(of: written)).save(to: folder)
+        OwedPass.notesWereEdited(in: folder)
+        #expect(!OwedPass.load(from: folder).wereEdited(written))
+    }
+
     /// Two people can have the same task. Both came back with the link of
     /// whoever was last.
     @MainActor @Test func everyLinkGoesToOneTask() throws {
