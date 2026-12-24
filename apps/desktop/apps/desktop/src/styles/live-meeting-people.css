@@ -1,0 +1,56 @@
+/* Calendar guests beside a running recording. */
+.live-people {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 2px;
+  font: 400 13px/18px var(--font);
+}
+.live-people-label { color: var(--mute); }
+.live-people ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.live-people li { min-width: 0; max-width: 100%; }
+.live-person {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+.live-person > span { min-width: 0; overflow-wrap: anywhere; text-align: start; }
+button.live-person { cursor: pointer; }
+button.live-person:hover { border-color: var(--line2); }
+button.live-person:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+.live-person[data-unnamed] { border-style: dashed; color: var(--dim); }
+.live-person small { flex-shrink: 0; color: var(--link); font: inherit; }
+.live-people form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  flex-basis: 100%;
+}
+.live-people label { display: grid; gap: 4px; flex: 1 1 220px; min-width: 0; color: var(--dim); overflow-wrap: anywhere; }
+.live-people input {
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line2);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: 400 15px/20px var(--font);
+}
+.live-people p { flex-basis: 100%; margin: 0; color: var(--ember); }

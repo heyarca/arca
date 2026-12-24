@@ -48,14 +48,25 @@ impl SessionDir {
         })
     }
 
+    /// When the capture sources started. Known before any sound has been saved.
+    pub fn capture_started(&self) -> io::Result<Option<i64>> {
+        Ok(self.capture_time()?.map(|timing| timing.start))
+    }
+
+    fn capture_time(&self) -> io::Result<Option<CaptureTime>> {
+        let Some(file) = session_fs::open_file(&self.root, CAPTURE_TIME, false)? else {
+            return Ok(None);
+        };
+        Ok(Some(serde_json::from_reader(file.take(1024))?))
+    }
+
     /// Track files are append-only during capture. An empty part after resume
     /// contributes no end time, and a paused part's PCM mtime stays unchanged.
     /// Freeze before orphan repair, which can otherwise change track mtimes.
     pub fn recording_window(&self, freeze: bool) -> io::Result<Option<RecordingWindow>> {
-        let Some(file) = session_fs::open_file(&self.root, CAPTURE_TIME, false)? else {
+        let Some(mut timing) = self.capture_time()? else {
             return Ok(None);
         };
-        let mut timing: CaptureTime = serde_json::from_reader(file.take(1024))?;
         let end = if timing.frozen {
             timing.frozen_end
         } else {

@@ -113,6 +113,15 @@ export interface MeetingDeviceTransfer {
   revoke(id: string): Promise<MeetingTransferDevices>;
   allowOnce(input: { meeting: string; kind: PrivateTransferKind; id: string }): Promise<{ queued: boolean }>;
 }
+/** Invited, not observed: a guest here may never have joined. `name` is null when the calendar only has an address. */
+export interface LiveEvent {
+  title: string;
+  people: { name: string | null; email: string | null }[];
+  /** Names Memory already has, to pick from. */
+  known?: string[];
+  /** No calendar can be read because this Mac was never asked for access. */
+  needsAccess?: boolean;
+}
 export interface LocalMeetings {
   deviceOnly?(id: string, on: boolean): Promise<{ deviceOnly: boolean }>;
   deviceTransfer?: MeetingDeviceTransfer;
@@ -134,6 +143,14 @@ export interface LocalMeetings {
     read(id: string): Promise<MeetingDraft>;
     /** Empty text clears the draft; `includeInNotes` opts this recording's notes into note generation. */
     save(id: string, text: string, includeInNotes: boolean): Promise<MeetingDraft>;
+  };
+  /** The calendar event of the running recording, local-only (GET /v3/meetings/{id}/event). */
+  liveEvent?: {
+    read(id: string): Promise<LiveEvent | null>;
+    /** Remember what to call this address, here and in later meetings. */
+    name(email: string, name: string): Promise<void>;
+    /** Shows the Mac's own Calendar permission prompt; started only by the person. */
+    grantAccess(): Promise<unknown>;
   };
   saveTranscript?(request: RecordingExport): Promise<"saved" | "cancelled">;
   deleteRecording?(id: string): Promise<RecordingDeleteResult>;

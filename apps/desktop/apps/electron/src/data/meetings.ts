@@ -50,6 +50,11 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
       save: (id, text, includeInNotes) =>
         client.json("POST", base + "/" + encodeURIComponent(id) + "/draft", { text, includeInNotes }),
     },
+    liveEvent: {
+      read: (id) => client.json("GET", base + "/" + encodeURIComponent(id) + "/event"),
+      name: async (email, name) => { await client.json("POST", base + "/people/name", { email, name }); },
+      grantAccess: () => client.json("POST", "/v3/chat/calendar-access"),
+    },
     saveTranscript,
     deleteRecording: (id) => client.json("POST", base + "/" + encodeURIComponent(id) + "/delete", {}),
     retry: (id, request) => client.json("POST", base + "/" + encodeURIComponent(id) + "/retry", request),
