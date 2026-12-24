@@ -58,25 +58,12 @@ public enum SessionResummarizer {
         let userNotes = rough.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : rough
         let style: NoteStyle = userNotes == nil ? .meetingSummary : .enhancedNotes
         var notes = try await summarizer.summarize(rebuilt, userNotes: userNotes, style: style)
+        // Cancelled can mean that the recording was deleted.
+        try Task.checkCancellation()
         notes.actionItems = ActionEvidence.check(notes.actionItems, transcript: rebuilt, ownerName: "")
 
         let note = record.note ?? SessionNote(roughMarkdown: rough)
-        // Action items are rewritten wholesale, so anything the user had already
-        // pushed to their todo list or calendar would come back unlinked and get
-        // pushed a second time. Carry the links across by task text.
-        let previousLinks = decodeActionItems(note.actionItemsJSON)
-            .reduce(into: [String: MeetingNotes.ActionItem]()) { links, item in
-                guard item.isLinked else { return }
-                links[item.text] = item
-            }
-        let relinked = notes.actionItems.map { item -> MeetingNotes.ActionItem in
-            guard let previous = previousLinks[item.text] else { return item }
-            var carried = item
-            carried.id = previous.id
-            carried.todoTaskUID = previous.todoTaskUID
-            carried.calendarEventID = previous.calendarEventID
-            return carried
-        }
+        let relinked = relinked(notes.actionItems, to: note.actionItemsJSON)
 
         note.summaryMarkdown = notes.summaryMarkdown
         note.enhancedMarkdown = notes.enhancedNotesMarkdown ?? note.enhancedMarkdown
@@ -88,6 +75,29 @@ public enum SessionResummarizer {
         record.touch()
         try record.modelContext?.save()
         return notes
+    }
+
+    /// Action items are rewritten wholesale, so anything the user had already
+    /// pushed to their todo list or calendar would come back unlinked and get
+    /// pushed a second time. Carries the links across by task text, each to one
+    /// item: two people can have the same task.
+    public static func relinked(_ items: [MeetingNotes.ActionItem], to previous: Data?) -> [MeetingNotes.ActionItem] {
+        var links = decodeActionItems(previous).filter(\.isLinked)
+        var relinked = items
+        // The same person's first. A better transcript can also change whose it is.
+        for sameOwner in [true, false] {
+            for index in relinked.indices where !relinked[index].isLinked {
+                guard let match = links.firstIndex(where: {
+                    $0.text == relinked[index].text
+                        && (!sameOwner || $0.assigneeName == relinked[index].assigneeName)
+                }) else { continue }
+                let link = links.remove(at: match)
+                relinked[index].id = link.id
+                relinked[index].todoTaskUID = link.todoTaskUID
+                relinked[index].calendarEventID = link.calendarEventID
+            }
+        }
+        return relinked
     }
 
     // MARK: - One-time bulk backfill

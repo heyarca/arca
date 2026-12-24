@@ -43,6 +43,13 @@ enum EngineFactory {
         cloudTranscriber() != nil
     }
 
+    /// Whether the cloud would transcribe a recording right now. A key of the
+    /// user's own doesn't run on ARCA Cloud's monthly minutes.
+    static var cloudIsUsable: Bool {
+        hasFinalPassKey && (!CloudMonthlyLimit().isReached()
+            || [ApiKeyKind.elevenLabs, .openAI].contains { KeychainStore.get($0)?.isEmpty == false })
+    }
+
     static var hasSummarizerKey: Bool {
         ArcaCloud.anthropicKey?.isEmpty == false || KeychainStore.get(.openAI)?.isEmpty == false
     }
@@ -76,7 +83,8 @@ enum EngineFactory {
             inviteToken: ArcaCloud.inviteToken,
             arcaCloudURL: ArcaCloud.baseURL.deletingLastPathComponent().appendingPathComponent("transcribe"),
             loopFallback: loopFallback,
-            cacheAccountId: cacheAccountId)
+            cacheAccountId: cacheAccountId,
+            minutesUsedUp: CloudMonthlyLimit().isReached())
         guard let base = engines.scribe else { return engines.whisper }
         var scribe: any FinalTranscriber = base
         if transcriptCorrectionEnabled, let key = ArcaCloud.anthropicKey, !key.isEmpty {
@@ -149,8 +157,14 @@ enum EngineFactory {
     ///   recognition over audio that was already recognized in real time is pure
     ///   duplicated work; promoting the stored segments is free. See
     ///   `FinalPassRunner`, which makes that call per session.
+    /// - Parameter onDeviceTakeover: called when the cloud fails and the
+    ///   on-device engine answers in its place.
+    /// - Parameter writesNotes: pass `false` when the recording keeps the notes
+    ///   it has.
     static func processingPipeline(engine: TranscriptionEngine? = nil,
                                    includeOnDeviceFallback: Bool = true,
+                                   onDeviceTakeover: (@Sendable () -> Void)? = nil,
+                                   writesNotes: Bool = true,
                                    accountId: String) -> ProcessingPipeline? {
         let finalTranscriber: any FinalTranscriber
         switch (engine ?? transcriptionEngine, includeOnDeviceFallback) {
@@ -166,16 +180,26 @@ enum EngineFactory {
             // on-device engine it fails the pass and the live transcript stays.
             // ARCA, ARCA Beta and ARCA-Test do not share the launch store.
             let cacheAccountId = "\(ArcaEdition.dataFolderName):\(accountId)"
-            guard let cloud = cloudTranscriber(loopFallback: includeFallback ? onDeviceTranscriber() : nil,
-                                               cacheAccountId: cacheAccountId)
-            else { return nil }
-            finalTranscriber = includeFallback
-                ? FallbackTranscriber(primary: cloud,
-                                      fallback: onDeviceTranscriber(),
-                                      log: { DebugTrace.log($0) })
-                : cloud
+            let cloud = cloudTranscriber(loopFallback: includeFallback ? onDeviceTranscriber() : nil,
+                                         cacheAccountId: cacheAccountId)
+            switch (cloud, includeFallback) {
+            case let (cloud?, true):
+                finalTranscriber = FallbackTranscriber(primary: cloud,
+                                                       fallback: onDeviceTranscriber(),
+                                                       onTakeover: onDeviceTakeover,
+                                                       log: { DebugTrace.log($0) })
+            case let (cloud?, false):
+                finalTranscriber = cloud
+            // No access to the cloud, and nothing was heard while recording (a
+            // Watch memo): this device can still write down the words.
+            case (nil, true):
+                finalTranscriber = onDeviceTranscriber()
+            case (nil, false):
+                return nil
+            }
         }
-        return ProcessingPipeline(finalTranscriber: finalTranscriber, summarizer: summarizer(),
+        return ProcessingPipeline(finalTranscriber: finalTranscriber,
+                                  summarizer: writesNotes ? summarizer() : nil,
                                   speakerAttributor: speakerAttributor(),
                                   speakerPass: speakerPass())
     }
@@ -184,8 +208,10 @@ enum EngineFactory {
     /// on by default for every engine — a room of five people all arrives on
     /// the mic, and only voices can tell them apart. Free: diarization runs on
     /// this device, so it adds nothing to the transcription bill.
-    static func speakerPass() -> MeetingSpeakerPass {
-        MeetingSpeakerPass(diarizer: voiceDiarizer, ownerPrint: OwnerVoice.print)
+    /// - Parameter timeLimit: notes are waiting for a final pass, so it gives
+    ///   up after five minutes. Nothing waits for the user's own "Redo speakers".
+    static func speakerPass(timeLimit: Int = 300) -> MeetingSpeakerPass {
+        MeetingSpeakerPass(diarizer: voiceDiarizer, ownerPrint: OwnerVoice.print, timeLimit: timeLimit)
     }
 
     static let voiceDiarizer: (any VoiceDiarizer)? = {

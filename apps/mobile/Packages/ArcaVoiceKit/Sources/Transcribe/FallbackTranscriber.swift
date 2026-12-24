@@ -16,17 +16,22 @@ public struct FallbackTranscriber: FinalTranscriber {
     private let primary: any FinalTranscriber
     private let fallback: any FinalTranscriber
     private let log: (@Sendable (String) -> Void)?
+    private let onTakeover: (@Sendable () -> Void)?
     /// False when the primary's "no speech" is trustworthy (Scribe): running
     /// whisper over a silent channel only buys its filler hallucinations.
     private let fallbackOnEmpty: Bool
 
+    /// - Parameter onTakeover: called when the primary failed and the answer is
+    ///   the fallback's. Not when the primary listened and heard nothing.
     public init(primary: any FinalTranscriber,
                 fallback: any FinalTranscriber,
                 fallbackOnEmpty: Bool = true,
+                onTakeover: (@Sendable () -> Void)? = nil,
                 log: (@Sendable (String) -> Void)? = nil) {
         self.primary = primary
         self.fallback = fallback
         self.fallbackOnEmpty = fallbackOnEmpty
+        self.onTakeover = onTakeover
         self.log = log
     }
 
@@ -50,6 +55,7 @@ public struct FallbackTranscriber: FinalTranscriber {
             let transcript = try await fallback.transcribe(
                 fileURL: fileURL, channel: channel, hints: hints)
             log?("transcribe: fallback produced \(transcript.segments.count) segment(s) on \(channel.rawValue)")
+            if primaryFailure != nil { onTakeover?() }
             return transcript
         } catch let fallbackError {
             // The primary error is the actionable one for the user (dead key,
