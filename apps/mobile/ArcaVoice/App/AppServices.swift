@@ -124,6 +124,7 @@ final class AppServices {
             // goes now, unless that recording really resumed.
             RecordingActivityController.shared.reconcile()
             self.retryFailedFinalPasses()
+            self.installSpeakerModelIfDue()
         }
         NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
@@ -132,12 +133,20 @@ final class AppServices {
                 guard let self else { return }
                 self.retryFailedFinalPasses()
                 PassRetryScheduler.shared.appBecameActive()
+                self.installSpeakerModelIfDue()
             }
         }
         Task { @MainActor in await self.backfillDetailedSummaries() }
 
     }
 
+
+    /// Only for an app somebody has opened. An intent or a finished upload also
+    /// launches it, in the background, often to start recording.
+    private func installSpeakerModelIfDue() {
+        guard UIApplication.shared.applicationState == .active else { return }
+        SpeechModelDownloads.shared.installSpeakersIfDue(isRecording: coordinator.phase != .idle)
+    }
 
     /// Adopts recordings the app lost track of — audio on disk with no row, and
     /// rows left in `.recording` by a kill — into the processing queue, so the

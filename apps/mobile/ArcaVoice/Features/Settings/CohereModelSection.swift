@@ -29,15 +29,17 @@ private enum SpeechDownload: Hashable {
 
 /// Both entry points show the same download, even after leaving the form.
 @MainActor @Observable
-private final class SpeechModelDownloads {
+final class SpeechModelDownloads {
     static let shared = SpeechModelDownloads()
     private(set) var installed = Set(CohereModel.allCases.filter(\.installed))
     private(set) var speakers = SpeakerModel.installed
-    private(set) var active: SpeechDownload?
+    fileprivate private(set) var active: SpeechDownload?
     private(set) var fraction = 0.0
     private(set) var message: String?
     private(set) var finished = false
     private var job: Task<Void, Never>?
+    /// The running download is one that nobody asked for.
+    private var isAutomatic = false
     /// Something is being downloaded or removed. The next one waits.
     var busy: Bool { job != nil }
 
@@ -46,12 +48,38 @@ private final class SpeechModelDownloads {
         speakers = SpeakerModel.installed
     }
 
-    func has(_ item: SpeechDownload) -> Bool {
+    /// Gets the speaker model by itself each time the app is opened, until it is
+    /// here. Wi-Fi only, like every model. Says nothing when it fails: the
+    /// built-in diarizer goes on, and the next opening tries again.
+    func installSpeakersIfDue(isRecording: Bool) {
+        guard job == nil, SpeakerAutoInstall().isDue(isRecording: isRecording) else { return }
+        clearMessage()
+        isAutomatic = true
+        // A short visit to the app is enough for most of the download.
+        let grace = FinalPassRunner.BackgroundGrace(name: "ARCA speaker model")
+        job = Task {
+            defer {
+                grace.end()
+                isAutomatic = false
+                active = nil
+                job = nil
+                refresh()
+            }
+            do {
+                try await CohereModelStore.shared.installSpeakers(progress: follow(.speakers))
+                DebugTrace.log("speaker model: installed")
+            } catch {
+                DebugTrace.log("speaker model: not installed, next opening tries again (\(error.localizedDescription))")
+            }
+        }
+    }
+
+    fileprivate func has(_ item: SpeechDownload) -> Bool {
         guard case .cohere(let model) = item else { return speakers }
         return installed.contains(model)
     }
 
-    func download(_ item: SpeechDownload) {
+    fileprivate func download(_ item: SpeechDownload) {
         guard job == nil else { return }
         clearMessage()
         job = Task {
@@ -67,6 +95,7 @@ private final class SpeechModelDownloads {
                 }
                 // Words without the people who said them are half a transcript.
                 if !speakers { try await CohereModelStore.shared.installSpeakers(progress: follow(.speakers)) }
+                SpeakerAutoInstall().declined = false
                 try Task.checkCancellation()
                 // Downloading must never override a later switch to the cloud.
                 finished = true
@@ -92,20 +121,25 @@ private final class SpeechModelDownloads {
         }
     }
 
-    func cancel() { job?.cancel() }
+    func cancel() {
+        if isAutomatic { SpeakerAutoInstall().declined = true }
+        job?.cancel()
+    }
     func clearMessage() {
         message = nil
         finished = false
     }
 
-    func remove(_ item: SpeechDownload) {
+    fileprivate func remove(_ item: SpeechDownload) {
         guard job == nil else { return }
         clearMessage()
         job = Task {
             defer { job = nil; refresh() }
             do {
                 guard case .cohere(let model) = item else {
-                    return try await CohereModelStore.shared.removeSpeakers()
+                    try await CohereModelStore.shared.removeSpeakers()
+                    SpeakerAutoInstall().declined = true
+                    return
                 }
                 try await CohereModelStore.shared.remove(model)
                 let defaults = UserDefaults.standard
