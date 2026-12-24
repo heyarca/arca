@@ -6,19 +6,17 @@
 }
 .meeting-list:not(.swiftLib-listScroll) button {
   display: grid;
-  gap: 5px;
+  gap: 2px;
   text-align: start;
-  padding: 12px;
+  padding: 8px 10px;
+  margin-inline: -10px;
   border: 0;
-  border-radius: 12px;
+  border-radius: 8px;
   background: transparent;
   color: var(--ink);
 }
-.meeting-list:not(.swiftLib-listScroll) button[aria-current="true"] {
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-.recording-row-lead { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font: 400 13px/18px var(--font); color: var(--dim); }
+.meeting-list:not(.swiftLib-listScroll) button strong { font-weight: 500; }
+.meeting-list:not(.swiftLib-listScroll) button:hover { background: var(--surface); }
 .meeting-import {
   position: relative;
   cursor: pointer;
@@ -31,31 +29,26 @@
   cursor: pointer;
 }
 .meeting-import:focus-within {
-  outline: 2px solid currentColor;
+  outline: 2px solid var(--focus-ring);
 }
 .meeting-empty {
   margin: auto;
   color: var(--mute);
 }
-.meeting-document {
-  max-width: 850px;
+/* 680 of text between its own margins; the element name outranks .swiftLib-noteInner, whose 680 has none. */
+article.meeting-document {
+  max-width: 744px;
   width: 100%;
-  margin-inline: auto;
   overflow-y: auto;
-  padding: 28px;
+  padding: 8px 32px 56px;
 }
-.meeting-document h3,
-.insights-card h3 {
-  margin: 0;
-}
-.meeting-document p {
-  line-height: 1.65;
-  margin: 0.55em 0;
-}
+.meeting-document h3 { font: 600 1rem/1.375 var(--font); letter-spacing: -.01em; }
+.meeting-document p { line-height: 1.6; }
+.meeting-document .swiftLib-card + .swiftLib-card { margin-top: 12px; }
+/* A heading inside a part of the note stays under that part's own. */
+.meeting-document .swiftLib-card .arca-markdown :is(h1, h2, h3, h4) { font: 600 .9375rem/1.4667 var(--font); letter-spacing: -.01em; }
 .meeting-document small,
-.meeting-list small,
-.meeting-setting small,
-.insights-card small {
+.meeting-list small {
   color: var(--mute);
 }
 .meeting-citation {
@@ -65,33 +58,23 @@
   background: none;
   cursor: pointer;
 }
-.meeting-setting {
-  display: grid;
-  gap: 0.4rem;
-  margin: 16px 24px 24px;
-}
-.meeting-setting label {
-  cursor: pointer;
-}
 .meeting-model-setting, .meeting-model-confirm, .meeting-gateway-setting {
   display: grid;
   gap: 8px;
 }
-.meeting-gateway-setting input {
-  width: min(100%, 28rem);
-  box-sizing: border-box;
-}
-.settings-pane .meeting-setting .meeting-gateway-setting small {
-  padding-left: 0;
-}
-.meeting-gateway-actions {
+:is(.meeting-model-setting, .meeting-gateway-setting) small { color: var(--mute); font: 400 13px/18px var(--font); }
+.meeting-gateway-setting label { color: var(--dim); font: 500 13px/18px var(--font); }
+.meeting-gateway-setting label:not(:first-child) { margin-top: 6px; }
+.meeting-gateway-actions, .meeting-next-step {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
-.meeting-model-setting .select {
-  justify-self: start;
-}
+/* Where a recording stands until its notes are there: what it does, why it stopped, the one next step. */
+.meeting-progress { display: grid; gap: 6px; justify-items: start; }
+.meeting-progress p { color: var(--dim); font: 400 15px/22px var(--font); }
+.meeting-progress progress { width: min(100%, 320px); accent-color: var(--ink); }
+.meeting-next-step:not(:empty) { margin-top: 6px; }
 .meeting-model-confirm {
   padding: 12px;
   border: 1px solid var(--line);
@@ -101,14 +84,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-.insights-list section {
-  display: grid;
-  gap: 8px;
-}
-.insights-card small {
-  display: block;
-  margin-top: 4px;
 }
 
 .meeting-library .swiftLib-detail {
@@ -120,11 +95,13 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 10px;
-  margin-block: 10px;
+  gap: 4px 12px;
+  font: 400 14px/20px var(--font);
 }
-.meeting-links button { color: var(--ink); }
-.meeting-back { align-self: start; margin: 8px 16px; }
+.meeting-links > strong { color: var(--mute); font-weight: 400; }
+.meeting-links .meeting-citation { padding: 0; text-decoration: none; }
+.meeting-links .meeting-citation:hover { text-decoration: underline; }
+.meeting-back { align-self: start; margin: 8px 12px 0; }
 .meeting-document .swiftLib-card p { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .meeting-snapshots-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
@@ -162,39 +139,21 @@
 .meeting-snapshots-strip button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 10px; }
 @media (prefers-reduced-motion: reduce) { .meeting-snapshots-strip img { transition: none; } .meeting-snapshots-strip button:hover img { transform: none; } }
 
-.meeting-document .meeting-promise-action {
-  margin-inline-start: .65rem;
-  padding: .2rem .65rem;
-  font-size: .8rem;
-}
-
 .meeting-correction-row {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 10px;
-  margin-block: 10px 2px;
+  gap: 4px 14px;
 }
 .meeting-correction-open {
   border: none;
   background: none;
   padding: 0;
-  color: var(--link, var(--ink));
-  text-decoration: underline;
+  color: var(--mute);
   cursor: pointer;
-  font: inherit;
-  font-size: 13px;
+  font: 400 13px/18px var(--font);
 }
-.meeting-correction-dialog form {
-  display: grid;
-  gap: 10px;
-  grid-template-columns: minmax(0, 1fr);
-}
-.meeting-correction-dialog textarea {
-  box-sizing: border-box;
-  width: 100%;
-  resize: vertical;
-}
+.meeting-correction-open:hover { color: var(--ink); text-decoration: underline; }
 .meeting-correction-changes {
   display: grid;
   gap: 10px;
@@ -213,11 +172,8 @@
   text-decoration: line-through;
 }
 .meeting-correction-change [data-after] {
+  color: var(--ink);
   font-weight: 550;
-}
-.meeting-correction-hint {
-  color: var(--mute);
-  margin: 0;
 }
 .meeting-people {
   display: flex;
@@ -241,30 +197,41 @@
   cursor: pointer;
 }
 .meeting-person-edit:hover { color: var(--ink); }
+/* The pencil waits until the pointer or the keyboard is on the name. */
+.meeting-person-edit:not(:focus-visible) { opacity: 0; }
+.meeting-person:hover .meeting-person-edit { opacity: 1; }
 .meeting-person-edit .icon { width: 14px; height: 14px; }
 .meeting-person small {
   color: var(--mute);
 }
 .meeting-person small[data-confirmed] { color: var(--ink); }
-.meeting-promise-due-edit {
-  border: none;
-  background: none;
-  padding: 0;
-  color: var(--mute);
-  text-decoration: underline;
-  cursor: pointer;
-  font: inherit;
-}
+/* A to-do: what it is, then one quiet line with who, when, where it was said and what can be done with it. */
+.meeting-todo-row { overflow-wrap: anywhere; }
+.meeting-todo-row + .meeting-todo-row { margin-top: 6px; }
+.meeting-todo-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; color: var(--mute); font: 400 13px/20px var(--font); }
 .meeting-due-corrected { color: var(--ink); }
-.meeting-todo-row { margin-block: 1em; overflow-wrap: anywhere; }
+.meeting-promise-actions { display: contents; }
+.meeting-todo-meta button:not(.button) { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-variant-numeric: tabular-nums; }
+.meeting-todo-meta button:not(.button):hover { color: var(--ink); text-decoration: underline; }
+.meeting-todo-meta button.meeting-promise-action { color: var(--ink); font-weight: 500; }
 
-.meeting-document .meeting-promise-actions { display: inline-flex; align-items: center; gap: .35rem; }
-.meeting-document .meeting-calendar-link { color: var(--mute); margin-inline-start: .65rem; font-size: .8rem; }
+/* What is rarely needed, folded at the end of a recording. */
+.meeting-options { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+.meeting-options > summary { display: flex; align-items: center; gap: 6px; width: fit-content; color: var(--mute); font: 400 13px/18px var(--font); list-style: none; cursor: pointer; }
+.meeting-options > summary::-webkit-details-marker { display: none; }
+.meeting-options > summary:hover { color: var(--ink); }
+.meeting-options > summary .icon { width: 11px; height: 11px; transition: transform .18s ease; }
+.meeting-options[open] > summary .icon { transform: rotate(90deg); }
+.meeting-options[open] > summary { margin-bottom: 14px; }
+.meeting-options > small { display: flex; margin-top: 10px; }
+.meeting-options .sa-section { justify-items: start; padding: 0; background: none; }
+@media (prefers-reduced-motion: reduce) { .meeting-options > summary .icon { transition: none; } }
 
-.meeting-model { display: inline-flex; align-items: center; gap: 6px; color: var(--mute); }
+.meeting-model { align-items: center; gap: 6px; }
 .meeting-model .provider-logo { flex: none; }
 .meeting-summary-list { font: 400 16px/24px var(--font); }
 .meeting-summary-structured { font: 400 16px/24px var(--font); }
 .meeting-summary-structured[data-clamped="true"] { max-height: 20em; overflow: hidden; }
-.meeting-summary-more { margin-top: 8px; padding: 0; border: 0; background: none; color: var(--accentText); font: 600 14px/20px var(--font); cursor: pointer; }
+.meeting-summary-more { margin-top: 8px; padding: 0; border: 0; background: none; color: var(--mute); font: 500 14px/20px var(--font); cursor: pointer; }
+.meeting-summary-more:hover { color: var(--ink); }
 .meeting-summary-more:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 4px; }

@@ -82,8 +82,8 @@ export function AgentSessions({ api, onInsert, onClose, onCheckUpdates }: {
     finally { setUpdating(false); }
   }
 
-  return <dialog ref={panel} className="agent-sessions" aria-label={t("agentSessionsTitle")} onCancel={onClose}>
-      <button type="button" className="icon-button agent-sessions-close" onClick={onClose} aria-label={t("closeSheet")} title={t("closeSheet")}><Icon name="close" /></button>
+  return <dialog ref={panel} className="dialog agent-sessions" aria-label={t("agentSessionsTitle")} onCancel={onClose}>
+      <button type="button" className="icon-button subtle dialog-close" onClick={onClose} aria-label={t("closeSheet")} title={t("closeSheet")}><Icon name="close" /></button>
       <h2>{t("agentSessionsTitle")}</h2>
       <p>{t("agentSessionsPrivacy")}</p>
       <div className="agent-sessions-meta"><span>{t("agentSessionsReader").replace("{version}", version ?? "…")}</span>

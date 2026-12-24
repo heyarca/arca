@@ -84,6 +84,11 @@ contextBridge.exposeInMainWorld(
     deleteSignInRecord: () => ipcRenderer.invoke("arca:sign-in-record:delete"),
     pickFolder: () => ipcRenderer.invoke("arca:pick-folder"),
     microphoneAccess: () => ipcRenderer.invoke("arca:microphone-access"),
+    onRecordingChanged: (listener: () => void) => {
+      const forward = (): void => listener();
+      ipcRenderer.on("arca:recording-changed", forward);
+      return () => ipcRenderer.removeListener("arca:recording-changed", forward);
+    },
     notes: {
       snapshot: () => ipcRenderer.invoke("arca:notes", "snapshot"),
       openFolder: () => ipcRenderer.invoke("arca:notes", "open-folder"),

@@ -37,7 +37,7 @@ export function recordingToolsFixture(original: LocalMeeting) {
     list: async () => ({ meetings: rows(), promises: [] }),
     library: async () => rows(),
     detail: async (id) => ({ meeting: id === goodId ? meeting : failed, total: 0, downloaded: 0,
-      speakers: id === goodId ? speaker : null, actionRevision: revision, canResummarize: true }),
+      speakers: id === goodId ? speaker : null, actionRevision: revision, noteModel: null, canResummarize: true }),
     getAudio: async () => audio,
     recordingText: async (id) => id === goodId ? meeting : failed,
     import: async () => { throw new Error("fixture: imports are not supported"); },
@@ -52,7 +52,7 @@ export function recordingToolsFixture(original: LocalMeeting) {
       },
     },
     resummarize: async (id, version) => {
-      events.summaries.push([id, version]);
+      events.summaries.push([id, version.expectedRevision]);
       revision = "note-v2";
       meeting = { ...meeting, notes: { ...meeting.notes!, tldr: "Updated synthetic summary." } };
       return true;

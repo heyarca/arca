@@ -42,7 +42,7 @@ export function createAgentSessions(state: string, home: string, version: string
       if (enabled !== sources) return [];
       const hits = local.filter(hit => (hit.source === "user" || hit.source === "assistant") &&
         typeof hit.snippet === "string" && hit.snippet.trim()).slice(0, 20).map(hit => ({
-        source: "arca", title: "Arca · " + hit.threadId.slice(0, 8), excerpt: hit.snippet.slice(0, 800), date: "",
+        source: "arca", title: hit.title || "Arca", excerpt: hit.snippet.slice(0, 800), date: "",
       }));
       return [...hits, ...rows].slice(0, 70);
     },

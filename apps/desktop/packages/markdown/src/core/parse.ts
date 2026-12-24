@@ -3,13 +3,13 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import { grammar } from "./grammar.js";
-import { markdownFilePath, validateMarkdownLink } from "./links.js";
+import { fullFilePath, markdownFilePath, validateMarkdownLink } from "./links.js";
 import type { MarkdownLinkTarget } from "./types.js";
 
 function linkTarget(destination: string): MarkdownLinkTarget {
   const checked = validateMarkdownLink(destination);
   if (checked.kind !== "rejected") return checked;
-  const path = markdownFilePath(destination);
+  const path = markdownFilePath(destination) ?? fullFilePath(destination);
   return path ? { kind: "file", path } : checked;
 }
 import { provenance } from "./provenance.js";

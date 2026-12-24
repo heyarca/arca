@@ -1350,8 +1350,28 @@ pub(super) struct FileQuery {
 }
 
 async fn resolve(s: &App, q: &FileQuery, kinds: &[&str]) -> Result<PathBuf> {
-    let root = scope_root(s, &q.thread).await?;
-    workspace_file(&root, &q.path, kinds)
+    let (_, path) = scoped_file(s, &q.thread, &q.path, kinds).await?;
+    Ok(path)
+}
+
+/// One file of the chat's folder, with that folder. In the main chat Arca also links to files its
+/// tasks made, each in a folder of its own; those open only by their full path.
+async fn scoped_file(
+    s: &App,
+    scope: &str,
+    name: &str,
+    kinds: &[&str],
+) -> Result<(PathBuf, PathBuf)> {
+    let root = scope_root(s, scope).await?;
+    let own = workspace_file(&root, name, kinds);
+    if own.is_err() && std::path::Path::new(name).is_absolute() {
+        for folder in super::captain::work_folders(&s.state, scope) {
+            if let Ok(path) = workspace_file(&folder, name, kinds) {
+                return Ok((folder.canonicalize()?, path));
+            }
+        }
+    }
+    Ok((root, own?))
 }
 
 /// The canonical folder a file request may read: a chat thread's folder, or `project:<id>` for
@@ -1377,8 +1397,12 @@ pub(super) async fn scope_root(s: &App, scope: &str) -> Result<PathBuf> {
         .map_err(|_| Failure("unknown workspace"))
 }
 
-/// `kinds` empty means any file.
-fn workspace_file(root: &std::path::Path, name: &str, kinds: &[&str]) -> Result<PathBuf> {
+/// A file of a folder, by its name in it or its full path. `kinds` empty means any file.
+pub(super) fn workspace_file(
+    root: &std::path::Path,
+    name: &str,
+    kinds: &[&str],
+) -> Result<PathBuf> {
     let root = root.canonicalize()?;
     let path = root
         .join(name)
@@ -1512,8 +1536,7 @@ pub(super) async fn open_file(
     State(s): State<App>,
     Json(q): Json<OpenFile>,
 ) -> Result<Json<Value>> {
-    let root = scope_root(&s, &q.thread).await?;
-    let path = workspace_file(&root, &q.path, &[])?;
+    let (root, path) = scoped_file(&s, &q.thread, &q.path, &[]).await?;
     let rpc = s.rpc().await?;
     let cfg = rpc.unary("server.getConfig", &json!({})).await?;
     let launch = editor_launch(
@@ -1599,8 +1622,7 @@ pub(super) async fn read_file(
     State(s): State<App>,
     axum::extract::Query(q): axum::extract::Query<FileQuery>,
 ) -> Result<Json<Value>> {
-    let root = scope_root(&s, &q.thread).await?;
-    let path = workspace_file(&root, &q.path, &[])?;
+    let (root, path) = scoped_file(&s, &q.thread, &q.path, &[]).await?;
     Ok(Json(file_view(&path, &root)?))
 }
 

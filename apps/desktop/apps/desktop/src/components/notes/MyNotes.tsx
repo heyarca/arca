@@ -31,7 +31,7 @@ export function MyNotesList({ rows, selectedId, freshId, onOpen, captureRef }: {
   const { t, lang } = useLanguage();
   const [over, setOver] = useState<string | null>(null);
   if (!rows) return null;
-  if (rows.length === 0) return <p className="note-list-empty">{t("noteEmptyList")}</p>;
+  if (rows.length === 0) return <p className="memory-empty">{t("noteEmptyList")}</p>;
   return <section className="memory-group">
     <ul>{rows.map((row) => <li key={row.id}>
       <button type="button" className="memory-row note-row" data-note-row={row.id} aria-current={selectedId === row.id || undefined}
@@ -52,7 +52,7 @@ export function MyNotesList({ rows, selectedId, freshId, onOpen, captureRef }: {
 export function NoteCapturePage(props: {
   api: MyNotesData; rows: MyNoteRow[]; onFiled(row: MyNoteRow): void; onDeleted(id: string): void; captureRef: { current: CaptureApi | null };
 }) {
-  return <div className="memory-page note-capture-page">
+  return <div className="memory-page">
     <QuickCapture api={props.api} rows={props.rows} onFiled={props.onFiled} onDeleted={props.onDeleted} captureRef={props.captureRef} />
   </div>;
 }

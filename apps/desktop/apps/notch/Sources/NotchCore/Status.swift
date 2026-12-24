@@ -162,10 +162,31 @@ public struct Capture: Decodable, Equatable, Sendable {
     public var elapsedMs: Double
     /// The meeting this recording becomes: a new id is a new recording.
     public var sessionId: String?
-    /// What the recorder itself started with; false is the microphone-only
-    /// fallback. Older daemons leave it out.
+    /// False while only the microphone is recorded; system audio can still join. Missing before the
+    /// microphone is heard, and from older daemons.
     public var systemAudio: Bool?
-    public var recording: Bool { phase == "recording" || phase == "paused" }
+    /// The microphone has delivered nothing but digital silence for ten seconds. The recording goes on.
+    /// Older daemons leave it out.
+    public var microphoneSilent: Bool?
+    /// What the recording is missing, the worst first: without sound there may be nothing to keep.
+    public var hints: [CaptureHint] {
+        (microphoneSilent == true ? [.microphoneSilent] : []) + (systemAudio == false ? [.microphoneOnly] : [])
+    }
+    public var starting: Bool { phase == "starting" }
+    /// Waiting for a microphone that was unplugged or paused by the person: the clock stands still.
+    public var waiting: Bool { phase == "paused" || phase == "recovering" }
+    /// Record was clicked and the daemon does not know of it yet: macOS may still ask for the microphone.
+    public static let requested = Capture(phase: "starting", elapsedMs: 0)
+    /// The recorder is busy with a recording, from the click on Record until its audio is saved.
+    public var active: Bool { ["starting", "recording", "paused", "recovering", "stopping"].contains(phase) }
+}
+
+/// What a running recording is missing.
+public enum CaptureHint: Hashable, Sendable { case microphoneSilent, microphoneOnly }
+
+/// Why a recording could not start, as the shell names it (recordingRefusal.ts).
+public enum RecordFailure: String, Equatable, Sendable {
+    case microphoneDenied, microphoneMissing, microphoneBusy, startFailed
 }
 
 /// `/v3/meetings/{id}/share`: `shared` stays null until the person approved the notes.
@@ -241,7 +262,7 @@ public func snapshot(threads: [ThreadRow], asking: [String: ThreadStatus] = [:],
     out.needs = rows.filter { $0.1.needsYou }.count
     out.busy = rows.filter { $0.1.busy }.count
     out.done = rows.filter { $0.1 == .completed }.count
-    out.capture = capture?.recording == true ? capture : nil
+    out.capture = capture?.active == true ? capture : nil
     if let notes, let share, share.awaitingApproval {
         out.notesReady = notes
         out.canSendNotes = share.canSend

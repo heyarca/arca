@@ -473,6 +473,13 @@ impl RecordingService {
     }
 }
 
+fn reserved(state: &ServiceState, reservation: &Reservation) -> bool {
+    state
+        .reserved
+        .as_ref()
+        .is_some_and(|held| held.session_id == reservation.session_id)
+}
+
 fn elapsed_ms(elapsed: Duration) -> u32 {
     // Saturation only matters past 49 days of one recording.
     u32::try_from(elapsed.as_millis()).unwrap_or(u32::MAX)
@@ -515,15 +522,25 @@ impl RecordingService {
         })
     }
 
+    /// Whether this start may go on: the account is the one it began with, and
+    /// nobody took the start back.
+    fn still_wanted(&self, reservation: &Reservation) -> Result<(), ArmError> {
+        if !self.lease_holds(reservation) {
+            return Err(ArmError::SignedOut);
+        }
+        let state = self.state.lock().map_err(|_| ArmError::Shutdown)?;
+        if reserved(&state, reservation) {
+            Ok(())
+        } else {
+            Err(ArmError::Cancelled)
+        }
+    }
+
     /// Clears a reservation and removes the session it created, keeping any
     /// content that is not a verified empty app-created artifact.
     fn abandon(&self, reservation: &Reservation) {
         if let Ok(mut state) = self.state.lock() {
-            if state
-                .reserved
-                .as_ref()
-                .is_some_and(|reserved| reserved.session_id == reservation.session_id)
-            {
+            if reserved(&state, reservation) {
                 state.reserved = None;
             }
             state.recoverable_dirty = true;
@@ -558,7 +575,7 @@ impl RecordingService {
                     self.abandon(&reservation);
                     return Err(RecordingError::NotLinked);
                 }
-                Err(ArmError::Shutdown) => {
+                Err(ArmError::Shutdown | ArmError::Cancelled) => {
                     self.abandon(&reservation);
                     return Err(RecordingError::StartFailed);
                 }
@@ -593,15 +610,11 @@ impl RecordingService {
         if self.shutdown.load(Ordering::SeqCst) {
             return Err(ArmError::Shutdown);
         }
-        if !self.lease_holds(reservation) {
-            return Err(ArmError::SignedOut);
-        }
+        self.still_wanted(reservation)?;
         (self.factories.microphone_permission)()
             .await
             .map_err(ArmError::Permission)?;
-        if !self.lease_holds(reservation) {
-            return Err(ArmError::SignedOut);
-        }
+        self.still_wanted(reservation)?;
         let sessions =
             OwnerSessions::open(&self.app_data, &reservation.owner).map_err(ArmError::capture)?;
         // The session leaf is created exclusively on the first attempt and
@@ -620,9 +633,7 @@ impl RecordingService {
         if self.shutdown.load(Ordering::SeqCst) {
             return Err(ArmError::Shutdown);
         }
-        if !self.lease_holds(reservation) {
-            return Err(ArmError::SignedOut);
-        }
+        self.still_wanted(reservation)?;
         let recording = self.build_recording(include_system_audio);
         // Admission for device open: held across prepare and start, so no
         // device prepare runs after shutdown begins. The drain takes the same
@@ -631,9 +642,7 @@ impl RecordingService {
         if self.shutdown.load(Ordering::SeqCst) {
             return Err(ArmError::Shutdown);
         }
-        if !self.lease_holds(reservation) {
-            return Err(ArmError::SignedOut);
-        }
+        self.still_wanted(reservation)?;
         let task_directory = held.try_clone().map_err(ArmError::capture)?;
         let armed = tokio::task::spawn_blocking(move || {
             let mut recording = recording;
@@ -655,11 +664,18 @@ impl RecordingService {
         // the one immutable lease for this start. Devices are already open by
         // now, so a stale lease stops them and keeps whatever was captured
         // recoverable inside the owner's own sessions directory.
-        if !self.lease_holds(reservation) {
+        let refused = if !self.lease_holds(reservation) {
+            Some(ArmError::SignedOut)
+        } else if !reserved(&state, reservation) {
+            Some(ArmError::Cancelled)
+        } else {
+            None
+        };
+        if let Some(why) = refused {
             drop(admission);
             drop(state);
             drop(recording);
-            return Err(ArmError::SignedOut);
+            return Err(why);
         }
         state.reserved = None;
         state.active = Some(ActiveRecording {
@@ -769,7 +785,12 @@ impl RecordingService {
         let stopped = tokio::task::spawn_blocking(move || {
             let mut state = service.state.lock().map_err(locked)?;
             let Some(active) = state.active.as_mut() else {
-                return Err(RecordingError::NoRecording);
+                // A start that has not recorded yet is taken back: it finds its
+                // reservation gone and opens no device, or closes the one it has.
+                return match state.reserved.take() {
+                    Some(_) => Ok(None),
+                    None => Err(RecordingError::NoRecording),
+                };
             };
             let session_id = active.session_id.clone();
             let owner = active.owner.clone();
@@ -906,6 +927,8 @@ fn capture_failed_scan(error: io::Error) -> RecordingError {
 
 enum ArmError {
     SignedOut,
+    /// The person took the start back before it recorded.
+    Cancelled,
     Shutdown,
     Permission(RecordingError),
     Capture(io::Error),

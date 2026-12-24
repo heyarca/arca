@@ -64,7 +64,7 @@ it("still shows the welcome screen for a new chat", async () => {
   render(<LanguageProvider><Chat data={data} /></LanguageProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "First chat" }));
   await screen.findByText("First conversation body");
-  fireEvent.click(document.querySelector(".new-chat-header")!);
+  fireEvent.click(screen.getByRole("button", { name: labels.newChat }));
   expect(screen.queryByRole("article")).toBeNull();
   expect(await screen.findByText(labels.chatWelcomeDetail)).toBeTruthy();
 });

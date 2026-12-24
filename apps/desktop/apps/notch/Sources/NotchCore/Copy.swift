@@ -35,10 +35,25 @@ public struct Copy: Sendable {
     public var todos: String { t("할 일", "To-dos") }
     public var record: String { t("녹음", "Record") }
     public var stopRecording: String { t("녹음 끝내기", "Stop recording") }
-    public var recordFailed: String { t("녹음을 시작하지 못했어요", "Couldn't start recording") }
-    /// The recorder's own microphone-only fallback (capture status systemAudio false).
-    public var micOnlyRecording: String { t("마이크만 녹음하고 있어요", "Recording the microphone only") }
-    public var micOnlyHint: String { t("상대방 소리까지 남기려면 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음을 확인해 주세요", "To include the other side, check System Settings › Privacy & Security › Screen & System Audio Recording") }
+    public var recordStarting: String { t("시작하는 중", "Starting") }
+    public var cancelRecording: String { t("녹음 취소", "Cancel recording") }
+    public func recordFailed(_ reason: RecordFailure) -> String {
+        switch reason {
+        case .microphoneDenied: return t("시스템 설정 › 개인정보 보호 및 보안 › 마이크에서 Arca를 켜 주세요", "Turn on Arca in System Settings › Privacy & Security › Microphone")
+        case .microphoneMissing: return t("연결된 마이크가 없어요", "No microphone found")
+        case .microphoneBusy: return t("다른 앱이 마이크를 쓰고 있어요", "Another app is using the microphone")
+        case .startFailed: return t("녹음을 시작하지 못했어요", "Couldn't start recording")
+        }
+    }
+    /// What is happening, and what helps.
+    public func hint(_ hint: CaptureHint) -> (what: String, help: String) {
+        switch hint {
+        case .microphoneSilent: return (t("마이크에서 소리가 들어오지 않아요", "No sound is coming from the microphone"),
+                                        t("음소거를 풀거나, 맥북을 닫아 뒀다면 열어 주세요", "Unmute it, or open your MacBook if it is closed"))
+        case .microphoneOnly: return (t("마이크만 녹음하고 있어요", "Recording the microphone only"),
+                                      t("상대방 소리까지 남기려면 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음을 확인해 주세요", "To include the other side, check System Settings › Privacy & Security › Screen & System Audio Recording"))
+        }
+    }
     public var talk: String { t("말하기", "Talk") }
     public var messagePlaceholder: String { t("메인 채팅에 보내기", "Message main chat") }
     public var send: String { t("보내기", "Send") }

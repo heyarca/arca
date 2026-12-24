@@ -1,4 +1,4 @@
-/* Highlight-to-Memory bar and ARCA status badges
+/* Highlight-to-Memory bar
    (docs/architecture/v3/RELATIONSHIP-OS.md). Floating overlay near the
    selection, not a fixed panel. Honors reduced motion; color is never the
    only carrier of state — every control carries text or an accessible label. */
@@ -19,12 +19,4 @@
 .gesture-highlight-action:hover { background: var(--surface3); }
 .gesture-highlight-action .gesture-emoji { font-size: 15px; }
 
-.gesture-badge {
-  display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px;
-  border-radius: 999px; background: var(--surface); border: 1px solid var(--line);
-  font-size: 12px; line-height: 18px; vertical-align: middle;
-}
-.gesture-badge[data-status="awaitingApproval"] { border-color: var(--line2); }
-
-.gesture-highlight-action:focus-visible,
-.dossier-cite-button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.gesture-highlight-action:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }

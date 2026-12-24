@@ -43,6 +43,7 @@ const members = [
   "openExternal",
   "pickFolder",
   "microphoneAccess",
+  "onRecordingChanged",
   "notes",
   "legacyArchive",
   "revealPath",

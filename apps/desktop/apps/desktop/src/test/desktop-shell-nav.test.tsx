@@ -1,16 +1,14 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { ChatColorSection } from "../components/ChatColorSection";
 import { AppearanceProvider } from "../design/appearance";
 import { CHARACTER_STORAGE_KEY, characterTables } from "../design/characterColor";
 import { SWATCHES } from "../design/chatColor";
 import type { ChatMessage, ChatProvider, ChatSelection, ChatThread } from "../data/contract";
-import type { HarnessData, RunSummary } from "../data/harness";
 import { catalogs } from "../strings/catalog";
-import { connectCopy } from "../strings/connectCopy";
 import { LanguageProvider } from "../strings/language";
-import { fixtureData, identity, snapshot } from "./fixtures";
+import { fixtureData, identity, snapshot, startOnAgent } from "./fixtures";
 import { findSelectTrigger, selectTrigger, selectValue } from "./select";
 
 const labels = catalogs.en;
@@ -22,23 +20,73 @@ const threads = [
   thread("b", "Weekend plan"),
   thread("main", "메인 관제"),
 ];
+const row = { id: "m1", createdAt: Date.parse(at), phase: "complete" as const, title: "Design sync", tldr: "Ship the nav.", provider: null, model: null };
+const localMeetings = { list: async () => ({ meetings: [row], promises: [] }), detail: async () => { throw new Error("none"); },
+  import: async () => "", retry: async () => "", automatic: async () => false, setAutomatic: async () => false };
+const entry = (name: string) => within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name });
+
+beforeEach(startOnAgent);
 
 describe("desktop shell navigation", () => {
   it("shows the Arca lockup in the sidebar without replacing the chat mascot", async () => {
-    const { container } = render(<App data={fixtureData()} />);
+    render(<App data={fixtureData()} />);
     expect(screen.getByRole("img", { name: "Arca" }).getAttribute("src")).toContain("Arca-light.svg");
-    expect(container.querySelector(`.nav-button[aria-label='${labels.chat}'] img`)?.getAttribute("src")).toContain("arca-character");
+    expect(document.querySelector(".chat-canvas img")?.getAttribute("src")).toContain("arca-character");
     await screen.findByText(labels.emptyChats);
   });
 
-  it("shows exactly Chat, Memory, Insights, Connect, World and no Library, Day, Condition or Profile", async () => {
+  it("shows exactly Notetaker and Agent, in that order", async () => {
     render(<App data={fixtureData()} />);
-    const nav = within(screen.getByRole("navigation"));
-    expect(nav.getAllByRole("button").map((button) => button.getAttribute("aria-label")))
-      .toEqual([labels.chat, labels.memory, labels.insights, labels.connect, labels.world]);
-    expect(screen.queryByText(labels.onThisMac)).toBeNull();
-    for (const gone of [labels.library, labels.day, labels.condition, labels.profile]) expect(nav.queryByRole("button", { name: gone })).toBeNull();
+    expect(within(screen.getByRole("navigation")).getAllByRole("button").map((button) => button.getAttribute("aria-label")))
+      .toEqual(["Notetaker", "Agent"]);
+    expect(entry(labels.agent).getAttribute("aria-current")).toBe("page");
     await screen.findByText(labels.emptyChats);
+  });
+
+  it("opens the main chat from Agent, whichever chat was open last", async () => {
+    render(<App data={fixtureData({ listChatThreads: async () => threads })} />);
+    expect(await screen.findByText("Body of 메인 관제")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Weekend plan" }));
+    expect(await screen.findByText("Body of Weekend plan")).toBeTruthy();
+    fireEvent.click(entry(labels.agent));
+    expect(await screen.findByText("Body of 메인 관제")).toBeTruthy();
+    // The same from another place, after a side chat.
+    fireEvent.click(screen.getByRole("button", { name: "Weekend plan" }));
+    await screen.findByText("Body of Weekend plan");
+    fireEvent.click(entry(labels.notetaker));
+    fireEvent.click(entry(labels.agent));
+    expect(await screen.findByText("Body of 메인 관제")).toBeTruthy();
+  });
+
+  it("opens the composer that starts the main chat before there is one, and keeps what is typed in it", async () => {
+    const send = vi.fn(async () => ({ id: "r", role: "assistant" as const, markdown: "Hi", createdAt: at }));
+    render(<App data={fixtureData({ listChatThreads: async () => [thread("b", "Weekend plan")], sendChatMessage: send })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Weekend plan" }));
+    await screen.findByText("Body of Weekend plan");
+    fireEvent.click(entry(labels.agent));
+    await waitFor(() => expect(screen.queryByText("Body of Weekend plan")).toBeNull());
+    fireEvent.input(await screen.findByRole("textbox", { name: labels.talkToArca }), { target: { value: "Plan my week" } });
+    fireEvent.click(entry(labels.agent));
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca }).value).toBe("Plan my week");
+    fireEvent.click(screen.getByRole("button", { name: labels.send }));
+    await waitFor(() => expect(send).toHaveBeenCalled());
+    expect(JSON.parse(localStorage.getItem("arcaSidebarPrefs")!).mainThread).toBe("fixture-thread");
+  });
+
+  it("marks Agent while the main chat has something new, until it is on view", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const id = "a".repeat(64);
+    let seen = "2026-11-30T09:00:00Z";
+    const main = () => thread(id, "메인 관제", { lastVisitedAt: seen, latestRun: { status: "completed", completedAt: "2026-11-30T09:05:00Z" } });
+    const visit = vi.fn(async () => { seen = "2026-11-30T09:06:00Z"; });
+    localStorage.clear();
+    render(<App data={fixtureData({ localMeetings, listChatThreads: async () => [thread("b", "Weekend plan"), main()], readChatThread: async () => main(), manageChatThread: visit })} />);
+    fireEvent.click(await screen.findByRole("button", { name: labels.agentUnread }));
+    expect(await screen.findByText("Body of 메인 관제")).toBeTruthy();
+    expect(visit).toHaveBeenCalledWith(id, { action: "visit", opened: true });
+    fireEvent.click(entry(labels.notetaker));
+    await waitFor(() => expect(entry(labels.agent)).toBeTruthy());
+    expect(screen.queryByRole("button", { name: labels.agentUnread })).toBeNull();
   });
 
   it("uses /agent-sessions to add a previous answer to the current draft without sending", async () => {
@@ -176,17 +224,13 @@ describe("desktop shell navigation", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("pins the main control thread first, reads optional engine fields, and jumps with ⌘1…⌘9", async () => {
+  it("opens the main chat with ⌘1 and the listed threads from ⌘2 on, and reads optional engine fields", async () => {
     render(<App data={fixtureData({ listChatThreads: async () => threads })} />);
     const list = within(await screen.findByRole("region", { name: labels.recentChats }));
     const rows = await list.findAllByRole("button", { name: /Release notes|Weekend plan|메인 관제/ });
-    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["메인 관제", "Release notes", "Weekend plan"]);
-    expect(rows[0]!.textContent).toContain(labels.mainChat);
-    expect(rows[1]!.textContent).toContain("arca-app");
-    expect(rows[1]!.getAttribute("data-running")).toBe("true");
-    expect(rows[2]!.closest("section")?.getAttribute("aria-label")).toBe(labels.threads);
-    expect(rows[2]!.textContent).toContain(labels.noProject);
-    expect(rows[2]!.textContent).not.toContain(labels.product);
+    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["Release notes", "Weekend plan"]);
+    expect(rows[0]!.textContent).toBe(`Release notesarca-app${labels.threadStatusWorking}`);
+    expect(rows[1]!.closest("section")?.getAttribute("aria-label")).toBe(labels.threads);
     fireEvent.keyDown(window, { key: "2", metaKey: true });
     expect(within(await screen.findByRole("article")).getByText("Body of Release notes")).toBeTruthy();
     fireEvent.keyDown(window, { key: "1", metaKey: true });
@@ -196,21 +240,15 @@ describe("desktop shell navigation", () => {
     await waitFor(() => expect(screen.queryByRole("article")).toBeNull());
   });
 
-  it("puts today's tasks and running workers in the quest panel from the run list", async () => {
-    const run = (runId: string, state: RunSummary["state"]): RunSummary => ({ runId, projectId: "p", threadId: null, state, lastEventSequence: 1, createdAt: at, updatedAt: at });
-    const harness = { listRuns: async () => [
-      { run: run("r1", "awaitingApproval"), title: "Approve the push" },
-      { run: run("r2", "running"), title: "Port the colors" },
-      { run: run("r3", "succeeded"), title: "Old work" },
-    ] } as unknown as HarnessData;
-    render(<App data={fixtureData()} harness={harness} />);
-    const panel = within(screen.getByRole("region", { name: labels.quests }));
-    expect(await panel.findByText("Approve the push")).toBeTruthy();
-    expect(panel.getByText("Port the colors")).toBeTruthy();
-    expect(panel.queryByText("Old work")).toBeNull();
-    expect(panel.queryByRole("heading", { name: labels.questUsage })).toBeNull();
+  it("keeps the quests away until they are asked for, and as the person left them after a relaunch", async () => {
+    const first = render(<App data={fixtureData()} />);
+    fireEvent.click(await screen.findByRole("button", { name: labels.questShow }));
+    expect(screen.getByRole("region", { name: labels.quests })).toBeTruthy();
+    first.unmount();
+    render(<App data={fixtureData()} />);
+    const panel = within(await screen.findByRole("region", { name: labels.quests }));
     fireEvent.click(panel.getByRole("button", { name: labels.questHide }));
-    expect(screen.getByRole("button", { name: labels.questShow })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: labels.quests })).toBeNull();
   });
 
   it("opens account, profile and settings in one sheet from the account row and ⌘,", async () => {
@@ -227,41 +265,33 @@ describe("desktop shell navigation", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("opens Memory on the local Brain and Insights from the stored insight memories", async () => {
+  it("counts a reply that arrived in the background as read once the person comes back to it", async () => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const id = "a".repeat(64);
+    let seen = "2026-11-30T09:00:00Z";
+    const main = () => thread(id, "메인 관제", { lastVisitedAt: seen, latestRun: { status: "completed", completedAt: "2026-11-30T09:05:00Z" } });
+    const visit = vi.fn(async (_id: string, action: { opened?: boolean }) => { if (!action.opened) seen = "2026-11-30T09:06:00Z"; });
+    render(<App data={fixtureData({ localMeetings, listChatThreads: async () => [main()], readChatThread: async () => main(), manageChatThread: visit as never })} />);
+    await screen.findByText("Body of 메인 관제");
+    expect(visit).not.toHaveBeenCalledWith(id, { action: "visit", opened: false });
+    focus.mockReturnValue(true);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(visit).toHaveBeenCalledWith(id, { action: "visit", opened: false });
+    fireEvent.click(entry(labels.notetaker));
+    expect(entry(labels.agent)).toBeTruthy();
+  });
+
+  it("shows the local Brain on the Wiki side", async () => {
     render(<App data={fixtureData({
-      memoryGraph: async () => ({ nodes: [
-        { id: "d", label: "Mina reviews the draft by Friday", kind: "insight", createdAt: at, source: "meeting", text: "" },
-      ], edges: [] }),
       memoryIndex: async () => ({ ownerId: "me", entries: [{ id: "p", kind: "project", name: "Arca desktop", lastAt: 1, role: null, org: null }], promises: [], decisions: [], memoryCount: 3 }),
       memoryEntity: async () => ({ entity: { id: "p", kind: "project", name: "Arca desktop" }, facts: [], history: [], owedBy: [], owedTo: [], events: [], links: [] }),
       memorySearch: async () => ({ claims: [] }),
     })} />);
-    fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.memory }));
+    fireEvent.click(entry(labels.notetaker));
+    fireEvent.click(await screen.findByRole("button", { name: labels.libraryUiWiki }));
     fireEvent.click(await screen.findByRole("tab", { name: labels.memoryProjects }));
     fireEvent.click(await screen.findByRole("button", { name: "Arca desktop" }));
     expect(await within(screen.getByRole("article")).findByRole("heading", { name: "Arca desktop" })).toBeTruthy();
-    fireEvent.click(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.insights }));
-    // The insight memory is what Actions lists on its Insights side.
-    const connections = within(await screen.findByRole("region", { name: labels.insightsConnections }));
-    expect(connections.getByText("Mina reviews the draft by Friday")).toBeTruthy();
-  });
-
-  it("only shows an empty quest list after a successful retry", async () => {
-    const listRuns = vi.fn().mockRejectedValueOnce(new Error("engine starting")).mockResolvedValue([]);
-    const harness = { listRuns } as unknown as HarnessData;
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    render(<App data={fixtureData({
-      memoryIndex: async () => ({ ownerId: "me", entries: [], decisions: [], promises: [], memoryCount: 1 }),
-      memoryEntity: async () => { throw new Error("unused"); },
-    })} harness={harness} />);
-    const panel = within(screen.getByRole("region", { name: labels.quests }));
-    const retry = await panel.findByRole("button", { name: labels.tryAgain });
-    expect(panel.queryByText(labels.questTodayEmpty)).toBeNull();
-    expect(panel.queryByText(labels.questWorkersEmpty)).toBeNull();
-    fireEvent.click(retry);
-    expect(await panel.findByText(labels.questTodayEmpty)).toBeTruthy();
-    expect(warn).toHaveBeenCalled();
-    warn.mockRestore();
   });
 
   const ai = (driver: string, state: ChatProvider["state"], available = state === "ready"): ChatProvider => ({
@@ -315,83 +345,47 @@ describe("desktop shell navigation", () => {
     expect(screen.queryByRole("button", { name: labels.firstRunConnectChatGPT })).toBeNull();
   });
 
-  it("opens Memory on the Wiki and toggles to recordings in place", async () => {
-    const row = { id: "m1", createdAt: Date.parse(at), phase: "complete" as const, title: "Design sync", tldr: "Ship the nav.", provider: null, model: null };
-    const localMeetings = { list: async () => ({ meetings: [row], promises: [] }), detail: async () => { throw new Error("none"); },
-      import: async () => "", retry: async () => "", automatic: async () => false, setAutomatic: async () => false };
+  it("opens the Notetaker on Recordings, with the Wiki one click away in the same place", async () => {
     render(<App data={fixtureData({ localMeetings })} />);
-    fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.memory }));
-    const wiki = await screen.findByRole("button", { name: labels.libraryUiWiki });
-    expect(wiki.getAttribute("aria-current")).toBe("true");
-    expect(await screen.findByRole("tablist", { name: labels.memorySegments })).toBeTruthy();
-    const recent = within(await screen.findByRole("region", { name: labels.memoryRecentRecordings }));
-    expect(await recent.findByRole("button", { name: /Design sync/ })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: labels.recordings }));
+    fireEvent.click(entry(labels.notetaker));
+    const recordings = await screen.findByRole("button", { name: labels.recordings });
+    expect(recordings.getAttribute("aria-current")).toBe("true");
+    expect(screen.getByRole("heading", { name: labels.notetaker, level: 1 })).toBeTruthy();
     expect(await screen.findByText("Design sync")).toBeTruthy();
-    expect(screen.queryByRole("region", { name: labels.memoryRecentRecordings })).toBeNull();
     expect(screen.queryByRole("tablist", { name: labels.memorySegments })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: labels.libraryUiWiki }));
     expect(await screen.findByRole("tablist", { name: labels.memorySegments })).toBeTruthy();
-    expect(within(screen.getByRole("navigation", { name: labels.primaryNavigation })).getByRole("button", { name: labels.memory }).getAttribute("aria-current")).toBe("page");
+    expect(entry(labels.notetaker).getAttribute("aria-current")).toBe("page");
+    // The sidebar entry comes back to the recordings.
+    fireEvent.click(entry(labels.notetaker));
+    expect((await screen.findByRole("button", { name: labels.recordings })).getAttribute("aria-current")).toBe("true");
+    expect(screen.queryByRole("tablist", { name: labels.memorySegments })).toBeNull();
   });
 
-  it("lists brain people in Connect and forwards a chat as text", async () => {
-    const copied: string[] = [];
-    render(<App data={fixtureData({
-      listChatThreads: async () => threads,
-      brainPeople: async () => [{ id: "p1", name: "Yeo Joonho", openPromises: 2 }],
-      copyMarkdownCode: async (text) => { copied.push(text); },
-    })} />);
-    fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.connect }));
-    const people = within(await screen.findByRole("region", { name: labels.connectPeople }));
-    expect(await people.findByText("Yeo Joonho")).toBeTruthy();
-    expect(people.getByText(labels.connectOpenPromises.replace("{count}", "2"))).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: connectCopy.en.forwardChat }));
-    fireEvent.click(await within(await screen.findByRole("dialog", { name: labels.connectForward })).findByRole("button", { name: `${labels.connectForwardAction}: Release notes` }));
-    fireEvent.click(await screen.findByRole("button", { name: labels.connectCopy }));
-    expect(await screen.findByText(labels.connectCopied)).toBeTruthy();
-    expect(copied[0]).toContain("# Release notes");
-    expect(copied[0]).toContain("Body of Release notes");
-    // No Arca-to-Arca send exists, so there is no Send button; the share menu shows only when the shell has one.
-    expect(screen.queryByRole("button", { name: labels.connectShareMac })).toBeNull();
+  it("keeps the open recording when Notetaker is chosen again", async () => {
+    const detail = vi.fn(async () => { throw new Error("none"); });
+    render(<App data={fixtureData({ localMeetings: { ...localMeetings, detail } })} />);
+    fireEvent.click(entry(labels.notetaker));
+    fireEvent.click(await screen.findByRole("button", { name: /Design sync/ }));
+    await waitFor(() => expect(detail).toHaveBeenCalledWith("m1"));
+    const open = () => document.querySelector(".swiftLib-list [aria-current='true']")?.textContent;
+    const before = document.querySelector(".swiftLib-detail");
+    fireEvent.click(entry(labels.notetaker));
+    expect(document.querySelector(".swiftLib-detail")).toBe(before);
+    expect(open()).toBeTruthy();
   });
 
-  it("keeps forward actions disabled until retry can read the full message", async () => {
-    const detail = vi.fn().mockRejectedValueOnce(new Error("unavailable")).mockResolvedValue(threads[0]);
-    const copy = vi.fn();
-    render(<App data={fixtureData({ listChatThreads: async () => [{ ...threads[0]!, messages: [] }],
-      readChatThread: detail, copyMarkdownCode: copy, shareText: async () => {} })} />);
-    fireEvent.click(screen.getByRole("button", { name: labels.connect }));
-    fireEvent.click(await screen.findByRole("button", { name: connectCopy.en.forwardChat }));
-    fireEvent.click(await within(await screen.findByRole("dialog", { name: labels.connectForward })).findByRole("button", { name: labels.connectForwardAction + ": Release notes" }));
-    const dialog = within(await screen.findByRole("dialog", { name: labels.connectForward }));
-    const retry = await dialog.findByRole("button", { name: labels.tryAgain });
-    const copyButton = dialog.getByRole<HTMLButtonElement>("button", { name: labels.connectCopy });
-    expect(copyButton.disabled).toBe(true);
-    expect(dialog.getByRole<HTMLButtonElement>("button", { name: labels.connectShareMac }).disabled).toBe(true);
-    fireEvent.click(copyButton);
-    expect(copy).not.toHaveBeenCalled();
-    fireEvent.click(retry);
-    await waitFor(() => expect(copyButton.disabled).toBe(false));
-    fireEvent.click(copyButton);
-    expect(copy).toHaveBeenCalledWith(expect.stringContaining("Body of Release notes"));
-  });
-
-  it("shows Actions' week from real sources and opens World as the office", async () => {
-    render(<App data={fixtureData({
-      listChatThreads: async () => threads.map((thread) => ({ ...thread, updatedAt: new Date().toISOString(),
-        messages: thread.messages.map(m => ({ ...m, createdAt: new Date().toISOString() })) })),
-      brainPeople: async () => [{ id: "p1", name: "Yeo Joonho", openPromises: 0 }],
-      promiseCounts: async () => ({ open: 1, done: 3, broken: 7, snoozed: 0, asks: { kept: 4, missed: 1 } }),
-      skillCatalog: async () => [{ id: "web", nameKo: "웹 검색", nameEn: "Web search", blurbKo: "", blurbEn: "Searches the web.",
-        requirement: { kind: "anthropic" }, tryPromptKo: "오늘 환율", tryPromptEn: "Check today's USD/KRW rate" }],
-    })} />);
-    await screen.findByText(labels.mainChat);
-    fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.insights }));
-    const week = within(await screen.findByRole("region", { name: labels.weekChanges }));
-    expect(week.getByText(labels.deltaChats).parentElement?.textContent).toContain("3");
-    fireEvent.click(within(screen.getByRole("navigation")).getByRole("button", { name: labels.world }));
-    expect(await screen.findByRole("group", { name: labels.world })).toBeTruthy();
+  it("stays on the Wiki side when a sign-in resolves", async () => {
+    let current = snapshot();
+    let publish!: (state: typeof current) => void;
+    render(<App data={fixtureData({ localMeetings, signInState: async () => current, subscribeSignIn: async (listener) => { publish = listener; return () => {}; } })} />);
+    fireEvent.click(entry(labels.notetaker));
+    fireEvent.click(await screen.findByRole("button", { name: labels.libraryUiWiki }));
+    await screen.findByRole("tablist", { name: labels.memorySegments });
+    current = snapshot({ status: "linked", identity }, { revision: 1 });
+    await act(async () => publish(current));
+    await waitFor(() => expect(screen.getByRole("button", { name: labels.account }).textContent).toContain(identity.email));
+    expect((await screen.findByRole("button", { name: labels.libraryUiWiki })).getAttribute("aria-current")).toBe("true");
   });
 });
 

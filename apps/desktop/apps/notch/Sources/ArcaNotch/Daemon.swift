@@ -139,6 +139,13 @@ final class Poller {
 
     private func tick(urgent: Bool) async {
         let now = Date()
+        // First, because the thread list can wait for the engine, and Record has to answer at once.
+        if urgent || now.timeIntervalSince(captureAt) >= (capture?.active == true ? 6 : 10) {
+            captureAt = now
+            let result = await daemon.call("POST", "/v3/meetings/capture/status", body: Data("{}".utf8))
+            capture = result.flatMap { $0.status == 200 ? try? JSONDecoder().decode(Capture.self, from: $0.data) : nil }
+            show(now)
+        }
         if let data = await daemon.get("/v3/chat/threads"), let rows = decodeThreads(data) { threads = rows }
         // A run's approval or question only shows in its detail. Read the details of running threads
         // on the first tick and after a chat event; afterwards only of the ones already asking.
@@ -150,11 +157,6 @@ final class Poller {
             asking[id] = (try? JSONDecoder().decode(ThreadWaits.self, from: data))?.status
         }
         checkedDetails = true
-        if urgent || now.timeIntervalSince(captureAt) >= (capture?.recording == true ? 6 : 10) {
-            captureAt = now
-            let result = await daemon.call("POST", "/v3/meetings/capture/status", body: Data("{}".utf8))
-            capture = result.flatMap { $0.status == 200 ? try? JSONDecoder().decode(Capture.self, from: $0.data) : nil }
-        }
         if urgent || now.timeIntervalSince(recentAt) >= 30 {
             recentAt = now
             if let data = await daemon.get("/v3/meetings/recent"), let rows = try? JSONDecoder().decode([MeetingRow].self, from: data) {
@@ -176,6 +178,10 @@ final class Poller {
             done = done.filter { listed.contains($0) || checks[$0] != nil }
         }
         showTodos(now)
+        show(now)
+    }
+
+    private func show(_ now: Date) {
         let candidate = notesCandidate(model.recent, now: now)
         let shareState = candidate != nil && share?.id == candidate?.id ? share?.state : nil
         model.apply(snapshot(threads: threads, asking: asking, mainId: mainId, capture: capture, notes: candidate, share: shareState, now: now))

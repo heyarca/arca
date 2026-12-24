@@ -1,16 +1,16 @@
 /* What the person asked in this chat, above the composer. */
-.ask-checklist { margin: 0 0 6px; display: grid; gap: 4px; font: 400 12.5px/18px var(--font); color: var(--ink); }
-.ask-summary { justify-self: start; display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line2); border-radius: 999px; padding: 4px 12px; background: var(--surface); color: var(--dim); font: 500 12.5px/18px var(--font); cursor: pointer; }
+.ask-checklist { display: grid; gap: 4px; font: 400 12.5px/18px var(--font); color: var(--ink); }
+.ask-summary { justify-self: start; display: inline-flex; align-items: center; gap: 8px; border: 0; padding: 2px 4px; background: transparent; color: var(--mute); font: 400 13px/18px var(--font); }
 .ask-summary:hover, .ask-summary[aria-expanded="true"] { color: var(--ink); }
-.ask-meter { width: 36px; height: 4px; border-radius: 2px; background: var(--progressTrack); overflow: hidden; }
-.ask-meter > span { display: block; height: 100%; background: var(--live); }
+.ask-meter { width: 32px; height: 3px; border-radius: 2px; background: var(--progressTrack); overflow: hidden; }
+.ask-meter > span { display: block; height: 100%; background: var(--mute); }
 .ask-items { list-style: none; margin: 0; padding: 6px 4px; display: grid; gap: 2px; border-radius: var(--radius-md); background: var(--surface); max-height: 14rem; overflow: auto; }
 .ask-items li { display: flex; align-items: flex-start; gap: 10px; padding: 5px 8px; border-radius: 6px; }
 .ask-items li:hover { background: var(--surface2); }
 .ask-dot { flex: 0 0 8px; width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; border: 1.5px solid var(--mute); }
-.ask-items li[data-state="kept"] .ask-dot { border-color: var(--live); background: var(--live); }
+.ask-items li[data-state="kept"] .ask-dot { background: var(--mute); }
 .ask-items li[data-state="deferred"] .ask-dot { border-style: dashed; }
-.ask-items li[data-overdue] .ask-dot { border-color: var(--accent); }
+.ask-items li[data-overdue] .ask-dot { border-color: var(--ember); }
 .ask-items li[data-state="kept"] .ask-text { color: var(--mute); text-decoration: line-through; }
 .ask-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ask-text small { display: block; color: var(--mute); font-size: 12px; text-decoration: none; white-space: pre-line; }
@@ -22,6 +22,6 @@
 .ask-edit { flex: 1; display: flex; gap: 8px; align-items: center; min-width: 0; }
 .ask-edit input { flex: 1; min-width: 0; border: 1px solid var(--line2); border-radius: 6px; padding: 3px 8px; background: var(--control); color: var(--ink); font: inherit; }
 .ask-undo, .ask-error { margin: 0; display: flex; gap: 8px; color: var(--mute); }
-.ask-error { color: var(--rec); }
+.ask-error { color: var(--o1); }
 @media (hover: none) { .ask-actions { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .ask-actions { transition: none; } }

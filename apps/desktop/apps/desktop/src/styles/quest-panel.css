@@ -1,36 +1,35 @@
-/* The quest panel: a quiet column beside the chat. Today's tasks, running workers, AI usage. */
-.quest-panel { flex: 0 0 288px; display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow-y: auto; margin: 8px 8px 8px 0; padding: 16px 12px; border-radius: 18px; background: var(--surface); }
-.quest-panel[data-open="false"] { flex-basis: auto; padding: 14px 8px; background: transparent; overflow: visible; }
-.quest-header { display: flex; align-items: center; gap: 8px; padding: 0 2px 0 6px; }
-.quest-header h2 { flex: 1; font: 700 17px/22px var(--font); letter-spacing: -.17px; }
-.quest-toggle { position: relative; display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--surface2); box-shadow: var(--panel-shadow); }
-.quest-toggle .quest-count { position: absolute; top: -4px; right: -4px; }
-.quest-section { display: grid; gap: 6px; padding: 12px; border-radius: 16px; background: var(--surface2); }
-.quest-section-header { display: flex; align-items: center; gap: 6px; min-height: 22px; }
-.quest-section-header h3 { flex: 1; font: 600 13px/18px var(--font); color: var(--dim); letter-spacing: 0; }
-.quest-section-header .text-button { font: 500 12px/16px var(--font); color: var(--link); }
-.quest-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--agent); color: var(--onAccent); font: 600 11px/1 var(--font); }
-.quest-note { color: var(--mute); font: 400 13px/18px var(--font); padding: 2px 0; }
-.quest-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.quest-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 8px; border: 0; border-radius: 12px; background: transparent; text-align: start; transition: background-color .18s ease, transform .18s cubic-bezier(.34, 1.56, .64, 1); }
+/* Quests: a flat column beside the chat, opened from the corner of its header. */
+.quest-toggle { position: absolute; top: 10px; right: 12px; z-index: 4; }
+.quest-panel { flex: 0 0 272px; display: flex; flex-direction: column; gap: 22px; min-height: 0; overflow-y: auto; padding: 0 8px 16px; border-inline-start: 1px solid var(--line); background: var(--bg); }
+.quest-header { display: flex; align-items: center; flex: none; min-height: 48px; margin-bottom: -14px; padding-inline: 10px 4px; }
+.quest-header h2 { flex: 1; font: 600 15px/20px var(--font); letter-spacing: -.15px; }
+.quest-header .icon-button { border-radius: 8px; color: var(--mute); }
+.quest-header .icon-button:hover { background: var(--surface); color: var(--ink); }
+.quest-section { display: grid; gap: 4px; }
+.quest-section h3 { padding-inline: 10px; color: var(--mute); font: 500 13px/18px var(--font); letter-spacing: 0; }
+.quest-section > .text-button { justify-self: start; padding: 4px 10px; color: var(--mute); font: 400 13px/18px var(--font); }
+.quest-section > .text-button:hover { color: var(--ink); }
+.quest-note { padding: 2px 10px; color: var(--mute); font: 400 13px/18px var(--font); }
+.quest-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+.quest-item { display: grid; flex: 1; width: 100%; min-width: 0; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; text-align: start; }
 .quest-item:hover { background: var(--surface); }
-.quest-item:active { transform: scale(.985); }
-.quest-check { display: grid; place-items: center; width: 26px; height: 26px; flex: 0 0 26px; border-radius: 8px; background: var(--surface); }
-.quest-check .swift-glyph { width: 15px; height: 15px; }
-.quest-live { width: 8px; height: 8px; flex: 0 0 8px; margin: 0 9px; border-radius: 50%; background: var(--live); }
-.quest-live[data-state="queued"], .quest-live[data-state="accepted"] { background: var(--mute); }
-.quest-item-text { flex: 1; min-width: 0; display: grid; }
-.quest-item-title { font: 500 14px/19px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.quest-item-meta { font: 400 12px/16px var(--font); color: var(--mute); }
-@media (prefers-reduced-motion: no-preference) { .quest-live[data-state="running"], .quest-live:not([data-state]) { animation: quest-pulse 1.6s ease-in-out infinite; } }
-@media (prefers-reduced-motion: reduce) { .quest-item { transition: none; } .quest-item:active { transform: none; } }
-@keyframes quest-pulse { 50% { opacity: .45; } }
-@media (max-width: 1180px) { .quest-panel[data-open="true"] { flex-basis: 248px; } }
-@media (max-width: 960px) { .quest-panel[data-open="true"] { display: none; } }
-
+.quest-item-title { font: 500 14px/20px var(--font); letter-spacing: -.1px; overflow-wrap: anywhere; }
+.quest-item-meta { color: var(--mute); font: 400 12px/16px var(--font); }
 .quest-item-meta[data-overdue] { color: var(--o1); }
-.quest-usage-provider { padding: 4px 0; }
-.quest-usage-provider h4 { margin: 0; font: 600 13px/18px var(--font); }
-.quest-usage-provider dl { margin: 4px 0 0; color: var(--mute); font: 400 12px/17px var(--font); }
-.quest-usage-provider dl > div { display: flex; justify-content: space-between; gap: 8px; }
-.quest-usage-provider dd { margin: 0; text-align: end; }
+.quest-promise { display: flex; align-items: flex-start; }
+.quest-promise > .quest-item { padding-inline-start: 4px; }
+.quest-check { display: grid; place-items: center; flex: 0 0 34px; width: 34px; height: 32px; padding: 0; border: 0; background: transparent; }
+.quest-check > span { display: grid; place-items: center; width: 16px; height: 16px; border: 1.5px solid var(--mute); border-radius: 50%; }
+button.quest-check:hover > span { border-color: var(--ink); }
+.quest-check[aria-pressed="true"] > span { border-color: var(--ink); background: var(--ink); color: var(--bg); }
+.quest-check .icon { width: 10px; height: 10px; stroke-width: 3; }
+.quest-promise[data-checked] .quest-item-title { color: var(--mute); text-decoration: line-through; }
+.quest-usage { margin: 0; padding-inline: 10px; color: var(--mute); font: 400 13px/20px var(--font); font-variant-numeric: tabular-nums; }
+.quest-usage + .quest-usage { margin-top: 8px; }
+.quest-usage > div { display: flex; justify-content: space-between; gap: 8px; }
+.quest-usage b { display: block; color: var(--ink); font-weight: 500; }
+.quest-usage dd { margin: 0; align-self: flex-end; }
+/* A document, a diff or the preview beside the chat takes this place. */
+.chat-stage:has(.md-panel, .dev-preview) :is(.quest-panel, .quest-toggle) { display: none; }
+.chat-stage:has(.quest-toggle):not(:has(.md-panel, .dev-preview)) .chat-canvas-header { padding-inline-end: 46px; }
+@media (max-width: 1100px) { .quest-panel { position: absolute; inset: 0 0 0 auto; z-index: 5; width: 272px; box-shadow: -8px 0 24px rgb(0 0 0 / 8%); } }

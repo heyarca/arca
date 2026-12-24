@@ -17,7 +17,7 @@ const MAX_ASKS: usize = 8;
 pub(super) const MAX_TEXT: usize = 300;
 const ASK_SEGMENT: &str = "ask";
 const OVERDUE_CHECK: Duration = Duration::from_secs(60);
-/// The evidence when the user closes an ask; the Actions recap (`recaps.rs`) reads this exact text.
+/// The evidence when the user closes an ask.
 const BY_USER: &str = "Marked done by you";
 const RETRY_WAITS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(15)];
 
@@ -881,33 +881,28 @@ pub(super) async fn after_run(
     }
 }
 
-type Sent = (idle::Turn, T3Client, arca_t3::ThreadStream, String);
-
-/// One check; returns the follow-up it sent, still running.
-async fn check(s: &App, thread: &str, reply: &Value) -> Result<Option<Sent>> {
-    let Some(run) = reply["runId"].as_str() else {
-        return Ok(None);
-    };
-    let p = s.detail(thread).await?;
-    let upto = messages_upto(&p, run);
+/// Judges the open asks of these messages against a reply and the work behind it, records the
+/// verdicts, and returns the asks that are still open. `run` names the refresh this causes.
+async fn judge(
+    s: &App,
+    thread: &str,
+    messages: Vec<String>,
+    reply: &str,
+    work: &str,
+    avoid: Option<&str>,
+    run: &str,
+) -> Result<Vec<Open>> {
     let memory = s.memory.clone();
     let t = thread.to_owned();
-    let asks = tokio::task::spawn_blocking(move || memory.judgeable(&t, &upto))
+    let asks = tokio::task::spawn_blocking(move || memory.judgeable(&t, &messages))
         .await
         .map_err(|_| Failure("memory store failed"))?
         .map_err(brain_err)?;
     if asks.is_empty() {
-        return Ok(None);
+        return Ok(vec![]);
     }
-    let prompt = judge_prompt(
-        &asks,
-        reply["markdown"].as_str().unwrap_or(""),
-        &work_summary(&p, run),
-    );
-    let avoid = p["thread"]["modelSelection"]["instanceId"]
-        .as_str()
-        .map(str::to_owned);
-    let answer = turns::toolless_avoiding(s, &prompt, avoid.as_deref()).await?;
+    let prompt = judge_prompt(&asks, reply, work);
+    let answer = turns::toolless_avoiding(s, &prompt, avoid).await?;
     let Some(verdicts) = parse_verdicts(&answer, asks.len()) else {
         return Err(Failure("judge reply was not JSON"));
     };
@@ -918,8 +913,51 @@ async fn check(s: &App, thread: &str, reply: &Value) -> Result<Option<Sent>> {
         .map_err(|_| Failure("memory store failed"))?
         .map_err(brain_err)?;
     turns::desktop_event("refresh", thread, &json!(run));
+    Ok(open)
+}
+
+/// Work the main chat handed off ended: its report is what the asks of that message are judged by.
+pub(super) async fn after_task(s: App, main: String, message: String, task: captain::Task) {
+    let _activity = s.idle.track();
+    let _one = s.memory.asks.judging.lock().await;
+    let reply = task.summary.unwrap_or_default();
+    let work = task.work.unwrap_or_default();
+    let avoid = task.provider.as_deref();
+    if let Err(e) = judge(&s, &main, vec![message], &reply, &work, avoid, "task").await {
+        eprintln!("Arca asks: check skipped ({})", e.0);
+    }
+}
+
+type Sent = (idle::Turn, T3Client, arca_t3::ThreadStream, String);
+
+/// One check; returns the follow-up it sent, still running.
+async fn check(s: &App, thread: &str, reply: &Value) -> Result<Option<Sent>> {
+    let Some(run) = reply["runId"].as_str() else {
+        return Ok(None);
+    };
+    let p = s.detail(thread).await?;
+    let mut upto = messages_upto(&p, run);
+    // The main chat hands work off: what a task is still doing is judged when that task ends, and
+    // Arca comes back with the result by itself, so nothing is sent after the person here.
+    let main = agent_loop::is_main(&s.state, thread);
+    if main {
+        upto.retain(|message| !agent_loop::working_on(&s.state, message));
+    }
+    let (mut said, mut work) = (
+        reply["markdown"].as_str().unwrap_or("").to_owned(),
+        work_summary(&p, run),
+    );
+    // Work can end before its asks have been read from the message. Then `after_task` found none.
+    if main {
+        for task in agent_loop::ended_work(&s.state, &upto) {
+            said = format!("{said}\n\n{}", task.summary.unwrap_or_default());
+            work = format!("{work}\n{}", task.work.unwrap_or_default());
+        }
+    }
+    let avoid = p["thread"]["modelSelection"]["instanceId"].as_str();
+    let open = judge(s, thread, upto, &said, &work, avoid, run).await?;
     // Read again: the user may have answered or sent something while the judge ran.
-    if open.is_empty() || !may_follow_up(&s.detail(thread).await?) {
+    if main || open.is_empty() || !may_follow_up(&s.detail(thread).await?) {
         return Ok(None);
     }
     let due = s.memory.claim_follow_up(open);

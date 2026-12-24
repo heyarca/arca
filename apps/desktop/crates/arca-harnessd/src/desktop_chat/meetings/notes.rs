@@ -75,51 +75,199 @@ pub(super) fn subscription_selection(model: Option<&NoteModel>) -> Selection {
     }
 }
 
+/// Why processing stopped: what the person can do, the text for the recording, and the cause
+/// for the log. A provider's own error can repeat private input, so it reaches neither.
+#[derive(Debug)]
+pub(super) struct Unfinished {
+    pub step: NextStep,
+    pub reason: &'static str,
+    pub log: &'static str,
+}
+impl Unfinished {
+    fn new(step: NextStep, reason: &'static str, log: &'static str) -> Self {
+        Self { step, reason, log }
+    }
+}
+/// For this module's own fixed texts. Errors from the engine go through `no_answer`.
+impl From<Failure> for Unfinished {
+    fn from(e: Failure) -> Self {
+        let step = match e.0 {
+            NOTE_MODEL_CHANGED
+            | NOTE_MODEL_NOT_READY
+            | "could not read the AI Gateway setting"
+            | "could not read the AI Gateway token"
+            | "The selected meeting model is not ready on the AI Gateway. Check Settings and try again." => {
+                NextStep::ChooseModel
+            }
+            _ => NextStep::TryAgain,
+        };
+        Self::new(step, e.0, e.0)
+    }
+}
+
+/// The AI was there but wrote nothing usable. Only known texts go to the log.
+fn no_answer(e: Failure) -> Unfinished {
+    const KNOWN: [&str; 14] = [
+        "desktop chat is shutting down",
+        "engine I/O failed",
+        "engine exited before readiness",
+        "engine startup timed out",
+        "engine connection failed",
+        "incompatible engine response",
+        "invalid provider catalog",
+        "restarting to update",
+        "provider run ended without completion",
+        "run ended without an assistant reply",
+        "run completed without an assistant message",
+        "assistant returned an invalid meeting note",
+        "assistant returned an unsupported promise or citation",
+        "the engine stream ended before this run finished; the run was stopped",
+    ];
+    let known = KNOWN.into_iter().find(|text| *text == e.0);
+    let log = known.unwrap_or("the AI provider reported an error");
+    Unfinished::new(NextStep::TryAgain, NOTES_NOT_WRITTEN, log)
+}
+
+/// Every model a connected subscription can write notes with now, in the engine's order, and
+/// whether it is the one its provider prefers.
+fn connected(catalog: &Value) -> Vec<(NoteModel, bool)> {
+    use super::super::picker;
+    let mut found = vec![];
+    for provider in catalog["providers"].as_array().into_iter().flatten() {
+        // Notes run with every tool request declined, so that mode has to exist.
+        if !picker::can_run(provider)
+            || !picker::meeting_subscription(provider)
+            || picker::runtime_mode(provider, Some("approval-required"), None).is_err()
+        {
+            continue;
+        }
+        for model in provider["models"].as_array().into_iter().flatten() {
+            if let (Some(id), Some(slug)) =
+                (provider["instanceId"].as_str(), model["slug"].as_str())
+                && !picker::metered_model(model)
+            {
+                let model_choice = NoteModel {
+                    provider: id.to_owned(),
+                    model: slug.to_owned(),
+                    allow_metered: false,
+                };
+                found.push((model_choice, model["isDefault"] == true));
+            }
+        }
+    }
+    found
+}
+
+/// True while the engine still finds out who is signed in.
+fn checking(catalog: &Value) -> bool {
+    let mut providers = catalog["providers"].as_array().into_iter().flatten();
+    providers.any(|p| {
+        p["enabled"] == true
+            && p["auth"]["status"] == "unknown"
+            && (p["status"] == "checking" || p["installed"] != true && p["status"] == "warning")
+    })
+}
+
+/// The model to use now. A saved choice is used as it is or not at all. Without one it is
+/// the default model where that is connected, otherwise another subscription's own default.
+async fn route<Fut: Future<Output = Result<Value>> + Send>(
+    saved: Option<&NoteModel>,
+    read_catalog: impl Fn() -> Fut,
+) -> std::result::Result<NoteModel, Unfinished> {
+    // A freshly started engine still checks the sign-ins: 3 seconds as a chat waits, and up
+    // to 10 while it says it is not done, before settling for less than what was wanted.
+    const WAIT: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 250 });
+    let mut round = 0;
+    loop {
+        let catalog = read_catalog().await.map_err(no_answer)?;
+        let models = connected(&catalog);
+        let wanted = models.iter().find(|(model, _)| match saved {
+            Some(saved) => model == saved,
+            None => model.model == DEFAULT_NOTE_MODEL,
+        });
+        if let Some((model, _)) = wanted {
+            return Ok(model.clone());
+        }
+        if round >= if checking(&catalog) { 40 } else { 12 } {
+            let other = models.iter().find(|(_, own)| *own).or(models.first());
+            return match (saved, other) {
+                (Some(_), _) => Err(Unfinished::new(
+                    NextStep::ChooseModel,
+                    NOTE_MODEL_NOT_READY,
+                    "the saved meeting model is not connected",
+                )),
+                (None, Some((model, _))) => Ok(model.clone()),
+                (None, None) => Err(Unfinished::new(
+                    NextStep::ConnectAi,
+                    NOTES_NEED_AI,
+                    "no AI subscription is connected",
+                )),
+            };
+        }
+        round += 1;
+        tokio::time::sleep(WAIT).await;
+    }
+}
+
+async fn note_catalog(s: &Meetings) -> Result<Value> {
+    #[cfg(test)]
+    if let Some(catalog) = s.note_catalog.lock().unwrap().clone() {
+        return Ok(catalog);
+    }
+    super::super::catalog(&s.chat.rpc().await?).await
+}
+
+async fn start_thread(s: &Meetings, model: &NoteModel) -> Result<String> {
+    #[cfg(test)]
+    if s.model_call.get().is_some() {
+        return Ok("fixture-thread".into());
+    }
+    let pick = subscription_selection(Some(model));
+    let Json(thread) = super::super::create(State(s.chat.clone()), Json(pick)).await?;
+    if thread["provider"] != model.provider || thread["model"] != model.model {
+        return Err(Failure("the engine started another model"));
+    }
+    let id = thread["id"].as_str();
+    id.map(str::to_owned)
+        .ok_or(Failure("engine did not return a thread"))
+}
+
+async fn write_part(s: &Meetings, thread: &str, text: String, model: &NoteModel) -> Result<Value> {
+    #[cfg(test)]
+    if let Some(call) = s.model_call.get() {
+        return Ok(json!({"markdown": call(text)?}));
+    }
+    let selection = subscription_selection(Some(model));
+    super::super::turns::background(&s.chat, thread, text, selection).await
+}
+
 pub(super) async fn generate(
     s: &MeetingsApp,
     m: &mut Meeting,
-    model: Option<&NoteModel>,
+    saved: Option<&NoteModel>,
     context: &Context,
-) -> Result<()> {
+) -> std::result::Result<(), Unfinished> {
     let _turn = s.chat.admit_turn()?;
-    if let Some(model) = model.filter(|m| m.allow_metered) {
-        return generate_metered(s, m, model, context).await;
+    if let Some(model) = saved.filter(|m| m.allow_metered) {
+        return Ok(generate_metered(s, m, model, context).await?);
     }
-    let pick = subscription_selection(model);
-    let Json(thread) = super::super::create(State(s.chat.clone()), Json(pick))
-        .await
-        .map_err(|_| Failure(NOTE_MODEL_NOT_READY))?;
-    let id = thread["id"]
-        .as_str()
-        .ok_or(Failure("engine did not return a thread"))?;
-    let provider = thread["provider"]
-        .as_str()
-        .ok_or(Failure(NOTE_MODEL_NOT_READY))?;
-    let slug = thread["model"]
-        .as_str()
-        .ok_or(Failure(NOTE_MODEL_NOT_READY))?;
-    if model.map_or(slug != DEFAULT_NOTE_MODEL, |m| {
-        m.provider != provider || m.model != slug
-    }) {
-        return Err(Failure(NOTE_MODEL_NOT_READY));
-    }
-    m.thread = Some(id.into());
-    m.model = Some(slug.into());
-    m.provider = Some(provider.into());
+    let model = &route(saved, || note_catalog(s)).await?;
+    let thread = &start_thread(s, model).await.map_err(no_answer)?;
+    m.thread = Some(thread.clone());
+    m.model = Some(model.model.clone());
+    m.provider = Some(model.provider.clone());
     s.save(m)?;
     let screens = super::snapshots::prompt_text(s, m.id);
     let event = context.prompt();
     let typed = draft::for_notes(s, m.id);
     let draft = collect(m, &screens, &event, &typed, |text, indices| async move {
-        let mut selection = subscription_selection(model);
-        selection.provider = Some(provider.into());
-        let reply = super::super::turns::background(&s.chat, id, text, selection)
+        let reply = write_part(s, thread, text, model)
             .await
-            .map_err(|_| Failure(NOTE_MODEL_NOT_READY))?;
-        parse_notes(&reply, indices)
+            .map_err(no_answer)?;
+        parse_notes(&reply, indices).map_err(no_answer)
     })
     .await?;
-    keep(s, m, context, draft)
+    Ok(keep(s, m, context, draft)?)
 }
 
 async fn generate_metered(
@@ -155,7 +303,11 @@ async fn generate_metered(
 fn keep(s: &MeetingsApp, m: &mut Meeting, context: &Context, draft: Draft) -> Result<()> {
     context.collect(m, draft.participants);
     participants::apply_user_overrides(m, &participants::load_overrides(s, m.id)?);
-    m.notes = Some(draft.notes);
+    let mut notes = draft.notes;
+    if let Some(title) = sync::given_title(m) {
+        notes.title = title.to_owned();
+    }
+    m.notes = Some(notes);
     Ok(())
 }
 
@@ -177,13 +329,13 @@ pub(super) async fn call_metered(s: &Meetings, model: &NoteModel, text: &str) ->
     .await
 }
 
-async fn collect<Fut: Future<Output = Result<Draft>> + Send>(
+async fn collect<E: From<Failure>, Fut: Future<Output = std::result::Result<Draft, E>> + Send>(
     m: &Meeting,
     screens: &str,
     event: &str,
     typed: &str,
     mut run: impl FnMut(String, std::ops::Range<usize>) -> Fut,
-) -> Result<Draft> {
+) -> std::result::Result<Draft, E> {
     let mut offset = 0;
     let mut collected = None;
     while offset < m.segments.len() {
@@ -191,7 +343,7 @@ async fn collect<Fut: Future<Output = Result<Draft>> + Send>(
         append(&mut collected, run(text, offset..end).await?);
         offset = end;
     }
-    collected.ok_or(Failure("no saved transcript is available"))
+    collected.ok_or(Failure("no saved transcript is available").into())
 }
 
 pub(super) fn chunk(
@@ -350,6 +502,18 @@ fn person(
     Ok(id)
 }
 
+/// Stands for the other side of a promise that names nobody.
+pub(super) fn participants_topic(brain: &arca_brain::BrainStore, id: Uuid) -> Result<String> {
+    brain
+        .create_entity(
+            &commit(&format!("{id}/participants"), "Meeting participants"),
+            EntityKind::Topic,
+            "Meeting participants",
+        )
+        .map(|topic| topic.value.id)
+        .map_err(brain_error)
+}
+
 fn link(s: &MeetingsApp, id: Uuid, event: &str, entity: &str) -> Result<()> {
     s.brain()
         .link_event_entity(
@@ -436,17 +600,7 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
         };
         let to = match named.filter(|to| *to != who) {
             Some(to) => to,
-            None => {
-                brain
-                    .create_entity(
-                        &commit(&format!("{id}/participants"), "Meeting participants"),
-                        EntityKind::Topic,
-                        "Meeting participants",
-                    )
-                    .map_err(brain_error)?
-                    .value
-                    .id
-            }
+            None => participants_topic(brain, m.id)?,
         };
         sides.extend([who.clone(), to.clone()]);
         let input = NewPromise {
@@ -512,4 +666,204 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
         link(s, m.id, &event.id, entity)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desktop_chat::meetings::tests::{fixture, service_with};
+    use tempfile::tempdir;
+
+    fn service(path: &FsPath) -> MeetingsApp {
+        service_with(path, share::Share::new(Arc::new(share::Offline)))
+    }
+    fn chatgpt() -> Value {
+        json!({"instanceId":"codex","driver":"codex","enabled":true,"installed":true,"status":"ready",
+            "auth":{"status":"authenticated","type":"chatgpt","subscriptionSharing":true},
+            "supportedRuntimeModes":["approval-required","full-access"],
+            "models":[{"slug":"gpt-metered","name":"GPT · API","isDefault":true},
+                {"slug":"gpt-small","name":"GPT small"},
+                {"slug":"gpt-everyday","name":"GPT everyday","isDefault":true}]})
+    }
+    fn claude() -> Value {
+        json!({"instanceId":"claudeAgent","driver":"claudeAgent","enabled":true,"installed":true,"status":"ready",
+            "auth":{"status":"authenticated","type":"max"},
+            "models":[{"slug":"claude-sonnet","name":"Sonnet","isDefault":true},
+                {"slug":DEFAULT_NOTE_MODEL,"name":"Opus"}]})
+    }
+    fn api_key() -> Value {
+        json!({"instanceId":"claude-api","driver":"claudeAgent","enabled":true,"installed":true,"status":"ready",
+            "auth":{"status":"authenticated","type":"apiKey"},
+            "models":[{"slug":DEFAULT_NOTE_MODEL,"name":"Opus","isDefault":true}]})
+    }
+    fn signed_out() -> Value {
+        json!({"instanceId":"codex","driver":"codex","enabled":true,"installed":true,"status":"ready",
+            "auth":{"status":"unauthenticated"},"models":[{"slug":"gpt-everyday","isDefault":true}]})
+    }
+
+    /// A recording whose transcript is saved, processed with these providers signed in.
+    async fn finish(s: &MeetingsApp, providers: Value) -> Meeting {
+        *s.note_catalog.lock().unwrap() = Some(json!({"providers": providers}));
+        s.set_model_call(|prompt| {
+            assert!(prompt.contains("I will send the report."));
+            Ok(json!({"title":"Report","tldr":"- It goes out.","topics":[],"decisions":[],"promises":[]})
+                .to_string())
+        });
+        let mut m = fixture(s);
+        m.notes = None;
+        (m.provider, m.model) = (None, None);
+        m.phase = Phase::Transcribing;
+        s.save(&m).unwrap();
+        run_job(s, &mut m, NotesRun::Automatic).await;
+        s.get(m.id).unwrap()
+    }
+    fn outcomes(s: &MeetingsApp) -> Vec<String> {
+        let events = s.meeting_events.lock().unwrap();
+        let outcome = |line: &String| {
+            let event: Value =
+                serde_json::from_str(line.strip_prefix("chat-event ").unwrap()).unwrap();
+            event["outcome"].as_str().unwrap().to_owned()
+        };
+        events.iter().map(outcome).collect()
+    }
+
+    #[tokio::test]
+    async fn someone_with_only_chatgpt_gets_notes_from_its_own_default_model() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let m = finish(&s, json!([api_key(), chatgpt()])).await;
+        assert!(m.phase == Phase::Complete, "{:?}", m.error);
+        assert_eq!(m.provider.as_deref(), Some("codex"));
+        // Not the usage-billed row, though the provider prefers that one too.
+        assert_eq!(m.model.as_deref(), Some("gpt-everyday"));
+        assert_eq!(m.notes.unwrap().title, "Report");
+        // Using what is connected is not a choice the person made.
+        assert!(s.note_model().unwrap().is_none());
+        assert_eq!(outcomes(&s), ["notes"]);
+    }
+
+    #[tokio::test]
+    async fn the_usual_model_wins_wherever_it_is_connected() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let m = finish(&s, json!([chatgpt(), claude()])).await;
+        assert_eq!(m.provider.as_deref(), Some("claudeAgent"));
+        assert_eq!(m.model.as_deref(), Some(DEFAULT_NOTE_MODEL));
+    }
+
+    #[tokio::test]
+    async fn without_any_ai_the_transcript_is_ready_and_says_what_to_do() {
+        for providers in [json!([]), json!([signed_out(), api_key()])] {
+            let dir = tempdir().unwrap();
+            let s = service(dir.path());
+            let m = finish(&s, providers).await;
+            assert!(m.phase == Phase::TranscriptReady);
+            assert_eq!(m.next_step, Some(NextStep::ConnectAi));
+            assert_eq!(m.error.as_deref(), Some(NOTES_NEED_AI));
+            assert_eq!(m.segments.len(), 1);
+            assert!(m.notes.is_none() && m.model.is_none());
+            assert_eq!(outcomes(&s), ["transcript"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_saved_choice_that_is_unavailable_is_never_replaced() {
+        for providers in [json!([claude()]), json!([])] {
+            let dir = tempdir().unwrap();
+            let s = service(dir.path());
+            let path = s.dir.join("note-model.json");
+            let choice = br#"{"provider":"codex","model":"gpt-everyday"}"#;
+            fs::write(&path, choice).unwrap();
+            let m = finish(&s, providers).await;
+            assert!(m.phase == Phase::TranscriptReady);
+            assert_eq!(m.next_step, Some(NextStep::ChooseModel));
+            assert_eq!(m.error.as_deref(), Some(NOTE_MODEL_NOT_READY));
+            assert!(m.notes.is_none() && m.model.is_none());
+            assert_eq!(fs::read(path).unwrap(), choice);
+        }
+        // The same choice is used once its account is back.
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let choice = br#"{"provider":"codex","model":"gpt-small"}"#;
+        fs::write(s.dir.join("note-model.json"), choice).unwrap();
+        let m = finish(&s, json!([claude(), chatgpt()])).await;
+        assert_eq!(m.model.as_deref(), Some("gpt-small"));
+    }
+
+    #[tokio::test]
+    async fn a_choice_that_cannot_be_read_asks_for_a_new_one() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        fs::write(s.dir.join("note-model.json"), b"{not json").unwrap();
+        let m = finish(&s, json!([claude()])).await;
+        assert!(m.phase == Phase::TranscriptReady);
+        assert_eq!(m.next_step, Some(NextStep::ChooseModel));
+    }
+
+    #[tokio::test]
+    async fn sign_ins_the_engine_still_checks_are_waited_for() {
+        let mut starting = claude();
+        starting["auth"] = json!({"status":"unknown"});
+        starting["status"] = json!("checking");
+        let round = std::sync::atomic::AtomicUsize::new(0);
+        let read = || {
+            let n = round.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let providers = match n {
+                0..20 => json!([chatgpt(), starting]),
+                _ => json!([chatgpt(), claude()]),
+            };
+            async move { Ok(json!({"providers": providers})) }
+        };
+        assert_eq!(route(None, read).await.unwrap().model, DEFAULT_NOTE_MODEL);
+        // One that never answers does not hold the notes back for good.
+        let read = || async { Ok(json!({"providers":[starting, chatgpt()]})) };
+        assert_eq!(route(None, read).await.unwrap().model, "gpt-everyday");
+    }
+
+    #[tokio::test]
+    async fn an_engine_problem_can_be_retried_and_its_text_stays_out_of_the_recording() {
+        let read = || async { Err(Failure("Provider said: I will send the report.")) };
+        let stopped = route(None, read).await.unwrap_err();
+        assert_eq!(stopped.step, NextStep::TryAgain);
+        assert_eq!(stopped.reason, NOTES_NOT_WRITTEN);
+        assert_eq!(stopped.log, "the AI provider reported an error");
+        let known = no_answer(Failure("engine startup timed out"));
+        assert_eq!(known.log, "engine startup timed out");
+    }
+
+    #[tokio::test]
+    async fn a_recording_stuck_as_failed_opens_with_its_transcript_and_is_not_rewritten() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.notes = None;
+        m.phase = Phase::Failed;
+        m.error = Some(
+            "Select a signed-in subscription or explicitly choose a usage-billed model".into(),
+        );
+        let mut file = json!(m);
+        file.as_object_mut().unwrap().remove("nextStep");
+        let path = s.folder(m.id).join("meeting.json");
+        fs::write(&path, file.to_string()).unwrap();
+        // One without a transcript did fail.
+        let mut empty = fixture(&s);
+        (empty.notes, empty.phase) = (None, Phase::Failed);
+        empty.segments = vec![];
+        s.save(&empty).unwrap();
+        let before = fs::read(&path).unwrap();
+
+        let _router = router(s.chat.clone()).unwrap();
+        let Json(shown) = detail(State(s.clone()), Path(m.id)).await.unwrap();
+        assert_eq!(shown["meeting"]["phase"], "transcriptReady");
+        assert_eq!(shown["meeting"]["nextStep"], "tryAgain");
+        let Json(rows) = list(State(s.clone())).await.unwrap();
+        let phase = |id: Uuid| {
+            let rows = rows["meetings"].as_array().unwrap();
+            rows.iter().find(|r| r["id"] == json!(id)).unwrap()["phase"].clone()
+        };
+        assert_eq!(phase(m.id), "transcriptReady");
+        assert_eq!(phase(empty.id), "failed");
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert!(s.meeting_events.lock().unwrap().is_empty());
+    }
 }

@@ -7,7 +7,7 @@ use arca_audio::{
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tempfile::tempdir;
 
 /// Prepares a manifest-bearing session directory under `parent`.
@@ -42,6 +42,19 @@ fn contents(path: &Path) -> Vec<i16> {
         .collect()
 }
 
+/// Polls until system audio, which opens on its own thread, has joined the part this track is in.
+fn poll_until_joined(recording: &mut Recording, track: &Path) -> Phase {
+    let limit = Instant::now() + Duration::from_secs(20);
+    loop {
+        let phase = recording.poll().unwrap().phase;
+        if track.exists() {
+            return phase;
+        }
+        assert!(Instant::now() < limit, "system audio never joined");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 #[test]
 fn replay_pause_resume_and_device_change_keep_tracks_separate() {
     let parent = tempdir().unwrap();
@@ -54,8 +67,9 @@ fn replay_pause_resume_and_device_change_keep_tracks_separate() {
     let system = FixtureSource::new([
         vec![packet(16_000, 2, &[0.75, 0.25, 0.0, -1.0])],
         vec![mono(&[0.125])],
-        vec![mono(&[0.0])],
+        vec![mono(&[-0.125])],
     ]);
+    let track = |part: &str| directory.path().join(part).join("systemAudio.caf");
     let clock = ManualClock::default();
     let mut recording = Recording::new(
         Box::new(mic),
@@ -65,7 +79,10 @@ fn replay_pause_resume_and_device_change_keep_tracks_separate() {
     assert_eq!(recording.snapshot().phase, Phase::Idle);
     assert!(recording.pause().is_err());
     recording.start(&directory).unwrap();
-    assert_eq!(recording.poll().unwrap().phase, Phase::Recording);
+    assert_eq!(
+        poll_until_joined(&mut recording, &track("")),
+        Phase::Recording
+    );
     clock.advance(Duration::from_secs(2));
     recording.pause().unwrap();
     assert_eq!(recording.snapshot().phase, Phase::Paused);
@@ -76,10 +93,16 @@ fn replay_pause_resume_and_device_change_keep_tracks_separate() {
     );
 
     recording.resume().unwrap();
-    assert_eq!(recording.poll().unwrap().phase, Phase::Recording);
+    assert_eq!(
+        poll_until_joined(&mut recording, &track("part-1")),
+        Phase::Recording
+    );
     clock.advance(Duration::from_secs(3));
     recording.device_changed().unwrap();
-    assert_eq!(recording.poll().unwrap().phase, Phase::Recording);
+    assert_eq!(
+        poll_until_joined(&mut recording, &track("part-2")),
+        Phase::Recording
+    );
     clock.advance(Duration::from_secs(4));
     let artifacts = recording.stop().unwrap();
     assert_eq!(recording.snapshot().phase, Phase::Finished);
@@ -101,7 +124,7 @@ fn replay_pause_resume_and_device_change_keep_tracks_separate() {
             (1, Channel::Microphone, vec![-8192]),
             (1, Channel::SystemAudio, vec![4096]),
             (2, Channel::Microphone, vec![16384]),
-            (2, Channel::SystemAudio, vec![0]),
+            (2, Channel::SystemAudio, vec![-4096]),
         ]
     );
     assert_eq!(

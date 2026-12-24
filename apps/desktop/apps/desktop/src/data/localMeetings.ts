@@ -1,32 +1,3 @@
-import { useEffect, useState } from "react";
-
-/** Local calendar boundaries also handle days shortened or lengthened by DST. */
-export function localDateOffset(date: Date, days: number) {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
-}
-
-export function useLocalToday() {
-  const [today, setToday] = useState(() => localDateOffset(new Date(), 0));
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    const refresh = () => {
-      clearTimeout(timer);
-      const now = new Date();
-      const start = localDateOffset(now, 0);
-      setToday(previous => previous.getTime() === start.getTime() ? previous : start);
-      timer = setTimeout(refresh, localDateOffset(now, 1).getTime() - now.getTime());
-    };
-    refresh();
-    window.addEventListener("focus", refresh);
-    return () => { clearTimeout(timer); window.removeEventListener("focus", refresh); };
-  }, []);
-  return today;
-}
-
-export function localWeekStart(day: Date) {
-  return localDateOffset(day, -((day.getDay() + 6) % 7));
-}
-
 export type MeetingPhase = "queued" | "downloading" | "transcribing" | "transcriptReady" | "writing" | "saving" | "complete" | "failed";
 export interface MeetingRow { people?: string[]; projects?: string[]; id: string; createdAt: number; phase: MeetingPhase; title: string | null; tldr: string | null; durationMs?: number; provider: string | null; model: string | null }
 export interface Commitment { receipt?: string | null; who: string; what: string; due: string | null; segment: number; beneficiary: string | null }
@@ -36,6 +7,10 @@ export interface LocalMeeting extends Pick<MeetingRow, "id" | "createdAt" | "pha
   notes: { title: string; tldr: string; topics: { title: string; body: string }[]; decisions: string[]; promises: Commitment[] } | null;
   durationMs: number; transcriptionMs: number; notesMs: number; error: string | null;
   transcription?: "local" | "elevenLabs" | "mixed";
+  /** Parts of the recording that have audio but no transcript. */
+  missing?: { startMs: number; endMs: number; channel: string | null }[];
+  /** What the person can do about a saved transcript without notes. */
+  nextStep?: "connectAi" | "chooseModel" | "tryAgain";
 }
 export type LocalIndex = { meetings: MeetingRow[]; promises: { id: string; createdAt: number; promise: Commitment }[] };
 /** One per meeting, drawn once from the summary by the daemon; laid out and drawn in the app. */
@@ -116,6 +91,8 @@ export type LocalMeetingAudio = {
   peaks: number[];
 };
 export type ScribeSettings = { scope: string | null; automatic: boolean };
+/** `choice` is a language code, or null for Automatic. */
+export type TranscriptionLanguage = { choice: string | null; languages: string[] };
 export type RecordingTranscription = { transcription: "local" } | { transcription: "allowOnce"; scribeScope: string };
 
 export type PrivateTransferKind = "audioSync" | "draftSync";
@@ -136,7 +113,6 @@ export interface LocalMeetings {
   setGateway?(update: MeetingGatewayUpdate): Promise<MeetingGateway>;
   list(): Promise<LocalIndex>;
   library?(query?: string): Promise<MeetingRow[]>;
-  recent?(): Promise<MeetingRow[]>;
   detail(id: string): Promise<LocalDetail>;
   /** Null if no local recording is playable. Independent of transcript and note status. */
   getAudio?(id: string, signal?: AbortSignal): Promise<LocalMeetingAudio | null>;
@@ -173,6 +149,9 @@ export interface LocalMeetings {
   deleteSnapshots?(id: string): Promise<void>;
   automatic(): Promise<boolean>;
   setAutomatic(enabled: boolean): Promise<boolean>;
+  /** The language recordings are transcribed in, and the ones on offer. */
+  language?(): Promise<TranscriptionLanguage>;
+  setLanguage?(choice: string | null): Promise<string | null>;
   /** Configured Scribe scope and whether Auto Yes currently approves new recordings. */
   scribe?(): Promise<ScribeSettings>;
   /** Recording audio on disk for the active profile and what the saved policy can reclaim. */
@@ -201,13 +180,4 @@ export interface MeetingSharing {
   /** Starts connecting Gmail or Slack for this account on the server: the page to open in the browser. Rejects when that is not possible here. */
   connect?(toolkit: "GMAIL" | "SLACK"): Promise<{ url: string }>;
   slack(): Promise<SlackTargets>;
-}
-
-export function promisesThisWeek(index: LocalIndex, today: Date) {
-  const monday = localWeekStart(today);
-  const end = localDateOffset(monday, 7);
-  return index.promises.filter(({ promise, createdAt }) => {
-    const date = promise.due ? new Date(promise.due + "T00:00:00").getTime() : createdAt;
-    return date >= monday.getTime() && date < end.getTime();
-  }).sort((a, b) => (a.promise.due ?? "9999").localeCompare(b.promise.due ?? "9999"));
 }

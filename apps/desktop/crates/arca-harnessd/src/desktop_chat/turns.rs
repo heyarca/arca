@@ -191,8 +191,20 @@ pub(super) async fn attachment(
     )
         .into_response())
 }
-type Frames = mpsc::Sender<std::result::Result<Event, Infallible>>;
-async fn emit(tx: &Frames, kind: &str, data: Value) {
+/// Who hears about one turn of a chat.
+pub(super) struct Frames {
+    /// The client's stream. A follow-up has none: the turn that was running keeps its own.
+    tx: Option<mpsc::Sender<std::result::Result<Event, Infallible>>>,
+    /// The main chat has no choice cards, so its replies stream with choices as text.
+    main: bool,
+}
+async fn emit(frames: &Frames, kind: &str, mut data: Value) {
+    let Some(tx) = &frames.tx else { return };
+    if frames.main
+        && let Some(text) = data["markdown"].as_str()
+    {
+        data["markdown"] = json!(agent_loop::choices_as_text(text));
+    }
     let _ = tx
         .send(Ok(Event::default().event(kind).data(data.to_string())))
         .await;
@@ -213,6 +225,9 @@ pub(super) async fn send(
     }
     let turn = s.admit_turn()?;
     s.require_visible(&id)?;
+    // From here on the person has the word in the main chat: what Arca was about to say waits.
+    let main = agent_loop::is_main(&s.state, &id);
+    let person = main.then(|| agent_loop::person_turn(&s.briefing));
     chat_sync::prepare_continuation(&s, &id, input.selection.as_ref()).await?;
     let follow_up = input.dispatch_mode != DispatchMode::StartImmediately;
     // A follow-up, or a phone message retried after a lost acknowledgement, sent again under the id
@@ -222,42 +237,69 @@ pub(super) async fn send(
     }
     let desktop_alert = !input.selection.as_ref().is_some_and(|s| s.talk_turn);
     let text = input.text.clone();
-    let (rpc, mut stream, mid) = dispatch(&s, &id, input).await?;
+    if main {
+        agent_loop::open_turn(&s, &id, &input.message_id);
+    }
+    let message_id = input.message_id.clone();
+    let sent = dispatch(&s, &id, input).await;
+    let (rpc, mut stream, mid) = match (sent, person.is_some()) {
+        (Ok(sent), _) => sent,
+        (Err(e), false) => return Err(e),
+        (Err(e), true) => {
+            // The engine may have the message all the same; its reply can still hand off work.
+            let person = person.expect("the main chat's turn");
+            tokio::spawn(agent_loop::settle_turn(s, id, message_id, person));
+            return Err(e);
+        }
+    };
     // Every ask in the message is tracked outside the model (asks.rs). Runs started from the phone
     // have nobody at the Mac to see a follow-up, so their messages are never checked.
     let (tx, rx) = mpsc::channel(64);
-    let frames = (!follow_up).then_some(tx);
+    let frames = Frames {
+        tx: (!follow_up).then_some(tx),
+        main,
+    };
     // Put a frame on the wire now. The renderer can dispatch follow-ups as
     // soon as the first message is stored, even before any provider output.
-    if let Some(tx) = &frames {
-        emit(tx, "accepted", json!(null)).await;
-    }
+    emit(&frames, "accepted", json!(null)).await;
     tokio::spawn(async move {
         let _turn = turn;
-        match follow(
+        let followed = follow(
             &rpc,
             &mut stream,
             &id,
             &mid,
-            frames.as_ref(),
+            Some(&frames),
             true,
             desktop_alert,
             decline_approvals,
         )
-        .await
-        {
+        .await;
+        match person {
+            // A steer belongs to the turn that was running; its reply counts for this message too.
+            Some(person) if followed.as_ref().is_ok_and(Value::is_null) => {
+                tokio::spawn(agent_loop::settle_turn(
+                    s.clone(),
+                    id.clone(),
+                    mid.clone(),
+                    person,
+                ));
+            }
+            // Before the client reads the chat again, so a task's card is there with the reply.
+            Some(_person) => agent_loop::turn_ended(&s, &id, &mid).await,
+            None => {}
+        }
+        match followed {
             Ok(reply) if reply.is_null() => {} // Steers belong to the already-running turn.
             Ok(reply) => {
                 let answer = reply["markdown"].as_str().unwrap_or("").to_owned();
-                if let Some(tx) = &frames {
-                    emit(tx, "done", reply.clone()).await;
-                }
+                emit(&frames, "done", reply.clone()).await;
                 // A queued message can be edited before it starts.
                 let text = if follow_up {
                     s.detail(&id).await.ok().and_then(|p| {
                         p["messages"].as_array()?.iter().find(|m| m["id"] == mid)?["text"]
                             .as_str()
-                            .map(str::to_owned)
+                            .map(|text| shown("user", text))
                     })
                 } else {
                     Some(text)
@@ -284,11 +326,7 @@ pub(super) async fn send(
                     tokio::spawn(super::asks::after_run(s, id, captured, reply));
                 }
             }
-            Err(e) => {
-                if let Some(tx) = &frames {
-                    emit(tx, "failure", json!(e.0)).await;
-                }
-            }
+            Err(e) => emit(&frames, "failure", json!(e.0)).await,
         }
     });
     if follow_up {
@@ -328,6 +366,13 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     let saved = &p["thread"]["modelSelection"];
     let mut requested = input.selection.unwrap_or_default();
     let fresh_context = requested.fresh_context;
+    // In the main chat a message that names no model (from the phone) runs on the one the person
+    // picked there, and a message that names one is such a pick.
+    let main = agent_loop::is_main(&s.state, id);
+    let picked = agent_loop::Picked::of(&requested).filter(|_| main);
+    if let Some(theirs) = agent_loop::pick_for(&s.state, id, Some(&requested)) {
+        theirs.choose(&mut requested);
+    }
     requested.allow_metered = requested.permits_metered();
 
     let interaction = super::threads::interaction_mode(&requested)?;
@@ -350,6 +395,9 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
         requested.access = p["thread"]["runtimeMode"].as_str().map(str::to_owned);
     }
     let (mut selection, mode) = choose(&rpc, &requested).await?;
+    if let Some(picked) = picked {
+        agent_loop::pick(&s.state, picked);
+    }
     if selection["model"] == saved["model"] && selection["instanceId"] == saved["instanceId"] {
         picker::inherit_options(&mut selection, saved);
     }
@@ -391,8 +439,8 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
         ),
         mode => (mode, false),
     };
-    // Notes from other threads (and, in the main chat, the thread map) ride in front of the text.
-    let (text, carried) = super::captain::with_context(s, id, &input.text, requested.captain).await;
+    // Notes from other threads (and, in the main chat, everything it knows) ride in front of the text.
+    let (text, carried) = super::captain::with_context(s, id, &input.text, p).await;
     let mut command = json!({"type":"message.dispatch","commandId":format!("send-{mid}"),"messageId":mid,"threadId":id,"text":text,"modelSelection":selection,"attachments":input.attachments,"dispatchMode":dispatch_mode,"createdBy":"user","creationSource":"web"});
     if input.from_arca {
         command["createdBy"] = json!("system");
@@ -487,6 +535,25 @@ pub(super) async fn toolless_avoiding(s: &App, text: &str, avoid: Option<&str>) 
         selection.provider = other_toolless(&catalog["providers"], avoid);
     }
     run_toolless(&rpc, text, &selection).await
+}
+
+/// A toolless turn on exactly this provider and model, or none at all.
+pub(super) async fn toolless_on(
+    s: &App,
+    text: &str,
+    provider: &str,
+    model: &str,
+) -> Result<String> {
+    let _turn = s.admit_turn()?;
+    require_toolless(&s.binary)?;
+    let selection = Selection {
+        subscription_only: true,
+        toolless: true,
+        provider: Some(provider.to_owned()),
+        model: Some(model.to_owned()),
+        ..Default::default()
+    };
+    run_toolless(&s.rpc().await?, text, &selection).await
 }
 
 /// A manual meeting summary without usage-billing permission uses only the engine's
@@ -1210,6 +1277,37 @@ pub(super) async fn start(
     .await
 }
 
+/// Sends a worker thread its instructions. The message id was saved before, so sending again after
+/// a crash is the same message to the engine.
+pub(super) async fn hand_off(
+    s: &App,
+    id: &str,
+    text: &str,
+    message_id: &str,
+    selection: Selection,
+    busy: bool,
+) -> Result<(T3Client, ThreadStream, String)> {
+    let dispatch_mode = if busy {
+        DispatchMode::QueueAfterActive
+    } else {
+        DispatchMode::StartImmediately
+    };
+    dispatch(
+        s,
+        id,
+        Send {
+            text: text.to_owned(),
+            selection: Some(selection),
+            dispatch_mode,
+            message_id: message_id.to_owned(),
+            attachments: Vec::new(),
+            from_arca: false,
+            phone_approves: false,
+        },
+    )
+    .await
+}
+
 /// Sends a message Arca writes itself into a visible chat, under the thread's own model and
 /// access. The engine records it as a system message, so it never reads as the user's words.
 pub(super) async fn start_from_arca(
@@ -1260,18 +1358,153 @@ pub(super) async fn follow(
     desktop_alert: bool,
     decline_approvals: bool,
 ) -> Result<Value> {
+    let watch = Watch {
+        tx,
+        notify_phone,
+        desktop_alert,
+        tells_end: true,
+        decline_approvals,
+        only_writes: false,
+    };
+    match watch_turn(rpc, stream, id, mid, watch).await? {
+        Watched::Ended(reply) => Ok(if reply.is_null() {
+            reply
+        } else {
+            message(&reply)
+        }),
+        Watched::Lost(run) => finish_disconnected(rpc, id, &run).await,
+    }
+}
+
+/// Follows a worker's turn while the connection lasts and raises its questions and approvals.
+/// Losing sight of it never stops it: the engine's own record says how it ended. `rings` is for a
+/// result Arca cannot tell in the main chat, so the thread's own alert has to.
+pub(super) async fn follow_worker(
+    rpc: &T3Client,
+    stream: &mut ThreadStream,
+    id: &str,
+    mid: &str,
+    rings: bool,
+) {
+    let watch = Watch {
+        tx: None,
+        notify_phone: true,
+        desktop_alert: true,
+        tells_end: rings,
+        decline_approvals: false,
+        only_writes: false,
+    };
+    let _ = watch_turn(rpc, stream, id, mid, watch).await;
+}
+
+const WRITING: Duration = Duration::from_secs(180);
+const ACTED: Failure = Failure("it used a tool instead of only writing");
+const ASKED: Failure = Failure("it asked a question instead of writing");
+
+/// Runs one turn that may only write, in a thread nobody sees, and returns the reply as the model
+/// wrote it. Every approval is declined. The engine's own tools run without asking in every access
+/// mode, so the first sign of one ends the turn and its reply is thrown away.
+pub(super) async fn only_write(
+    s: &App,
+    id: &str,
+    text: String,
+    selection: Selection,
+) -> Result<String> {
+    let _turn = s.admit_turn()?;
+    let writing = async {
+        let (rpc, mut stream, mid) = start(s, id, text, selection).await?;
+        let watch = Watch {
+            tx: None,
+            notify_phone: false,
+            desktop_alert: false,
+            tells_end: false,
+            decline_approvals: true,
+            only_writes: true,
+        };
+        match watch_turn(&rpc, &mut stream, id, &mid, watch).await? {
+            Watched::Ended(reply) => Ok(reply["text"].as_str().unwrap_or_default().to_owned()),
+            Watched::Lost(_) => Err(Failure("the engine stream ended before this was written")),
+        }
+    };
+    tokio::time::timeout(WRITING, writing)
+        .await
+        .map_err(|_| Failure("writing took too long"))?
+}
+
+/// A tool that went ahead. Subagents, web searches and the engine's own tools never ask, so their
+/// first sign counts. Everything else asks and is declined, unless the person allowed it in the
+/// CLI's own settings; then it counts once it ran. Reading on this Mac changes nothing.
+fn acted(item: &Value) -> bool {
+    const READS: [&str; 7] = [
+        "Read",
+        "Grep",
+        "Glob",
+        "LS",
+        "NotebookRead",
+        "TodoWrite",
+        "ToolSearch",
+    ];
+    let tool = item["toolName"].as_str().unwrap_or_default();
+    let source = item["toolSource"]["key"].as_str().unwrap_or_default();
+    let own = [tool, source]
+        .iter()
+        .any(|name| name.contains("t3-code") || name.contains("t3_code"));
+    let ran = item["status"] == "completed";
+    match item["type"].as_str() {
+        Some("subagent" | "web_search") => true,
+        Some("dynamic_tool") => own || ran && !READS.contains(&tool),
+        Some("command_execution" | "file_change") => ran,
+        _ => false,
+    }
+}
+
+struct Watch<'a> {
+    tx: Option<&'a Frames>,
+    notify_phone: bool,
+    desktop_alert: bool,
+    /// The end of the run is an alert too, not only what waits for the person.
+    tells_end: bool,
+    decline_approvals: bool,
+    /// The turn ends when it acts or asks a question.
+    only_writes: bool,
+}
+
+enum Watched {
+    /// The reply as the engine has it, or null when the message steered a turn that was already
+    /// running.
+    Ended(Value),
+    /// The stream broke while this run (empty: none yet) was going.
+    Lost(String),
+}
+
+async fn watch_turn(
+    rpc: &T3Client,
+    stream: &mut ThreadStream,
+    id: &str,
+    mid: &str,
+    watch: Watch<'_>,
+) -> Result<Watched> {
+    let Watch {
+        tx,
+        notify_phone,
+        desktop_alert,
+        tells_end,
+        decline_approvals,
+        only_writes,
+    } = watch;
+    let main = tx.is_some_and(|frames| frames.main);
     let mut run = String::new();
     let mut last = Value::Null;
     let mut first = true;
     loop {
         let Some(item) = stream.next().await else {
-            return finish_disconnected(rpc, id, &run).await;
+            return Ok(Watched::Lost(run));
         };
         let item = match item {
             Ok(item) => item,
             Err(error) => {
                 eprintln!("Arca chat stream interrupted for {id}: {error}");
-                return finish_disconnected(rpc, id, &run).await;
+                return Ok(Watched::Lost(run));
             }
         };
         if let ThreadItem::Snapshot { projection, .. } = &item
@@ -1281,7 +1514,7 @@ pub(super) async fn follow(
                 .flatten()
                 .any(|i| is_steer(i, mid))
         {
-            return Ok(Value::Null);
+            return Ok(Watched::Ended(Value::Null));
         }
         if let ThreadItem::Snapshot { projection, .. } = &item
             && let Some(active) = projection["runs"]
@@ -1294,6 +1527,15 @@ pub(super) async fn follow(
                 .as_str()
                 .ok_or(Failure("invalid run identity"))?
                 .to_string();
+            if only_writes {
+                let mut items = projection["turnItems"].as_array().into_iter().flatten();
+                if items.any(|i| i["runId"] == run && acted(i)) {
+                    return Err(ACTED);
+                }
+                if super::questions::pending(projection).any(|q| q["runId"] == run) {
+                    return Err(ASKED);
+                }
+            }
             if let Some(reply) = projection["messages"]
                 .as_array()
                 .into_iter()
@@ -1304,20 +1546,24 @@ pub(super) async fn follow(
                 last = reply.clone();
             }
             if notify_phone {
-                arca_relay_link::observe("run.updated", id, active);
+                if tells_end {
+                    phone_end(main, id, active, &last);
+                }
                 if super::questions::pending(projection).any(|q| q["runId"] == run) {
                     arca_relay_link::questions_changed(id);
                 }
             }
             if desktop_alert {
-                report_event("run.updated", id, active);
+                if tells_end {
+                    report_end(main, id, active);
+                }
                 for question in super::questions::pending(projection).filter(|q| q["runId"] == run)
                 {
                     desktop_event("question", id, &question["requestId"]);
                 }
             }
             match active["status"].as_str() {
-                Some("completed") if !last.is_null() => return Ok(message(&last)),
+                Some("completed") if !last.is_null() => return Ok(Watched::Ended(last)),
                 Some("completed" | "failed" | "cancelled" | "interrupted" | "rolled_back") => {
                     return Err(Failure("run ended without an assistant reply"));
                 }
@@ -1348,11 +1594,11 @@ pub(super) async fn follow(
                     .as_str()
                     .ok_or(Failure("invalid run identity"))?
                     .to_string();
-                if notify_phone {
-                    arca_relay_link::observe(&event.event_type, id, &p);
+                if notify_phone && tells_end {
+                    phone_end(main, id, &p, &last);
                 }
-                if desktop_alert {
-                    report_event("run.updated", id, &p);
+                if desktop_alert && tells_end {
+                    report_end(main, id, &p);
                 }
                 match p["status"].as_str() {
                     Some("completed") => {
@@ -1360,7 +1606,7 @@ pub(super) async fn follow(
                             return Err(Failure("run completed without an assistant message"));
                         }
                         eprintln!("Arca chat completed");
-                        return Ok(message(&last));
+                        return Ok(Watched::Ended(last));
                     }
                     Some("failed" | "cancelled" | "interrupted" | "rolled_back") => {
                         return Err(Failure("provider run ended without completion"));
@@ -1380,8 +1626,11 @@ pub(super) async fn follow(
                 }
                 last = p;
             }
-            "turn-item.updated" if is_steer(&p, mid) => return Ok(Value::Null),
+            "turn-item.updated" if is_steer(&p, mid) => return Ok(Watched::Ended(Value::Null)),
             "turn-item.updated" if !run.is_empty() && p["runId"] == run => {
+                if only_writes && acted(&p) {
+                    return Err(ACTED);
+                }
                 if notify_phone && p["type"] == "user_input_request" {
                     arca_relay_link::questions_changed(id);
                     desktop_event("refresh", id, &p["requestId"]);
@@ -1399,6 +1648,9 @@ pub(super) async fn follow(
                     && event.run_id.as_deref().or_else(|| p["runId"].as_str())
                         == Some(run.as_str()) =>
             {
+                if only_writes && p["kind"] == "user_input" && p["status"] == "pending" {
+                    return Err(ASKED);
+                }
                 if notify_phone && p["kind"] == "user_input" {
                     arca_relay_link::questions_changed(id);
                     if desktop_alert {
@@ -1480,6 +1732,34 @@ fn report_event(kind: &str, thread: &str, p: &Value) {
     }
 }
 
+/// The alert for the end of a run. In the main chat a reply is a message from Arca: work it hands off
+/// only starts then, so nothing may say that it has finished.
+fn end_signal(main: bool, run: &Value) -> Option<&'static str> {
+    match event_signal("run.updated", run) {
+        Some("finished") if main && run["status"] == "completed" => Some("arca"),
+        signal => signal,
+    }
+}
+fn report_end(main: bool, thread: &str, run: &Value) {
+    if let Some(signal) = end_signal(main, run) {
+        desktop_event(signal, thread, &run["id"]);
+    }
+}
+
+/// The phone hears of the end of a run as finished work. A reply that hands work off is not that: an
+/// open view reads the chat again, and the push comes with the result.
+fn phone_end(main: bool, thread: &str, run: &Value, reply: &Value) {
+    if main && hands_off(run, reply) {
+        arca_relay_link::questions_changed(thread);
+    } else {
+        arca_relay_link::observe("run.updated", thread, run);
+    }
+}
+fn hands_off(run: &Value, reply: &Value) -> bool {
+    let text = reply["text"].as_str().unwrap_or_default();
+    run["status"] == "completed" && !agent_loop::task_blocks(text).is_empty()
+}
+
 async fn decline_request(rpc: &T3Client, id: &str, p: &Value) -> Result<()> {
     if super::approvals::needs_approval(p) {
         let rid = p["id"]
@@ -1554,8 +1834,16 @@ pub(super) async fn update_queued(
             if text.trim().is_empty() || text.len() > 128 * 1024 {
                 return Err(Failure("invalid chat message"));
             }
+            // The client edits the person's words. What Arca put before them stays with the message.
+            let p = s.detail(&id).await?;
+            let rows = |key: &str| p[key].as_array().into_iter().flatten();
+            let before = rows("runs")
+                .find(|r| r["id"] == run.as_str())
+                .and_then(|r| rows("messages").find(|m| m["id"] == r["userMessageId"]))
+                .and_then(|m| m["text"].as_str())
+                .map_or("", super::captain::context_of);
             command["type"] = json!("queued-run.edit");
-            command["text"] = json!(text);
+            command["text"] = json!(format!("{before}{text}"));
         }
         QueueAction::Cancel => command["type"] = json!("queued-run.cancel"),
     }
@@ -2014,6 +2302,29 @@ mod alert_tests {
             assert_eq!(event_signal("run.updated", &run(ended)), Some("finished"));
         }
         assert_eq!(event_signal("run.updated", &run("running")), None);
+    }
+
+    #[test]
+    fn a_reply_in_the_main_chat_alerts_as_a_message_and_not_as_finished_work() {
+        let run = |status: &str| json!({"id":"r","status":status});
+        assert_eq!(end_signal(true, &run("completed")), Some("arca"));
+        assert_eq!(end_signal(false, &run("completed")), Some("finished"));
+        assert_eq!(end_signal(true, &run("failed")), Some("failed"));
+        assert_eq!(end_signal(true, &run("running")), None);
+    }
+
+    #[test]
+    fn a_reply_that_hands_work_off_is_not_pushed_as_finished_work() {
+        let run = |status: &str| json!({"id":"r","status":status});
+        let block = "```arca-task\n{\"title\":\"Plans\",\"task\":\"Compare\"}\n```";
+        let reply = json!({"text":format!("On it.\n\n{block}")});
+        assert!(hands_off(&run("completed"), &reply));
+        assert!(!hands_off(&run("failed"), &reply));
+        assert!(!hands_off(
+            &run("completed"),
+            &json!({"text":"B is cheaper."})
+        ));
+        assert!(!hands_off(&run("completed"), &Value::Null));
     }
 
     #[test]

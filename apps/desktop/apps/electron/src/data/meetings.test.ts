@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { DaemonClient } from "./daemon";
-import { localCapture, localMeetings } from "./meetings";
+import { localCapture, localMeetings, meetingContext } from "./meetings";
 
 it("shares the idle status poll and switches cadence as soon as recording starts", async () => {
   vi.useFakeTimers();
@@ -25,7 +25,8 @@ it("shares the idle status poll and switches cadence as soon as recording starts
     await vi.advanceTimersByTimeAsync(800);
     expect(request).toHaveBeenCalledTimes(3);
     expect(first).toHaveBeenCalledOnce();
-    expect(second).toHaveBeenCalledTimes(3);
+    // "Starting" shows at once, before the daemon has an answer.
+    expect(second.mock.calls.map(([state]) => state.phase)).toEqual(["idle", "starting", "recording", "recording"]);
     stop();
     await vi.advanceTimersByTimeAsync(4000);
     expect(request).toHaveBeenCalledTimes(3);
@@ -35,14 +36,16 @@ it("shares the idle status poll and switches cadence as soon as recording starts
 });
 
 it("asks for the microphone before the daemon records and never starts without it", async () => {
-  const request = vi.fn(async () => Response.json({ phase: "recording", elapsedMs: 0, sessionId: "a", recoverable: false }));
+  const request = vi.fn<typeof fetch>(async (url) =>
+    Response.json({ phase: String(url).endsWith("/start") ? "recording" : "idle", elapsedMs: 0, sessionId: null, recoverable: false }));
+  const starts = () => request.mock.calls.filter(([url]) => String(url).endsWith("/start")).length;
   const client = new DaemonClient({ baseUrl: "http://localhost", fetch: request });
   const denied = localCapture(client, () => 0, async () => false);
   await expect(denied.start(false)).rejects.toEqual({ kind: "microphoneDenied" });
-  expect(request).not.toHaveBeenCalled();
+  expect(starts()).toBe(0);
   const allowed = localCapture(client, () => 0, async () => true);
   await expect(allowed.start(false)).resolves.toMatchObject({ phase: "recording" });
-  expect(request).toHaveBeenCalledOnce();
+  expect(starts()).toBe(1);
 });
 
 it("serves meeting snapshots through the proxy address and deletes them with the meeting's route", async () => {
@@ -158,14 +161,14 @@ it("routes note corrections, roster corrections and due edits to their own endpo
 it("passes the recorder's source state and live projection through the status poll", async () => {
   const live = { active: true, lines: [{ channel: "mic", startMs: 0, endMs: 12000, text: "hello" }], provisional: [] };
   const request = vi.fn(async () => Response.json({
-    phase: "recording", elapsedMs: 12500, sessionId: "a", recoverable: false, systemAudio: false, live,
+    phase: "recording", elapsedMs: 12500, sessionId: "a", recoverable: false, systemAudio: false, microphoneSilent: true, live,
   }));
   const capture = localCapture(new DaemonClient({ baseUrl: "http://localhost", fetch: request }), () => 1);
   const seen: unknown[] = [];
   const leave = await capture.subscribe((state) => seen.push(state));
   await capture.status();
   leave();
-  expect(seen[0]).toMatchObject({ systemAudio: false, live });
+  expect(seen[0]).toMatchObject({ systemAudio: false, microphoneSilent: true, live });
 });
 
 it("reads and saves the per-recording draft with the typed-notes opt-in", async () => {
@@ -230,4 +233,40 @@ it("passes the one-time transcription choice only to the requested capture or im
   expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body))).toMatchObject({ transcription: "local" });
   expect(new URL(String(request.mock.calls[3]?.[0])).searchParams.get("scribeScope")).toBe("fixture-scope");
   expect(new URL(String(request.mock.calls[4]?.[0])).searchParams.has("transcription")).toBe(false);
+});
+
+it("reads and saves the transcription language without touching the other settings", async () => {
+  const json = vi.fn(async (method: string, _path: string, body?: unknown) =>
+    method === "GET" ? { disabled: true, transcriptionLanguages: ["ko", "en"] } : { disabled: true, ...(body as { transcriptionLanguage: string | null }).transcriptionLanguage ? body as object : {} });
+  const api = localMeetings({ json } as unknown as DaemonClient);
+  expect(await api.language!()).toEqual({ choice: null, languages: ["ko", "en"] });
+  expect(await api.setLanguage!("ko")).toBe("ko");
+  expect(await api.setLanguage!(null)).toBeNull();
+  expect(json.mock.calls.slice(1).map(call => call[2])).toEqual([{ transcriptionLanguage: "ko" }, { transcriptionLanguage: null }]);
+});
+
+it("reports Arca's language and the owner's name once each, and again after a failure", async () => {
+  const json = vi.fn<(method: string, path: string, body?: unknown) => Promise<unknown>>(async () => ({}));
+  const root = { lang: "en" };
+  let changed = () => {};
+  const disconnect = vi.fn();
+  vi.stubGlobal("MutationObserver", class { constructor(run: () => void) { changed = run; } observe() {} disconnect = disconnect; });
+  const context = meetingContext({ json } as unknown as DaemonClient, root as HTMLElement);
+  const sent = () => json.mock.calls.map(call => call[2]);
+  // The page's own default is not the person's choice.
+  expect(sent()).toEqual([]);
+  root.lang = "ko";
+  changed();
+  changed();
+  expect(sent()).toEqual([{ appLanguage: "ko" }]);
+  json.mockRejectedValueOnce(new Error("starting"));
+  context.ownerName(" 박민성 ");
+  await new Promise(resolve => setTimeout(resolve));
+  context.ownerName("박민성");
+  context.ownerName("박민성");
+  context.ownerName(null);
+  expect(sent().slice(1)).toEqual([{ ownerName: "박민성" }, { ownerName: "박민성" }]);
+  context.dispose();
+  expect(disconnect).toHaveBeenCalledOnce();
+  vi.unstubAllGlobals();
 });

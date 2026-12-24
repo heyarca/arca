@@ -77,7 +77,10 @@ final class HubTests: XCTestCase {
         XCTAssertEqual(readInbound(#"{"type":"talk","phase":"listening"}"#), .talk(.listening))
         XCTAssertEqual(readInbound(#"{"type":"talk","phase":"idle"}"#), .talk(.idle))
         XCTAssertNil(readInbound(#"{"type":"talk","phase":"singing"}"#))
-        XCTAssertEqual(readInbound(#"{"type":"record-failed"}"#), .recordFailed)
+        XCTAssertEqual(readInbound(#"{"type":"record-answered","refusal":"microphoneBusy"}"#), .recordAnswered(.microphoneBusy))
+        XCTAssertEqual(readInbound(#"{"type":"record-answered","refusal":null}"#), .recordAnswered(nil))
+        // A recording that already runs, or a start that was taken back, is nothing to complain about.
+        XCTAssertEqual(readInbound(#"{"type":"record-answered","refusal":"alreadyRecording"}"#), .recordAnswered(nil))
         XCTAssertEqual(readInbound(#"{"type":"snapshot","path":"/tmp/t.png","talk":true}"#), .snapshot(path: "/tmp/t.png", expanded: false, talk: true))
         XCTAssertTrue(TalkPhase.speaking.live)
         XCTAssertFalse(TalkPhase.error.live)
@@ -95,6 +98,11 @@ final class HubTests: XCTestCase {
         let ko = Copy(korean: true), en = Copy(korean: false)
         XCTAssertEqual(ko.mainChat, "메인 채팅")
         XCTAssertEqual(en.talkPhase(.listening), "Listening")
+        let failures: [RecordFailure] = [.microphoneDenied, .microphoneMissing, .microphoneBusy, .startFailed]
+        for copy in [ko, en] { XCTAssertEqual(Set(failures.map(copy.recordFailed)).count, failures.count) }
+        XCTAssertEqual(ko.hint(.microphoneSilent).what, "마이크에서 소리가 들어오지 않아요")
+        XCTAssertEqual(en.hint(.microphoneSilent).help, "Unmute it, or open your MacBook if it is closed")
+        XCTAssertEqual(en.hint(.microphoneOnly).what, "Recording the microphone only")
         XCTAssertEqual(ko.due("2026-12-05"), "12/5")
         XCTAssertEqual(en.due("2026-12-05"), "Dec 5")
         XCTAssertTrue(validThreadId(main))

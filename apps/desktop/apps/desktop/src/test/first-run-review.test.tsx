@@ -1,13 +1,13 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { ChangedFiles } from "../components/ChangedFiles";
 import { SIGN_IN_WAIT_MS, useAiStatus } from "../components/FirstRunConnect";
 import type { ChatMessage, ChatProvider, ChatSelection, ChatThread, DesktopData } from "../data/contract";
 import { catalogs } from "../strings/catalog";
 import { LanguageProvider } from "../strings/language";
-import { fixtureData } from "./fixtures";
+import { fixtureData, startOnAgent } from "./fixtures";
 import { newChatInProject } from "./sidebar";
 
 // The fix-before-beta findings on the first chat in 60 seconds (PR #149 review).
@@ -28,6 +28,7 @@ function type(text: string) {
 const card = () => within(screen.getByRole("group", { name: labels.queuedTitle }));
 const QUEUE = "arcaQueuedMessage:local";
 
+beforeEach(startOnAgent);
 afterEach(() => { vi.useRealTimers(); });
 
 describe("first message before an AI is connected", () => {

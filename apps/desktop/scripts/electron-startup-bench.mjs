@@ -1,4 +1,4 @@
-// Adapted from heyarca/t3-poc scripts/arca-startup-bench.mjs. times a packaged app from spawn to first paint, first on-top text input, and the
+// Adapted from heyarca/t3-poc scripts/arca-startup-bench.mjs. times a packaged app from spawn to first paint, the first on-top control of the first screen, and the
 // desktop's "backend ready". Cold runs drop the file cache (`sudo -n purge`) and compile cache.
 // node scripts/arca-startup-bench.mjs --app X.app --runs 7 --mode cold|warm 
 import { createHash } from "node:crypto";
@@ -108,13 +108,13 @@ async function cdp(wsUrl) {
   };
 }
 
-// Runs in the page. Returns epoch ms for paint and for the first enabled text input, or null.
+// Runs in the page. Returns epoch ms for paint and for the first enabled control of the first screen, or null.
 const PROBE = `(() => {
   const fcp = performance.getEntriesByName("first-contentful-paint")[0];
   const w = window.__arcaBench ??= {};
   if (w.interactive == null) {
-    // The first enabled text input that is on top (not covered by another page or overlay).
-    const el = [...document.querySelectorAll('textarea, [contenteditable="true"]')].find((e) => {
+    // The first enabled control beside the sidebar that is on top (not covered by the boot frame or an overlay).
+    const el = [...document.querySelectorAll("#root .workspace button, #root .workspace textarea")].find((e) => {
       if (e.disabled) return false;
       const r = e.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) return false;
@@ -125,12 +125,12 @@ const PROBE = `(() => {
       w.interactive = performance.timeOrigin + performance.now();
       const scripts = performance.getEntriesByType("resource").filter((e) => /[.]m?js([?]|$)/.test(e.name));
       w.js = { files: scripts.length, kb: Math.round(scripts.reduce((n, e) => n + (e.decodedBodySize || 0), 0) / 1024) };
-      w.input = el.closest("[data-arca-instant-home]") ? "instant-home" : el.dataset.arcaComposer !== undefined ? "home" : el.tagName.toLowerCase();
+      w.screen = el.closest(".chat-stage") ? "agent" : "notetaker";
     }
   }
   return JSON.stringify({
     url: location.href,
-    input: w.input ?? null,
+    screen: w.screen ?? null,
     js: w.js ?? null,
     paint: fcp ? performance.timeOrigin + fcp.startTime : null,
     interactive: w.interactive ?? null,
@@ -215,18 +215,21 @@ async function runOnce(index, mode) {
         NodeFS.writeFileSync(`${values.proof}-${name}.png`, Buffer.from(shot.result.data, "base64"));
       };
       await capture("first-observed");
-      const focused = await page.send("Runtime.evaluate", {
-        expression: `document.querySelector("#root textarea")?.focus()`,
-      });
-      if (focused.exceptionDetails) throw new Error("could not focus Home input");
+      // The composer is on the agent, one click from the first screen.
+      const focused = await page.send("Runtime.evaluate", { awaitPromise: true, expression: `(async () => {
+        document.querySelectorAll("#root .primary-nav .nav-button")[1].click();
+        while (!document.querySelector("#root .composer textarea")) await new Promise(requestAnimationFrame);
+        document.querySelector("#root .composer textarea").focus();
+      })()` });
+      if (focused.result?.exceptionDetails) throw new Error("could not focus the agent's composer");
       await page.send("Input.insertText", { text: "Typing before the daemon is ready" });
       const verify = await page.send("Runtime.evaluate", {
-        expression: `document.querySelector("#root textarea")?.value`, returnByValue: true,
+        expression: `document.querySelector("#root .composer textarea")?.value`, returnByValue: true,
       });
       if (verify.result?.result?.value !== "Typing before the daemon is ready" || stdout.includes("[arca-startup] daemon ")) {
         throw new Error("typing was not verified before daemon readiness");
       }
-      await capture("home-before-daemon");
+      await capture("agent-before-daemon");
     }
     const phases = {};
     const deadline = Date.now() + 12_000;
@@ -246,7 +249,7 @@ async function runOnce(index, mode) {
       errors,
       daemon: phases.daemon ?? null,
       url: result?.url ?? pageUrl,
-      input: result?.input ?? null,
+      screen: result?.screen ?? null,
       js: result?.js ?? null,
     };
     console.log(JSON.stringify(row));

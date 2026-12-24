@@ -1,5 +1,5 @@
-// Visual proof for the thread-card sidebar: a dozen synthetic threads across projects, some waiting,
-// working, done, failed, with diffs, a real logo (Arca's app icon) and monograms for the rest.
+// Visual proof for the thread sidebar: a dozen synthetic threads across projects, some waiting, working,
+// done or failed. The projects menu shows a real logo (Arca's app icon) and monograms for the rest.
 // Params: lang=en|ko, theme=light|dark, only=<project id>. Serve with e2e/polish-1204.vite.config.ts
 // (it aliases vitest for the shared fixtures).
 import { createRoot } from "react-dom/client";
@@ -68,4 +68,4 @@ const data = fixtureData({
   markdownImageUrl: () => arcaIcon,
 });
 createRoot(document.getElementById("root")!).render(<App data={data} />);
-const ready = setInterval(() => { if (document.querySelector(".thread-card")) { clearInterval(ready); setTimeout(() => document.body.setAttribute("data-ready", "1"), 600); } }, 100);
+const ready = setInterval(() => { if (document.querySelector(".thread-row")) { clearInterval(ready); setTimeout(() => document.body.setAttribute("data-ready", "1"), 600); } }, 100);

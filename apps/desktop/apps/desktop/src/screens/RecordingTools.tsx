@@ -59,8 +59,9 @@ function Menu({ anchor, onClose, label, children }: { anchor: Anchor; onClose: (
 }
 
 function MenuItem({ label, title, disabled, danger, onSelect }: RecordingMenuItem) {
-  return <button type="button" role="menuitem" title={title} data-danger={danger || undefined} tabIndex={-1} aria-disabled={disabled || undefined}
-    onClick={() => { if (!disabled) onSelect(); }}>{label}</button>;
+  const hint = useId();
+  return <button type="button" role="menuitem" aria-label={title && label} aria-describedby={title && hint} data-danger={danger || undefined} tabIndex={-1} aria-disabled={disabled || undefined}
+    onClick={() => { if (!disabled) onSelect(); }}>{label}{title && <small id={hint}>{title}</small>}</button>;
 }
 
 const below = (target: HTMLElement, alignEnd = false): Anchor => {
@@ -98,7 +99,7 @@ export function RecordingDetailTools({ api, data, meeting, title, ask, summarize
   const noteCopy = hasRecordingNotes(meeting);
   const transcript = hasRecordingTranscript(meeting);
   const trigger = (kind: "notes" | "transcript", label: StringKey) =>
-    <button type="button" className="swiftLib-round swiftLib-glass recording-tools-round" aria-label={t(label)}
+    <button type="button" className="swiftLib-round" aria-label={t(label)}
       title={t(kind === "transcript" ? "recordingToolsShareTranscript" : label)} aria-haspopup="menu" aria-expanded={menu?.kind === kind}
       onClick={event => setMenu(menu?.kind === kind ? undefined : { kind, anchor: below(event.currentTarget, true) })}>
       {kind === "notes" ? <Icon name="more" /> : <ShareGlyph />}
@@ -113,11 +114,10 @@ export function RecordingDetailTools({ api, data, meeting, title, ask, summarize
     void data.copyMarkdownCode(text).then(() => setFeedback({ key: "copied" }), () => setFeedback({ key: "clipboardUnavailable", error: true }));
   };
   return <>
-    <header className="swiftLib-noteHeader recording-tools-header">
-      <span className="swiftLib-titlePill swiftLib-glass" aria-hidden="true" title={title}><span>{title}</span></span>
+    <header className="swiftLib-noteHeader">
       <div className="recording-tools-header-actions">
         {ask}
-        {noteCopy && data.shareText && <button type="button" className="swiftLib-round swiftLib-glass recording-tools-round"
+        {noteCopy && data.shareText && <button type="button" className="swiftLib-round"
           aria-label={t("recordingToolsShare")} title={t("recordingToolsShare")} onClick={() => {
             setFeedback(undefined);
             void data.shareText!(copyRecordingNotes(meeting, labels, lang, "plain"))
@@ -247,15 +247,15 @@ function DeleteDialog({ entry, remove, close, onRemoved }: {
     entry.anchor.target.focus();
     close();
   };
-  return <dialog className="recording-tools-delete" ref={dialog} aria-labelledby={title} aria-describedby={description}
+  return <dialog className="dialog dialog-form recording-tools-delete" ref={dialog} aria-labelledby={title} aria-describedby={description}
     onCancel={event => { event.preventDefault(); if (!busy) dismiss(); }}>
     <h3 id={title}>{t("recordingToolsDeleteQuestion")}</h3>
     <p className="recording-tools-delete-name">{entry.row.title?.trim() || t("meetingUntitled")}</p>
     <p id={description}>{t("recordingToolsDeleteScope")}</p>
     {error && <p role="alert">{t(error)}</p>}
-    <div className="recording-tools-actions">
+    <div className="dialog-actions">
       <button type="button" className="button" disabled={busy} ref={cancel} onClick={dismiss}>{t("cancel")}</button>
-      <button type="button" className="button" data-danger disabled={busy} onClick={async () => {
+      <button type="button" className="button danger" data-danger disabled={busy} onClick={async () => {
         setBusy(true);
         setError(undefined);
         try {

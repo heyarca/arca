@@ -3,47 +3,41 @@ import type { ReactNode } from "react";
 import { pollWhileVisible } from "../data/visiblePolling";
 import { SearchField } from "./SearchField";
 import { Select, SelectItem } from "./Select";
-import type { ApprovedSource, BriefingRun, WeatherLocation } from "../data/contract";
-import { briefingKindKeys, briefingReasonText, briefingStatusKey, isHhMm, isValidTimezone, thisMacTimezone, useBriefings } from "../data/briefings";
+import type { ApprovedSource, ArcaEvent, WeatherLocation } from "../data/contract";
+import { EVENT_KEYS, eventReason, isHhMm, isValidTimezone, SILENT_KEYS, STATUS_KEYS, useBriefings } from "../data/briefings";
 import type { BriefingsApi } from "../data/briefings";
-import type { StringKey } from "../strings/catalog";
+import type { Translate } from "../strings/catalog";
 import { dateAndTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
 
 type Section = { b: ReturnType<typeof useBriefings> };
-type Translate = (key: StringKey) => string;
 
 function coordsOf(location: WeatherLocation): string {
   return `${location.latitude.toFixed(2)}, ${location.longitude.toFixed(2)}`;
 }
 
-/** The draft timezone is typed by hand; rendering falls back to local time while it is invalid. */
-function safeZone(zone: string): string | undefined {
-  return isValidTimezone(zone) ? zone : undefined;
-}
-
-function reasonNote(run: BriefingRun, t: Translate): ReactNode {
-  const reason = briefingReasonText(run, t);
+function reasonNote(event: ArcaEvent, t: Translate): ReactNode {
+  const reason = eventReason(event, t);
   return reason ? <small className="briefing-run-reason">{reason}</small> : null;
 }
 
-/// The Briefings settings section: one draft of the daemon's settings, saved
-/// against the revision it was loaded with. Consent is required before the
-/// daily briefings can be switched on, and the section doubles as the run
-/// history and the explicit "send now" / "clear history" controls.
+/// Settings for Arca writing first. The switch applies at once; the rest is one draft of the daemon's
+/// settings, saved against the revision it was loaded with. Below it stands what Arca told lately,
+/// "send now", and the way to empty the old Briefings chat.
 export function BriefingSettings({ api }: { api: BriefingsApi }) {
   const b = useBriefings(api);
   if (!b.draft) {
     return <LoadError b={b} />;
   }
   return <>
-    <EnableSection b={b} />
+    <SwitchSection b={b} />
     <ScheduleSection b={b} />
     <PersonalSection b={b} />
     <WeatherSection b={b} />
     <SourcesSection b={b} />
     <SaveRow b={b} />
     <StatusSection b={b} />
+    <OldChatSection b={b} />
     <AuditSection b={b} />
   </>;
 }
@@ -56,22 +50,21 @@ function LoadError({ b }: Section) {
   </section>;
 }
 
-function EnableSection({ b }: Section) {
+/** The one switch, with what Arca reads and sends for it, and why it cannot write now if it cannot. */
+function SwitchSection({ b }: Section) {
   const { t } = useLanguage();
-  const { draft, setDraft } = b;
-  if (!draft) return null;
+  const note = useId();
+  const { state } = b;
+  if (!state) return null;
   return <section className="swift-profile-section">
     <label className="settings-toggle">
       <span>{t("briefingEnable")}</span>
-      <input type="checkbox" role="switch" checked={draft.enabled} disabled={!draft.consentToModelProcessing || b.saving}
-        onChange={(event) => setDraft({ ...draft, enabled: event.currentTarget.checked })} />
+      <input type="checkbox" role="switch" checked={state.settings.enabled} disabled={b.saving} aria-describedby={note}
+        onChange={(event) => void b.saveNow({ enabled: event.currentTarget.checked })} />
     </label>
-    <label className="settings-toggle">
-      <span>{t("briefingConsent")}</span>
-      <input type="checkbox" checked={draft.consentToModelProcessing} disabled={b.saving}
-        onChange={(event) => setDraft({ ...draft, consentToModelProcessing: event.currentTarget.checked,
-          enabled: event.currentTarget.checked ? draft.enabled : false })} />
-    </label>
+    <p className="settings-note" id={note}>{t("briefingReads")}</p>
+    <p className="settings-note">{t("briefingAlways")}</p>
+    {state.silent && <p className="settings-note briefing-silent" role="status">{t(SILENT_KEYS[state.silent])}</p>}
   </section>;
 }
 
@@ -94,12 +87,12 @@ function ScheduleSection({ b }: Section) {
     </label>)}
     <label className="settings-toggle briefing-field">
       <span>{t("briefingTimezone")}</span>
-      <input type="text" className="briefing-zone" aria-label={t("briefingTimezone")} value={draft.timezone} spellCheck={false} disabled={b.saving}
+      <input type="text" className="briefing-zone" aria-label={t("briefingTimezone")} value={draft.timezone} placeholder={b.state?.settings.timezone ? undefined : b.state?.zone} spellCheck={false} disabled={b.saving}
         onChange={(event) => setDraft({ ...draft, timezone: event.currentTarget.value })} />
     </label>
     {!isValidTimezone(draft.timezone) && <p className="settings-note" role="alert">{t("briefingInvalidTimezone")}</p>}
-    <div><button type="button" className="button" disabled={b.saving}
-      onClick={() => setDraft({ ...draft, timezone: thisMacTimezone() })}>{t("briefingUseMacTimezone")}</button></div>
+    {draft.timezone && <div><button type="button" className="button" disabled={b.saving}
+      onClick={() => setDraft({ ...draft, timezone: "" })}>{t("briefingUseMacTimezone")}</button></div>}
   </section>;
 }
 
@@ -119,8 +112,9 @@ function PersonalSection({ b }: Section) {
       <input type="text" aria-label={t("briefingInterests")} value={draft.interests} disabled={b.saving}
         onChange={(event) => setDraft({ ...draft, interests: event.currentTarget.value })} />
     </label>
-    <Select className="swift-profile-picker" label={t("briefingLanguage")} selectedKey={draft.language} isDisabled={b.saving}
-      onSelectionChange={(key) => { if (key === "en" || key === "ko") setDraft({ ...draft, language: key }); }}>
+    <Select className="swift-profile-picker" label={t("briefingLanguage")} selectedKey={draft.language ?? "auto"} isDisabled={b.saving}
+      onSelectionChange={(key) => setDraft({ ...draft, language: key === "en" || key === "ko" ? key : null })}>
+      <SelectItem id="auto">{t("briefingLanguageAuto")}</SelectItem>
       <SelectItem id="en" lang="en">{t("languageEnglish")}</SelectItem>
       <SelectItem id="ko" lang="ko">{t("languageKorean")}</SelectItem>
     </Select>
@@ -252,58 +246,71 @@ function SaveRow({ b }: Section) {
   </section>;
 }
 
-const RUN_TERMINAL = ["delivered", "suppressed", "failed"];
-
 function StatusSection({ b }: Section) {
   const { t, lang } = useLanguage();
-  const { draft, state, refreshState } = b;
-  const [manual, setManual] = useState<BriefingRun | null>(null);
-  const [running, setRunning] = useState(false);
-  const [runFailed, setRunFailed] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [cleared, setCleared] = useState(false);
-  const [clearFailed, setClearFailed] = useState(false);
-  // A requested manual run is followed while the window is visible until it
-  // settles; the run row and this line update without a page reload.
+  const { state, refreshState } = b;
+  const [asked, setAsked] = useState<ArcaEvent | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [askFailed, setAskFailed] = useState(false);
+  const waitingFor = asked?.status === "waiting" ? asked.id : null;
+  // A message the person asked for is followed while the window is visible until it is told or not.
   useEffect(() => {
-    if (!manual || RUN_TERMINAL.includes(manual.status)) return;
-    const runId = manual.id;
+    if (!waitingFor) return;
     return pollWhileVisible(() => {
       void refreshState().then((value) => {
-        const run = value?.recentRuns.find((item) => item.id === runId);
-        if (run) setManual((current) => current?.id === run.id && current.status === run.status ? current : run);
+        const found = value?.recent.find((item) => item.id === waitingFor);
+        if (found) setAsked((current) => current?.id === found.id && JSON.stringify(current) !== JSON.stringify(found) ? found : current);
       });
     }, 2_000, false);
-  }, [manual?.id, manual?.status, refreshState]);
-  if (!draft || !state) return null;
+  }, [waitingFor, refreshState]);
+  if (!state) return null;
   const sendNow = async () => {
-    setRunning(true);
-    setRunFailed(false);
-    try { setManual(await b.runNow()); }
-    catch { setRunFailed(true); }
-    finally { setRunning(false); }
-  };
-  const clearNow = async () => {
-    setConfirming(false);
-    setCleared(false);
-    setClearFailed(false);
-    if (await b.clearHistory()) setCleared(true); else setClearFailed(true);
+    setAsking(true);
+    setAskFailed(false);
+    try { setAsked(await b.runNow()); }
+    catch { setAskFailed(true); }
+    finally { setAsking(false); }
   };
   return <section className="swift-profile-section">
     <h3 className="swift-profile-section-header">{t("briefingStatus")}</h3>
     <div className="settings-row briefing-weather-row">
       <span>{t("briefingNext")}</span>
-      <span className="settings-row-action">{state.nextScheduledAt ? dateAndTime(state.nextScheduledAt, lang, safeZone(draft.timezone)) : "—"}</span>
+      <span className="settings-row-action">{state.nextScheduledAt ? dateAndTime(state.nextScheduledAt, lang, state.zone) : "—"}</span>
     </div>
     <div className="briefing-save-row">
-      <button type="button" className="button" disabled={running || !state.settings.enabled || !state.settings.consentToModelProcessing}
-        onClick={() => void sendNow()}>{t("briefingSendNow")}</button>
-      <button type="button" className="button danger" disabled={confirming} onClick={() => setConfirming(true)}>{t("briefingClear")}</button>
+      <button type="button" className="button" disabled={asking || waitingFor !== null || state.silent !== null} onClick={() => void sendNow()}>{t("briefingSendNow")}</button>
     </div>
-    {manual && <p role="status"><span>{t(briefingKindKeys[manual.kind])}</span>{" "}<span>{t(briefingStatusKey(manual.status))}</span>{reasonNote(manual, t)}</p>}
-    {runFailed && <p role="alert">{t("briefingRunError")}</p>}
-    {cleared && <p role="status">{t("briefingCleared")}</p>}
-    {clearFailed && <p role="alert">{t("briefingClearError")}</p>}
+    {asked && <p role="status"><span>{t(EVENT_KEYS[asked.kind])}</span>{" "}<span>{t(STATUS_KEYS[asked.status])}</span>{reasonNote(asked, t)}</p>}
+    {askFailed && <p role="alert">{t("briefingRunError")}</p>}
+    <h3 className="swift-profile-section-header">{t("briefingRecent")}</h3>
+    {state.recent.length === 0 ? <p className="settings-note">{t("briefingNoEvents")}</p>
+      : <ul className="briefing-results" aria-label={t("briefingRecent")}>
+        {state.recent.map((event) => <li key={event.id} className="briefing-run-row">
+          <span>{t(EVENT_KEYS[event.kind])}</span>
+          <span className="briefing-result-detail"><span>{t(STATUS_KEYS[event.status])}</span>{reasonNote(event, t)}</span>
+          <time>{dateAndTime(event.settledAt ?? event.createdAt, lang, state.zone)}</time>
+        </li>)}
+      </ul>}
+  </section>;
+}
+
+/** Arca writes in the main chat now. The old chat stays readable until the person empties it. */
+function OldChatSection({ b }: Section) {
+  const { t } = useLanguage();
+  const [confirming, setConfirming] = useState(false);
+  const [outcome, setOutcome] = useState<"cleared" | "failed" | null>(null);
+  if (!b.state || (b.state.oldMessages === 0 && outcome === null)) return null;
+  const clearNow = async () => {
+    setConfirming(false);
+    setOutcome(null);
+    setOutcome(await b.clearHistory() ? "cleared" : "failed");
+  };
+  return <section className="swift-profile-section">
+    <h3 className="swift-profile-section-header">{t("briefingOld")}</h3>
+    <p className="settings-note">{t("briefingOldNote")}</p>
+    {b.state.oldMessages > 0 && <div><button type="button" className="button danger" disabled={confirming} onClick={() => setConfirming(true)}>{t("briefingClear")}</button></div>}
+    {outcome === "cleared" && <p role="status">{t("briefingCleared")}</p>}
+    {outcome === "failed" && <p role="alert">{t("briefingClearError")}</p>}
     {confirming && <div className="briefing-confirm" role="alertdialog" aria-label={t("briefingClear")}>
       <p>{t("briefingClearConfirm")}</p>
       <div>
@@ -311,15 +318,6 @@ function StatusSection({ b }: Section) {
         <button type="button" className="button danger" autoFocus onClick={() => void clearNow()}>{t("briefingClearConfirmButton")}</button>
       </div>
     </div>}
-    <h3 className="swift-profile-section-header">{t("briefingRecent")}</h3>
-    {state.recentRuns.length === 0 ? <p className="settings-note">{t("briefingNoRuns")}</p>
-      : <ul className="briefing-results" aria-label={t("briefingRecent")}>
-        {state.recentRuns.map((run) => <li key={run.id} className="briefing-run-row">
-          <span>{t(briefingKindKeys[run.kind])}</span>
-          <span className="briefing-result-detail"><span>{t(briefingStatusKey(run.status))}</span>{reasonNote(run, t)}</span>
-          <time>{dateAndTime(run.updatedAt, lang, safeZone(draft.timezone))}</time>
-        </li>)}
-      </ul>}
   </section>;
 }
 

@@ -84,12 +84,17 @@ pub(super) fn heads_for<'a>(
 
 /// The ledger heads of this meeting's receipted promises, by receipt id.
 pub(super) fn heads(s: &Meetings, m: &Meeting) -> Result<Heads> {
-    heads_for(
-        s,
-        m.notes
-            .iter()
-            .flat_map(|n| &n.promises)
-            .filter_map(|p| p.receipt.as_deref()),
+    heads_for(s, receipts(m))
+}
+
+/// The ledger promises of this meeting: from its notes, or filed from the phone's list.
+pub(super) fn receipts(m: &Meeting) -> impl Iterator<Item = &str> {
+    let native = m.notes.iter().flat_map(|n| &n.promises);
+    let filed = m.relay.iter().filter_map(|r| r.filed.as_ref());
+    native.filter_map(|p| p.receipt.as_deref()).chain(
+        filed
+            .flat_map(|f| f.values())
+            .map(|item| item.receipt.as_str()),
     )
 }
 
@@ -111,11 +116,7 @@ pub(super) async fn edit_due(
     local_only(phone)?;
     let _guard = s.worker.lock().await;
     let m = meeting(&s, id)?;
-    if !m.notes.iter().any(|n| {
-        n.promises
-            .iter()
-            .any(|p| p.receipt.as_deref() == Some(input.receipt.as_str()))
-    }) {
+    if !receipts(&m).any(|receipt| receipt == input.receipt) {
         return Err(Failure("this promise does not belong to this meeting"));
     }
     let due = match input.due.as_deref().map(str::trim) {

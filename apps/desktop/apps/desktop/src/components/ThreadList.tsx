@@ -6,28 +6,27 @@ import type { ChatProject, ChatThread, ThreadAction, ThreadSearchHit } from "../
 import { useDraftThreads } from "../data/sidebarDrafts";
 import { prefersReducedMotion } from "../data/motion";
 import { setSidebarPrefs, useSidebarPrefs } from "../data/sidebarPrefs";
-import { diffTotals, pillFor, shortAgo } from "../data/threadCards";
-import { chipOrder, groupThreads, isBriefingThread, isMainThread, isSystem, planReorder, sectionOrder, timestamp, visibleThreads } from "../data/threadSections";
+import { modelDisplay } from "../data/modelNames";
+import { diffTotals, shortAgo } from "../data/threadCards";
+import { groupThreads, isBriefingThread, isBuiltIn, isMainThread, planReorder, projectOrder, sectionOrder, timestamp, visibleThreads } from "../data/threadSections";
 import { isWorking, nextWake, threadStatus } from "../data/threadStatus";
 import type { ThreadStatus } from "../data/threadStatus";
 import type { ChatThreadList, useChat } from "../data/useChat";
 import { useLanguage } from "../strings/language";
-import { ArcaPet } from "./ArcaPet";
 import { Icon } from "./Icon";
-import { markFor, ProviderLogo } from "./ModelPicker";
 import { IconPicker, ProjectBadge, useProjectLogo } from "./ProjectIcon";
 import { SearchField } from "./SearchField";
-import { ProjectMenu, ThreadMenu } from "./ThreadMenus";
+import { ProjectMenu, ThreadMenu, useMenu } from "./ThreadMenus";
 import type { Menu, RowState, UndoLabel } from "./ThreadMenus";
 import "../styles/thread-list.css";
 
 export { isBriefingThread, isMainThread } from "../data/threadSections";
 
-// The thread sidebar under Chat: the main chat on top, then one card per thread (T3 Code's card list),
-// waiting and working threads first, with a row of project chips to filter by. The engine reports each
-// thread's shell state (project, provider, model, status, pending request, latest run, read/settle/snooze
-// state, lineage, changes); every field is read defensively, so a thread without them still renders.
-type ThreadExtras = { project?: unknown; projectName?: unknown; device?: unknown };
+// The threads in the sidebar: two quiet lines each, what it is and where it stands, waiting and working
+// ones first. Everything else about a thread is in its tooltip. The engine reports each thread's shell
+// state (project, provider, model, status, pending request, latest run, read/settle/snooze state,
+// lineage, changes); every field is read defensively, so a thread without them still renders.
+type ThreadExtras = { project?: unknown; projectName?: unknown };
 type Chat = ReturnType<typeof useChat>;
 
 const text = (value: unknown): string | null => {
@@ -87,7 +86,6 @@ type Undo = { id: number; thread: string; label: UndoLabel; inverse: ThreadActio
 type Drag = { id: string; group: string };
 type Drop = { id: string; edge: "before" | "after" };
 type ReorderGroup = { group: string; rows: ChatThread[] };
-const PILL_KEY = { waiting: "pillWaiting", working: "pillWorking", starting: "pillStarting", failed: "pillFailed", plan: "pillPlan", done: "pillDone" } as const;
 
 export function ThreadList({ chat, active, onOpen }: {
   chat: Chat; active: boolean; onOpen: (id: string | null) => void;
@@ -165,24 +163,24 @@ export function ThreadList({ chat, active, onOpen }: {
   const rowState: RowState = { menu, setMenu, renaming, setRenaming, confirming, setConfirming, archiving, setArchiving, act, archive: (thread) => void archive(thread), turnIntoProject };
 
   // ⇧⌘S settles the open chat, ⇧⌘C copies its reference (the PR link, else its id), ⇧⌘P pins its project (T3).
-  const open = chat.selectedId ? threads.find((thread) => thread.id === chat.selectedId) : undefined;
+  const current = chat.selectedId ? threads.find((thread) => thread.id === chat.selectedId) : undefined;
   useEffect(() => {
-    if (!active || !open) return;
+    if (!active || !current) return;
     const onKey = (event: KeyboardEvent) => {
       if (!event.metaKey || !event.shiftKey || event.altKey || event.repeat || event.isComposing) return;
       if (event.target instanceof HTMLElement && event.target.closest("input, textarea, [contenteditable=true], .xterm")) return;
       const key = event.key.toLowerCase();
-      if (key === "s" && chat.manage && !isSystem(open)) {
+      if (key === "s" && chat.manage && !isBuiltIn(current)) {
         event.preventDefault();
-        const runId = open.latestRun?.id;
-        act(open, open.settledOverride === "settled" ? { action: "unsettle" }
+        const runId = current.latestRun?.id;
+        act(current, current.settledOverride === "settled" ? { action: "unsettle" }
           : { action: "settle", ...(runId && /^[\w.:-]{1,128}$/.test(runId) ? { expectedRunId: runId } : {}) },
-          open.settledOverride === "settled" ? undefined : { label: "undoSettle", inverse: { action: "unsettle", restoreUnsettledAt: open.unsettledAt ?? null } });
+          current.settledOverride === "settled" ? undefined : { label: "undoSettle", inverse: { action: "unsettle", restoreUnsettledAt: current.unsettledAt ?? null } });
       } else if (key === "c") {
         event.preventDefault();
-        void navigator.clipboard?.writeText(open.pullRequest?.url ?? open.id).catch(() => undefined);
-      } else if (key === "p" && open.projectId && chat.updateProject) {
-        const project = chat.projects.find((p) => p.id === open.projectId);
+        void navigator.clipboard?.writeText(current.pullRequest?.url ?? current.id).catch(() => undefined);
+      } else if (key === "p" && current.projectId && chat.updateProject) {
+        const project = chat.projects.find((p) => p.id === current.projectId);
         if (!project) return;
         event.preventDefault();
         void chat.updateProject(project.id, { pinned: !project.pinned });
@@ -190,7 +188,7 @@ export function ThreadList({ chat, active, onOpen }: {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, open, chat.projects, chat.manage, chat.updateProject]);
+  }, [active, current, chat.projects, chat.manage, chat.updateProject]);
   useEffect(() => { if (searching) searchInput.current?.focus(); }, [searching]);
   // Chat search opens from its button and ⌘K; ⌘F is left to find text in the page (T3: chat.find).
   useRegisterCommands("threads", active ? [{ id: "search-chats", label: t("searchChats"),
@@ -202,7 +200,7 @@ export function ThreadList({ chat, active, onOpen }: {
   const needle = query.trim().toLocaleLowerCase(lang);
   const byId = new Map(visibleThreads(threads.filter((thread) => !thread.archived)).map((thread) => [thread.id, thread]));
   const shown = [...byId.values()].filter((thread) => {
-    if (only && thread.projectId !== only && !isSystem(thread)) return false;
+    if (only && thread.projectId !== only) return false;
     if (!needle) return true;
     if (messageSearch.hits.has(thread.id)) return true;
     const extra = thread as ChatThread & ThreadExtras;
@@ -213,12 +211,6 @@ export function ThreadList({ chat, active, onOpen }: {
   const groups = groupThreads(shown, now);
   const order = threadOrder(chat.threads, projectIds, { now, only });
   const archived = Array.isArray(chat.archived) ? visibleThreads(chat.archived) : [];
-  // Running threads across every project: the header count and the chips' live dots.
-  const listed = visibleThreads(threads.filter((thread) => !thread.archived && !isSystem(thread)));
-  const runningIn = new Map<string, number>();
-  for (const thread of listed) if (isWorking(thread)) runningIn.set(thread.projectId ?? "", (runningIn.get(thread.projectId ?? "") ?? 0) + 1);
-  const running = [...runningIn.values()].reduce((sum, n) => sum + n, 0);
-  const chips = chipOrder(chat.projects, listed);
 
   // Screen readers hear a thread's status change (T3 announces approvals, questions, failures and results).
   const [announcement, setAnnouncement] = useState("");
@@ -263,7 +255,7 @@ export function ThreadList({ chat, active, onOpen }: {
     },
   };
 
-  // ↑/↓ walk the visible cards and folds; F2 renames the focused card. ←/→ walk the project chips.
+  // ↑/↓ walk the visible threads and folds; F2 renames the focused one.
   const onListKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
     if (target.closest("input, textarea, [role=menu]")) return;
@@ -278,35 +270,26 @@ export function ThreadList({ chat, active, onOpen }: {
   };
   const cardList = useRef<HTMLOListElement>(null);
   useFlip(cardList, groups.cards.map(({ id }) => id).join(" "));
-  const groupProps: GroupProps = { chat, order, active, onOpen, lang, rowState, snippets: messageSearch.hits, reorder, now };
+  const groupProps: GroupProps = { chat, order, active, onOpen, lang, rowState, snippets: messageSearch.hits, reorder, now, oneProject: only !== null };
   const removedProjects = Array.isArray(chat.archivedProjects) ? chat.archivedProjects : [];
-  const empty = shown.length === 0;
-  const toggleSearch = () => { setSearching(true); searchInput.current?.focus(); };
+  // The app's Agent entry is the main chat, so the list has a row for it only when a search finds it.
+  const rows = needle && groups.main ? [groups.main, ...groups.cards] : groups.cards;
+  const empty = needle ? shown.length === 0 : shown.every(isMainThread);
+  const openSearch = () => { setSearching(true); searchInput.current?.focus(); };
   const closeSearch = () => { setSearching(false); setQuery(""); };
-  const projectAdd = useProjectAdd(chat, onOpen);
-  const hasMain = groups.system.some(isMainThread);
+  const filtered = only ? chat.projects.find(({ id }) => id === only) : undefined;
+  const projects = useProjects(chat, onOpen, filtered, setOnly);
   const historyOpen = prefs.historyOpen || Boolean(needle);
   const history = groups.snoozed.length + groups.settled.length > 0 || chat.listArchivedProjects || chat.listArchived;
-  const filtered = only ? chat.projects.find(({ id }) => id === only) : undefined;
+  const newChatLabel = filtered ? t("newChatInProject").replace("{project}", filtered.title) : t("newChat");
   return (
     <section className="thread-list" aria-label={t("recentChats")}>
-      {!needle && !only && !hasMain && <button type="button" className="thread-row thread-main-start" data-nav data-main aria-label={t("mainChat")}
-        onClick={() => { onOpen(null); chat.startMain(); }}>
-        <span className="thread-avatar" aria-hidden="true"><ArcaPet size="nav" /></span>
-        <span className="thread-stack"><span className="thread-title">{t("mainChat")}</span>
-          <span className="thread-meta">{t("mainChatStart")}</span></span>
-      </button>}
-      {groups.system.length > 0 && <section className="thread-group thread-system" aria-label={t("systemChats")}>
-        <ol className="thread-rows">{groups.system.map((thread) => <ThreadRow key={thread.id} {...groupProps} thread={thread} />)}</ol>
-      </section>}
       <header className="thread-list-header">
-        <h2>{t("threads")}</h2>
-        {running > 0 && <span className="threads-running" title={t("threadsRunning").replace("{n}", String(running))}>
-          <span className="threads-running-dot" aria-hidden="true" />{t("threadsRunning").replace("{n}", String(running))}</span>}
+        {projects.title}
         <span className="thread-list-tools">
-          <button type="button" className="icon-button subtle" aria-label={t("searchChats")} title={t("searchChats")} onClick={toggleSearch}><Icon name="search" /></button>
-          {projectAdd.buttons}
-          <button type="button" className="icon-button subtle" aria-label={t("newChat")} title={`${t("newChat")} ${t("newChatShortcut")}`}
+          {projects.button}
+          <button type="button" className="icon-button subtle" aria-label={t("searchChats")} title={t("searchChats")} onClick={openSearch}><Icon name="search" /></button>
+          <button type="button" className="icon-button subtle" aria-label={newChatLabel} title={`${newChatLabel} ${t("newChatShortcut")}`}
             onClick={() => { setQuery(""); if (only) chat.newChatIn(only); onOpen(null); }}><Icon name="plus" /></button>
         </span>
       </header>
@@ -314,9 +297,7 @@ export function ThreadList({ chat, active, onOpen }: {
         placeholder={t("searchChatsPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => { if (event.key === "Escape") closeSearch(); }}
         trailing={<button type="button" className="icon-button subtle" aria-label={t("closeSearch")} onClick={closeSearch}><Icon name="close" /></button>} />}
-      {chips.length > 0 && <ProjectChips chat={chat} chips={chips} only={only} setOnly={setOnly} runningIn={runningIn} />}
-      {filtered && <ProjectHead chat={chat} project={filtered} onOpen={onOpen} clear={() => setOnly(null)} setOnly={setOnly} />}
-      {projectAdd.form}
+      {projects.sheets}
       <div className="thread-scroll" ref={scroller} onKeyDown={onListKey}>
       {searching && messageSearch.searching && <p className="thread-note" role="status">{t("searchMessagesHint")}</p>}
       {chat.actionFailed && <p className="thread-note" role="alert">{t("threadActionError")}</p>}
@@ -325,14 +306,13 @@ export function ThreadList({ chat, active, onOpen }: {
       {chat.threads === null ? <p className="thread-note" role="status">{t("loading")}</p>
         : chat.threads === "error" ? <div className="thread-note" role="alert"><p>{t("loadError")}</p>
           <button className="button" type="button" onClick={chat.reloadThreads}>{t("tryAgain")}</button></div>
-          : empty && chat.projects.length === 0 ? <p className="thread-note">{t(query ? "noChatMatches" : "emptyChats")}</p>
-            : <section className="thread-group thread-cards" aria-label={t("threads")}>
-              {groups.cards.length === 0 && query ? <p className="thread-note">{t("noChatMatches")}</p> : null}
-              <ol className="thread-rows" ref={cardList}>{groups.cards.map((thread) =>
-                <ThreadRow key={thread.id} {...groupProps} thread={thread} group={pinnedRows.includes(thread) ? "pinned" : undefined} />)}</ol>
-            </section>}
+          : <section aria-label={t("threads")}>
+            {empty && <p className="thread-note">{t(needle ? "noChatMatches" : "emptyChats")}</p>}
+            <ol className="thread-rows" ref={cardList}>{rows.map((thread) =>
+              <ThreadRow key={thread.id} {...groupProps} thread={thread} group={pinnedRows.includes(thread) ? "pinned" : undefined} />)}</ol>
+          </section>}
       {history && <section className="thread-history" aria-label={t("history")}>
-      <button type="button" className="thread-history-toggle" aria-expanded={historyOpen} data-nav
+      <button type="button" className="thread-fold" aria-expanded={historyOpen} data-nav
         onClick={() => setSidebarPrefs({ historyOpen: !prefs.historyOpen })}><Icon name="chevron" />{t("history")}</button>
       {historyOpen && <>
       {groups.snoozed.length > 0 && <Shelf name="snoozed" title={t("sectionSnoozed")} open={prefs.snoozedOpen} count={groups.snoozed.length}
@@ -342,8 +322,8 @@ export function ThreadList({ chat, active, onOpen }: {
         toggle={() => setSidebarPrefs({ settledOpen: !prefs.settledOpen })}>
         {groups.settled.map((thread) => <ThreadRow key={thread.id} {...groupProps} thread={thread} />)}</Shelf>}
       {chat.listArchivedProjects && !needle && <RemovedProjects chat={chat} projects={removedProjects} />}
-      {chat.listArchived && !needle && <section className="thread-archived" aria-label={t("archivedChats")}>
-        <button type="button" className="thread-archived-toggle" aria-expanded={showArchived}
+      {chat.listArchived && !needle && <section aria-label={t("archivedChats")}>
+        <button type="button" className="thread-fold" aria-expanded={showArchived}
           onClick={() => { if (!showArchived) void chat.loadArchived(); setShowArchived(!showArchived); }}>
           <Icon name="chevron" />{t("archivedChats")}
         </button>
@@ -391,104 +371,20 @@ function useFlip(list: RefObject<HTMLOListElement | null>, order: string) {
   });
 }
 
-/** The project chips: tap one to see only its threads, tap it (or All) again to see everything. Right-click for its menu. */
-function ProjectChips({ chat, chips, only, setOnly, runningIn }: {
-  chat: Chat; chips: ChatProject[]; only: string | null; setOnly: (id: string | null) => void; runningIn: Map<string, number>;
-}) {
-  const { t } = useLanguage();
-  const [menu, setMenu] = useState<Menu | null>(null);
-  const [renaming, setRenaming] = useState<string | null>(null);
-  const [removing, setRemoving] = useState<string | null>(null);
-  const [iconFor, setIconFor] = useState<string | null>(null);
-  const strip = useRef<HTMLDivElement>(null);
-  // ←/→ move between chips; Home/End jump to the ends.
-  const onKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-    const items = [...(strip.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
-    const at = items.indexOf(document.activeElement as HTMLButtonElement);
-    if (at < 0) return;
-    event.preventDefault();
-    const to = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : at + (event.key === "ArrowRight" ? 1 : -1);
-    items[Math.max(0, Math.min(items.length - 1, to))]?.focus();
-  };
-  const manageable = Boolean(chat.renameProject || chat.removeProject || chat.moveProject || chat.revealProject || chat.updateProject);
-  const target = (id: string | null) => chat.projects.find((project) => project.id === id);
-  return <>
-    <div className="project-chips" role="toolbar" aria-label={t("projectChips")} ref={strip} onKeyDown={onKey}>
-      <button type="button" className="project-chip project-chip-all" aria-pressed={!only} onClick={() => setOnly(null)}>{t("projectFilterAll")}</button>
-      {chips.map((project) => {
-        const count = runningIn.get(project.id) ?? 0;
-        const label = count ? t("threadProjectRunning").replace("{project}", project.title).replace("{n}", String(count)) : project.title;
-        return <button key={project.id} type="button" className="project-chip" aria-pressed={only === project.id} aria-label={project.title}
-          title={label} data-running={count > 0 || undefined} data-current={chat.target.projectId === project.id || undefined} aria-haspopup={manageable ? "menu" : undefined}
-          onClick={() => setOnly(only === project.id ? null : project.id)}
-          onContextMenu={(event) => { if (!manageable) return; event.preventDefault(); setMenu({ id: project.id, x: event.clientX, y: event.clientY }); }}
-          onKeyDown={(event) => {
-            if (!manageable || !(event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))) return;
-            event.preventDefault();
-            const box = event.currentTarget.getBoundingClientRect();
-            setMenu({ id: project.id, x: box.left, y: box.bottom + 4 });
-          }}>
-          <ChipBadge chat={chat} project={project} />
-        </button>;
-      })}
-    </div>
-    <ProjectSheets chat={chat} project={target(renaming ?? removing ?? iconFor)} renaming={renaming} setRenaming={setRenaming}
-      removing={removing} setRemoving={setRemoving} iconFor={iconFor} setIconFor={setIconFor} />
-    {menu && <ProjectMenu chat={chat} menu={menu} close={setMenu} onRename={setRenaming} onRemove={setRemoving} onIcon={setIconFor} onFilter={setOnly} />}
-  </>;
-}
-
-function ChipBadge({ chat, project }: { chat: Chat; project: ChatProject }) {
+/** A project's own icon: in the menu that picks one, and beside the name of the one picked. */
+function Badge({ chat, project }: { chat: Chat; project: ChatProject }) {
   const logo = useProjectLogo(project, chat.projectLogo);
-  return <ProjectBadge id={project.id} title={project.title} icon={project.projectIcon} logo={logo} size={22} />;
+  return <ProjectBadge id={project.id} title={project.title} icon={project.projectIcon} logo={logo} size={16} />;
 }
 
-/** The filtered project's own row: its name, its menu, a new chat in it, and the way back to all threads. */
-function ProjectHead({ chat, project, onOpen, clear, setOnly }: {
-  chat: Chat; project: ChatProject; onOpen: (id: string | null) => void; clear: () => void; setOnly: (id: string | null) => void;
-}) {
-  const { t } = useLanguage();
-  const [menu, setMenu] = useState<Menu | null>(null);
-  const [renaming, setRenaming] = useState<string | null>(null);
-  const [removing, setRemoving] = useState<string | null>(null);
-  const [iconFor, setIconFor] = useState<string | null>(null);
-  const logo = useProjectLogo(project, chat.projectLogo);
-  const manageable = Boolean(chat.renameProject || chat.removeProject || chat.moveProject || chat.revealProject || chat.updateProject);
-  const chosen = chat.target.projectId === project.id;
-  return <>
-    <div className="thread-group-head project-filter-head" data-current={chosen || undefined} data-pinned={project.pinned || undefined}
-      onContextMenu={(event) => { if (!manageable) return; event.preventDefault(); setMenu({ id: project.id, x: event.clientX, y: event.clientY }); }}>
-      <ProjectBadge id={project.id} title={project.title} icon={project.projectIcon} logo={logo} size={20} />
-      {renaming === project.id ? <RenameField title={project.title}
-        onDone={(next) => { setRenaming(null); if (next && next !== project.title) void chat.renameProject?.(project.id, next); }} />
-        : <span className="thread-group-title" title={project.workspaceRoot || undefined}
-          onDoubleClick={() => { if (chat.renameProject) setRenaming(project.id); }}>{project.title}</span>}
-      {project.pinned && <Icon name="pin" />}
-      {manageable && <button type="button" className="icon-button subtle project-more" aria-label={t("projectActions").replace("{project}", project.title)}
-        title={t("projectActions").replace("{project}", project.title)} aria-haspopup="menu"
-        onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); setMenu({ id: project.id, x: box.left, y: box.bottom + 4 }); }}><Icon name="more" /></button>}
-      <button type="button" className="icon-button subtle" aria-label={t("newChatInProject").replace("{project}", project.title)}
-        title={t("newChatInProject").replace("{project}", project.title)} onClick={() => { chat.newChatIn(project.id); onOpen(null); }}><Icon name="plus" /></button>
-      <button type="button" className="icon-button subtle" aria-label={t("projectFilterClear")} title={t("projectFilterClear")} onClick={clear}><Icon name="close" /></button>
-    </div>
-    <ProjectSheets chat={chat} project={project} renaming={null} setRenaming={setRenaming}
-      removing={removing} setRemoving={setRemoving} iconFor={iconFor} setIconFor={setIconFor} />
-    {menu && <ProjectMenu chat={chat} menu={menu} close={setMenu} onRename={setRenaming} onRemove={setRemoving} onIcon={setIconFor} onFilter={setOnly} />}
-  </>;
-}
-
-/** The inline forms a project menu opens: rename (chips only; the project row renames in place), icon and remove. */
-function ProjectSheets({ chat, project, renaming, setRenaming, removing, setRemoving, iconFor, setIconFor }: {
-  chat: Chat; project: ChatProject | undefined; renaming: string | null; setRenaming: (id: string | null) => void;
+/** The inline forms a project menu opens: icon and remove. The heading renames in place. */
+function ProjectSheets({ chat, project, removing, setRemoving, iconFor, setIconFor }: {
+  chat: Chat; project: ChatProject;
   removing: string | null; setRemoving: (id: string | null) => void; iconFor: string | null; setIconFor: (id: string | null) => void;
 }) {
   const { t } = useLanguage();
-  if (!project) return null;
   const id = project.id;
   return <>
-    {renaming === id && <div className="project-rename"><RenameField title={project.title}
-      onDone={(next) => { setRenaming(null); if (next && next !== project.title) void chat.renameProject?.(id, next); }} /></div>}
     {iconFor === id && <IconPicker current={project.projectIcon} onClose={() => setIconFor(null)}
       onApply={(icon) => { setIconFor(null); void chat.updateProject?.(id, { projectIcon: icon }); }}
       onReset={() => { setIconFor(null); void chat.updateProject?.(id, { clearIcon: true }); }} />}
@@ -507,26 +403,35 @@ type Reorder = {
   start: (id: string, group: string) => void; over: (id: string, edge: "before" | "after") => void; end: () => void;
   drop_: (group: string) => void; key: (group: string, id: string, step: -1 | 1) => void;
 };
-type GroupProps = { chat: Chat; order: string[]; active: boolean; onOpen: (id: string | null) => void; lang: string; rowState: RowState; snippets: Map<string, string>; reorder?: Reorder; now: number };
+type GroupProps = { chat: Chat; order: string[]; active: boolean; onOpen: (id: string | null) => void; lang: string; rowState: RowState; snippets: Map<string, string>; reorder?: Reorder; now: number;
+  /** The heading already names the project of every row. */
+  oneProject: boolean };
 
-/** A folded section below the cards (Snoozed, Settled). */
+/** A folded section of History (Snoozed, Settled). */
 function Shelf({ name, title, open, count, toggle, children }: { name: string; title: string; open: boolean; count: number; toggle: () => void; children: React.ReactNode }) {
-  return <section className="thread-archived" aria-label={title} data-shelf={name}>
-    <button type="button" className="thread-archived-toggle" aria-expanded={open} data-nav onClick={toggle}>
-      <Icon name="chevron" />{title}<span className="thread-count">{count}</span>
+  return <section aria-label={title} data-shelf={name}>
+    <button type="button" className="thread-fold" aria-expanded={open} data-nav onClick={toggle}>
+      <Icon name="chevron" />{title}<span>{count}</span>
     </button>
     {open && <ol className="thread-rows">{children}</ol>}
   </section>;
 }
 
-/** The add-project buttons for the Threads header and, when the host can, the clone and new-repository forms below it. */
-function useProjectAdd(chat: Chat, onOpen: (id: string | null) => void) {
+/**
+ * The heading and its menu. Without a filter the menu picks a project or adds one; with a filter the heading
+ * is that project, its menu is the project's own, and the cross shows every thread again.
+ */
+function useProjects(chat: Chat, onOpen: (id: string | null) => void, filtered: ChatProject | undefined, setOnly: (id: string | null) => void) {
   const { t } = useLanguage();
   const [form, setForm] = useState<"clone" | "new" | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [value, setValue] = useState("");
   const [failed, setFailed] = useState(false);
-  const more = chat.cloneProject || chat.createProject;
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [iconFor, setIconFor] = useState<string | null>(null);
+  const close = useCallback(() => setMenu(null), []);
+  const start = (next: "clone" | "new") => { setValue(""); setForm(next); };
   const submit = async () => {
     const input = value.trim();
     if (!input || !form) return;
@@ -536,19 +441,22 @@ function useProjectAdd(chat: Chat, onOpen: (id: string | null) => void) {
       if (made) { setForm(null); setValue(""); chat.newChatIn(made.id); onOpen(null); }
     } catch { setFailed(true); }
   };
+  const label = filtered ? t("projectActions").replace("{project}", filtered.title) : t("projects");
   return {
-    buttons: <>
-      {more && <button type="button" className="icon-button subtle" aria-label={t("addProjectMore")} title={t("addProjectMore")} aria-haspopup="menu"
-        onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); setMenu({ id: "add", x: box.left, y: box.bottom + 4 }); }}><Icon name="more" /></button>}
-      <button type="button" className="icon-button subtle" aria-label={t(chat.addProject ? "addProject" : "addProjectUnavailable")}
-        title={t(chat.addProject ? "addProject" : "addProjectUnavailable")} disabled={!chat.addProject}
-        onClick={() => { void chat.addProject?.().then((p) => { if (p) onOpen(null); }); }}><Icon name="folderAdd" /></button>
-    </>,
-    form: <>
-    {menu && <AddMenu menu={menu} close={() => setMenu(null)} items={[
-      chat.cloneProject && { key: "projectClone" as const, run: () => { setValue(""); setForm("clone"); } },
-      chat.createProject && { key: "projectNewRepo" as const, run: () => { setValue(""); setForm("new"); } },
-    ]} />}
+    title: !filtered ? <h2>{t("threads")}</h2>
+      : renaming === filtered.id ? <RenameField title={filtered.title}
+        onDone={(next) => { setRenaming(null); if (next && next !== filtered.title) void chat.renameProject?.(filtered.id, next); }} />
+        : <>
+          <h2 title={filtered.workspaceRoot || undefined} onDoubleClick={() => { if (chat.renameProject) setRenaming(filtered.id); }}>
+            <Badge chat={chat} project={filtered} /><span>{filtered.title}</span></h2>
+          <button type="button" className="icon-button subtle" aria-label={t("projectFilterClear")} title={t("projectFilterClear")} onClick={() => setOnly(null)}><Icon name="close" /></button>
+        </>,
+    button: <button type="button" className="icon-button subtle" data-quiet aria-label={label} title={label} aria-haspopup="menu" aria-expanded={menu !== null}
+      onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); setMenu({ id: filtered?.id ?? "", x: box.left, y: box.bottom + 4 }); }}><Icon name="more" /></button>,
+    sheets: <>
+    {menu && (filtered ? <ProjectMenu chat={chat} menu={menu} close={setMenu} onRename={setRenaming} onRemove={setRemoving} onIcon={setIconFor} />
+      : <ProjectsMenu chat={chat} menu={menu} close={close} onPick={setOnly} onAdd={() => { void chat.addProject?.().then((added) => { if (added) onOpen(null); }); }} onForm={start} />)}
+    {filtered && <ProjectSheets chat={chat} project={filtered} removing={removing} setRemoving={setRemoving} iconFor={iconFor} setIconFor={setIconFor} />}
     {form && <form className="thread-confirm" aria-label={t(form === "clone" ? "projectClone" : "projectNewRepo")} onSubmit={(event) => { event.preventDefault(); void submit(); }}>
       <input className="thread-rename" autoFocus value={value} maxLength={form === "clone" ? 512 : 200} spellCheck={false}
         aria-label={t(form === "clone" ? "projectCloneUrl" : "projectNewName")} placeholder={t(form === "clone" ? "projectCloneUrl" : "projectNewName")}
@@ -563,20 +471,20 @@ function useProjectAdd(chat: Chat, onOpen: (id: string | null) => void) {
   };
 }
 
-function AddMenu({ menu, close, items }: { menu: Menu; close: () => void; items: ({ key: "projectClone" | "projectNewRepo"; run: () => void } | undefined | false | 0)[] }) {
+/** Which project's threads to see, the one worked in last first, and the ways to add one. */
+function ProjectsMenu({ chat, menu, close, onPick, onAdd, onForm }: {
+  chat: Chat; menu: Menu; close: () => void; onPick: (id: string) => void; onAdd: () => void; onForm: (form: "clone" | "new") => void;
+}) {
   const { t } = useLanguage();
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    ref.current?.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus();
-    const onPointer = (event: PointerEvent) => { if (!ref.current?.contains(event.target as Node)) close(); };
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); close(); } };
-    window.addEventListener("pointerdown", onPointer);
-    window.addEventListener("keydown", onKey);
-    return () => { window.removeEventListener("pointerdown", onPointer); window.removeEventListener("keydown", onKey); };
-  }, [close]);
-  return <div ref={ref} className="thread-menu" role="menu" aria-label={t("addProjectMore")} style={{ top: menu.y, left: Math.min(menu.x, window.innerWidth - 220) }}>
-    {items.flatMap((item) => item ? [item] : []).map((item) =>
-      <button key={item.key} type="button" role="menuitem" onClick={() => { close(); item.run(); }}>{t(item.key)}</button>)}
+  const { ref, onKeyDown } = useMenu(close);
+  const pick = (run: () => void) => () => { close(); run(); };
+  const projects = projectOrder(chat.projects, Array.isArray(chat.threads) ? chat.threads : []);
+  return <div ref={ref} className="thread-menu" role="menu" aria-label={t("projects")} onKeyDown={onKeyDown} style={{ top: menu.y, left: Math.min(menu.x, window.innerWidth - 220) }}>
+    {projects.map((project) => <button key={project.id} type="button" role="menuitem" onClick={pick(() => onPick(project.id))}><Badge chat={chat} project={project} /><span>{project.title}</span></button>)}
+    {projects.length > 0 && <hr role="separator" />}
+    <button type="button" role="menuitem" disabled={!chat.addProject} title={chat.addProject ? undefined : t("addProjectUnavailable")} onClick={pick(onAdd)}>{t("addProject")}</button>
+    {chat.cloneProject && <button type="button" role="menuitem" onClick={pick(() => onForm("clone"))}>{t("projectClone")}</button>}
+    {chat.createProject && <button type="button" role="menuitem" onClick={pick(() => onForm("new"))}>{t("projectNewRepo")}</button>}
   </div>;
 }
 
@@ -584,41 +492,35 @@ function AddMenu({ menu, close, items }: { menu: Menu; close: () => void; items:
 function RemovedProjects({ chat, projects }: { chat: Chat; projects: ChatProject[] }) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
-  return <section className="thread-archived" aria-label={t("projectsRemoved")}>
-    <button type="button" className="thread-archived-toggle" aria-expanded={open} data-nav
+  return <section aria-label={t("projectsRemoved")}>
+    <button type="button" className="thread-fold" aria-expanded={open} data-nav
       onClick={() => { if (!open) void chat.loadArchivedProjects(); setOpen(!open); }}><Icon name="chevron" />{t("projectsRemoved")}</button>
     {open && (chat.archivedProjects === null ? <p className="thread-note" role="status">{t("loading")}</p>
       : projects.length === 0 ? <p className="thread-note">{t("projectsRemovedEmpty")}</p>
         : <ul className="thread-rows">{projects.map((project) => <li key={project.id} className="project-removed">
-          <span className="thread-group-title" title={project.workspaceRoot}>{project.title}</span>
+          <span title={project.workspaceRoot}>{project.title}</span>
           <button type="button" className="button" onClick={() => void chat.updateProject?.(project.id, { restore: true })}>{t("projectRestore")}</button>
         </li>)}</ul>)}
   </section>;
 }
 
-function ThreadRow({ thread, chat, order, active, onOpen, lang, rowState, snippets, reorder, now, group, archived = false }: GroupProps & {
+function ThreadRow({ thread, chat, order, active, onOpen, lang, rowState, snippets, reorder, now, oneProject, group, archived = false }: GroupProps & {
   thread: ChatThread; archived?: boolean; group?: string;
 }) {
   const { t } = useLanguage();
   const hasDraft = useDraftThreads().has(thread.id);
   const [fileOver, setFileOver] = useState(false);
   const extra = thread as ChatThread & ThreadExtras;
-  const main = isMainThread(thread);
-  const system = isSystem(thread);
   const project = thread.projectId ? chat.projects.find(({ id }) => id === thread.projectId) : undefined;
-  const projectName = project?.title ?? thread.projectTitle ?? text(extra.project) ?? text(extra.projectName) ?? projectLabel(thread.projectId ?? null);
+  const projectName = oneProject ? null : project?.title ?? thread.projectTitle ?? text(extra.project) ?? text(extra.projectName) ?? projectLabel(thread.projectId ?? null);
   const status = threadStatus(thread);
-  const running = isWorking(thread);
   const index = archived ? -1 : order.indexOf(thread.id);
-  const title = main && !thread.title.trim() ? t("mainControl")
+  const title = isMainThread(thread) && !thread.title.trim() ? t("mainChat")
     : isBriefingThread(thread) && !thread.title.trim() ? t("briefingChatTitle")
       : thread.title || t("newChat");
   const snippet = snippets.get(thread.id);
   const wakes = thread.snoozedUntil && Date.parse(thread.snoozedUntil) > now ? new Date(thread.snoozedUntil).toLocaleString(lang, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : null;
-  const device = text(extra.device) ?? t("threadOnMac");
-  const ago = shortAgo(timestamp(thread), now, lang);
-  // The reserved Briefings thread is read-only: the daemon rejects its management.
-  const manageable = Boolean(chat.manage) && !system;
+  const manageable = Boolean(chat.manage) && !isBuiltIn(thread);
   const openMenu = (x: number, y: number) => { if (manageable) rowState.setMenu({ id: thread.id, x, y }); };
   const draggable = Boolean(reorder && group && manageable && !archived && reorder.group(group));
   const dropEdge = reorder?.drop?.id === thread.id && reorder.drag?.group === group ? reorder.drop.edge : undefined;
@@ -636,18 +538,17 @@ function ThreadRow({ thread, chat, order, active, onOpen, lang, rowState, snippe
     const box = event.currentTarget.getBoundingClientRect();
     drag.reorder.over(thread.id, event.clientY < box.top + box.height / 2 ? "before" : "after");
   };
-  const statusText = status ? <span className="thread-status visually-hidden" id={`status-${thread.id}`} data-status={status}>{t(STATUS_KEY[status])}</span> : null;
-  const kbd = index >= 0 && index < 9 ? <kbd className="thread-kbd" aria-hidden="true">{t("threadShortcut").replace("{n}", String(index + 1))}</kbd> : null;
-  return <li data-flip={system || archived ? undefined : thread.id} data-drop={dropEdge} data-dragging={reorder?.drag?.id === thread.id || undefined} data-file-over={fileOver || undefined}
+  const shortcut = index >= 0 && index < 9 ? t("threadShortcut").replace("{n}", String(index + 1)) : null;
+  return <li data-flip={thread.id} data-drop={dropEdge} data-dragging={reorder?.drag?.id === thread.id || undefined} data-file-over={fileOver || undefined}
     onDragLeave={() => setFileOver(false)}
     draggable={drag ? true : undefined}
     onDragStart={(event) => { if (!drag) return; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", thread.id); drag.reorder.start(thread.id, drag.group); }}
     onDragOver={onDragOver} onDrop={(event) => {
       if (fileDrop && hasFiles(event)) { event.preventDefault(); setFileOver(false); const files = [...event.dataTransfer.files]; onOpen(thread.id); if (files.length) chat.attachFiles!(thread.id, files); return; }
       if (drag) { event.preventDefault(); drag.reorder.drop_(drag.group); } }} onDragEnd={() => reorder?.end()}>
-    <button type="button" className={system ? "thread-row" : "thread-row thread-card"} data-nav aria-current={active && chat.selectedId === thread.id ? "true" : undefined}
-      aria-label={title} aria-describedby={status ? `status-${thread.id}` : undefined} onClick={() => onOpen(thread.id)}
-      data-main={main || undefined} data-running={running || undefined} data-status={status ?? undefined} data-archived={archived || undefined} data-briefing={isBriefingThread(thread) || undefined}
+    <button type="button" className="thread-row" title={detailsOf(thread, title, shortcut)} data-nav aria-current={active && chat.selectedId === thread.id ? "true" : undefined}
+      aria-label={title} aria-describedby={`about-${thread.id}`} onClick={() => onOpen(thread.id)}
+      data-status={status ?? undefined} data-archived={archived || undefined}
       aria-haspopup={manageable ? "menu" : undefined}
       onContextMenu={(event) => { if (!manageable) return; event.preventDefault(); openMenu(event.clientX, event.clientY); }}
       onKeyDown={(event: ReactKeyboardEvent<HTMLButtonElement>) => {
@@ -663,13 +564,8 @@ function ThreadRow({ thread, chat, order, active, onOpen, lang, rowState, snippe
           drag.reorder.key(drag.group, thread.id, event.key === "ArrowUp" ? -1 : 1);
         }
       }}>
-      {system ? <SystemBody thread={thread} title={title} main={main} status={status} meta={snippet ?? [device, text(thread.model) ?? text(thread.provider), running ? null : ago].filter(Boolean).join(" · ")}
-        manageable={manageable} rowState={rowState} />
-        : <CardBody chat={chat} thread={thread} project={project} projectName={projectName} title={title} status={status} now={now} lang={lang}
-          foot={snippet ?? (wakes ? t("snoozeUntil").replace("{time}", wakes) : null)} device={device} ago={ago} draft={hasDraft}
-          manageable={manageable} rowState={rowState} />}
-      {statusText}
-      {kbd}
+      <RowBody thread={thread} projectName={projectName} title={title} status={status} now={now} lang={lang}
+        note={snippet ?? (wakes ? t("snoozeUntil").replace("{time}", wakes) : null)} draft={hasDraft} rename={manageable ? () => rowState.setRenaming(thread.id) : undefined} />
     </button>
     {rowState.confirming === thread.id && <div className="thread-confirm" role="alertdialog" aria-label={t("threadDelete")}>
       <p>{t("threadDeleteConfirm").replace("{title}", title)}</p>
@@ -691,67 +587,45 @@ function ThreadRow({ thread, chat, order, active, onOpen, lang, rowState, snippe
   </li>;
 }
 
-/** The main chat and other system chats: Arca's avatar beside the title, as the screen's anchor. */
-function SystemBody({ thread, title, main, status, meta, manageable, rowState }: {
-  thread: ChatThread; title: string; main: boolean; status: ThreadStatus | null; meta: string; manageable: boolean; rowState: RowState;
-}) {
-  const { t } = useLanguage();
-  return <>
-    <span className="thread-avatar" aria-hidden="true">
-      <ArcaPet size="nav" />
-      {status && <span className="thread-live" data-status={status} />}
-    </span>
-    <span className="thread-stack">
-      <span className="thread-project">{main ? t("mainChat") : t("systemChats")}</span>
-      <span className="thread-title" onDoubleClick={(event) => { if (!manageable) return; event.preventDefault(); rowState.setRenaming(thread.id); }}>{title}</span>
-      <span className="thread-meta">{meta}</span>
-    </span>
-  </>;
+/** What a row leaves out, for its tooltip: the whole title and its shortcut, then the branch, the model and the size of the change. */
+function detailsOf(thread: ChatThread, title: string, shortcut: string | null) {
+  const diff = diffTotals(thread.changes);
+  const more = [thread.branch, modelDisplay(text(thread.provider), text(thread.model)), diff && `+${diff.additions} −${diff.deletions}`].filter(Boolean).join(" · ");
+  return [shortcut ? `${title} ${shortcut}` : title, more].filter(Boolean).join("\n");
 }
 
 /**
- * A thread card (T3 Code's card list): project icon and name over a bold title, then where it runs; on
- * the right, its age or status, and below that its diff and the provider's mark.
+ * The two lines of a row: its title, then its project, what it is doing and how old that is. A dot at the end
+ * of the title marks what is there for the person; a grey one breathes while the agent works.
  */
-function CardBody({ chat, thread, project, projectName, title, status, now, lang, foot, device, ago, draft, manageable, rowState }: {
-  chat: Chat; thread: ChatThread; project: ChatProject | undefined; projectName: string | null; title: string; status: ThreadStatus | null; now: number; lang: string;
-  foot: string | null; device: string; ago: string | null; draft: boolean; manageable: boolean; rowState: RowState;
+function RowBody({ thread, projectName, title, status, now, lang, note, draft, rename }: {
+  thread: ChatThread; projectName: string | null; title: string; status: ThreadStatus | null; now: number; lang: string;
+  /** A matching message or the wake time, in place of the second line. */
+  note: string | null; draft: boolean; rename?: () => void;
 }) {
   const { t } = useLanguage();
-  const logo = useProjectLogo(project, chat.projectLogo);
-  const pill = pillFor(status);
-  const waitedFrom = Date.parse(thread.pendingRuntimeRequest?.createdAt ?? "") || timestamp(thread);
-  const waited = pill === "waiting" && now - waitedFrom >= 60_000 ? shortAgo(waitedFrom, now, lang) : null;
-  const diff = diffTotals(thread.changes);
-  const mark = markFor(text(thread.provider) ?? text(thread.model) ?? "");
-  const where = thread.branch ? thread.branch : null;
+  // How long it has been waiting for the person counts from the question, not from the last activity.
+  const since = Date.parse((status === "approval" || status === "input") && thread.pendingRuntimeRequest?.createdAt || "") || timestamp(thread);
+  // A finished thread reads like any other; its dot says that the result is new.
+  const word = status && <span className={note !== null || status === "completed" ? "thread-status visually-hidden" : "thread-status"} data-status={status}>{t(STATUS_KEY[status])}</span>;
   return <>
-    <span className="card-head">
-      <ProjectBadge id={thread.projectId ?? null} title={projectName} icon={project?.projectIcon} logo={logo} size={16} />
+    <span className="thread-title-line">
+      <span className="thread-title" onDoubleClick={(event) => { if (!rename) return; event.preventDefault(); rename(); }}>{title}</span>
       {thread.pinned && <Icon name="pin" />}
-      <span className="card-project">{projectName ?? t("noProject")}</span>
-      {thread.pullRequest && <span className="thread-badge">{t("threadPR").replace("{n}", String(thread.pullRequest.number))}</span>}
-      {pill ? <span className="card-pill" data-pill={pill} title={status ? t(STATUS_KEY[status]) : undefined} aria-hidden="true">
-        {pill === "done" ? <Icon name="check" /> : <span className="card-pill-dot" />}
-        {t(PILL_KEY[pill])}{waited ? ` ${waited}` : ""}</span>
-        : ago && <span className="card-when">{ago}</span>}
+      {status && <span className="thread-mark" data-status={status} aria-hidden="true" />}
     </span>
-    <span className="thread-title" onDoubleClick={(event) => { if (!manageable) return; event.preventDefault(); rowState.setRenaming(thread.id); }}>{title}</span>
-    <span className="card-foot">
-      {foot ? <span className="card-where thread-meta" data-snippet>{foot}</span> : <span className="card-where">
-        <Icon name="laptop" /><span className="card-device">{device}</span>
-        {where && <><Icon name="branch" /><span className="card-branch" title={thread.worktreePath ?? undefined}>{where}</span></>}
-      </span>}
+    <span className="thread-meta" id={`about-${thread.id}`}>
+      {note !== null ? <><span className="thread-lead">{note}</span>{word}</> : <>
+        {draft && <span className="thread-draft">{t("threadDraft")}</span>}
+        {projectName && <span className="thread-lead">{projectName}</span>}
+        {thread.pullRequest && <span>{t("threadPR").replace("{n}", String(thread.pullRequest.number))}</span>}
+        {word}
+        {!isWorking(thread) && <span>{shortAgo(since, now, lang)}</span>}
+      </>}
       <ScheduleIndicator at={thread.nextScheduledAt} />
-      {draft && <span className="thread-draft">{t("threadDraft")}</span>}
-      {diff && <span className="card-diff" title={t("threadDiff").replace("{add}", String(diff.additions)).replace("{del}", String(diff.deletions))}>
-        {diff.additions > 0 && <span data-add>{`+${compact(diff.additions)}`}</span>}{diff.deletions > 0 && <span data-del>{`−${compact(diff.deletions)}`}</span>}</span>}
-      {mark && <span className="card-model" title={text(thread.model) ?? undefined}><ProviderLogo mark={mark} size={13} /></span>}
     </span>
   </>;
 }
-
-const compact = (n: number) => n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
 
 function RenameField({ title, onDone }: { title: string; onDone: (title: string | null) => void }) {
   const { t } = useLanguage();

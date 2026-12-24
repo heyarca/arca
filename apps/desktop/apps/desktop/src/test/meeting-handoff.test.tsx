@@ -1,19 +1,16 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { App } from "../App";
+import type { ChatThread, DesktopData } from "../data/contract";
 import { canCalendar, canHandOff } from "../data/meetingHandoff";
 import { catalogs } from "../strings/catalog";
 import { meetingHandoffFixture } from "./meeting-handoff-fixture";
 
 const en = catalogs.en;
-function openMeeting(fixture: ReturnType<typeof meetingHandoffFixture>) {
-  localStorage.setItem("arca:lastSpot", JSON.stringify({ place: "library" }));
-  return render(<App data={fixture.data} harness={fixture.harness} />);
-}
 
 it("offers the owner and unassigned digital work, excluding another person and in-person work", async () => {
   const fx = meetingHandoffFixture();
-  openMeeting(fx);
+  render(<App data={fx.data} />);
   await screen.findAllByRole("button", { name: en.meetingArcaIt });
   for (const [i, eligible] of [true, false, false, true].entries()) {
     const row = document.querySelector<HTMLElement>(`[data-note-ref="promise:${i}"]`)!;
@@ -21,58 +18,53 @@ it("offers the owner and unassigned digital work, excluding another person and i
   }
 });
 
-it("opens an editable contextual draft, requires confirmation, and reopens the same run after reload", async () => {
-  const fx = meetingHandoffFixture();
-  const create = vi.spyOn(fx.harness, "createRun");
-  const view = openMeeting(fx);
-  const [button] = await screen.findAllByRole("button", { name: en.meetingArcaIt });
-  fireEvent.click(button!);
-  const form = within(await screen.findByRole("region", { name: en.newRun }));
-  const draft = form.getByRole<HTMLTextAreaElement>("textbox", { name: en.talkToArca });
-  for (const text of [fx.notes.promises[0]!.what, "2026-12-11", fx.notes.title, fx.notes.tldr]) {
-    expect(draft.value).toContain(text);
+const at = "2026-12-07T01:00:00Z";
+const chat = (id: string, title: string): ChatThread =>
+  ({ id, title, createdAt: at, updatedAt: at, messages: [{ id: `${id}-m`, role: "assistant", markdown: `Body of ${title}`, createdAt: at }] });
+const composer = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: en.talkToArca });
+const arcaIt = async () => fireEvent.click((await screen.findAllByRole("button", { name: en.meetingArcaIt }))[0]!);
+
+it("puts the task in the main chat as an unsent draft, under what is already typed there", async () => {
+  const send = vi.fn();
+  const fx = meetingHandoffFixture({ listChatThreads: async () => [chat("side", "Weekend plan"), chat("main", "Main control")], sendChatMessage: send });
+  render(<App data={fx.data} />);
+  await screen.findByRole("button", { name: "Weekend plan" });
+  fireEvent.click(screen.getByRole("button", { name: en.agent }));
+  await screen.findByText("Body of Main control");
+  fireEvent.input(composer(), { target: { value: "Half a thought" } });
+  fireEvent.click(within(screen.getByRole("navigation", { name: en.primaryNavigation })).getByRole("button", { name: en.notetaker }));
+  await arcaIt();
+  expect(await screen.findByText("Body of Main control")).toBeTruthy();
+  await waitFor(() => expect(composer().value.startsWith("Half a thought\n\n")).toBe(true));
+  for (const text of [fx.notes.promises[0]!.what, `${en.meetingTaskDue} 2026-12-11`, `${en.meetingTaskSource} ${fx.notes.title}`, fx.notes.tldr]) {
+    expect(composer().value).toContain(text);
   }
-  expect(create).not.toHaveBeenCalled();
-  fireEvent.click(form.getByRole("button", { name: en.send }));
-  expect((await form.findByRole("alert")).textContent).toBe(en.projectRequired);
-  expect(create).not.toHaveBeenCalled();
-  fireEvent.change(form.getByLabelText(en.project), { target: { value: "sample-project" } });
-  const edited = draft.value + "\nInclude sources.";
-  fireEvent.input(draft, { target: { value: edited } });
-  create.mockRejectedValueOnce({ code: "unavailable", message: "" });
-  fireEvent.click(form.getByRole("button", { name: en.send }));
-  await form.findByText(en.errUnavailable);
-  expect(draft.value).toBe(edited);
-  fireEvent.click(form.getByRole("button", { name: en.send }));
-  await waitFor(() => expect(fx.runs.size).toBe(1));
-  expect(create.mock.calls[1]).toEqual(["sample-project", edited, create.mock.calls[0]![2]]);
-  view.unmount();
-
-  const run = [...fx.runs.values()][0]!;
-  run.state = "succeeded";
-  const getRun = vi.spyOn(fx.harness, "getRun");
-  openMeeting(fx);
-  const link = await screen.findByRole("button", { name: en.stateSucceeded });
-  const promiseRow = link.closest<HTMLElement>('[data-note-ref^="promise:"]');
-  expect(promiseRow).not.toBeNull();
-  expect(within(promiseRow!).queryByRole("button", { name: en.meetingArcaIt })).toBeNull();
-  getRun.mockClear();
-  fireEvent.click(link);
-  await waitFor(() => expect(getRun).toHaveBeenCalledWith(run.runId));
-  expect(await screen.findByRole("article")).toBeTruthy();
-  expect(create).toHaveBeenCalledTimes(2);
+  expect(send).not.toHaveBeenCalled();
 });
 
-it("keeps the draft visible and explains when the bundled daemon lacks worker runs", async () => {
-  const fx = meetingHandoffFixture();
-  fx.harness.supportsRuns = false;
-  openMeeting(fx);
-  fireEvent.click((await screen.findAllByRole("button", { name: en.meetingArcaIt }))[0]!);
-  expect(await screen.findByText(en.meetingRunNeedsHarness)).toBeTruthy();
-  expect(screen.getByRole("button", { name: en.send }).matches(":disabled")).toBe(true);
-  expect(fx.runs.size).toBe(0);
+it("starts the main chat when there is none yet: the first message sent from the draft makes it", async () => {
+  const send = vi.fn<DesktopData["sendChatMessage"]>(async () => ({ id: "r", role: "assistant", markdown: "On it.", createdAt: at }));
+  const fx = meetingHandoffFixture({ createChatThread: async () => ({ ...chat("made", "Compare plans"), messages: [] }), sendChatMessage: send });
+  render(<App data={fx.data} />);
+  await arcaIt();
+  await waitFor(() => expect(composer().value).toContain(fx.notes.promises[0]!.what));
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: en.send }));
+  await waitFor(() => expect(send).toHaveBeenCalledOnce());
+  expect(send.mock.calls[0]!.slice(0, 2)).toEqual(["made", expect.stringContaining(fx.notes.promises[0]!.what)]);
+  expect(JSON.parse(localStorage.getItem("arcaSidebarPrefs")!).mainThread).toBe("made");
 });
 
+it("waits for the chat list instead of starting a second main chat", async () => {
+  let listed!: (threads: ChatThread[]) => void;
+  const fx = meetingHandoffFixture({ listChatThreads: () => new Promise((resolve) => { listed = resolve; }), readChatThread: async (id) => chat(id, "Main control") });
+  localStorage.setItem("arcaSidebarPrefs", JSON.stringify({ mainThread: "main" }));
+  render(<App data={fx.data} />);
+  await arcaIt();
+  await act(async () => listed([chat("main", "Main control")]));
+  expect(await screen.findByText("Body of Main control")).toBeTruthy();
+  await waitFor(() => expect(composer().value).toContain(fx.notes.promises[0]!.what));
+});
 
 it("recognizes owner names and aliases and leaves other people's or physical tasks in the notes", () => {
   const promise = meetingHandoffFixture().notes.promises[0]!;
@@ -91,22 +83,4 @@ it("recognizes owner names and aliases and leaves other people's or physical tas
   for (const who of ["민", "김민성", "지현"]) expect(canHandOff({ ...korean, who }, "박민성")).toBe(false);
   expect(canCalendar({ ...korean, who: "민성 팀장님", what: "Visit the office" }, "박민성")).toBe(true);
   expect(canCalendar({ ...korean, who: "미정" }, "박민성")).toBe(true);
-});
-
-it("detaches the promise when the user starts an unrelated run", async () => {
-  const fx = meetingHandoffFixture();
-  const view = openMeeting(fx);
-  fireEvent.click((await screen.findAllByRole("button", { name: en.meetingArcaIt }))[0]!);
-  await screen.findByRole("region", { name: en.newRun });
-  fireEvent.click(screen.getByRole("button", { name: en.newRun }));
-  const form = within(screen.getByRole("region", { name: en.newRun }));
-  const draft = form.getByRole<HTMLTextAreaElement>("textbox", { name: en.talkToArca });
-  expect(draft.value).toBe("");
-  fireEvent.change(form.getByLabelText(en.project), { target: { value: "different-project" } });
-  fireEvent.input(draft, { target: { value: "A separate task" } });
-  fireEvent.click(form.getByRole("button", { name: en.send }));
-  await waitFor(() => expect(fx.runs.size).toBe(1));
-  view.unmount();
-  openMeeting(fx);
-  await waitFor(() => expect(screen.getAllByRole("button", { name: en.meetingArcaIt })).toHaveLength(2));
 });

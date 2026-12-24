@@ -15,8 +15,7 @@ const statusLabels = {
 
 const alertStates = new Set(["error", "accountChanged", "openBrowser", "retrySignOut", "signOutWhileSaving"]);
 
-// Swift's My card: the ProfileCardTitle heading over an inset identity block.
-// The sign-in states and actions below are the native account behavior, plus
+// Who is signed in, with the native sign-in states and actions below, plus
 // the Electron profile editor: the cloud row loads first, and only a loaded
 // row can be edited, so a failed load can never save blanks over it.
 export function Account({ signIn, relay, cloudProfile, saveCloudProfile, onProfileSaved }: {
@@ -74,18 +73,15 @@ export function Account({ signIn, relay, cloudProfile, saveCloudProfile, onProfi
   }
 
   return (
-    <section className="swift-profile-card">
-      <h2 className="swift-profile-card-title"><Icon name="card" /><span>{t("profileUi.myCard")}</span></h2>
-      <div className="swift-profile-inset">
-        <div className="swift-profile-inset-identity">
-          <span className="swift-profile-avatar swift-profile-avatar--card" aria-hidden="true">{name.trim().charAt(0).toUpperCase()}</span>
-          <span className="swift-profile-inset-stack">
-            <span className="swift-profile-inset-name">{name}</span>
-            {identity && <span className="swift-profile-inset-detail">{identity.email}</span>}
-            {headline !== "" && <span className="swift-profile-inset-detail">{headline}</span>}
-            {company !== "" && <span className="swift-profile-inset-detail">{company}</span>}
-          </span>
-        </div>
+    <section className="swift-profile-section">
+      <div className="account-card">
+        <span className="account-card-avatar" aria-hidden="true">{name.trim().charAt(0).toUpperCase()}</span>
+        <span className="account-card-text">
+          <strong>{name}</strong>
+          {identity && <span>{identity.email}</span>}
+          {headline !== "" && <span>{headline}</span>}
+          {company !== "" && <span>{company}</span>}
+        </span>
       </div>
       {state.status === "linked" ? (
         <>
@@ -100,7 +96,7 @@ export function Account({ signIn, relay, cloudProfile, saveCloudProfile, onProfi
             </div>
           )}
           {fields !== null && (
-            <form className="swift-profile-section profile-editor" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+            <form className="profile-editor" onSubmit={(event) => { event.preventDefault(); void save(); }}>
               <label className="profile-editor-field">
                 <span>{t("profileUi.profileName")}</span>
                 <input value={fields.displayName} maxLength={120} autoComplete="name"

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { ChatThread } from "../data/contract";
-import { cardTier, chipOrder, groupThreads, keyBetween, planReorder, sectionOrder, sortCards } from "../data/threadSections";
+import { cardTier, groupThreads, isMainThread, keyBetween, planReorder, projectOrder, sectionOrder, sortCards, titledMainThread } from "../data/threadSections";
 import { canSnooze, hasUnseenCompletion, hasUnseenFailure, isSnoozed, needsAttention, threadStatus } from "../data/threadStatus";
 
 const at = "2026-12-03T09:00:00Z";
@@ -41,7 +41,7 @@ it("snoozes until the wake time and wakes early when the thread asks for the per
   expect(canSnooze(row("a", { status: "running" }))).toBe(true);
 });
 
-it("lays threads out as one card list: waiting on the person, working, pinned, then newest, with Snoozed and Settled apart", () => {
+it("lays threads out as one list: waiting on the person, working, pinned, then newest, with the main chat and the shelves apart", () => {
   const now = Date.parse("2026-12-03T12:00:00Z");
   const groups = groupThreads([
     row("pinned", { pinned: true, updatedAt: "2026-12-01T08:00:00Z" }),
@@ -54,13 +54,22 @@ it("lays threads out as one card list: waiting on the person, working, pinned, t
     row("child", { projectId: "p", lineage: { parentThreadId: "later", relationshipToParent: "subagent", rootThreadId: "later" } }),
     row("side", { projectId: "p", lineage: { parentThreadId: "later", relationshipToParent: null, rootThreadId: "later", sideChat: true } }),
     row("loose", { updatedAt: "2026-12-03T09:00:00Z" }),
-    row("main", { title: "메인 관제" }),
+    row("main", { isMain: true }),
+    row("arca-briefings", { updatedAt: "2026-12-01T09:00:00Z" }),
   ], now);
-  expect(groups.system.map(({ id }) => id)).toEqual(["main"]);
+  expect(groups.main?.id).toBe("main");
   expect(groups.cards.map(({ id }) => id)).toEqual(["ask", "work", "pinned", "later", "loose", "plain"]);
   expect(groups.snoozed.map(({ id }) => id)).toEqual(["snoozed"]);
-  expect(groups.settled.map(({ id }) => id)).toEqual(["settled"]);
+  expect(groups.settled.map(({ id }) => id)).toEqual(["settled", "arca-briefings"]);
   expect(sectionOrder(groups)).toEqual(["main", "ask", "work", "pinned", "later", "loose", "plain"]);
+});
+
+it("knows the main chat by the daemon's mark, and its old title only to hand the choice over", () => {
+  expect(isMainThread(row("a", { isMain: true }))).toBe(true);
+  expect(isMainThread(row("a", { title: "메인 관제" }))).toBe(false);
+  const rows = [row("old", { title: "메인 관제", archived: true }), row("other", { title: "Main controls" }), row("mine", { title: "메인 관제 (work)" })];
+  expect(titledMainThread(rows)?.id).toBe("mine");
+  expect(titledMainThread(rows.slice(0, 2))).toBeUndefined();
 });
 
 it("orders pinned cards by the engine's pin keys, keyed rows first", () => {
@@ -69,10 +78,10 @@ it("orders pinned cards by the engine's pin keys, keyed rows first", () => {
   expect(cardTier(row("a", { status: "running", pinned: true }))).toBe(1);
 });
 
-it("orders project chips pinned first, then by the newest thread in each", () => {
+it("orders projects pinned first, then by the newest thread in each", () => {
   const projects = [{ id: "a" }, { id: "b" }, { id: "c", pinned: true }, { id: "d" }];
   const threads = [row("1", { projectId: "a", updatedAt: "2026-12-01T00:00:00Z" }), row("2", { projectId: "b", updatedAt: "2026-12-03T00:00:00Z" })];
-  expect(chipOrder(projects, threads).map(({ id }) => id)).toEqual(["c", "b", "a", "d"]);
+  expect(projectOrder(projects, threads).map(({ id }) => id)).toEqual(["c", "b", "a", "d"]);
 });
 
 it("makes a key strictly between two others", () => {
@@ -103,4 +112,10 @@ it("plans the fewest key writes for a move and leaves a correct order behind", (
   expect([...final].sort()).toEqual(final);
   expect(final.every(Boolean)).toBe(true);
   expect(planReorder(rows, "a", "a", "after", keyOf)).toEqual([]);
+});
+
+it("keeps the old briefings in History even when the list says they are empty", () => {
+  const groups = groupThreads([row("arca-briefings", { empty: true }), row("draft", { empty: true })]);
+  expect(groups.settled.map((thread) => thread.id)).toEqual(["arca-briefings"]);
+  expect(groups.cards).toEqual([]);
 });

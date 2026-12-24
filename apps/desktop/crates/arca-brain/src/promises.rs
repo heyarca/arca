@@ -531,6 +531,47 @@ impl BrainStore {
         })
     }
 
+    /// Correct what an open or snoozed promise says. The wording is no state, so
+    /// the promise keeps its id, deadline, history and head sequence.
+    pub fn correct_promise_action(
+        &self,
+        commit: &Commit,
+        promise_id: &str,
+        action: &str,
+    ) -> Result<WriteOutcome<Promise>, BrainError> {
+        let action = action.trim();
+        if action.is_empty() {
+            return Err(BrainError::Invalid(
+                "promise action must not be empty".to_string(),
+            ));
+        }
+        self.with_tx(|tx, context| {
+            let current = fetch_promise_tx(tx, promise_id)?
+                .ok_or_else(|| BrainError::NotFound(format!("promise {promise_id}")))?;
+            if !matches!(current.status, PromiseStatus::Open | PromiseStatus::Snoozed) {
+                return Err(BrainError::InvalidTransition(
+                    "a closed promise keeps its wording".to_string(),
+                ));
+            }
+            if current.action == action {
+                return Ok(WriteOutcome::existing(current));
+            }
+            if self.record_commit_tx(tx, context, commit)?.replayed {
+                return Ok(WriteOutcome::existing(current));
+            }
+            tx.execute(
+                "UPDATE promises SET action = ?2 WHERE id = ?1",
+                params![promise_id, action],
+            )?;
+            context.touch(&current.promisor_id);
+            context.touch(&current.beneficiary_id);
+            Ok(WriteOutcome::fresh(Promise {
+                action: action.to_owned(),
+                ..current
+            }))
+        })
+    }
+
     /// Edit a promise's deadline. Due fields live on the history row, so the
     /// edit is a transition that keeps the status and writes the new due
     /// fields, again under `expected_seq`. `None` explicitly removes the

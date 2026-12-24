@@ -147,29 +147,34 @@ function ReasoningControl({ levels, current, onPick, t }: { levels: Option[]; cu
   </div>;
 }
 
-export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSelection, owner = "local" }: {
+export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSelection, onPicked, owner = "local" }: {
   data: DesktopData; threadId: string | null; thread?: ChatThread; open: boolean; onOpenChange: (open: boolean) => void;
   /** What the next turn should run on, in the contract's ChatSelection shape. */
   onSelection?: (selection: ChatSelection | undefined) => void;
+  /** The model the person picked here themselves, while it can run: at once, and again when the chat opens. */
+  onPicked?: (pick: { provider: string; model: string; allowMetered: boolean }) => void;
   /** Whose chat this is: a usage-billed route is allowed per owner. */
   owner?: string;
 }) {
   const { t } = useLanguage();
   const [providers, setProviders] = useState<ProviderModels[] | null>(null);
-  const [choice, setChoice] = useState<ModelChoice | null>(() => readChoice(owner, threadId));
+  // A choice belongs to one chat of one owner: in the frame a switch takes, it is not the next chat's.
+  const scope = JSON.stringify([owner, threadId]);
+  const [held, setHeld] = useState(() => ({ scope, choice: readChoice(owner, threadId) }));
+  const choice = held.scope === scope ? held.choice : readChoice(owner, threadId);
   const [favourites, setFavourites] = useState<string[]>(() => read(FAVOURITES_KEY, []));
   const [rail, setRail] = useState<string>("favourites");
   const [query, setQuery] = useState("");
   const wrapper = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
-  useEffect(() => { setChoice(readChoice(owner, threadId)); }, [owner, threadId]);
+  useEffect(() => { setHeld({ scope, choice: readChoice(owner, threadId) }); }, [scope, owner, threadId]);
   // A new chat started in a project picks up that project's default model.
   useEffect(() => {
     if (threadId) return;
-    const again = () => setChoice(readChoice(owner, null));
+    const again = () => setHeld({ scope, choice: readChoice(owner, null) });
     window.addEventListener("arca:new-chat-model", again);
     return () => window.removeEventListener("arca:new-chat-model", again);
-  }, [owner, threadId]);
+  }, [scope, owner, threadId]);
   // The engine can start after the first paint, so an empty or failed read is retried when the
   // picker opens and when the window regains focus.
   const [refresh, setRefresh] = useState({ background: false });
@@ -222,6 +227,10 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
     onSelection?.(resolved ? { provider: resolved.provider.id, model: resolved.model.id, reasoningLevel: resolved.reasoning?.id,
       speed: resolved.speed?.id, accessMode: resolved.access, ...(resolved.allowMetered ? { allowMetered: true } : {}) } : undefined);
   }, [onSelection, resolved?.provider.id, resolved?.model.id, resolved?.reasoning?.id, resolved?.speed?.id, resolved?.access, resolved?.allowMetered]);
+  const own = resolved && resolved.provider.id === choice?.provider && resolved.model.id === choice.model ? resolved : null;
+  useEffect(() => {
+    if (own) onPicked?.({ provider: own.provider.id, model: own.model.id, allowMetered: own.allowMetered });
+  }, [onPicked, scope, own?.provider.id, own?.model.id, own?.allowMetered]);
   // ⌘⇧M opens the picker and ⌘⇧E steps the effort to the next level (T3). An IME or the terminal keeps its keys.
   const levels = resolved?.model.reasoning ?? [];
   const cycle = () => {
@@ -255,7 +264,7 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
     const allowMetered = provider && model && !canSelectAutomatically(model.name, provider.subscription);
     const merged: ModelChoice = { ...(choice?.provider === next.provider && choice.model === next.model ? choice : {}), ...next,
       allowMetered, allowedBy: allowMetered ? owner : undefined };
-    setChoice(merged);
+    setHeld({ scope, choice: merged });
     write(choiceKey(threadId), merged);
   }
   function toggleFavourite(key: string) {
@@ -281,9 +290,10 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
     window.addEventListener("pointerdown", onPointer);
     return () => { window.removeEventListener("keydown", onKey, true); window.removeEventListener("pointerdown", onPointer); };
   });
-  const summary = resolved ? baseName(resolved.model.name) : t("modelPickerNone");
+  // The list is read from the engine, which may still have to start.
+  const summary = resolved ? baseName(resolved.model.name) : t(providers === null ? "loading" : "modelPickerNone");
   const billing = resolved ? billingOf(resolved.provider, resolved.model.name) : null;
-  // The model, then which AI runs it and how it is paid for (a subscription, or an API key billed per use).
+  // The model, then which AI runs it and how it is paid for. The button itself says so only when it is not a subscription.
   const spoken = resolved ? [summary, resolved.reasoning && optionLabel(resolved.reasoning, t),
     `· ${resolved.provider.name}`, `· ${t(billing ? BILLING_KEYS[billing] : "modelBillingUnknown")}`].filter(Boolean).join(" ") : summary;
   const usageTooltip = t("modelBillingUsageTooltip");
@@ -294,7 +304,7 @@ export function ModelPicker({ data, threadId, thread, open, onOpenChange, onSele
         aria-label={`${t("modelPicker")}: ${spoken}`} title={usageRoute ? `${spoken}. ${usageTooltip}` : spoken} onClick={() => onOpenChange(!open)}>
         <ProviderLogo mark={selected?.provider.mark ?? null} size={14} />
         <span className="model-picker-summary">{summary}</span>
-        <span className="model-picker-billing" data-billing={billing ?? "unknown"}>{t(billing === "api" ? "modelBillingMeteredShort" : billing ? BILLING_KEYS[billing] : "modelBillingUnknownShort")}</span>
+        {resolved && billing !== "subscription" && (billing || resolved.provider.state !== "checking") && <span className="model-picker-billing">{t(billing === "api" ? "modelBillingMeteredShort" : billing ? BILLING_KEYS[billing] : "modelBillingUnknownShort")}</span>}
         <span className="model-picker-caret" aria-hidden="true"><Icon name="chevron" /></span>
       </button>
       {effortNote && <span className="usage-chip" role="status">{t("modelEffortNow").replace("{level}", effortNote)}</span>}

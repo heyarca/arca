@@ -1,57 +1,49 @@
-/* Threads that know about each other: the overlap banner, the main chat's thread map and the split card. */
-.overlap-banner { display: grid; gap: 6px; margin-bottom: 8px; }
-.overlap-row { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: start; gap: 4px 10px; padding: 9px 12px;
-  border: 1px solid color-mix(in srgb, var(--ember) 38%, var(--line2)); border-radius: var(--radius-md); background: color-mix(in srgb, var(--ember) 7%, var(--surface2));
-  color: var(--ink); font: 500 13px/1.45 var(--font); }
+/* Threads that know about each other: the overlap note above the composer, and the task and split cards. */
+.overlap-banner { display: grid; gap: 6px; }
+.overlap-row { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: start; gap: 4px 10px; padding: 9px 12px; border: 1px solid var(--line2); border-radius: var(--radius-md); color: var(--ink); font: 500 13px/1.45 var(--font); }
 .overlap-row > .icon { width: 16px; height: 16px; margin-top: 2px; color: var(--ember); }
 .overlap-row p { margin: 0; overflow-wrap: anywhere; }
 .overlap-actions { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px 14px; }
-.overlap-actions button, .thread-map-head, .thread-map-rows button { border: 0; background: transparent; color: var(--ink); cursor: pointer; font: inherit; padding: 0; }
-.overlap-actions button { text-decoration: underline; text-underline-offset: 3px; }
-.overlap-actions button:first-child { color: #c2461f; font-weight: 650; }
+.overlap-actions button { border: 0; padding: 0; background: transparent; color: var(--ink); font: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .overlap-actions button:disabled { opacity: .5; cursor: default; }
-.overlap-note { margin: 0 0 8px; color: var(--mute); font: 500 12.5px/1.4 var(--font); }
+.overlap-note { margin: 0; padding-inline: 4px; color: var(--mute); font: 400 13px/18px var(--font); }
 
-.thread-map { margin-bottom: 8px; border: 1px solid var(--line2); border-radius: var(--radius-md); background: var(--surface2); font: 500 13px/1.4 var(--font); }
-.thread-map-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; width: 100%; padding: 8px 12px; text-align: start; }
-.thread-map-head strong { font-weight: 650; margin-inline-end: 2px; }
-.thread-map-head > .icon { width: 12px; height: 12px; margin-inline-start: auto; color: var(--mute); transition: transform .2s ease; }
-.thread-map-head[aria-expanded="true"] > .icon { transform: rotate(90deg); }
-.map-chip { padding: 1px 8px; border-radius: 999px; background: var(--surface); color: var(--dim); font-size: 12px; }
-.map-chip[data-status="overlap"] { color: #c2461f; }
-.thread-map-rows { display: grid; gap: 2px; margin: 0; padding: 0 6px 6px; list-style: none; max-height: 168px; overflow: auto; }
-.thread-map-rows button { display: grid; grid-template-columns: 8px minmax(0, 1fr); align-items: center; gap: 0 8px; width: 100%; padding: 5px 6px; border-radius: 10px; text-align: start; }
-.thread-map-rows button:hover, .thread-map-rows button:focus-visible { background: var(--surface); }
-.thread-map-rows button:focus-visible { outline: 2px solid var(--ember); outline-offset: -2px; }
-.map-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mute); }
-.map-dot[data-status="working"] { background: var(--live); }
-.map-dot[data-status="blocked"] { background: #e8a317; }
-.map-dot[data-status="overlap"] { background: var(--ember); }
-.map-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.map-meta { grid-column: 2; color: var(--mute); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.map-run { display: grid; padding: 5px 6px 5px 22px; }
+/* Work a reply handed off, under that reply: an outline, quieter than the words above it. */
+.task-cards { display: grid; justify-items: start; gap: 6px; }
+.task-card { display: flex; align-items: center; gap: 10px; width: min(100%, 340px); padding: 10px 14px; border: 1px solid var(--line2); border-radius: var(--radius-md); background: transparent; color: var(--ink); font: 500 15px/20px var(--font); text-align: start; }
+button.task-card:hover { background: color-mix(in srgb, var(--surface) 60%, transparent); }
+.task-card > .icon { flex: 0 0 14px; width: 14px; height: 14px; margin-inline-start: auto; color: var(--mute); }
+.task-emoji { flex: 0 0 auto; font-size: 20px; line-height: 24px; }
+.task-text { display: grid; gap: 1px; min-width: 0; }
+.task-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-text strong { font-weight: 500; }
+.task-state { color: var(--mute); font: 400 13px/18px var(--font); font-variant-numeric: tabular-nums; }
+/* The same dot as in the sidebar: grey while it works, orange when it waits for the person, red when it failed. */
+.task-state i { display: inline-block; width: 6px; height: 6px; margin-inline-end: 7px; border-radius: 50%; background: var(--mute); vertical-align: 1px; }
+.task-card[data-status="needsYou"] .task-state i { background: var(--ember); }
+.task-card[data-status="failed"] .task-state i { background: var(--rec); }
+.task-card[data-status="done"] .task-state i, .task-card[data-status="stopped"] .task-state i { display: none; }
+.task-card[data-status="needsYou"] .task-state, .task-card[data-status="failed"] .task-state { color: var(--ink); }
 
-.split-card { width: min(100%, 560px); margin-top: 6px; padding: 14px; border-radius: 20px 20px 20px 6px; background: var(--surface); color: var(--ink); font: 500 14px/20px var(--font); }
-.split-card h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding-inline: 4px; font: 650 16px/22px var(--font); }
-.split-card h3 .icon { width: 16px; height: 16px; color: var(--ember); }
-.split-card ol { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; counter-reset: part; }
-.split-card li { display: grid; gap: 2px; padding: 9px 12px 9px 38px; border-radius: 12px; background: var(--bg); position: relative; counter-increment: part; }
-.split-card li::before { content: counter(part); position: absolute; left: 10px; top: 9px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px;
-  background: var(--surface2); color: var(--dim); font: 650 12px/1 var(--font); }
-.split-card li[data-status="done"]::before { background: var(--live); color: #fff; }
-.split-card li[data-status="failed"]::before { background: var(--rec); color: #fff; }
+.split-card { width: min(100%, 560px); padding: 14px 16px; border: 1px solid var(--line2); border-radius: var(--radius-md); color: var(--ink); font: 500 14px/20px var(--font); }
+.split-card h3 { margin: 0 0 12px; font: 600 15px/20px var(--font); }
+.split-card ol { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; counter-reset: part; }
+.split-card li { display: grid; gap: 2px; padding-inline-start: 24px; position: relative; counter-increment: part; }
+.split-card li::before { content: counter(part); position: absolute; inset: 0 auto auto 0; color: var(--mute); font: 500 14px/20px var(--font); font-variant-numeric: tabular-nums; }
+.split-card li[data-status="failed"] .split-status { color: var(--o1); }
 .split-part-head { display: flex; align-items: baseline; gap: 8px; }
 .split-status { color: var(--mute); font-size: 12px; }
 .split-card li p { margin: 0; color: var(--dim); font-size: 13px; overflow-wrap: anywhere; }
 .split-meta { color: var(--mute); font-size: 12px; overflow-wrap: anywhere; }
-.split-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 10px; }
+.split-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 14px; }
 .split-actions small { color: var(--mute); font-size: 12px; }
 
-.chat-note { display: grid; gap: 4px; width: min(100%, 560px); padding: 10px 12px; border: 1px dashed var(--line2); border-radius: 14px; background: var(--surface2); color: var(--ink); font: 500 13px/1.45 var(--font); }
-.chat-note > span { color: var(--mute); font-size: 12px; font-weight: 600; }
-.chat-note[data-kind="result"] { border-color: color-mix(in srgb, var(--live) 50%, var(--line2)); }
+.chat-note { display: grid; gap: 4px; width: min(100%, 560px); padding: 10px 14px; border: 1px solid var(--line2); border-radius: var(--radius-md); color: var(--ink); font: 400 13px/1.45 var(--font); }
+.chat-note > span { color: var(--mute); font-size: 12px; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .overlap-row, .split-card, .chat-note { animation: captain-in .28s cubic-bezier(.2, .9, .3, 1.15) both; }
+  .overlap-row, .task-card, .split-card, .chat-note { animation: captain-in .28s cubic-bezier(.2, .9, .3, 1.15) both; }
+  .task-card[data-status="running"] .task-state i { animation: task-pulse 1.8s ease-in-out infinite; }
 }
+@keyframes task-pulse { 50% { opacity: .35; } }
 @keyframes captain-in { from { opacity: 0; transform: translateY(4px) scale(.985); } }

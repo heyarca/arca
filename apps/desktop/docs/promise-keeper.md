@@ -22,8 +22,7 @@ once, word for word. Open asks stay visible until kept, deferred with a reason, 
 - **Store**: the existing `arca-brain` promise ledger (`add_promise`, `set_promise_state`, `promise_history`). An ask is a
   promise with promisor = Arca (one stable entity, kind person/agent, display "Arca"), beneficiary = me. It carries the
   thread id, the user message id, the exact quote, a short "done when" line, and an optional due date. Commit keys derive
-  from thread + message + index, so a replay never duplicates. Insights promise counts and the Quests panel pick these up
-  for free.
+  from thread + message + index, so a replay never duplicates. The Quests panel picks these up for free.
 - **Capture**: after `turns::send` accepts a user message in a project/scratch thread (not Briefings, not phone-declined
   paths), a background task calls `turns::toolless` with a strict JSON prompt: split the message into asks
   `[{action, doneWhen, due|null, quote}]`; chit-chat and questions answered in one reply yield `[]`. Max 8 asks per message.
@@ -40,12 +39,12 @@ once, word for word. Open asks stay visible until kept, deferred with a reason, 
   "끝냈으면 근거(테스트 결과·파일·링크)를 붙이고, 못 하면 이유를 적어 주세요." At most one automatic follow-up per user
   message; after that, open asks just stay open and visible. A setting (Settings → Chat, default on) turns the automatic
   follow-up off. Never on a phone-started run, never while an approval/question is pending, never on an interrupted or
-  failed run (those show the asks as still open).
+  failed run (those show the asks as still open). Never in the main chat: work it hands off is judged by the worker's
+  report when that work ends, and Arca comes back with the result by itself ([agent loop](agent-loop.md)).
 - **Survives summarization**: open asks live in the brain DB, and the follow-up re-sends them verbatim, so context
   compaction cannot erase them.
 - **Comes back**: the Quests panel lists Arca's open asks across threads (newest first, due first), click opens the thread.
   An ask with a due date that passes while open fires the existing chat alert once.
-- **Metric**: Insights shows "지킨 약속" = kept / (kept + dropped-by-timeout-or-open past due) for Arca-owed asks.
 
 ## Out of scope (now)
 

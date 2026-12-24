@@ -1,26 +1,40 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
-import { Chat } from "../screens/Chat";
-import { LanguageProvider } from "../strings/language";
+import { App } from "../App";
 import { catalogs } from "../strings/catalog";
 import type { ChatThread } from "../data/contract";
-import { fixtureData } from "./fixtures";
+import { fixtureData, startOnAgent } from "./fixtures";
 
 const labels = catalogs.en;
 const at = "2026-12-01T09:00:00Z";
-const thread: ChatThread = { id: "a", title: "Overlay chat", createdAt: at, updatedAt: at,
-  messages: [{ id: "a1", role: "assistant", markdown: "Transcript body", createdAt: at }] };
+const chat = (id: string, title: string, more: Partial<ChatThread> = {}): ChatThread => ({ id, title, createdAt: at, updatedAt: at,
+  messages: [{ id: `${id}-1`, role: "assistant", markdown: `Body of ${title}`, createdAt: at }], ...more });
 
-it("puts the conversation header inside the scrolling transcript so messages pass behind it", async () => {
-  const data = fixtureData({ listChatThreads: async () => [thread], readChatThread: async () => thread });
-  render(<LanguageProvider><Chat data={data} /></LanguageProvider>);
-  fireEvent.click(await screen.findByRole("button", { name: "Overlay chat" }));
-  const body = await screen.findByText("Transcript body");
-  const transcript = body.closest("article")!;
-  const back = screen.getByRole("button", { name: labels.back });
-  const header = back.closest("header")!;
-  // The header scrolls with the transcript instead of sitting above it as an opaque bar.
-  expect(transcript.contains(header)).toBe(true);
-  expect(header.textContent).toContain(labels.newChat);
-  expect(header.textContent).toContain(labels.product);
+it("names Arca above the main chat, and another chat by its title with the way back", async () => {
+  startOnAgent();
+  const threads = [chat("main", "What is open?", { isMain: true }), chat("site", "Fix the site", { projectId: "p" }), chat("plain", "Weekend plan", { projectId: "scratch" })];
+  render(<App data={fixtureData({
+    listChatThreads: async () => threads, readChatThread: async (id) => threads.find((thread) => thread.id === id)!,
+    listProjects: async () => [{ id: "p", title: "beta-site", workspaceRoot: "/work/beta-site" }], listFiles: async () => ({ entries: [], truncated: false }),
+  })} />);
+  const header = async (body: string) => {
+    const article = (await screen.findByText(body)).closest("article")!;
+    // The header scrolls with the transcript instead of sitting above it as an opaque bar.
+    return within(article.querySelector("header")!);
+  };
+  const main = await header("Body of What is open?");
+  expect(main.getByRole("heading").textContent).toBe(labels.product);
+  expect(main.queryByRole("button", { name: labels.back })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Fix the site" }));
+  const site = await header("Body of Fix the site");
+  expect(site.getByRole("heading").textContent).toBe("Fix the site");
+  expect(site.getByRole("button", { name: labels.fileBrowser })).toBeTruthy();
+
+  // A chat without a project has no folder of the person's to browse.
+  fireEvent.click(screen.getByRole("button", { name: "Weekend plan" }));
+  const plain = await header("Body of Weekend plan");
+  expect(plain.queryByRole("button", { name: labels.fileBrowser })).toBeNull();
+  fireEvent.click(plain.getByRole("button", { name: labels.back }));
+  expect(await screen.findByText("Body of What is open?")).toBeTruthy();
 });

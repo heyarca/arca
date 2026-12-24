@@ -3,7 +3,6 @@ import type { ChatThread, DesktopData } from "../data/contract";
 import { useLanguage } from "../strings/language";
 import { CheckpointPanel } from "./CheckpointPanel";
 import { GitCard } from "./GitCard";
-import { Icon } from "./Icon";
 
 /// What the agent changed in this thread: files with +/- counts, the patch on demand, and the
 /// folder in an editor or Finder.
@@ -28,7 +27,6 @@ export function ChangedFiles({ data, thread, folder, onOpenFile, onViewDiff, onS
     <div className={showFiles ? "changed-files" : undefined} role={showFiles ? "region" : undefined} aria-label={showFiles ? t("changedFiles") : undefined}>
       {showFiles && <>
       <div className="changed-head">
-        <Icon name="edit" />
         <b>{t("changedFiles")}</b>
         {files.length > 0 && <><span className="changed-count">{t("changedFilesCount").replace("{count}", String(files.length))}</span>
         <span className="add">{`+${add}`}</span><span className="del">{`−${del}`}</span></>}

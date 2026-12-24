@@ -14,7 +14,7 @@ import { isBlankNote, SAVE_MS, SETTLE_MS, useNoteAutosave } from "../data/useMyN
 import { MemoryWiki } from "../screens/MemoryWiki";
 import { catalogs } from "../strings/catalog";
 import type { StringKey } from "../strings/catalog";
-import { fixtureData } from "./fixtures";
+import { fixtureData, startOnAgent } from "./fixtures";
 
 const en = catalogs.en;
 const t = (key: StringKey) => en[key];
@@ -184,15 +184,17 @@ describe("autosave", () => {
 describe("⌘I", () => {
   const at = "2026-12-04T09:00:00Z";
   const thread = { id: "c1", title: "Chat", createdAt: at, updatedAt: at, messages: [] } as ChatThread;
-  it("opens a blank note in Memory from anywhere, with the cursor in it", async () => {
+  it("opens a blank note in the Wiki from anywhere, with the cursor in it", async () => {
     const { api } = notesApi();
+    startOnAgent();
     render(<App data={fixtureData({ myNotes: api, listChatThreads: async () => [thread] })} />);
-    await screen.findByRole("navigation", { name: en.primaryNavigation });
+    await screen.findByRole("textbox", { name: en.talkToArca });
     fireEvent.keyDown(window, { key: "i", code: "KeyI", metaKey: true });
     const prose = await screen.findByRole("textbox", { name: en.memoryMyNote });
     await waitFor(() => expect(prose.contains(document.activeElement) || prose === document.activeElement).toBe(true));
     expect(screen.getByRole("tab", { name: en.memoryMine, selected: true })).toBeTruthy();
-    expect(screen.getByRole("button", { name: en.memory, current: "page" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: en.notetaker, current: "page" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: en.libraryUiWiki }).getAttribute("aria-current")).toBe("true");
   });
 
   it("is a no-op while a Korean IME composes, and absent when the build keeps no notes", async () => {

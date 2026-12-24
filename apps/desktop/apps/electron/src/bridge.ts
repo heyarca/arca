@@ -7,8 +7,7 @@ export type ArcaAppInfo = { version: string; platform: NodeJS.Platform; buildSha
 // the paths after it are exactly the daemon's /v3 routes. The base URL points
 // at the shell's loopback proxy, which injects the caller secret: the bearer
 // never crosses this bridge, and null means the proxy is not up yet.
-/** `chatOnly`: no harnessd config, so the bundled chat daemon serves everything (it has no run routes). */
-export type HarnessEndpointInfo = { baseUrl: string; chatBaseUrl?: string; chatOnly?: boolean };
+export type HarnessEndpointInfo = { baseUrl: string; chatBaseUrl?: string };
 
 export type ArcaBridge = {
   agentSessions?: NonNullable<import("../../desktop/src/data/contract").DesktopData["agentSessions"]>;
@@ -44,6 +43,8 @@ export type ArcaBridge = {
   pickFolder(): Promise<string | null>;
   // Whether the microphone is allowed; asks macOS the first time. Recording starts only after this is true.
   microphoneAccess(): Promise<boolean>;
+  // A recording started, paused or ended, wherever that was asked for; the returned function unsubscribes.
+  onRecordingChanged(listener: () => void): () => void;
   // Local notes for Memory: an Obsidian vault read in the main process (read-only, never uploaded).
   notes: import("../../desktop/src/data/notes").NotesData & {
     saveHighlight?(id: string, quote: string): Promise<void>;

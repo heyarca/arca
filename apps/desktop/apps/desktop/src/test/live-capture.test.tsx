@@ -78,6 +78,18 @@ it("warns that only the microphone is captured while the recording runs", async 
   expect(screen.queryByText(labels.recordErrorSystemAudio)).toBeNull();
 });
 
+it("says that the microphone has no sound first, on the card and on the live page", async () => {
+  const api = apiWith([]);
+  const { props, view } = library({ api, recording: liveStatus({ systemAudio: false, microphoneSilent: true }) });
+  const card = await screen.findByRole("button", { name: new RegExp(labels.libraryUiRecordingNow) });
+  fireEvent.click(card);
+  const hints = (place: HTMLElement) => within(place).queryAllByRole("status").map((hint) => hint.textContent);
+  expect(hints(card.parentElement!)).toEqual([labels.recordMicrophoneSilent, labels.libraryUiMicOnly]);
+  expect(hints(screen.getByRole("article"))).toEqual([labels.recordMicrophoneSilent, labels.recordErrorSystemAudio]);
+  view.rerender(<LocalLibrary {...props} recording={liveStatus({ systemAudio: true, microphoneSilent: false })} />);
+  expect(screen.queryAllByRole("status")).toEqual([]);
+});
+
 it("shows live text with provisional wording apart from the final lines", async () => {
   const api = apiWith([]);
   library({ api, recording: liveStatus() });
@@ -127,6 +139,25 @@ it("leaves no live text behind once the recording stops", async () => {
   expect(screen.queryByRole("button", { name: new RegExp(labels.libraryUiRecordingNow) })).toBeNull();
   expect(screen.queryByText("Synthetic spoken line")).toBeNull();
   expect(screen.queryByText("Still hearing this")).toBeNull();
+});
+
+it("keeps the live page while the microphone is opened again and while the recording is being saved", async () => {
+  const api = apiWith([]);
+  const { props, view } = library({ api, recording: liveStatus() });
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(labels.libraryUiRecordingNow) }));
+  const show = (phase: LiveRecordingStatus["phase"]) => {
+    const recording = liveStatus({ phase });
+    view.rerender(<LocalLibrary {...props} recording={recording} recordingControl={controlFake(recording)} />);
+    return within(screen.getByRole("article"));
+  };
+  let stage = show("recovering");
+  expect(stage.getByText(new RegExp(labels.recordBadgeRecovering))).toBeTruthy();
+  expect(stage.getByRole("button", { name: labels.recordResume })).toBeTruthy();
+  stage = show("stopping");
+  expect(stage.getByText(new RegExp(labels.recordBadgeStopping))).toBeTruthy();
+  expect((stage.getByRole("button", { name: labels.recordStop }) as HTMLButtonElement).disabled).toBe(true);
+  // The meeting does not exist before it is saved, so nothing may ask for it yet.
+  expect(api.detail).not.toHaveBeenCalled();
 });
 
 it("opens the stopped meeting where its live page was", async () => {
@@ -230,13 +261,17 @@ it("keeps typed notes local unless this recording opts into note generation", as
     library({ api, recording: liveStatus() });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     fireEvent.click(screen.getByRole("button", { name: new RegExp(labels.libraryUiRecordingNow) }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    // The question comes with the first word.
+    expect(screen.queryByText(labels.meetingDraftPrivacy)).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: labels.meetingDraftTitle }), { target: { value: "note" } });
     expect(screen.getByText(labels.meetingDraftPrivacy)).toBeTruthy();
     const optin = screen.getByRole("checkbox", { name: labels.meetingDraftInclude }) as HTMLInputElement;
     expect(optin.checked).toBe(false);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     fireEvent.click(optin);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(draft.save).toHaveBeenCalledWith("capture-1", "", true);
+    expect(draft.save).toHaveBeenCalledWith("capture-1", "note", true);
   } finally { vi.useRealTimers(); }
 });
 
@@ -266,7 +301,7 @@ it("keeps the saved draft read-only until a failed read succeeds on retry", asyn
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     const box = screen.getByRole("textbox", { name: labels.meetingDraftTitle }) as HTMLTextAreaElement;
     expect(box.disabled).toBe(true);
-    expect((screen.getByRole("checkbox", { name: labels.meetingDraftInclude }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByRole("checkbox", { name: labels.meetingDraftInclude })).toBeNull();
     expect(screen.getByRole("alert").textContent).toContain(labels.meetingDraftLoadError);
     draft.read.mockImplementation(async () => stored);
     fireEvent.click(screen.getByRole("button", { name: labels.meetingRetry }));

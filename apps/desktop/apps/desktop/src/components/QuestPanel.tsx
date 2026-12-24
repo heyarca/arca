@@ -1,23 +1,16 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { ChatAsk, ChatProvider, DesktopData } from "../data/contract";
-import { nativeHarnessData } from "../data/harness";
-import type { HarnessData, RunListItem, RunState } from "../data/harness";
-import { hasMemory, isOverdue, openOwnerPromises } from "../data/memory";
-import { samples } from "../data/samples";
-import { isChatTurnInProgress, type useChat } from "../data/useChat";
+import { MeetingHandoffContext } from "../data/meetingHandoff";
+import { hasMemory, isOverdue, isOwnersPromise, openOwnerPromises } from "../data/memory";
+import type { MemoryPromise } from "../data/memory";
 import { useMemoryIndex } from "../data/useMemoryIndex";
 import { pollWhileVisible } from "../data/visiblePolling";
 import { useLanguage } from "../strings/language";
 import { locale, type StringKey } from "../strings/catalog";
 import { Icon } from "./Icon";
-import { runStateKey } from "./runs/labels";
-import { Sample } from "./Sample";
-import { SwiftGlyph } from "./SwiftGlyph";
 import "../styles/quest-panel.css";
 
-const NEEDS_YOU: readonly RunState[] = ["awaitingApproval", "needsReconciliation", "failed"];
-const WORKING: readonly RunState[] = ["accepted", "queued", "running"];
 const USAGE_LABELS: ReadonlyMap<string, StringKey> = new Map([
   ["Session", "questUsageSession"],
   ["Weekly", "questUsageWeekly"],
@@ -25,24 +18,16 @@ const USAGE_LABELS: ReadonlyMap<string, StringKey> = new Map([
   ["Monthly credit limit", "questUsageMonthlyCredits"],
 ]);
 const STORAGE_KEY = "arcaQuestPanel";
+/** How long a checked promise can be unchecked before it is written: the ledger never reopens a closed one. */
+const CHECK_MS = 4000;
 
 function readOpen() {
-  try { return localStorage.getItem(STORAGE_KEY) !== "closed"; } catch { return true; }
+  try { return localStorage.getItem(STORAGE_KEY) === "open"; } catch { return false; }
 }
 
-function runningThreads({ threads, detail, selectedId, busy }: ReturnType<typeof useChat>) {
-  const listed = Array.isArray(threads) ? threads : [];
-  const selected = detail ?? listed.find(thread => thread.id === selectedId);
-  const workers = listed.filter(thread => thread.id !== selectedId && isChatTurnInProgress(thread));
-  if (selected && (busy || isChatTurnInProgress(selected))) workers.unshift(selected);
-  return workers;
-}
-
-export function QuestPanel({ data, harness = nativeHarnessData, chat, onOpenActions, onOpenChat, onOpenPromise }: {
+/** Beside the chat, opened from its corner: the promises still open, what Arca took on, and what is left of each AI plan. */
+export function QuestPanel({ data, onOpenChat, onOpenPromise }: {
   data: DesktopData;
-  harness?: Pick<HarnessData, "listRuns">;
-  chat: ReturnType<typeof useChat>;
-  onOpenActions: () => void;
   onOpenChat: (id: string) => void;
   onOpenPromise: (id: string) => void;
 }) {
@@ -50,35 +35,14 @@ export function QuestPanel({ data, harness = nativeHarnessData, chat, onOpenActi
   const [open, setOpen] = useState(readOpen);
   const memory = open && hasMemory(data) ? data : null;
   const { index, failed: memoryFailed } = useMemoryIndex(memory);
+  const ownerName = useContext(MeetingHandoffContext)?.ownerName ?? null;
+  // A promise becomes overdue without a change to the index, so the order follows the clock too.
+  const [minute, setMinute] = useState(() => Date.now());
+  useEffect(() => open ? pollWhileVisible(() => setMinute(Date.now()), 60_000) : undefined, [open]);
+  // Other people's promises pile up in the index, and a streaming reply renders this panel over and over.
+  const promises = useMemo(() => index ? openOwnerPromises(index, new Date(minute), ownerName) : [], [index, ownerName, minute]);
   const [providers, setProviders] = useState<ChatProvider[]>([]);
-  const [runs, setRuns] = useState<RunListItem[] | "error" | null>(null);
-  const [attempt, setAttempt] = useState(0);
   const [asks, setAsks] = useState<ChatAsk[]>([]);
-  const { loadThreads } = chat;
-  useEffect(() => {
-    if (!open) return;
-    return pollWhileVisible(() => { void loadThreads(); }, 10000, false);
-  }, [open, loadThreads]);
-  useEffect(() => {
-    if (!open) return;
-    let current = true;
-    let reading = false;
-    const load = async () => {
-      if (reading) return;
-      reading = true;
-      try {
-        const items = await harness.listRuns();
-        if (current) setRuns(items);
-      } catch {
-        if (current) {
-          console.warn("Arca Quests could not read the run list.");
-          setRuns(previous => previous ?? "error");
-        }
-      } finally { reading = false; }
-    };
-    const stop = pollWhileVisible(() => { void load(); }, 10000);
-    return () => { current = false; stop(); };
-  }, [open, harness, attempt]);
   // What the person asked Arca in chat and is still open, a due date first.
   useEffect(() => {
     const read = data.listOpenAsks;
@@ -119,119 +83,94 @@ export function QuestPanel({ data, harness = nativeHarnessData, chat, onOpenActi
     setOpen(next);
     try { localStorage.setItem(STORAGE_KEY, next ? "open" : "closed"); } catch { /* per-viewer convenience only */ }
   }
-  const list = Array.isArray(runs) ? runs : [];
-  const needsYou = list.filter(({ run }) => NEEDS_YOU.includes(run.state));
-  const workers = list.filter(({ run }) => WORKING.includes(run.state));
-  const threads = runningThreads(chat);
-  const now = new Date();
-  const promises = index ? openOwnerPromises(index, now) : [];
-  const count = promises.length + needsYou.length;
-  const visiblePromises = promises.slice(0, needsYou.length ? 4 : 5);
-  const visibleRuns = needsYou.slice(0, 5 - visiblePromises.length);
-  const showSample = !memory || (index && !index.entries.length && !index.promises.length
-    && !index.decisions.length && !index.memoryCount);
+  const now = new Date(minute);
+  const newHere = index && !index.entries.length && !index.promises.length && !index.decisions.length && !index.memoryCount;
   const usage = providers.filter(provider => provider.authStatus === "authenticated").flatMap(provider => {
     const windows = provider.usageWindows?.filter(window => !window.resetsAt || Date.parse(window.resetsAt) > now.getTime());
     return windows?.length ? [{ provider, windows }] : [];
   });
   const percent = new Intl.NumberFormat(locale[lang], { style: "percent", maximumFractionDigits: 1 });
-  if (!open) {
-    return <section className="quest-panel" data-open="false" aria-label={t("quests")}>
-      <button type="button" className="quest-toggle" onClick={toggle} aria-expanded="false" aria-label={t("questShow")} title={t("questShow")}>
-        <Icon name="sidebarRight" />{count + asks.length > 0 && <span className="quest-count">{count + asks.length}</span>}
-      </button>
-    </section>;
-  }
+  if (!open) return <button type="button" className="icon-button subtle quest-toggle" onClick={toggle} aria-expanded="false"
+    aria-label={t("questShow")} title={t("questShow")}><Icon name="sidebarRight" /></button>;
   return (
-    <section className="quest-panel" data-open="true" aria-label={t("quests")}>
+    <section className="quest-panel" aria-label={t("quests")}>
       <header className="quest-header">
         <h2>{t("quests")}</h2>
         <button type="button" className="icon-button subtle" onClick={toggle} aria-expanded="true" aria-label={t("questHide")} title={t("questHide")}><Icon name="sidebarRight" /></button>
       </header>
-      <QuestSection title={t("questToday")} count={count}
-        action={<button type="button" className="text-button" onClick={onOpenActions}>{t("questAll")}</button>}>
-        {count > 0 && <ul className="quest-items">
-          {visiblePromises.map(promise => {
-            const overdue = isOverdue(promise, now);
-            return <li key={promise.id}>
-              <button type="button" className="quest-item" onClick={() => onOpenPromise(promise.id)}>
-                <span className="quest-check"><SwiftGlyph name={overdue ? "alert" : "checklist"} /></span>
-                <span className="quest-item-text"><span className="quest-item-title">{promise.action}</span>
-                  <span className="quest-item-meta" data-overdue={overdue || undefined}>
-                    {t(overdue ? "memoryOverdue" : promise.promisorId === index?.ownerId ? "memoryIOwe" : "memoryOwedToMe")}
-                  </span></span>
-              </button>
-            </li>;
-          })}
-          {visibleRuns.map(({ run, title }) => <li key={run.runId}>
-            <button type="button" className="quest-item" onClick={onOpenActions}>
-              <span className="quest-check" aria-hidden="true"><SwiftGlyph name={run.state === "failed" ? "alert" : "mail"} /></span>
-              <span className="quest-item-text"><span className="quest-item-title">{title || t(runStateKey[run.state])}</span>
-                <span className="quest-item-meta">{t(runStateKey[run.state])}</span></span>
-            </button>
-          </li>)}
-        </ul>}
-        {count === 0 && showSample && Array.isArray(runs) && <Sample hint={t("questSampleHint")} label={t("questToday")}>
-          <div className="quest-item">
-            <span className="quest-check"><SwiftGlyph name="checklist" /></span>
-            <span className="quest-item-text"><span className="quest-item-title">{samples(lang).day.promise}</span>
-              <span className="quest-item-meta">{t("memoryIOwe")}</span></span>
-          </div>
-        </Sample>}
-        {count === 0 && !showSample && Array.isArray(runs) && index && <p className="quest-note">{t("questTodayEmpty")}</p>}
-        {count === 0 && (runs === null || (memory && !index && !memoryFailed)) && <p className="quest-note" role="status">{t("loading")}</p>}
-        {memoryFailed && <p className="quest-note">{t("memoryUnavailable")}</p>}
-        {runs === "error" && <button type="button" className="text-button" onClick={() => setAttempt(n => n + 1)}>{t("tryAgain")}</button>}
+      <QuestSection title={t("questToday")}>
+        {promises.length > 0 && <QuestItems limit={5}>{promises.map(promise => <PromiseItem key={promise.id} promise={promise} overdue={isOverdue(promise, now)}
+          mine={index !== null && isOwnersPromise(index, promise, ownerName)} complete={data.completePromise} onOpen={() => onOpenPromise(promise.id)} />)}</QuestItems>}
+        {!memory || memoryFailed ? <p className="quest-note">{t("memoryUnavailable")}</p>
+          : !index ? <p className="quest-note" role="status">{t("loading")}</p>
+            : promises.length === 0 && <p className="quest-note">{t(newHere ? "questTodayNew" : "questTodayEmpty")}</p>}
       </QuestSection>
-      {asks.length > 0 && <QuestSection title={t("questAsks")} count={asks.length}>
-        <ul className="quest-items">{asks.slice(0, 6).map(ask => <li key={ask.id}>
+      {asks.length > 0 && <QuestSection title={t("questAsks")}>
+        <QuestItems limit={6}>{asks.map(ask => <li key={ask.id}>
           <button type="button" className="quest-item" onClick={() => onOpenChat(ask.threadId)}>
-            <span className="quest-check"><SwiftGlyph name={ask.overdue ? "alert" : "checklist"} /></span>
-            <span className="quest-item-text"><span className="quest-item-title">{ask.action}</span>
-              <span className="quest-item-meta" data-overdue={ask.overdue || undefined}>{t(ask.overdue ? "memoryOverdue" : "questAsksMeta")}</span></span>
+            <span className="quest-item-title">{ask.action}</span>
+            {ask.overdue && <span className="quest-item-meta" data-overdue="">{t("memoryOverdue")}</span>}
           </button>
-        </li>)}</ul>
+        </li>)}</QuestItems>
       </QuestSection>}
-      <QuestSection title={t("questWorkers")} count={workers.length + threads.length}>
-        {workers.length + threads.length === 0 ? runs === "error" ? null : <p className="quest-note">{runs === null ? t("loading") : t("questWorkersEmpty")}</p>
-          : <ul className="quest-items">
-            {threads.map((thread) => <li key={thread.id}><button type="button" className="quest-item" onClick={() => onOpenChat(thread.id)}>
-              <span className="quest-live" aria-hidden="true" />
-              <span className="quest-item-text"><span className="quest-item-title">{thread.title || t("newChat")}</span>
-                <span className="quest-item-meta">{t("threadRunning")}</span></span>
-            </button></li>)}
-            {workers.map(({ run, title }) => <li key={run.runId}><button type="button" className="quest-item" onClick={onOpenActions}>
-              <span className="quest-live" aria-hidden="true" data-state={run.state} />
-              <span className="quest-item-text"><span className="quest-item-title">{title || t(runStateKey[run.state])}</span>
-                <span className="quest-item-meta">{t(runStateKey[run.state])}</span></span>
-            </button></li>)}
-          </ul>}
-      </QuestSection>
-      {usage.length > 0 && <QuestSection title={t("questUsage")} count={null}>
-        <ul className="quest-items">{usage.map(({ provider, windows }) => <li className="quest-usage-provider" key={provider.id}>
-          <h4>{provider.name}</h4>
-          <dl>{windows.map(window => {
+      {usage.length > 0 && <QuestSection title={t("questUsage")}>
+        {usage.map(({ provider, windows }) => <dl className="quest-usage" key={provider.id} aria-label={provider.name}>
+          {windows.map((window, i) => {
             const label = USAGE_LABELS.get(window.label);
             return <div key={window.id}>
-            <dt>{label ? t(label) : window.label}</dt>
-            <dd>{t("questUsageRemaining").replace("{percent}", percent.format((100 - window.usedPercent) / 100))}</dd>
+              <dt>{i === 0 && <b>{provider.name}</b>}{label ? t(label) : window.label}</dt>
+              <dd>{t("questUsageRemaining").replace("{percent}", percent.format((100 - window.usedPercent) / 100))}</dd>
             </div>;
-          })}</dl>
-        </li>)}</ul>
+          })}
+        </dl>)}
       </QuestSection>}
     </section>
   );
 }
 
-function QuestSection({ title, count, action, children }: { title: string; count: number | null; action?: ReactNode; children: ReactNode }) {
-  return (
-    <section className="quest-section">
-      <div className="quest-section-header">
-        <h3>{title}</h3>
-        {count !== null && count > 0 && <span className="quest-count">{count}</span>}
-        {action}
-      </div>
-      {children}
-    </section>
-  );
+/** One promise: a check on the left closes it, the rest of the row opens its page. */
+function PromiseItem({ promise, overdue, mine, complete, onOpen }: {
+  promise: MemoryPromise; overdue: boolean; mine: boolean; complete: DesktopData["completePromise"]; onOpen: () => void;
+}) {
+  const { t } = useLanguage();
+  const [checked, setChecked] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const pending = useRef(false);
+  useEffect(() => {
+    if (!checked || !complete) return;
+    const write = () => {
+      if (!pending.current) return;
+      pending.current = false;
+      complete(promise.id).catch(() => { setChecked(false); setFailed(true); });
+    };
+    const timer = setTimeout(write, CHECK_MS);
+    // Leaving the panel writes a waiting check now rather than dropping it.
+    return () => { clearTimeout(timer); write(); };
+  }, [checked, complete, promise.id]);
+  return <li className="quest-promise" data-checked={checked || undefined}>
+    {complete ? <button type="button" className="quest-check" aria-pressed={checked} aria-label={t("todoCheck").replace("{title}", promise.action)}
+      title={t("todoCheck").replace("{title}", promise.action)}
+      onClick={() => { pending.current = !checked; setFailed(false); setChecked(!checked); }}><span>{checked && <Icon name="check" />}</span></button>
+      : <span className="quest-check"><span /></span>}
+    <button type="button" className="quest-item" onClick={onOpen}>
+      <span className="quest-item-title">{promise.action}</span>
+      <span className="quest-item-meta" data-overdue={failed || overdue || undefined} role={failed ? "alert" : undefined}>
+        {t(failed ? "todoFailed" : overdue ? "memoryOverdue" : mine ? "memoryIOwe" : "memoryOwedToMe")}
+      </span>
+    </button>
+  </li>;
+}
+
+function QuestSection({ title, children }: { title: string; children: ReactNode }) {
+  return <section className="quest-section"><h3>{title}</h3>{children}</section>;
+}
+
+/** The first `limit` rows, and the rest on request. */
+function QuestItems({ limit, children }: { limit: number; children: ReactNode[] }) {
+  const { t } = useLanguage();
+  const [all, setAll] = useState(false);
+  return <>
+    <ul className="quest-items">{all ? children : children.slice(0, limit)}</ul>
+    {!all && children.length > limit && <button type="button" className="text-button" onClick={() => setAll(true)}>{t("memoryShowMore")}</button>}
+  </>;
 }

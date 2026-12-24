@@ -76,11 +76,20 @@ it("keeps Plan mode on when a new chat switches between folder and worktree", as
     createChatThread: async (selection) => { created.push(selection as Record<string, unknown>); return { id: "n1", title: "x", createdAt: at, updatedAt: at, messages: [] }; },
   })} />);
   await newChatInProject("Alpha");
-  const plan = () => screen.getByRole("button", { name: labels.planMode });
-  fireEvent.click(plan());
+  // Off, it waits in the plus menu; on, the composer says so and a click turns it off again.
+  const plan = () => screen.queryByRole("button", { name: labels.planMode });
+  const turnOn = () => {
+    fireEvent.click(screen.getByRole("button", { name: labels.attachMenu }));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: new RegExp(`^${labels.planMode}`), checked: false }));
+  };
+  expect(plan()).toBeNull();
+  turnOn();
+  fireEvent.click(plan()!);
+  expect(plan()).toBeNull();
+  turnOn();
   fireEvent.click(screen.getByRole("radio", { name: labels.runInWorktree }));
   await waitFor(() => expect(screen.getByRole("radio", { name: labels.runInWorktree, checked: true })).toBeTruthy());
-  expect(plan().getAttribute("aria-pressed")).toBe("true");
+  expect(plan()?.getAttribute("aria-pressed")).toBe("true");
   fireEvent.input(field(), { target: { value: "plan the migration" } });
   fireEvent.click(screen.getByRole("button", { name: labels.send }));
   await waitFor(() => expect(created.length).toBe(1));

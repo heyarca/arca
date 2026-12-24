@@ -7,8 +7,8 @@ import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
 import "../styles/account-sheet.css";
 
-// Account, profile and settings in one sheet, opened from the bottom-left account row (and ⌘,).
-// This is the only way into Settings.
+// Account, profile and settings on one page over the workspace, opened from the bottom-left account row
+// (and ⌘,). This is the only way into Settings.
 export function AccountSheet({ data, section, signIn, relay, cloudProfile, reloadCloudProfile, onClose, onOpenPeople, onOpenLibrary, transcriptionOptions, skillProjectId }: {
   data: DesktopData;
   section: "profile" | "settings";
@@ -35,13 +35,11 @@ export function AccountSheet({ data, section, signIn, relay, cloudProfile, reloa
     return () => { window.removeEventListener("keydown", onKey); previous?.focus?.(); };
   }, [onClose]);
   return (
-    <div className="account-sheet-scrim" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div ref={panel} className="account-sheet" role="dialog" aria-modal="true" aria-label={t("account")} tabIndex={-1}>
-        <button type="button" className="icon-button account-sheet-close" onClick={onClose} aria-label={t("closeSheet")} title={t("closeSheet")}><Icon name="close" /></button>
-        <div className="account-sheet-body">
-          <Profile data={data} signIn={signIn} relay={relay} cloudProfile={cloudProfile} reloadCloudProfile={reloadCloudProfile}
-            initialSection={section} onOpenPeople={onOpenPeople} onOpenLibrary={onOpenLibrary} transcriptionOptions={transcriptionOptions} skillProjectId={skillProjectId} />
-        </div>
+    <div ref={panel} className="account-sheet" role="dialog" aria-modal="true" aria-label={t("account")} tabIndex={-1}>
+      <button type="button" className="icon-button subtle account-sheet-close" onClick={onClose} aria-label={t("closeSheet")} title={t("closeSheet")}><Icon name="close" /></button>
+      <div className="account-sheet-body">
+        <Profile data={data} signIn={signIn} relay={relay} cloudProfile={cloudProfile} reloadCloudProfile={reloadCloudProfile}
+          initialSection={section} onOpenPeople={onOpenPeople} onOpenLibrary={onOpenLibrary} transcriptionOptions={transcriptionOptions} skillProjectId={skillProjectId} />
       </div>
     </div>
   );

@@ -8,13 +8,13 @@
 .meeting-diagram-node[role="button"]:hover rect { fill: var(--surface3); }
 .meeting-diagram-node[role="button"]:focus-visible rect { stroke: var(--accent); stroke-width: 2; }
 .meeting-diagram-edge path { fill: none; stroke: var(--mute); stroke-width: 1.25; }
-.meeting-diagram-edge text { fill: var(--dim); font-size: 11px; paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+.meeting-diagram-edge text { fill: var(--dim); font-size: 11px; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
 .meeting-diagram-arrowhead { fill: var(--mute); }
 .meeting-diagram-dot { fill: var(--accent); }
 .meeting-diagram-group { fill: var(--dim); font-size: 12px; }
 .meeting-diagram-card .meeting-diagram-head { display: flex; align-items: center; gap: 12px; }
 .meeting-diagram-card .meeting-diagram-head h3 { flex: 1; min-width: 0; }
-.meeting-diagram-redraw { flex: 0 0 auto; border: 0; border-radius: 999px; padding: 6px 12px; background: var(--surface2); color: var(--dim); font: 500 13px/18px var(--font); cursor: pointer; }
+.meeting-diagram-redraw { flex: 0 0 auto; border: 0; padding: 0; background: none; color: var(--mute); font: 400 13px/18px var(--font); cursor: pointer; }
 .meeting-diagram-redraw:hover { color: var(--ink); }
 .meeting-diagram-scroll { overflow-x: auto; }
 /* The part of the note a node points at, briefly marked after the jump. */

@@ -1,8 +1,8 @@
-import type { HarnessData, RunSummary } from "../data/harness";
+import type { DesktopData } from "../data/contract";
 import type { LocalMeeting } from "../data/localMeetings";
 import { fixtureData, identity, snapshot } from "./fixtures";
 
-export function meetingHandoffFixture() {
+export function meetingHandoffFixture(extra: Partial<DesktopData> = {}) {
   const meeting: LocalMeeting = {
     id: "sample-meeting", createdAt: Date.UTC(2026, 11, 7, 1), phase: "complete", provider: null, model: null,
     durationMs: 720000, transcriptionMs: 1000, notesMs: 1000, error: null,
@@ -24,25 +24,7 @@ export function meetingHandoffFixture() {
       detail: async () => ({ meeting, downloaded: 0, total: 0 }),
       import: async () => "", retry: async () => "", automatic: async () => true, setAutomatic: async value => value,
     },
+    ...extra,
   });
-  const runs = new Map<string, RunSummary>();
-  const harness: HarnessData = {
-    listRuns: async () => Array.from(runs.values(), run => ({ run, title: null })),
-    createRun: async (projectId, _text, key) => {
-      const run = runs.get(key) ?? { projectId, runId: "run-" + runs.size, state: "queued", threadId: null,
-        lastEventSequence: 0, createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString() };
-      runs.set(key, run);
-      return run;
-    },
-    getRun: async id => {
-      const run = Array.from(runs.values()).find(item => item.runId === id);
-      if (!run) throw new Error("Missing fixture run");
-      return run;
-    },
-    subscribe: async () => () => {},
-    postMessage: async () => { throw new Error("unused"); },
-    stopRun: async () => { throw new Error("unused"); },
-    respondApproval: async () => { throw new Error("unused"); },
-  };
-  return { data, harness, runs, notes: meeting.notes! };
+  return { data, notes: meeting.notes! };
 }

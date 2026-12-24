@@ -1,10 +1,11 @@
-// Visual proof for Memory → Library → Recordings: the shared resizable split, a meeting note with
+// Visual proof for Notetaker → Recordings: the shared resizable split, a meeting note with
 // a table (theme ink, no fade) and its diagram, and the PDF attachment chip and preview. Synthetic
-// data only. Params: theme=light|dark, wiki, lang=en|ko, bullets (3–5 bullet TL;DR), share=ready|connect, audio (synthetic PCM playback). The page prints the PDF
+// data only. Params: theme=light|dark, wiki, lang=en|ko, bullets (3–5 bullet TL;DR), share=ready|connect, audio (synthetic PCM playback), live (a recording in progress). The page prints the PDF
 // through window.arcaPrintPdf when the capture script exposes it (Chromium's printToPDF, as Electron).
 import { createRoot } from "react-dom/client";
 import type { DiagramSpec, LocalDetail, LocalMeeting, LocalMeetings, MeetingSharing } from "../src/data/localMeetings";
 import type { PrintedPdf } from "../src/data/contract";
+import type { LiveRecordingStatus } from "../src/data/recording";
 import { AppearanceProvider } from "../src/design/appearance";
 import { LanguageProvider } from "../src/strings/language";
 import { Library } from "../src/screens/Library";
@@ -82,6 +83,9 @@ const api: LocalMeetings = {
 const print = (window as unknown as { arcaPrintPdf?: (html: string) => Promise<PrintedPdf> }).arcaPrintPdf;
 const tools = params.has("tools") ? recordingToolsFixture(meeting) : null;
 const data = fixtureData({ localMeetings: tools?.api ?? api, ...tools?.data, ...(print ? { printPdf: print } : {}) });
+const live: LiveRecordingStatus | undefined = params.has("live") ? { phase: "recording", elapsedMs: 312_000, sessionId: "live", recoverable: false, generation: 1, systemAudio: true,
+  live: { active: true, lines: [{ channel: "system", startMs: 288_000, endMs: 294_000, text: "Can we agree on the first owner today?" }, { channel: "mic", startMs: 296_000, endMs: 303_000, text: "Yes. I will send you the diagnosis by Friday." }],
+    provisional: [{ channel: "system", startMs: 304_000, endMs: 311_000, text: "Then I will introduce you on" }] } } : undefined;
 createRoot(document.getElementById("root")!).render(
-  <AppearanceProvider><LanguageProvider><Library data={data} relay={null} openProfile={() => {}} startWiki={params.has("wiki")} /></LanguageProvider></AppearanceProvider>,
+  <AppearanceProvider><LanguageProvider><Library data={data} relay={null} openProfile={() => {}} startWiki={params.has("wiki")} recording={live} /></LanguageProvider></AppearanceProvider>,
 );

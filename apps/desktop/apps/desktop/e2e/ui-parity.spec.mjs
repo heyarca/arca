@@ -16,31 +16,27 @@ async function snapshot(name) {
 
 it("keeps the Swift layout functional in both languages, appearances and window widths", async function () {
   this.timeout(120_000);
-  await $(".swift-chat").waitForDisplayed();
+  await $(".swiftLib").waitForDisplayed();
   await browser.setWindowSize(1440, 900);
-  await snapshot("native-signed-out-chat");
+  await snapshot("native-signed-out-notetaker");
   for (const language of ["en", "ko"]) {
     for (const appearance of ["light", "dark"]) {
       await browser.execute((lang, theme) => {
         window.localStorage.setItem("appLanguage", lang);
         window.localStorage.setItem("arcaAppearance", theme);
+        window.localStorage.removeItem("arca:lastSpot");
         window.location.hash = "";
       }, language, appearance);
       await $('[data-fixture="arca-e2e-ui-fixture"]').waitForExist({ reverse: true });
       log(`UI-PROOF route ${language} ${appearance}`);
       await browser.execute(() => { window.location.hash = "#ui-fixture"; });
-      await $('[data-fixture="arca-e2e-ui-fixture"] .chat-canvas').waitForDisplayed();
-      await $(".thread-rows .thread-row").waitForDisplayed();
-      await browser.setWindowSize(1440, 900);
-      await snapshot(`${language}-${appearance}-chat-empty-wide`);
-      await $(".thread-rows .thread-row").click();
-      await $("article.swift-chat-thread").waitForDisplayed();
-      await snapshot(`${language}-${appearance}-chat-thread-wide`);
+      // The app opens on the Notetaker; the sidebar is Notetaker, Agent.
+      await $('[data-fixture="arca-e2e-ui-fixture"] .swiftLib').waitForDisplayed();
       const nav = await $$(".primary-nav .nav-button");
-      await nav[1].click();
-      await $(".swiftLib").waitForDisplayed();
-      await snapshot(`${language}-${appearance}-library-wide`);
+      assert.equal(nav.length, 2, "The sidebar must hold exactly two places");
+      await browser.setWindowSize(1440, 900);
       await $("button.swiftLib-row").waitForDisplayed();
+      await snapshot(`${language}-${appearance}-notetaker-wide`);
       const meetings = await $$("button.swiftLib-row");
       assert.ok(meetings.length >= 2, "The synthetic library must contain both recordings");
       await meetings[0].click();
@@ -53,11 +49,14 @@ it("keeps the Swift layout functional in both languages, appearances and window 
       assert.ok(Math.abs(tabGeometry[0].y - tabGeometry[1].y) < 2, "Meeting tabs must share one horizontal row");
       assert.ok(tabGeometry[1].x >= tabGeometry[0].x + tabGeometry[0].width - 1, "Meeting tabs must not overlap");
       await snapshot(`${language}-${appearance}-meeting-wide`);
-      // Actions moved into the quest panel beside the chat ("All tasks").
-      await nav[0].click();
-      await $(".quest-panel .text-button").click();
-      await $(".actions-split").waitForDisplayed();
-      await snapshot(`${language}-${appearance}-actions-wide`);
+      const sides = await $$(".swiftLib-segment");
+      await sides[1].click();
+      await $(".memory-lib").waitForDisplayed();
+      await snapshot(`${language}-${appearance}-wiki-wide`);
+      // Agent opens the main chat, whichever chat was open last.
+      await nav[1].click();
+      await $("article.swift-chat-thread").waitForDisplayed();
+      await snapshot(`${language}-${appearance}-agent-wide`);
       // Profile and Settings open in the account sheet from the bottom-left account row.
       await $(".account-chip").click();
       await $(".account-sheet .swift-profile").waitForDisplayed();
@@ -78,19 +77,14 @@ it("keeps the Swift layout functional in both languages, appearances and window 
       assert.ok(loadedMasks.every(Boolean), "The packaged CSP must permit the actual mask assets");
       await snapshot(`${language}-${appearance}-profile-wide`);
       await $(".account-sheet-close").click();
-      for (const [index, name, selector] of [[2, "memory", ".memory-wiki"], [3, "insights", ".insights"], [4, "marketplace", ".insights"]]) {
-        await nav[index].click();
-        await $(selector).waitForDisplayed();
-        await snapshot(`${language}-${appearance}-${name}-wide`);
-      }
       await $(".account-chip").click();
       await $(".account-sheet .swift-profile").waitForDisplayed();
       await browser.setWindowSize(900, 700);
       await snapshot(`${language}-${appearance}-profile-compact`);
       await $(".account-sheet-close").click();
-      await nav[0].click();
+      await nav[1].click();
       await $(".chat-canvas").waitForDisplayed();
-      await snapshot(`${language}-${appearance}-chat-compact`);
+      await snapshot(`${language}-${appearance}-agent-compact`);
     }
   }
 });

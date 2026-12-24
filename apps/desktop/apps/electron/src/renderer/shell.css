@@ -1,14 +1,3 @@
 /* Electron has a native title bar outside the renderer. */
-:root .swift-shell .sidebar {
-  --sidebar-radius: 18px;
-  --sidebar-padding: 8px;
-  --sidebar-border: 1px;
-  padding: var(--sidebar-padding);
-  border-width: var(--sidebar-border);
-  border-radius: var(--sidebar-radius);
-}
-.swift-shell .primary-nav .nav-button {
-  width: 100%;
-  border-radius: calc(var(--sidebar-radius) - var(--sidebar-padding) - var(--sidebar-border));
-}
+:root .swift-shell .sidebar { padding-top: 8px; }
 .window-drag-strip { display: none; }

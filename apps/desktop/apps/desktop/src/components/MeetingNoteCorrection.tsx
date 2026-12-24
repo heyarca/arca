@@ -102,13 +102,13 @@ export function MeetingNoteCorrection({ api, detail, onSaved, settling }: {
     {undoReady && <button type="button" className="meeting-correction-open" disabled={settling} onClick={() => void undo()}>
       {t("meetingCorrectNoteUndo")}
     </button>}
-    {open && <dialog ref={modal} className="meeting-speaker-dialog meeting-correction-dialog"
+    {open && <dialog ref={modal} className="dialog dialog-form"
       aria-label={t("meetingCorrectNoteTitle")}
       onClose={() => { setOpen(false); setProposal(null); }}
       onCancel={(event) => { if (busy) event.preventDefault(); }}>
       <form onSubmit={(event) => { event.preventDefault(); void (proposal ? apply() : propose()); }}>
         <h3>{t("meetingCorrectNoteTitle")}</h3>
-        <p className="meeting-correction-hint">{t("meetingCorrectNoteHint")}</p>
+        <p>{t("meetingCorrectNoteHint")}</p>
         {!proposal && <label>{t("meetingCorrectNoteRequest")}
           <textarea ref={request} rows={3} value={draft} maxLength={4096} disabled={busy} autoComplete="off"
             onChange={(event) => setDraft(event.currentTarget.value)} />
@@ -121,11 +121,11 @@ export function MeetingNoteCorrection({ api, detail, onSaved, settling }: {
           </div>)}
         </div>}
         {notice && <p role={notice.error ? "alert" : "status"}>{t(notice.key)}</p>}
-        <div className="meeting-speaker-dialog-actions">
-          <button type="button" disabled={busy} onClick={close}>{t("cancel")}</button>
+        <div className="dialog-actions">
+          <button type="button" className="button" disabled={busy} onClick={close}>{t("cancel")}</button>
           {proposal
-            ? <button type="submit" className="meeting-speaker-save" disabled={busy}>{t("meetingCorrectNoteApply")}</button>
-            : <button type="submit" className="meeting-speaker-save" disabled={busy || !draft.trim()}>{t("meetingCorrectNotePropose")}</button>}
+            ? <button type="submit" className="button primary" disabled={busy}>{t("meetingCorrectNoteApply")}</button>
+            : <button type="submit" className="button primary" disabled={busy || !draft.trim()}>{t("meetingCorrectNotePropose")}</button>}
         </div>
       </form>
     </dialog>}

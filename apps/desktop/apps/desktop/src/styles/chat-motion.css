@@ -8,34 +8,31 @@
 .typing-eye--left { left: 34.4%; }
 .typing-eye--right { left: 62.7%; }
 
-.typing-bubble { display: inline-flex; align-items: center; gap: 4px; padding: 9px 12px; border-radius: 16px 16px 16px 6px; background: var(--surface); }
-.typing-bubble i { width: 6px; height: 6px; border-radius: 50%; background: var(--mute); opacity: .5; }
-
 .working-row { display: flex; align-items: center; gap: 8px; min-height: 36px; color: var(--mute); font: 500 13px/18px var(--font); }
 .swift-chat-thread > .working-row { width: min(100%, 680px); margin-inline: auto; }
-.working-label { color: var(--dim); }
 .working-clock { font-variant-numeric: tabular-nums; }
 
 /* The last line of a streaming reply fades in, so new words arrive softly. */
 .chat-bubble[data-streaming="true"] .arca-markdown { mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5em), rgb(0 0 0 / 45%)); }
 
-/* Work log (T3 style): compact rows between a request and its reply. */
-.work-log { display: grid; gap: 2px; width: min(100%, 640px); padding: 6px 10px; border-radius: 14px; border: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 60%, transparent); }
-.work-log-head { display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 0; border: 0; background: none; color: var(--dim); font: 600 12px/16px var(--font); text-align: start; cursor: pointer; }
-.work-log-head .work-chevron { transition: transform .2s ease; }
+/* Work log (T3 style): plain grey rows between a request and its reply. */
+.work-log { display: grid; gap: 1px; width: min(100%, 640px); padding-inline: 4px; }
+.work-log-head { display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 0; border: 0; background: none; color: var(--mute); font: 500 13px/18px var(--font); text-align: start; }
+.work-log-head:disabled { opacity: 1; }
+.work-log-head .work-chevron { display: grid; transition: transform .2s ease; }
+.work-chevron .icon { width: 12px; height: 12px; }
 .work-log-head[aria-expanded="true"] .work-chevron { transform: rotate(90deg); }
-.work-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 26px; color: var(--dim); font: 400 13px/18px var(--font); }
+.work-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 26px; color: var(--mute); font: 400 13px/18px var(--font); }
 .work-row > button.work-row-main { display: contents; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .work-row-icon { display: grid; place-items: center; width: 18px; height: 18px; color: var(--mute); }
 .work-row-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.work-row-text b { font-weight: 600; color: var(--ink); margin-inline-end: 6px; }
+.work-row-text b { font-weight: 500; color: var(--dim); margin-inline-end: 6px; }
 .work-row-text code { font: 400 var(--code-size, 12px)/18px var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); color: var(--dim); }
 .work-row-meta { display: inline-flex; align-items: center; gap: 6px; color: var(--mute); font: 400 12px/16px var(--font); font-variant-numeric: tabular-nums; }
-.work-row-meta .add { color: #2f9e5b; } .work-row-meta .del { color: #d64545; }
-.work-status { width: 7px; height: 7px; border-radius: 50%; background: var(--line2); }
-.work-status[data-status="running"], .work-status[data-status="pending"], .work-status[data-status="waiting"] { background: var(--ember); }
-.work-status[data-status="completed"] { background: #2f9e5b; }
-.work-status[data-status="failed"], .work-status[data-status="interrupted"], .work-status[data-status="cancelled"] { background: #d64545; }
+/* A step says nothing when it is done. */
+.work-status { display: none; width: 6px; height: 6px; border-radius: 50%; background: var(--mute); }
+.work-status:is([data-status="running"], [data-status="pending"], [data-status="waiting"], [data-status="failed"], [data-status="interrupted"], [data-status="cancelled"]) { display: block; }
+.work-status[data-status="failed"] { background: var(--rec); }
 .work-output { grid-column: 2 / -1; margin: 2px 0 6px; padding: 8px 10px; max-height: 180px; overflow: auto; border-radius: 10px; background: var(--surface2); color: var(--dim); font: 400 var(--code-size, 12px)/17px var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
 .work-detail { grid-column: 2 / -1; display: grid; gap: 4px; margin: 2px 0 6px; min-width: 0; }
 .work-detail .work-output { margin: 0; max-height: 320px; user-select: text; }
@@ -50,9 +47,6 @@
 @media (prefers-reduced-motion: no-preference) {
   .typing-eye { animation: eye-look 3.2s cubic-bezier(.45, 0, .55, 1) infinite, eye-blink 3.2s ease-in-out infinite; }
   .typing-eye--right { animation-delay: .03s; }
-  .typing-bubble i { animation: typing-dot 1.2s ease-in-out infinite; }
-  .typing-bubble i:nth-child(2) { animation-delay: .15s; }
-  .typing-bubble i:nth-child(3) { animation-delay: .3s; }
   .thread-messages > li[data-fresh="true"] { animation: bubble-in .42s cubic-bezier(.34, 1.36, .64, 1) both; }
   .thread-messages > li[data-fresh="true"][data-role="user"] { transform-origin: 100% 100%; }
   .thread-messages > li[data-fresh="true"][data-role="assistant"] { transform-origin: 0 100%; }
@@ -63,28 +57,23 @@
   0%, 18% { translate: 0 0; } 24%, 44% { translate: -38% -6%; } 50%, 70% { translate: 34% -2%; } 76%, 100% { translate: 0 0; }
 }
 @keyframes eye-blink { 0%, 86%, 100% { scale: 1 1; } 90% { scale: 1.08 .12; } 94% { scale: 1 1; } }
-@keyframes typing-dot { 0%, 60%, 100% { transform: translateY(0); opacity: .45; } 30% { transform: translateY(-3px); opacity: 1; } }
 @keyframes bubble-in { from { opacity: 0; transform: translateY(10px) scale(.96); } to { opacity: 1; transform: none; } }
 @keyframes fade-up { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
 /* Changed files and diff (T3's diff panel, inline). */
-.changed-files { width: min(100%, 680px); margin: 4px auto 12px; padding: 8px 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); font: 400 13px/18px var(--font); }
+.changed-files { width: min(100%, 680px); margin: 14px auto 12px; padding: 10px 14px; border: 1px solid var(--line2); border-radius: var(--radius-md); font: 400 13px/18px var(--font); }
 .changed-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--dim); }
 .changed-head b { color: var(--ink); font-weight: 600; }
-.changed-files .add { color: #2f9e5b; font-variant-numeric: tabular-nums; } .changed-files .del { color: #d64545; font-variant-numeric: tabular-nums; }
+.changed-files :is(.add, .del) { color: var(--mute); font-variant-numeric: tabular-nums; }
 .changed-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
-.changed-action { padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line2); background: var(--control); color: var(--ink); font: 500 12px/16px var(--font); }
-.changed-action:hover { background: var(--surface3); }
+.changed-action { padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line2); background: transparent; color: var(--ink); font: 500 12px/16px var(--font); }
+.changed-action:hover { background: var(--surface); }
 .changed-action.primary { border-color: transparent; color: var(--primaryGlyph); background: var(--primaryButton); }
 .changed-action.primary:hover:not(:disabled) { background: var(--primaryButton); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primaryGlyph) 24%, transparent); }
 .changed-list { display: grid; gap: 2px; margin: 6px 0 0; padding: 0; list-style: none; }
 .changed-list li { display: flex; gap: 8px; min-width: 0; }
 .changed-list code { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 400 var(--code-size, 12px)/18px var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); color: var(--dim); }
 .changed-note { margin: 6px 0 0; color: var(--mute); }
-.diff-view { margin: 8px 0 0; max-height: 360px; overflow: auto; padding: 8px 10px; border-radius: 10px; background: var(--surface2); font: 400 var(--code-size, 12px)/17px var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); white-space: pre; }
-.diff-view [data-line="add"] { color: #2f9e5b; background: color-mix(in srgb, #2f9e5b 10%, transparent); }
-.diff-view [data-line="del"] { color: #d64545; background: color-mix(in srgb, #d64545 10%, transparent); }
-.diff-view [data-line="hunk"] { color: var(--mute); }
 .runs-in { display: inline-flex; align-items: center; gap: 8px; color: var(--mute); font: 500 13px/18px var(--font); }
 .runs-in-block, .base-branch { display: grid; justify-items: center; gap: 8px; }
 .base-branch .git-branches { justify-content: center; max-height: 132px; overflow: auto; }
@@ -103,14 +92,14 @@
 .terminal-note { margin: 12px 14px; color: var(--mute); font: 400 13px/18px var(--font); }
 @media (prefers-reduced-motion: no-preference) { .terminal-panel { animation: fade-up .2s ease-out both; } }
 .changed-file-open { flex: 1; min-width: 0; display: flex; padding: 0; border: 0; background: none; text-align: start; cursor: pointer; }
-.changed-file-open code { color: var(--arca-markdown-link, var(--o1)); text-decoration: underline; text-underline-offset: 2px; }
+.changed-file-open:hover code { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
 
 .git-card { display: grid; gap: 8px; }
 .changed-files > .git-card { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
 .git-meta, .git-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .git-meta { color: var(--dim); overflow-wrap: anywhere; }
 .git-meta b { color: var(--ink); }
-.git-chip { padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line2); background: var(--control); color: var(--ink); font: 500 12px/16px var(--font); font-variant-numeric: tabular-nums; }
+.git-chip { color: var(--mute); font: 400 12px/16px var(--font); font-variant-numeric: tabular-nums; }
 .git-meta code { font-size: 12px; }
 .git-branch { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
 .git-branch::after { content: " ▾"; color: var(--mute); }

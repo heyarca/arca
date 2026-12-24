@@ -1,4 +1,4 @@
-use super::{CHANGED, LOST, PacketQueue, PacketWriter, ROUTE_CHECK_INTERVAL};
+use super::{CHANGED, LOST, PacketQueue, PacketWriter, ROUTE_CHECK_INTERVAL, routing};
 use crate::{AudioSource, CaptureGate, MicrophoneSource, PcmPacket, SourceEvent};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{ErrorKind, I24, SampleFormat, SizedSample};
@@ -16,11 +16,12 @@ impl AudioSource for CpalMicrophone {
         if self.stream.is_some() {
             return Err(io::Error::other("Microphone is already running"));
         }
+        routing::default_input()?;
         let device = cpal::default_host()
             .default_input_device()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "No default microphone"))?;
-        let id = device.id().map_err(io::Error::other)?;
-        let supported = device.default_input_config().map_err(io::Error::other)?;
+        let id = device.id().map_err(open_error)?;
+        let supported = device.default_input_config().map_err(open_error)?;
         let config = supported.config();
         let (queue, writer) = PacketQueue::new(gate);
         let stream = match supported.sample_format() {
@@ -36,7 +37,7 @@ impl AudioSource for CpalMicrophone {
                 ));
             }
         }
-        .map_err(io::Error::other)?;
+        .map_err(open_error)?;
         self.queue = Some(queue);
         self.stream = Some((stream, id, Instant::now()));
         Ok(())
@@ -47,7 +48,7 @@ impl AudioSource for CpalMicrophone {
             .stream
             .as_mut()
             .ok_or_else(|| io::Error::other("Microphone is not prepared"))?;
-        stream.play().map_err(io::Error::other)?;
+        stream.play().map_err(open_error)?;
         *checked = Instant::now();
         Ok(())
     }
@@ -99,12 +100,75 @@ where
                 });
             }
         },
-        move |error| match error.kind() {
-            ErrorKind::DeviceChanged
-            | ErrorKind::DeviceNotAvailable
-            | ErrorKind::StreamInvalidated => errors.interrupt(CHANGED),
-            _ => errors.interrupt(LOST),
+        move |error| {
+            if let Some(reason) = interruption(error.kind()) {
+                errors.interrupt(reason);
+            }
         },
         None,
     )
+}
+
+fn open_error(error: cpal::Error) -> io::Error {
+    let taken = routing::default_input().is_ok_and(routing::taken);
+    io::Error::new(
+        failure(error.kind(), taken),
+        format!("{:?}: {error}", error.kind()),
+    )
+}
+
+/// The kind a caller can explain: denied, busy, missing or simply failed.
+fn failure(kind: ErrorKind, taken: bool) -> io::ErrorKind {
+    match kind {
+        // Core Audio answers a start on a device another app holds with a permission error.
+        _ if taken => io::ErrorKind::ResourceBusy,
+        ErrorKind::DeviceBusy => io::ErrorKind::ResourceBusy,
+        ErrorKind::PermissionDenied => io::ErrorKind::PermissionDenied,
+        _ => io::ErrorKind::Other,
+    }
+}
+
+/// What an error on a running stream means for it, or nothing when the stream goes on.
+fn interruption(kind: ErrorKind) -> Option<u8> {
+    match kind {
+        // One late audio cycle on a busy Mac, or ordinary thread priority. The next buffer comes.
+        ErrorKind::Xrun | ErrorKind::RealtimeDenied => None,
+        ErrorKind::DeviceChanged | ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated => {
+            Some(CHANGED)
+        }
+        _ => Some(LOST),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_microphone_held_by_another_app_is_busy_and_not_denied() {
+        assert_eq!(
+            failure(ErrorKind::PermissionDenied, true),
+            io::ErrorKind::ResourceBusy
+        );
+        assert_eq!(
+            failure(ErrorKind::PermissionDenied, false),
+            io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            failure(ErrorKind::DeviceBusy, false),
+            io::ErrorKind::ResourceBusy
+        );
+        assert_eq!(
+            failure(ErrorKind::DeviceNotAvailable, false),
+            io::ErrorKind::Other
+        );
+    }
+
+    #[test]
+    fn an_overloaded_mac_does_not_end_the_recording() {
+        assert_eq!(interruption(ErrorKind::Xrun), None);
+        assert_eq!(interruption(ErrorKind::RealtimeDenied), None);
+        assert_eq!(interruption(ErrorKind::DeviceNotAvailable), Some(CHANGED));
+        assert_eq!(interruption(ErrorKind::BackendError), Some(LOST));
+    }
 }

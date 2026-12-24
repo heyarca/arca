@@ -29,7 +29,9 @@ async function proof(theme) {
     check();
   })`);
   const click = selector => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
-  const named = (selector, text) => js(`[...document.querySelectorAll(${JSON.stringify(selector)})].find(node => node.textContent.trim() === ${JSON.stringify(text)}).click()`);
+  // An item that explains itself in a second line is named by its label.
+  const name = "(node.getAttribute('aria-label') ?? node.textContent).trim()";
+  const named = (selector, text) => js(`[...document.querySelectorAll(${JSON.stringify(selector)})].find(node => ${name} === ${JSON.stringify(text)}).click()`);
   const key = (name, code) => contents.debugger.sendCommand("Input.dispatchKeyEvent", { type: "rawKeyDown", key: name, code: name, windowsVirtualKeyCode: code });
   const measure = name => js(`window.recordingFixtureEvents[${JSON.stringify(name)}]`);
   const shot = async name => {
@@ -44,15 +46,15 @@ async function proof(theme) {
   const context = () => js(`(() => { const row = document.querySelector('.meeting-list button');
     const { x, y } = row.getBoundingClientRect();
     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x + 24, clientY: y + 16 })); })()`);
-  const enabled = text => wait(`[...document.querySelectorAll('[role="menuitem"]')].some(node => node.textContent.trim() === ${JSON.stringify(text)} && node.getAttribute('aria-disabled') !== 'true')`);
+  const enabled = text => wait(`[...document.querySelectorAll('[role="menuitem"]')].some(node => ${name} === ${JSON.stringify(text)} && node.getAttribute('aria-disabled') !== 'true')`);
   try {
     assert.equal(win.isVisible(), false);
     contents.debugger.attach("1.3");
     await win.loadURL(`${url}&theme=${theme}`);
     await wait('document.querySelectorAll(".recording-tools-header-actions button").length === 3 && document.querySelector(".recording-audio-wave rect")');
     await js("document.fonts.ready.then(() => true)");
-    assert.deepEqual(await js('[...document.querySelectorAll(".recording-tools-header-actions button")].map(x => x.getBoundingClientRect().width)'), [43, 43, 43]);
-    assert.equal(await js('document.querySelector(".swiftLib-titlePill").textContent'), "Synthetic release handoff");
+    assert.deepEqual(await js('[...document.querySelectorAll(".recording-tools-header-actions button")].map(x => x.getBoundingClientRect().width)'), [32, 32, 32]);
+    assert.equal(await js('document.querySelector(".swiftLib-noteTitle").textContent'), "Synthetic release handoff");
     await shot("header");
     await click('[aria-label="Share notes"]');
     assert.match((await measure("shares"))[0], /Original synthetic summary\./);
@@ -87,10 +89,10 @@ async function proof(theme) {
 
     await click(selectTab);
     await click('[aria-label="Edit speaker: Microphone"]');
-    await wait('document.querySelector(".meeting-speaker-dialog[open]")');
+    await wait('document.querySelector(".dialog-form[open]")');
     await shot("speaker-edit");
     await contents.debugger.sendCommand("Input.insertText", { text: "Synthetic Alex" });
-    await click('.meeting-speaker-dialog button[type="submit"]');
+    await click('.dialog-form button[type="submit"]');
     await wait(`document.querySelector('[aria-label="Edit speaker: Synthetic Alex"]')`);
     assert.deepEqual(await measure("renames"), [["tools-ready", "speaker-v1", "source:mic", "Synthetic Alex"]]);
     await click('[aria-label="Seek to 0:02"]');
@@ -132,7 +134,7 @@ async function proof(theme) {
     assert.equal(await js(`document.querySelector('[aria-label="Share notes"]')`), null);
     await click(selectTab);
     await click(actions);
-    await enabled("Summarize again");
+    await enabled("Generate notes");
     await key("Escape", 27);
     await click(transcript);
     await enabled("Copy transcript");
@@ -146,9 +148,8 @@ async function proof(theme) {
     await click(transcript);
     await enabled("Copy transcript");
     assert.equal(await js(`(() => {
-      const title = document.querySelector('.swiftLib-titlePill').getBoundingClientRect();
       const menu = document.querySelector('[role=menu]').getBoundingClientRect();
-      return title.width > 75 && menu.left >= 8 && menu.right <= innerWidth - 8;
+      return menu.left >= 8 && menu.right <= innerWidth - 8;
     })()`), true);
     await shot("narrow-transcript");
     return { reads: await measure("reads"), asks: await measure("asks"), summaries: await measure("summaries"), renames: await measure("renames"), saves: saves.map(x => x.format), removed: await measure("removes") };

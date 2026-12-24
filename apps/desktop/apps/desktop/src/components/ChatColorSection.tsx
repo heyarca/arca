@@ -16,7 +16,7 @@ export function ChatColorSection({ compact = false }: { compact?: boolean }) {
     <section className="swift-profile-section color-section" data-compact={compact || undefined}>
       {!compact && <h2 className="swift-profile-section-header">{t("chatColor")}</h2>}
       <div className="color-preview" aria-hidden="true">
-        <ArcaPet size={compact ? "card" : "avatar"} />
+        <ArcaPet size="card" />
         <div className="color-preview-bubbles">
           <p className="color-preview-bubble">{t("chatColorPreviewAgent")}</p>
           <p className="color-preview-bubble" data-mine="">{t("chatColorPreviewMine")}</p>

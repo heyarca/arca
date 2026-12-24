@@ -1,6 +1,6 @@
 // The single import seam between the two desktop hosts. The Electron renderer
 // entry awaits `createElectronRuntime` before its first render and passes the
-// resulting data/harness/recording faces to the shared `App`; every Electron
+// resulting data/recording faces to the shared `App`; every Electron
 // screen therefore runs on the HTTP-backed implementations. Inside Tauri the
 // same module falls through to the shared Tauri IPC implementations, so the
 // same bundled code runs in both shells.
@@ -8,17 +8,15 @@
 import { browserData as nativeBrowserData } from "../../../desktop/src/data/browser";
 import type { BrowserData } from "../../../desktop/src/data/browser";
 import { desktopData } from "../../../desktop/src/data/contract";
-import { nativeHarnessData } from "../../../desktop/src/data/harness";
 import { recordingData } from "../../../desktop/src/data/recording";
 import type { ChatSelection, DesktopData } from "../../../desktop/src/data/contract";
-import type { HarnessData } from "../../../desktop/src/data/harness";
 import type { RecordingData } from "../../../desktop/src/data/recording";
 import type { ArcaBridge } from "../bridge";
-import { localMeetings, localCapture } from "./meetings";
+import { localMeetings, localCapture, meetingContext } from "./meetings";
 import { DaemonClient, createSseParser } from "./daemon";
 import { electronBrowserData } from "./electronBrowser";
 import { electronGmailMemory } from "./electronGmailMemory";
-import { electronAgentSkillLinks, electronBriefings, electronCalendarEvents, electronDesktopData, electronHarnessData, electronRecordingData } from "./electronData";
+import { electronAgentSkillLinks, electronBriefings, electronCalendarEvents, electronDesktopData, electronRecordingData } from "./electronData";
 import { DEFAULT_ARCA_ORIGIN, createElectronSignIn } from "./electronSignIn";
 import type { ElectronSignIn } from "./electronSignIn";
 
@@ -44,7 +42,7 @@ export interface ArcaElectronBridge {
   focusApp?: ArcaBridge["focusApp"];
   deviceRequest?: ArcaBridge["deviceRequest"];
   /// The proxy base URL, or null while the shell has not finished starting.
-  harnessEndpoint(): Promise<{ baseUrl: string; chatBaseUrl?: string; chatOnly?: boolean } | null>;
+  harnessEndpoint(): Promise<{ baseUrl: string; chatBaseUrl?: string } | null>;
   openExternal(url: string): Promise<void>;
   loadSignInRecord(): Promise<string | null>;
   saveSignInRecord(record: string): Promise<void>;
@@ -52,6 +50,7 @@ export interface ArcaElectronBridge {
   onLinked?(listener: () => void): () => void;
   pickFolder?: ArcaBridge["pickFolder"];
   microphoneAccess?: ArcaBridge["microphoneAccess"];
+  onRecordingChanged?: ArcaBridge["onRecordingChanged"];
   notes?: ArcaBridge["notes"];
   revealPath?: ArcaBridge["revealPath"];
   revealProject?: ArcaBridge["revealProject"];
@@ -82,7 +81,6 @@ function bridgeOf(explicit?: ArcaElectronBridge): ArcaElectronBridge {
 
 export interface ElectronRuntime {
   data: DesktopData;
-  harness: HarnessData;
   recording: RecordingData;
   signIn: ElectronSignIn;
   dispose(): void;
@@ -155,10 +153,18 @@ export async function createElectronRuntime(
     shell: { system: resolved.system, loginInTerminal: resolved.loginInTerminal, providerLogin: resolved.providerLogin, focusApp: resolved.focusApp, openExternal: (url) => resolved.openExternal(url), pickFolder: resolved.pickFolder, revealPath: resolved.revealPath, revealProject: resolved.revealProject, shareText: resolved.shareText, printPdf: resolved.printPdf },
     clipboard: { writeText: (text) => navigator.clipboard.writeText(text) },
   });
+  const context = local ? meetingContext(local) : null;
+  const readProfile = desktop.cloudProfile;
   const built: ElectronRuntime = {
     signIn,
     data: {
       ...desktop,
+      ...(context && readProfile ? { cloudProfile: async () => {
+        const profile = await readProfile();
+        const { state } = signIn.snapshot();
+        context.ownerName(profile?.displayName.trim() || (state.status === "linked" ? state.identity.name : null));
+        return profile;
+      } } : {}),
       // The Settings routes exist only on the bundled private-chat daemon.
       ...(local ? {} : { admin: undefined }),
       ...(appInfo ? { appInfo } : {}),
@@ -222,9 +228,8 @@ export async function createElectronRuntime(
       ...(local ? { gmailMemory: electronGmailMemory(local) } : {}),
 
     },
-    harness: electronHarnessData({ client, ownerGeneration: () => signIn.ownerGeneration(), chatOnly: endpoint.chatOnly === true }),
-    recording: local ? localCapture(local, () => signIn.ownerGeneration(), resolved.microphoneAccess) : electronRecordingData,
-    dispose: () => signIn.dispose(),
+    recording: local ? localCapture(local, () => signIn.ownerGeneration(), resolved.microphoneAccess, resolved.onRecordingChanged) : electronRecordingData,
+    dispose: () => { context?.dispose(); signIn.dispose(); },
   };
   runtime = built;
   return built;
@@ -253,10 +258,6 @@ export async function createElectronData(
 
 export function selectDesktopData(): DesktopData {
   return isElectronRuntime() ? electronRuntime().data : desktopData;
-}
-
-export function selectHarnessData(): HarnessData {
-  return isElectronRuntime() ? electronRuntime().harness : nativeHarnessData;
 }
 
 export function selectRecordingData(): RecordingData {

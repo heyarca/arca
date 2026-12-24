@@ -1,5 +1,7 @@
+use crate::joining::{JoiningAudio, Timing};
 use crate::lifecycle::{Event, Lifecycle, Phase, Snapshot};
-use crate::parts::{Channel, Part, PartStore, RecordingArtifacts, duration};
+use crate::opening::Opening;
+use crate::parts::{Part, PartStore, RecordingArtifacts, duration};
 use crate::session_fs::SessionDir;
 use crate::source::{
     AudioSource, CaptureGate, Clock, MicrophoneSource, SourceEvent, SystemAudioSource,
@@ -7,19 +9,28 @@ use crate::source::{
 use std::io;
 use std::time::Duration;
 
-const POLL_PACKETS_PER_CHANNEL: usize = 32;
-const SOURCE_STALL_TIMEOUT: Duration = Duration::from_secs(2);
+/// More than a source queues, so one poll catches up with everything heard so far.
+const POLL_PACKETS: usize = 1024;
+/// A microphone that was heard and then delivers nothing for this long is lost.
+const MICROPHONE_STALL: Duration = Duration::from_secs(2);
+/// The first frames may take longer. A Bluetooth headset has to switch to its call mode first.
+const FIRST_FRAMES: Duration = Duration::from_secs(5);
 
 /// Owns one recording. Call from a Rust worker, not an audio callback or the UI thread.
 /// The caller supplies a trusted parent directory and must be the session's only writer.
+///
+/// The microphone is the recording. System audio joins when it delivers, and nothing about it can
+/// delay, block or end the recording.
 pub struct Recording {
     lifecycle: Lifecycle,
     microphone: Box<dyn MicrophoneSource>,
-    system_audio: Option<Box<dyn SystemAudioSource>>,
+    system_audio: Option<JoiningAudio>,
     clock: Box<dyn Clock>,
     store: Option<PartStore>,
     sealed_frames: u64,
     active: Option<ActivePart>,
+    system_audio_issue: Option<io::Error>,
+    opening: Opening,
 }
 
 struct ActivePart {
@@ -27,7 +38,8 @@ struct ActivePart {
     gate: CaptureGate,
     armed_at: Duration,
     last_mic: Option<Duration>,
-    last_system: Option<Duration>,
+    /// System audio could not be written, so this part goes on without it.
+    microphone_only: bool,
 }
 
 impl Recording {
@@ -39,11 +51,13 @@ impl Recording {
         Self {
             lifecycle: Lifecycle::default(),
             microphone,
-            system_audio,
+            system_audio: system_audio.map(|source| JoiningAudio::new(source, Timing::default())),
             clock,
             store: None,
             sealed_frames: 0,
             active: None,
+            system_audio_issue: None,
+            opening: Opening::default(),
         }
     }
 
@@ -52,10 +66,42 @@ impl Recording {
             .active
             .as_ref()
             .map_or(0, |active| active.part.frames());
+        let over = matches!(
+            self.lifecycle.phase(),
+            Phase::Stopping | Phase::Finished | Phase::Failed
+        );
+        let system_audio = match (&self.system_audio, &self.active) {
+            _ if over => false,
+            (_, Some(active)) if active.microphone_only => false,
+            (Some(system), _) => system.delivering(),
+            (None, _) => false,
+        };
         Snapshot {
             phase: self.lifecycle.phase(),
             elapsed: duration(self.sealed_frames + active_frames),
+            system_audio,
+            microphone_silent: self
+                .active
+                .as_ref()
+                .is_some_and(|active| active.part.microphone_silent()),
         }
+    }
+
+    /// Whether there is a microphone to `poll`. Without one, `resume` opens it again.
+    pub fn is_open(&self) -> bool {
+        self.active.is_some()
+    }
+
+    /// For another thread, in case the microphone gets stuck while it opens.
+    pub fn opening(&self) -> Opening {
+        self.opening.clone()
+    }
+
+    /// Why the recording has no system audio, once per reason and without device names. For logs.
+    pub fn take_system_audio_issue(&mut self) -> Option<io::Error> {
+        self.system_audio_issue
+            .take()
+            .or_else(|| self.system_audio.as_ref()?.take_issue())
     }
 
     /// Starts capture in a prepared, held session directory. Writes go
@@ -83,41 +129,42 @@ impl Recording {
         Ok(artifacts)
     }
 
+    /// Writes what was heard since the last call. An error means the microphone is lost: what it
+    /// delivered is saved, and the caller may `resume` with whatever microphone there is now.
     pub fn poll(&mut self) -> io::Result<Snapshot> {
         let now = self.clock.now();
-        if let Some(active) = &mut self.active {
-            if let Some(issue) = active.drain(
-                self.microphone.as_mut(),
-                self.system_audio.as_deref_mut(),
-                now,
-            ) {
-                if matches!(issue.1, Break::Changed) {
-                    self.device_changed()?;
-                } else {
-                    self.seal_part(Some(issue))?;
-                }
-            } else {
-                let required = [
-                    Some(active.last_mic),
-                    self.system_audio.as_ref().map(|_| active.last_system),
-                ];
-                let last_required = required
-                    .iter()
-                    .flatten()
-                    .map(|at| at.unwrap_or(active.armed_at))
-                    .min()
-                    .expect("No required microphone");
-                if now.saturating_sub(last_required) >= SOURCE_STALL_TIMEOUT {
+        let Some(active) = &mut self.active else {
+            return Ok(self.snapshot());
+        };
+        let mut delivered = false;
+        let drained = drain(
+            self.microphone.as_mut(),
+            &mut active.part,
+            POLL_PACKETS,
+            &mut delivered,
+        );
+        if delivered {
+            active.last_mic = Some(now);
+        }
+        let (heard, armed_at) = (active.last_mic, active.armed_at);
+        self.join_system_audio();
+        match drained {
+            Err(Break::Changed) => self.device_changed()?,
+            Err(issue) => self.seal_part(Some(issue))?,
+            Ok(()) => {
+                let (since, limit) = match heard {
+                    Some(at) => (at, MICROPHONE_STALL),
+                    None => (armed_at, FIRST_FRAMES),
+                };
+                if now.saturating_sub(since) >= limit {
                     self.transition(Event::Recover)?;
                     self.seal_part(None)?;
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
-                        "A required audio source stopped delivering frames",
+                        "The microphone stopped delivering frames",
                     ));
                 }
-                if self.lifecycle.phase() != Phase::Recording
-                    && required.into_iter().flatten().all(|at| at.is_some())
-                {
+                if self.lifecycle.phase() != Phase::Recording && heard.is_some() {
                     self.transition(Event::Open)?;
                 }
             }
@@ -172,37 +219,37 @@ impl Recording {
 
     fn open_part(&mut self) -> io::Result<()> {
         let gate = CaptureGate::default();
-        let prepared = self.microphone.prepare(gate.clone()).and_then(|()| {
-            self.system_audio
-                .as_mut()
-                .map_or(Ok(()), |system| system.prepare(gate.clone()))
-        });
-        self.device_open_result(prepared)?;
-        let result = self
-            .store
-            .as_ref()
-            .expect("No recording store")
-            .new_part(self.system_audio.is_some());
+        self.open_microphone(|microphone| microphone.prepare(gate.clone()))?;
+        let result = self.store.as_ref().expect("No recording store").new_part();
         let part = self.fail_on_error(result)?;
-        // Start the tap before the mic in case the OS defers system consent until start.
-        let started = self
-            .system_audio
-            .as_mut()
-            .map_or(Ok(()), |system| system.start())
-            .and_then(|()| self.microphone.start());
-        self.device_open_result(started)?;
+        self.open_microphone(|microphone| microphone.start())?;
         self.active = Some(ActivePart {
             part,
             gate: gate.clone(),
             armed_at: self.clock.now(),
             last_mic: None,
-            last_system: None,
+            microphone_only: false,
         });
         gate.open();
+        // Only now. Opening system audio may wait for a person, and Core Audio has held up every
+        // microphone that started after a waiting tap.
+        if let Some(system) = &mut self.system_audio {
+            system.start();
+        }
         Ok(())
     }
 
-    fn device_open_result(&mut self, result: io::Result<()>) -> io::Result<()> {
+    fn open_microphone(
+        &mut self,
+        step: impl FnOnce(&mut dyn MicrophoneSource) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.opening.begin();
+        let result = step(self.microphone.as_mut());
+        if !self.opening.finish() {
+            return self.fail_on_error(Err(io::Error::other(
+                "Given up while the microphone was opening",
+            )));
+        }
         if result.is_err() {
             self.stop_sources();
             self.transition(Event::Recover)?;
@@ -210,44 +257,46 @@ impl Recording {
         result
     }
 
-    fn seal_part(&mut self, mut issue: Option<(Channel, Break)>) -> io::Result<()> {
+    /// Called right after the microphone was drained, so both end at the same moment.
+    fn join_system_audio(&mut self) {
+        let (Some(system), Some(active)) = (&mut self.system_audio, &mut self.active) else {
+            return;
+        };
+        let stretches = system.read();
+        if !active.microphone_only
+            && let Err(error) = active.part.join(stretches)
+        {
+            active.microphone_only = true;
+            self.system_audio_issue = Some(error);
+        }
+    }
+
+    fn seal_part(&mut self, issue: Option<Break>) -> io::Result<()> {
         self.stop_sources();
-        let Some(mut active) = self.active.take() else {
+        let issue = match (issue, &mut self.active) {
+            (None, Some(active)) => drain(
+                self.microphone.as_mut(),
+                &mut active.part,
+                usize::MAX,
+                &mut false,
+            )
+            .err(),
+            // A source error has consumed its contiguous prefix. Do not write packets after it.
+            (issue, _) => issue,
+        };
+        self.join_system_audio();
+        let Some(active) = self.active.take() else {
             return Ok(());
         };
-        for (channel, source) in [
-            (
-                Channel::Microphone,
-                Some(self.microphone.as_mut() as &mut dyn AudioSource),
-            ),
-            (
-                Channel::SystemAudio,
-                self.system_audio
-                    .as_mut()
-                    .map(|s| s.as_mut() as &mut dyn AudioSource),
-            ),
-        ] {
-            // A source error has consumed its contiguous prefix. Do not write
-            // packets after that error, but independently save the other track.
-            if issue.as_ref().is_some_and(|(failed, _)| *failed == channel) {
-                continue;
-            }
-            if let Some(source) = source
-                && let Err(found) = drain(source, &mut active.part, channel, usize::MAX, &mut None)
-                && (issue.is_none() || matches!(found, Break::Write(_)))
-            {
-                issue = Some((channel, found));
-            }
-        }
         self.sealed_frames += active.part.frames();
         let closed = active.part.close();
         self.fail_on_error(closed)?;
         match issue {
-            Some((_, Break::Source(error))) => {
+            Some(Break::Source(error)) => {
                 self.transition(Event::Recover)?;
                 Err(error)
             }
-            Some((_, Break::Write(error))) => self.fail_on_error(Err(error)),
+            Some(Break::Write(error)) => self.fail_on_error(Err(error)),
             _ => Ok(()),
         }
     }
@@ -282,46 +331,6 @@ impl Drop for Recording {
     }
 }
 
-impl ActivePart {
-    fn drain(
-        &mut self,
-        mic: &mut dyn MicrophoneSource,
-        system: Option<&mut (dyn SystemAudioSource + 'static)>,
-        now: Duration,
-    ) -> Option<(Channel, Break)> {
-        for (channel, source, last) in [
-            (
-                Channel::Microphone,
-                Some(mic as &mut dyn AudioSource),
-                &mut self.last_mic,
-            ),
-            (
-                Channel::SystemAudio,
-                system.map(|source| source as &mut dyn AudioSource),
-                &mut self.last_system,
-            ),
-        ] {
-            if let Some(source) = source {
-                let mut delivered = None;
-                let result = drain(
-                    source,
-                    &mut self.part,
-                    channel,
-                    POLL_PACKETS_PER_CHANNEL,
-                    &mut delivered,
-                );
-                if delivered.is_some() {
-                    *last = Some(now);
-                }
-                if let Err(issue) = result {
-                    return Some((channel, issue));
-                }
-            }
-        }
-        None
-    }
-}
-
 enum Break {
     Changed,
     Source(io::Error),
@@ -331,18 +340,15 @@ enum Break {
 fn drain(
     source: &mut dyn AudioSource,
     part: &mut Part,
-    channel: Channel,
     limit: usize,
-    delivered: &mut Option<()>,
+    delivered: &mut bool,
 ) -> Result<(), Break> {
     for _ in 0..limit {
         match source.try_read().map_err(Break::Source)? {
             Some(SourceEvent::Pcm(packet)) => {
                 let has_frames = !packet.samples.is_empty();
-                part.write(channel, packet).map_err(Break::Write)?;
-                if has_frames {
-                    *delivered = Some(());
-                }
+                part.write(packet).map_err(Break::Write)?;
+                *delivered |= has_frames;
             }
             Some(SourceEvent::DeviceChanged) if limit != usize::MAX => return Err(Break::Changed),
             Some(SourceEvent::DeviceChanged) => {}
@@ -351,3 +357,6 @@ fn drain(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

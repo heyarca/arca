@@ -1,8 +1,8 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { App } from "../App";
 import type { ChatThread, FileEntry } from "../data/contract";
-import { AUTO_PALETTE, diffTotals, findProjectLogo, iconColor, monogram, pickLogo, pillFor, shortAgo } from "../data/threadCards";
+import { AUTO_PALETTE, diffTotals, findProjectLogo, iconColor, monogram, pickLogo, shortAgo } from "../data/threadCards";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
 
@@ -45,9 +45,7 @@ it("finds a logo by name and format, top level first, then the usual icon folder
   expect(await findProjectLogo(async () => ({ entries: [{ path: "src", kind: "directory" }] }))).toBeNull();
 });
 
-it("maps every engine status to one card pill and shows compact ages and diff totals", () => {
-  expect([pillFor("approval"), pillFor("input"), pillFor("working"), pillFor("connecting"), pillFor("failed"), pillFor("plan"), pillFor("completed"), pillFor(null)])
-    .toEqual(["waiting", "waiting", "working", "starting", "failed", "plan", "done", null]);
+it("shows compact ages and diff totals", () => {
   const now = Date.parse("2026-12-05T12:00:00Z");
   expect(shortAgo(now - 20_000, now, "en")).toBe("now");
   expect(shortAgo(now - 7 * 60_000, now, "en")).toBe("7m");
@@ -59,7 +57,7 @@ it("maps every engine status to one card pill and shows compact ages and diff to
   expect(diffTotals([{ path: "a", additions: 0, deletions: 0 }])).toBeNull();
 });
 
-it("draws a card with the project's icon, the pill, the diff and the provider's mark, and counts what runs", async () => {
+it("gives each thread two lines, what it is and where it stands, and leaves the rest to its tooltip", async () => {
   const at = new Date(Date.now() - 49 * 60_000).toISOString();
   const asked = new Date(Date.now() - 7 * 60_000).toISOString();
   const row = (id: string, title: string, extra: Partial<ChatThread>): ChatThread => ({ id, title, createdAt: at, updatedAt: at, messages: [], ...extra });
@@ -75,29 +73,32 @@ it("draws a card with the project's icon, the pill, the diff and the provider's 
       row("a", "Arca Labs Dev Work", { projectId: "arca", status: "running", provider: "codex", model: "gpt-6.2-sol", branch: "ui/thread-cards",
         changes: [{ path: "x.ts", additions: 61, deletions: 3 }] }),
       row("b", "Content plan", { projectId: "zone", pendingRuntimeRequest: { kind: "command_approval", createdAt: asked }, provider: "claudeAgent" }),
-      row("c", "Landing copy", { projectId: "site", provider: "claudeAgent", changes: [{ path: "page.tsx", additions: 7, deletions: 0 }] }),
+      row("c", "Landing copy", { projectId: "site", provider: "claudeAgent", pullRequest: { number: 12, url: "https://example.com/12" } as ChatThread["pullRequest"] }),
+      row("d", "Fresh result", { projectId: "site", latestRun: { id: "r", status: "completed", completedAt: at }, lastVisitedAt: "2026-12-01T09:00:00Z" }),
     ],
   })} />);
   const list = within(await screen.findByRole("region", { name: labels.recentChats }));
-  const working = await list.findByRole("button", { name: "Arca Labs Dev Work" });
-  expect(working.getAttribute("data-running")).toBe("true");
-  expect(working.querySelector(".card-pill")?.textContent).toBe(labels.pillWorking);
-  expect(working.querySelector(".card-diff")?.textContent).toBe("+61−3");
-  expect(working.querySelector(".card-branch")?.textContent).toBe("ui/thread-cards");
-  expect(working.querySelector(".card-model .provider-logo")).toBeTruthy();
-  expect(working.querySelector(".project-icon")?.textContent).toBe("🧡");
-  // A side with nothing changed is left out.
-  expect(list.getByRole("button", { name: "Landing copy" }).querySelector(".card-diff")?.textContent).toBe("+7");
-  const waiting = list.getByRole("button", { name: "Content plan" });
-  expect(waiting.querySelector(".card-pill")?.textContent).toBe(`${labels.pillWaiting} 7m`);
-  expect(waiting.querySelector(".project-icon[data-auto]")?.textContent).toBe("ZB");
-  expect((waiting.querySelector(".project-icon[data-auto]") as HTMLElement).style.background).toBeTruthy();
-  const idle = list.getByRole("button", { name: "Landing copy" });
-  expect(idle.querySelector(".card-when")?.textContent).toBe("49m");
-  await waitFor(() => expect(idle.querySelector("img.project-icon")?.getAttribute("src")).toBe("https://fixture.invalid/favicon.png"));
+  await list.findByRole("button", { name: "Arca Labs Dev Work" });
+  const lines = (name: string) => [...list.getByRole("button", { name }).querySelectorAll(".thread-meta > span:not(.visually-hidden)")].map((x) => x.textContent);
+  const mark = (name: string) => list.getByRole("button", { name }).querySelector(".thread-mark")?.getAttribute("data-status") ?? null;
+  expect(lines("Arca Labs Dev Work")).toEqual(["Arca", labels.threadStatusWorking]);
+  // It has waited since it asked, not since the last activity.
+  expect(lines("Content plan")).toEqual(["THE ZONE BIO", labels.threadStatusApproval, "7m"]);
+  expect(lines("Landing copy")).toEqual(["minsung.dev", "PR #12", "49m"]);
+  // A new result reads like any other thread; its dot and what a screen reader hears say that it is new.
+  expect(lines("Fresh result")).toEqual(["minsung.dev", "49m"]);
+  expect(within(list.getByRole("button", { name: "Fresh result" })).getByText(labels.threadStatusCompleted)).toBeTruthy();
+  expect([mark("Content plan"), mark("Arca Labs Dev Work"), mark("Fresh result"), mark("Landing copy")]).toEqual(["approval", "working", "completed", null]);
+  expect(list.getByRole("button", { name: "Arca Labs Dev Work" }).title).toBe("Arca Labs Dev Work ⌘2\nui/thread-cards · GPT-6.2 Sol · +61 −3");
+  expect(list.getByRole("button", { name: "Landing copy" }).querySelector("img, .project-icon, .provider-logo")).toBeNull();
   // Waiting first, then working, then the rest.
-  expect(within(list.getByRole("region", { name: labels.threads })).getAllByRole("button").map((b) => b.getAttribute("aria-label")))
-    .toEqual(["Content plan", "Arca Labs Dev Work", "Landing copy"]);
-  expect(list.getByText(labels.threadsRunning.replace("{n}", "1"))).toBeTruthy();
-  expect(list.getByRole("button", { name: "Arca" }).hasAttribute("data-running")).toBe(true);
+  expect(within(list.getByRole("region", { name: labels.threads })).getAllByRole("button").map((b) => b.getAttribute("aria-label")).slice(0, 2))
+    .toEqual(["Content plan", "Arca Labs Dev Work"]);
+
+  // A project's icon is where one is picked: the one chosen, its own logo file, or a monogram.
+  fireEvent.click(list.getByRole("button", { name: labels.projects }));
+  const menu = within(screen.getByRole("menu", { name: labels.projects }));
+  expect(menu.getByRole("menuitem", { name: "Arca" }).querySelector(".project-icon")?.textContent).toBe("🧡");
+  expect(menu.getByRole("menuitem", { name: "THE ZONE BIO" }).querySelector(".project-icon[data-auto]")?.textContent).toBe("ZB");
+  await waitFor(() => expect(menu.getByRole("menuitem", { name: "minsung.dev" }).querySelector("img.project-icon")?.getAttribute("src")).toBe("https://fixture.invalid/favicon.png"));
 });

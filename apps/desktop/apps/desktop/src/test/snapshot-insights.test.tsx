@@ -15,7 +15,7 @@ it("shows the newest day's activity and switches to the picked day", async () =>
     onChange: () => () => {},
     enable: vi.fn(), setMode: vi.fn(), setExcludes: vi.fn(), openPermissionSettings: vi.fn(), deleteAll: vi.fn(),
   };
-  render(<SnapshotInsights api={api} projectNames={[]} />);
+  render(<SnapshotInsights api={api} />);
   const panel = within(await screen.findByRole("region", { name: labels["snapshots.insights"] }));
   expect(await panel.findByText("Figma")).toBeTruthy();
   expect(selectOptions(labels["snapshots.day"])).toEqual(["Dec 10, 2026", "Dec 9, 2026"]);

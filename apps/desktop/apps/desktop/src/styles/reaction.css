@@ -3,8 +3,8 @@
    flashes, wrench turns, flame flickers, face bounces or wobbles, pupils glance). It plays once
    for a fresh message and again on hover. Reduced motion shows the still glyph. */
 
-.chat-reaction-row { justify-self: end; display: flex; align-items: center; gap: var(--space-sm); margin-top: -6px; margin-inline-end: 10px; }
-.arca-reaction { flex: none; display: inline-grid; place-items: center; width: 36px; height: 30px; border-radius: 999px; background: var(--surface2); border: 1px solid var(--line); box-shadow: 0 1px 3px rgb(0 0 0 / 10%); z-index: 1; }
+.chat-reaction-row { justify-self: end; display: flex; align-items: center; gap: var(--space-sm); margin-inline-end: 10px; }
+.arca-reaction { flex: none; display: inline-grid; place-items: center; width: 36px; height: 30px; border-radius: 999px; background: var(--surface2); border: 1px solid var(--line2); }
 .reaction-glyph { width: 21px; height: 21px; overflow: visible; --reaction-light: color-mix(in srgb, var(--character-glow, var(--agent)), white 38%); --reaction-ink: var(--dim); }
 .reaction-glyph .o { fill: var(--character-glow, var(--agent)); }
 .reaction-glyph .l { fill: var(--reaction-light); }

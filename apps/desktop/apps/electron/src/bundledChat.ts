@@ -7,7 +7,7 @@ import { codexDirectory } from "./codexInstall";
 import { searchDirs } from "./providerLogin";
 import { createInterface } from "node:readline";
 
-export async function startBundledChat(resources: string, profile: string, owner: { userId: string; organizationId: string } | null, onChild: (child: ChildProcess) => void, log: (line: string) => void, notify: (signal: ChatSignal) => void) {
+export async function startBundledChat(resources: string, profile: string, owner: { userId: string; organizationId: string } | null, onChild: (child: ChildProcess) => void, log: (line: string) => void, notify: (signal: ChatSignal) => void, recordingChanged: () => void) {
   const scope = createHash("sha256").update(owner ? JSON.stringify([owner.organizationId, owner.userId]) : "local").digest("hex");
   // Resolve the OS-provided app data anchor, not the account-specific children.
   await mkdir(profile, { recursive: true, mode: 0o700 });
@@ -26,6 +26,7 @@ export async function startBundledChat(resources: string, profile: string, owner
     child.once("error", () => { clearTimeout(timer); reject(new Error("chat daemon launch failed")); });
     child.once("exit", () => { clearTimeout(timer); reject(new Error("chat daemon stopped")); });
     createInterface({ input: child.stdout }).on("line", (line) => {
+      if (line === "recording-changed") { recordingChanged(); return; }
       const signal = readChatSignal(line);
       if (signal) { notify(signal); return; }
       const match = /^listening ([0-9]+)$/.exec(line);

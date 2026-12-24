@@ -49,9 +49,9 @@ describe("DaemonClient", () => {
     ).rejects.toEqual({ code: "idempotencyConflict", message: expect.any(String) });
   });
 
-  it("throws the daemon ErrorBody for a missing run", async () => {
+  it("throws the daemon ErrorBody for a missing route", async () => {
     await expect(client().json("GET", "/v3/runs/run-missing")).rejects
-      .toEqual({ code: "notFound", message: "no such run" });
+      .toEqual({ code: "notFound", message: "no route for this path" });
   });
 
   it("throws unauthorized when the caller secret is wrong", async () => {

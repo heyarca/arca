@@ -65,8 +65,8 @@ const nav = (lang: Language = "en") => within(screen.getByRole("tablist", { name
 const pane = () => document.querySelector(".settings-pane") as HTMLElement;
 const open = (label: string) => fireEvent.click(nav().getByRole("tab", { name: label }));
 
-const allSections = ["settingsUi.account", "settingsUi.providers", "chatNotifications", "settingsUi.recording",
-  "settingsUi.devices", "settingsUi.appearance", "settingsUi.about"] as const;
+const allSections = ["settingsUi.account", "settingsUi.appearance", "chatNotifications", "settingsUi.recording",
+  "settingsUi.devices", "settingsUi.providers", "settingsUi.about"] as const;
 
 afterEach(() => localStorage.removeItem("appLanguage"));
 
@@ -79,8 +79,8 @@ describe("Settings sections", () => {
   });
 
   it("leaves out sections the host has no source for", () => {
-    expect(settingsSections(fixtureData())).toEqual(["account", "devices", "appearance", "about"]);
-    expect(settingsSections(fullData())).toEqual(["account", "providers", "notifications", "recording", "devices", "appearance", "about"]);
+    expect(settingsSections(fixtureData())).toEqual(["account", "appearance", "devices", "about"]);
+    expect(settingsSections(fullData())).toEqual(["account", "appearance", "notifications", "recording", "devices", "providers", "about"]);
   });
 
   it("opens on Account from the account row and on AI providers from ⌘,", () => {
@@ -100,9 +100,9 @@ describe("Settings sections", () => {
       [labels["settingsUi.providers"], () => within(pane()).findByText("Codex")],
       [labels.chatNotifications, () => within(pane()).findByRole("switch", { name: labels.chatNotificationToggle })],
       [labels["settingsUi.recording"], async () => {
-        const box = await within(pane()).findByRole("checkbox", { name: labels.meetingAuto });
-        // The caption sits in the same block as its checkbox.
-        expect(box.closest(".meeting-setting")?.textContent).toContain(labels.meetingPrivacy);
+        const box = await within(pane()).findByRole("switch", { name: labels.meetingAuto });
+        // The caption sits in the same block as its switch.
+        expect(box.closest("section")?.textContent).toContain(labels.meetingPrivacy);
         return box;
       }],
       [labels["settingsUi.devices"], () => within(pane()).findByText(labels["profileUi.thisMac"])],
@@ -223,16 +223,16 @@ describe("Account fed by the saved cloud profile", () => {
       cloudProfile: async () => saved,
     }) });
     await screen.findByText("Founder");
-    const inset = document.querySelector(".swift-profile-inset") as HTMLElement;
+    const inset = document.querySelector(".account-card") as HTMLElement;
     expect(within(inset).getByText("Jules Yeo")).toBeTruthy();
     expect(within(inset).getByText("Arca Labs")).toBeTruthy();
-    expect(document.querySelector(".swift-profile-avatar")?.textContent).toBe("J");
+    expect(document.querySelector(".account-card-avatar")?.textContent).toBe("J");
   });
 
   it("keeps the generic me-label when the cloud has no profile yet", async () => {
     renderProfile({ data: fixtureData({ signInState: async () => snapshot({ status: "linked", identity }) }) });
     await screen.findByText(identity.email);
-    expect(within(document.querySelector(".swift-profile-inset") as HTMLElement).getByText(labels.me)).toBeTruthy();
+    expect(within(document.querySelector(".account-card") as HTMLElement).getByText(labels.me)).toBeTruthy();
     expect(screen.queryByText("Founder")).toBeNull();
   });
 });

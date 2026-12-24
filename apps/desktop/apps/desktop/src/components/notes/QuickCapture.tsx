@@ -91,7 +91,7 @@ export function QuickCapture({ api, rows, onFiled, onDeleted, captureRef }: {
   };
 
   return <section className="note-capture" aria-label={t("noteCapture")}>
-    <h2 className="note-capture-title">{t("memoryMine")}</h2>
+    <h2 className="memory-title">{t("memoryMine")}</h2>
     <SearchField ref={input} type="text" leading={<Icon name="edit" />} value={text} autoFocus
       placeholder={t("noteCapture")} aria-label={t("noteCapture")}
       onChange={(event) => setText(event.target.value)}

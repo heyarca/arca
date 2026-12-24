@@ -11,7 +11,7 @@ const base = "http://127.0.0.1:1432/e2e/select-proof.html";
 const catalogs = { en: "en", ko: "ko" };
 for (const lang in catalogs) catalogs[lang] = JSON.parse(readFileSync(new URL(`../src/strings/${lang}.json`, import.meta.url), "utf8"));
 // The select each scene presses, by its label's catalog key.
-const targets = { appearance: "profileUi.appearance", recording: "meetingModel", calendar: "calendarDraftCalendar", todo: "todoDueLabel" };
+const targets = { appearance: "profileUi.appearance", recording: "meetingModel", calendar: "calendarDraftCalendar" };
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const browser = await chromium.launch();

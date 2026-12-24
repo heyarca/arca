@@ -1,28 +1,25 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { WorldFloor } from "../components/WorldFloor";
-import { modelFor, overlapsOf, projectFor, readSplit } from "../data/captain";
-import type { ChatProvider, ChatThread, DesktopData, ThreadMap, WorldAgent } from "../data/contract";
+import { App } from "../App";
+import { overlapsOf, projectFor, readSplit } from "../data/captain";
+import type { ChatThread, DesktopData, ThreadMap } from "../data/contract";
 import { Chat } from "../screens/Chat";
 import { catalogs } from "../strings/catalog";
-import { fixtureData } from "./fixtures";
+import { fixtureData, startOnAgent } from "./fixtures";
 
 const labels = catalogs.en;
 const fence = String.fromCharCode(96).repeat(3);
 const at = "2026-12-04T09:00:00Z";
 const A = "a".repeat(64), B = "b".repeat(64), MAIN = "c".repeat(64);
 const splitBlock = (data: object) => [fence + "arca-split", JSON.stringify(data), fence].join("\n");
-const provider = (id: string, driver: string, models: string[]): ChatProvider => ({
-  id, name: id, driver, available: true, authStatus: "authenticated", accessModes: [], subscription: true,
-  models: models.map((m) => ({ id: m, name: m, reasoningLevels: [], speedTiers: [] })),
-});
-const providers = [provider("codex", "codex", ["gpt-6.2-astra", "gpt-6.2-sol"]), provider("claudeAgent", "claudeAgent", ["claude-sonnet-5-5", "claude-opus-5-5"])];
 const map = (over: Partial<ThreadMap> = {}): ThreadMap => ({
   threads: [
     { id: A, title: "Fix login", projectId: "p1", projectTitle: "Arca", folder: "/repo", ownWorktree: false, branch: "main", status: "working", files: ["src/auth.ts"] },
     { id: B, title: "Add docs", projectId: "p1", projectTitle: "Arca", folder: "/repo", ownWorktree: false, branch: "main", status: "idle", files: ["src/auth.ts"] },
   ],
   overlaps: [{ threads: [A, B], kind: "folder", files: ["src/auth.ts"] }],
+  models: { routine: { provider: "codex", model: "gpt-6.2-sol" }, hard: { provider: "claudeAgent", model: "claude-opus-5-5" }, ui: { provider: "claudeAgent", model: "claude-sonnet-5-5" } },
+  captain: [],
   ...over,
 });
 const thread = (id: string, title: string, extra: Partial<ChatThread> = {}): ChatThread => ({
@@ -32,7 +29,7 @@ const thread = (id: string, title: string, extra: Partial<ChatThread> = {}): Cha
 
 afterEach(() => { localStorage.clear(); vi.useRealTimers(); });
 
-describe("the split proposal and its routing", () => {
+describe("the split proposal", () => {
   it("reads a trailing arca-split block, keeps the text before it and drops waits on later parts", () => {
     const md = "I'd split it.\n\n" + splitBlock({ title: "Ship login", tasks: [
       { title: "Backend", task: "Fix the token check", project: "Arca", kind: "routine" },
@@ -47,19 +44,7 @@ describe("the split proposal and its routing", () => {
     expect(readSplit("no block here", true)).toBeNull();
   });
 
-  it("does not choose metered routes for split tasks", () => {
-    const mixed = provider("codex", "codex", ["gpt-sol · API", "gpt-sol · Subscription"]);
-    expect(modelFor("routine", [mixed])).toEqual({ provider: "codex", model: "gpt-sol · Subscription" });
-    expect(modelFor("routine", [{ ...mixed, subscription: false }])).toBeNull();
-    expect(modelFor("routine", [provider("other", "other", ["other · API"])] )).toBeNull();
-  });
-
-  it("routes routine to GPT-6.2 Sol, hard to Opus and UI to Sonnet, and falls back to what is ready", () => {
-    expect(modelFor("routine", providers)).toEqual({ provider: "codex", model: "gpt-6.2-sol" });
-    expect(modelFor("hard", providers)).toEqual({ provider: "claudeAgent", model: "claude-opus-5-5" });
-    expect(modelFor("ui", providers)).toEqual({ provider: "claudeAgent", model: "claude-sonnet-5-5" });
-    expect(modelFor("hard", [providers[0]!])).toEqual({ provider: "codex", model: "gpt-6.2-astra" });
-    expect(modelFor("ui", [{ ...providers[1]!, available: false }])).toBeNull();
+  it("finds the project a part names, else the main chat's own, and never one without Git", () => {
     const projects = [{ id: "p1", title: "Arca", workspaceRoot: "/a", canWorktree: true }, { id: "p2", title: "Site", workspaceRoot: "/s", canWorktree: true },
       { id: "p3", title: "Notes", workspaceRoot: "/n", canWorktree: false }];
     expect(projectFor("site", projects)?.id).toBe("p2");
@@ -99,51 +84,56 @@ it("a thread in its own worktree with no shared file gets no banner", async () =
   expect(screen.queryByText(/Another thread/)).toBeNull();
 });
 
-it("the main chat shows the thread map, sends as captain, and starts a split only on the approval click", async () => {
+it("the main chat shows the thread map on a click and starts a split only on the approval click", async () => {
   localStorage.setItem("arcaSidebarPrefs", JSON.stringify({ mainThread: MAIN }));
   const card = splitBlock({ title: "Ship login", tasks: [
     { title: "Backend", task: "Fix the token check", project: "Arca", kind: "routine" },
     { title: "Form", task: "Redo the login form", project: "Arca", kind: "ui", after: [0] },
   ] });
+  let shown = map();
   const main = thread(MAIN, "Main chat", { messages: [{ id: "split-reply", role: "assistant", markdown: "Two parts.\n\n" + card, createdAt: at }] });
-  const startCaptainSplit = vi.fn<NonNullable<DesktopData["startCaptainSplit"]>>(async (split) => ({ run: {
-    id: split.id, mainThreadId: MAIN, title: split.title, createdAt: at,
-    tasks: split.tasks.map((t, i) => ({ title: t.title, projectId: t.projectId, provider: t.provider ?? null, model: t.model ?? null, threadId: [A, B][i]!,
-      status: i ? "waiting" as const : "running" as const, summary: null, commit: null, after: t.after })) } }));
+  const startCaptainSplit = vi.fn<NonNullable<DesktopData["startCaptainSplit"]>>(async (split) => {
+    const run = { id: split.id, mainThreadId: MAIN, title: split.title, createdAt: at, replyId: null,
+      tasks: split.tasks.map((t, i) => ({ title: t.title, emoji: null, projectId: t.projectId, provider: "codex", model: "gpt-6.2-sol", threadId: [A, B][i]!,
+        status: i ? "waiting" as const : "running" as const, summary: null, commit: null, after: t.after, startedAt: at, endedAt: null, needsYou: i === 0, step: null })) };
+    shown = map({ captain: [run] });
+    return { run };
+  });
   const sendChatMessage = vi.fn<DesktopData["sendChatMessage"]>(async (_id, text, _d, _s, _a, accepted) => {
     accepted?.(); return { id: "r2", role: "assistant", markdown: "ok " + text, createdAt: at };
   });
   const readCalls: string[] = [];
-  render(<Chat data={fixtureData({
+  startOnAgent();
+  render(<App data={fixtureData({
     listChatThreads: async () => [main, thread(A, "Fix login")], readChatThread: async (id) => { readCalls.push(id); return id === MAIN ? structuredClone(main) : thread(A, "Fix login"); },
     listProjects: async () => [{ id: "p1", title: "Arca", workspaceRoot: "/repo", canWorktree: true }],
-    listChatProviders: async () => providers, threadMap: async () => map(), startCaptainSplit, sendChatMessage,
+    threadMap: async () => shown, startCaptainSplit, sendChatMessage,
   })} />);
-  // The "Main chat" start button shows until the list loads; wait for the real row.
-  await screen.findByRole("button", { name: "Fix login" });
-  fireEvent.click(screen.getByRole("button", { name: "Main chat" }));
   expect(await screen.findByText("Two parts.")).toBeTruthy();
   expect(readCalls).toContain(MAIN);
-  const panel = await screen.findByRole("region", { name: labels.mapTitle });
-  expect(within(panel).getByText("Fix login")).toBeTruthy();
-  expect(within(panel).getByText(`${labels.mapOverlaps} 1`)).toBeTruthy();
   const split = await screen.findByRole("region", { name: labels.splitTitle });
   expect(screen.getByText("Two parts.")).toBeTruthy();
   expect(screen.queryByText(/arca-split/)).toBeNull();
   expect(within(split).getByText(/GPT-6\.2 Sol/)).toBeTruthy();
   expect(within(split).getByText(/Sonnet 5\.5/)).toBeTruthy();
   expect(startCaptainSplit).not.toHaveBeenCalled();
-  fireEvent.click(within(split).getByRole("button", { name: labels.splitApprove.replace("{count}", "2") }));
+  const start = within(split).getByRole<HTMLButtonElement>("button", { name: labels.splitApprove.replace("{count}", "2") });
+  await waitFor(() => expect(start.disabled).toBe(false));
+  fireEvent.click(start);
   await waitFor(() => expect(startCaptainSplit).toHaveBeenCalledTimes(1));
   expect(startCaptainSplit.mock.calls[0]![0]).toMatchObject({ id: "split-split-reply", mainThreadId: MAIN, title: "Ship login", tasks: [
-    { title: "Backend", projectId: "p1", provider: "codex", model: "gpt-6.2-sol", after: [] },
-    { title: "Form", projectId: "p1", provider: "claudeAgent", model: "claude-sonnet-5-5", after: [0] },
+    { title: "Backend", projectId: "p1", kind: "routine", after: [] },
+    { title: "Form", projectId: "p1", kind: "ui", after: [0] },
   ] });
+  // The daemon picks the model; the card shows the parts it started right away.
+  expect(startCaptainSplit.mock.calls[0]![0].tasks[0]).not.toHaveProperty("model");
+  expect(await within(split).findByText(labels.needsYou)).toBeTruthy();
+  expect(within(split).getByText(labels.split_waiting)).toBeTruthy();
+  expect(within(split).queryByRole("button")).toBeNull();
   const editor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca });
   fireEvent.input(editor, { target: { value: "Split this in two" } });
   fireEvent.keyDown(editor, { key: "Enter" });
   await waitFor(() => expect(sendChatMessage).toHaveBeenCalled());
-  expect(sendChatMessage.mock.calls[0]![3]).toMatchObject({ captain: true });
 });
 
 it("a steered note shows as a labelled note, and a held one waits above the composer", async () => {
@@ -156,17 +146,6 @@ it("a steered note shows as a labelled note, and a held one waits above the comp
   expect(await screen.findByText(labels.noteFrom.replace("{title}", "Add docs"))).toBeTruthy();
   expect(screen.getByText("auth.ts changed").closest(".chat-bubble")).toBeNull();
   expect(screen.getByText(labels.resultFrom.replace("{title}", "Add docs") + labels["actionsUi.separator"] + labels.noteHeld)).toBeTruthy();
-});
-
-it("World draws a dashed line between two agents that overlap", () => {
-  const agent = (id: string, title: string): WorldAgent => ({ id, title, model: "gpt-6.2-sol", provider: "codex", role: "builder", status: "working",
-    startedAt: at, updatedAt: at, parentId: null, lastLine: "" });
-  const { container } = render(<WorldFloor departments={[{ id: "p1", title: "Arca", agents: [agent(A, "Fix login"), agent(B, "Add docs")] }]}
-    overlaps={map().overlaps} />);
-  expect(container.querySelector(`.overlap-lines line[data-overlap="${A}:${B}"]`)).toBeTruthy();
-  expect(screen.getByRole("button", { name: /Fix login.*Overlaps with Add docs/ })).toBeTruthy();
-  const plain = render(<WorldFloor departments={[{ id: "p1", title: "Arca", agents: [agent(A, "Fix login")] }]} overlaps={map().overlaps} />);
-  expect(plain.container.querySelector(".overlap-lines")).toBeNull();
 });
 
 it("Settings turns the busy-folder worktree default off through the daemon", async () => {

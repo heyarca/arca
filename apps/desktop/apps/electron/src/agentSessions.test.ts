@@ -29,7 +29,7 @@ it("keeps permissions per profile, ignores corrupted choices and never reads dis
 it("drops pending hits if access is revoked and excludes non-message matches", async () => {
   const threads = async () => [
     { threadId: "1", snippet: "project title" },
-    { threadId: "2", snippet: "task", source: "assistant" as const },
+    { threadId: "2", title: "Release notes", snippet: "task", source: "assistant" as const },
   ];
   const reader = createAgentSessions(dir, "/fixture", "1", threads);
   await reader.configure(["arca"]);
@@ -37,6 +37,6 @@ it("drops pending hits if access is revoked and excludes non-message matches", a
   await reader.configure([]);
   expect(await pending).toEqual([]);
   await reader.configure(["arca"]);
-  expect(await reader.search("task")).toEqual([expect.objectContaining({ source: "arca", excerpt: "task" })]);
+  expect(await reader.search("task")).toEqual([expect.objectContaining({ source: "arca", title: "Release notes", excerpt: "task" })]);
   expect(searchSessions).not.toHaveBeenCalled();
 });

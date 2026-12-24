@@ -66,8 +66,8 @@ func send(_ message: Outbound) {
             poller?.mainId = id
         case .talk(let phase):
             talk?.phase(phase)
-        case .recordFailed:
-            panel?.model.flagRecordFailed()
+        case .recordAnswered(let failure):
+            panel?.model.recordAnswered(failure)
         case .askMeetings(let on):
             askMeetings = on
             meeting?.asking = on
