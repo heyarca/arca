@@ -5,9 +5,16 @@ import ArcaVoiceCore
 /// the lines whose voice contradicts the conversation. It can only change who
 /// said a line, never the words.
 ///
-/// Measured on 11 noisy English meetings nobody had tuned on (NOTSOFAR eval,
-/// one device on the table): 45.0 → 36.7 % of the words wrong or with the
-/// wrong person. Sonnet did worse on the practice meetings, Haiku hardly helped.
+/// Sonnet 5.6 reads because of its price. Words wrong or with the wrong person
+/// (tcpWER, 24 December 2026, Scribe v2, 37 recordings; here the 11 noisy
+/// English meetings nobody had tuned on and the 14 made Korean ones):
+///
+///                  English   Korean   reading an hour
+///     nobody        44.6 %   24.5 %
+///     Sonnet 5.6    40.3 %   15.5 %   $0.32
+///     Opus 5.6      36.4 %   15.6 %   $0.67
+///
+/// Opus is better in English, and in Korean they are even.
 public struct ClaudeSpeakerReader: SpeakerReader {
     /// Longer recordings are read in windows. All of them know the voices of
     /// the whole recording, so they can be read at once.
@@ -20,9 +27,9 @@ public struct ClaudeSpeakerReader: SpeakerReader {
     private let urlSession: URLSession
 
     /// - Parameter models: the first one reads. The next is asked only when an
-    ///   organization has no access to it: Opus 5.6 needs 30-day retention.
+    ///   organization has no access to it.
     public init(apiKey: String,
-                models: [String] = ["claude-opus-5-6", "claude-opus-5-5"],
+                models: [String] = ["claude-sonnet-5-6", "claude-sonnet-5-5"],
                 endpoint: URL = ArcaCloud.anthropicMessagesURL,
                 urlSession: URLSession = .shared) {
         self.apiKey = apiKey
