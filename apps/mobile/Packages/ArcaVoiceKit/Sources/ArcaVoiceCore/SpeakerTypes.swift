@@ -65,9 +65,13 @@ public struct AttributedTranscript: Sendable {
     public var turns: [SpeakerTurn]
     /// speakerKey → display name (resolved via voice-print or user edit).
     public var speakerNames: [String: String]
+    /// The day it was said. "By Friday" counts from there, however late the
+    /// notes are written.
+    public var recordedAt: Date?
 
-    public init(turns: [SpeakerTurn], speakerNames: [String: String] = [:]) {
+    public init(turns: [SpeakerTurn], speakerNames: [String: String] = [:], recordedAt: Date? = nil) {
         self.turns = turns
         self.speakerNames = speakerNames
+        self.recordedAt = recordedAt
     }
 }

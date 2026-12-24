@@ -4,7 +4,7 @@ import Testing
 
 /// One phone: what is on its disk, what it remembers, and whether the
 /// download can get through.
-@Suite struct SpeakerAutoInstallTests {
+@Suite struct ModelAutoInstallTests {
     private final class Phone {
         let suite = "arca-speakers-\(UUID().uuidString)"
         let defaults: UserDefaults
@@ -16,7 +16,9 @@ import Testing
         deinit { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
 
         // A new value each time, like a new launch.
-        var policy: SpeakerAutoInstall { SpeakerAutoInstall(defaults: defaults) { [unowned self] in hasModel } }
+        var policy: ModelAutoInstall {
+            ModelAutoInstall(declinedKey: "modelDeclined", defaults: defaults) { [unowned self] in hasModel }
+        }
 
         func open(recording: Bool = false) {
             guard policy.isDue(isRecording: recording) else { return }
@@ -81,5 +83,17 @@ import Testing
         phone.policy.declined = false
         phone.open()
         #expect(phone.hasModel)
+    }
+
+    /// Whoever stops the big download still gets the speaker model, and one
+    /// refused before there were two stays refused.
+    @Test func eachModelRemembersItsOwnRefusal() {
+        let phone = Phone()
+        ModelAutoInstall.nano(phone.defaults).declined = true
+        #expect(!ModelAutoInstall.speakers(phone.defaults).declined)
+        ModelAutoInstall.nano(phone.defaults).declined = false
+        phone.defaults.set(true, forKey: "speakerModelDeclined")
+        #expect(ModelAutoInstall.speakers(phone.defaults).declined)
+        #expect(!ModelAutoInstall.nano(phone.defaults).declined)
     }
 }

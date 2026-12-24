@@ -75,7 +75,7 @@ public struct ClaudeSpeakerReader: SpeakerReader {
             request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             request.setValue("application/json", forHTTPHeaderField: "content-type")
-            let httpBody = try JSONSerialization.data(withJSONObject: body)
+            let httpBody = try JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
             do {
                 let data = try await withTransientRetry {
                     try await ClaudeSummarizer.send(request, body: httpBody, session: urlSession)

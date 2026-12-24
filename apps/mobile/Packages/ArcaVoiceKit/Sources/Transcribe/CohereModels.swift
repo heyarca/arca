@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 import Synchronization
 
-/// This preference only applies to the on-device transcription setting.
+/// What writes down the words on this device.
 /// The larger model runs on saved audio. Previews use Nano or Apple Speech.
 public enum CohereSelection: String, Sendable {
     case apple, nano, full
@@ -43,6 +43,11 @@ public enum CohereSelection: String, Sendable {
             // A locked or damaged preference must never opt the file into cloud transcription.
             return .apple
         }
+    }
+
+    /// What to use when nobody has picked one.
+    public static func best(of installed: Set<CohereModel>) -> Self {
+        installed.contains(.full) ? .full : installed.contains(.nano) ? .nano : .apple
     }
 
     public func plan(installed: Set<CohereModel>) -> (live: CohereModel?, final: CohereModel?) {

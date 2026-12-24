@@ -51,16 +51,35 @@ struct CohereSpeechWindow {
                 continue
             }
             let pause = quiet >= (samples.count >= 32_000 ? 18 : 32)
-            if samples.count == Self.limit || (hasSignal && pause) {
+            if hasSignal && pause {
                 let end = start + Double(samples.count) / 16_000
                 if let clip = finish() { clips.append(clip) }
                 start = end
+            } else if samples.count == Self.limit {
+                clips.append(contentsOf: cut())
             } else if live, hasSignal, samples.count >= nextDraft {
                 clips.append(Clip(id: id, start: start, samples: samples, draft: true))
                 nextDraft = samples.count + Self.interval
             }
         }
         return clips
+    }
+
+    /// Somebody talks on without a pause. A cut at the limit would go through a
+    /// word, so it is made in the quietest tenth of a second of the last four
+    /// seconds, and the rest begins the next clip.
+    private mutating func cut() -> [Clip] {
+        let levels = Self.levels(samples)
+        func loudness(_ frame: Int) -> Float { vDSP.sum(levels[(frame - 2)...(frame + 2)]) }
+        let at = ((levels.count - 200)..<(levels.count - 5)).min { loudness($0) < loudness($1) }! * Self.frame
+        let rest = Array(samples[at...]), next = start + Double(at) / 16_000
+        samples.removeSubrange(at...)
+        let clip = finish()
+        start = next
+        samples = rest
+        peakRMS = Self.levels(rest).max() ?? 0
+        hasSignal = peakRMS >= 0.00013
+        return clip.map { [$0] } ?? []
     }
 
     mutating func finish() -> Clip? {

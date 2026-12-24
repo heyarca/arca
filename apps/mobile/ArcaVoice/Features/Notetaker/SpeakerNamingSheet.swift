@@ -6,16 +6,19 @@ import ArcaVoiceKit
 /// The detailed page and the notetaker page both end here.
 @MainActor
 enum SpeakerNaming {
-    /// `lines` limits the change to those lines; nil renames the voice everywhere.
+    /// `shown` is what the page showed of this voice when it asked; a better
+    /// transcript may have replaced the lines since. `onlyTheseLines` limits the
+    /// change to its sample, otherwise the voice gets the name everywhere.
     /// `editsPerson` is for a form that shows the person's address: what it
     /// holds, also an empty address, replaces what was known.
     static func save(_ session: RecordingSession, oldName: String, newName: String, email: String?,
-                     lines: [StoredSegment]? = nil, editsPerson: Bool = false,
+                     shown: ShownVoice? = nil, onlyTheseLines: Bool = false, editsPerson: Bool = false,
                      records: [SpeakerRecord], context: ModelContext) {
         let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         let email = email?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        if let lines { session.assign(lines, to: name) } else { session.rename(speaker: oldName, to: name) }
+        StoredSpeakers.rename(oldName, to: name, in: session, shown: shown, onlySample: onlyTheseLines,
+                              keptIn: SessionPaths.directory(for: session.directoryName))
 
         let record = SpeakerRecord.known(as: name, before: oldName, editsPerson: editsPerson, in: records)
             ?? SpeakerRecord(name: name, colorHex: SessionSpeakerStyle.hexColor(for: name))
@@ -51,6 +54,7 @@ struct SpeakerNamingRequest: Identifiable {
     let lines: [StoredSegment]
     /// True when the user tapped one turn, so only that turn can be changed too.
     let canPickLines: Bool
+    let shown: ShownVoice
 }
 
 struct SpeakerSuggestion: Identifiable {

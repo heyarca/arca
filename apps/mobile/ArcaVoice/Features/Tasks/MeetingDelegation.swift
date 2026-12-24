@@ -8,9 +8,12 @@ import ArcaVoiceKit
 /// yes/no question — on every device, without waiting for a Mac to sweep.
 @MainActor
 enum MeetingDelegation {
+    /// - Parameter engine: what wrote the notes. Judging a to-do is a model
+    ///   call, and nothing of a recording made for free goes to one: its to-dos
+    ///   are filed for the user to handle.
     /// - Parameter again: these notes replace earlier ones. The to-dos were
     ///   filed then, and the new wording would file each of them twice.
-    static func plan(record: RecordingSession, again: Bool = false) {
+    static func plan(record: RecordingSession, engine: TranscriptionEngine, again: Bool = false) {
         guard let note = record.note, let context = record.modelContext,
               let data = note.actionItemsJSON,
               var items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data),
@@ -48,6 +51,15 @@ enum MeetingDelegation {
         record.touch()
         try? context.save()
         RelaySync.shared.scheduleSync()
+        guard engine == .cloudDiarized else {
+            for task in created {
+                // Empty would ask the Mac app to judge it.
+                task.autonomyRationale = L("직접 하는 일이에요.", "You're handling this one.")
+                SummaryNotifier.scheduleDeadline(for: task)
+            }
+            try? context.save()
+            return
+        }
         TaskEngine.shared.proposeFromMeeting(record.title, tasks: created)
         Task { @MainActor in
             for task in created where !task.isMacMiniHandoff {
@@ -91,7 +103,7 @@ extension MeetingDelegation {
         }
 
         guard ProcessInfo.processInfo.arguments.contains("-arcaSeedMeeting"),
-              let summarizer = EngineFactory.summarizer() else { return }
+              let summarizer = EngineFactory.summarizer(for: EngineFactory.transcriptionEngine) else { return }
         let owner = UserDefaults.standard.string(forKey: "ownerName") ?? "나"
         let record = RecordingSession(title: "테스트 회의", source: .voiceMemo)
         let lines = [
@@ -112,7 +124,7 @@ extension MeetingDelegation {
         Task { @MainActor in
             do {
                 _ = try await SessionResummarizer.resummarize(record, using: summarizer)
-                plan(record: record)
+                plan(record: record, engine: EngineFactory.transcriptionEngine)
             } catch {
                 DebugTrace.log("seed meeting: summary failed — \(error)")
             }

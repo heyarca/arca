@@ -15,7 +15,11 @@ public enum AppInFront {
     }
 
     /// Returns at once when the app is in front.
-    public static func wait() async throws {
-        while await isAway { try await Task.sleep(for: .seconds(1)) }
+    /// - Parameter stillWaiting: called every second, for work with a time limit.
+    public static func wait(_ stillWaiting: () -> Void = {}) async throws {
+        while await isAway {
+            stillWaiting()
+            try await Task.sleep(for: .seconds(1))
+        }
     }
 }

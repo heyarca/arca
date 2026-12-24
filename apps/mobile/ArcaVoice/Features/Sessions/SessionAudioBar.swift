@@ -116,7 +116,7 @@ struct SessionAudioBar: View {
         .padding(.leading, 8)
         .padding(.trailing, 16)
         .frame(height: 52)
-        .arcaGlass(radius: 26)
+        .background(ArcaTheme.surface, in: Capsule())
         .disabled(preview == nil && files?.isEmpty != false)
     }
 

@@ -24,7 +24,7 @@ import ArcaVoiceKit
                             notes: "digest", awaitsCloud: true)
         owed.save(to: folder)
         #expect(OwedPass.load(from: folder) == owed)
-        OwedPass.remove(from: folder)
+        OwedPass.settle(in: folder)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
         #expect(OwedPass.load(from: folder) == OwedPass())
     }

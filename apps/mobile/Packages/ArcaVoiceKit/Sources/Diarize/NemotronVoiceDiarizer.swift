@@ -5,7 +5,7 @@ import Foundation
 
 /// On-device diarization with NVIDIA's Nemotron 3 Diarization. It follows up
 /// to eight voices, also while they talk at once, and runs on the Neural
-/// Engine, so the locked phone can go on with it.
+/// Engine. From iOS 27 on a locked phone waits for the app with it.
 ///
 /// It needs a model someone chose to download. Without one, or when the model
 /// fails, `LocalVoiceDiarizer` does the work. That one makes the voice prints
@@ -45,7 +45,7 @@ public final class NemotronVoiceDiarizer: VoiceDiarizer {
         } catch {
             try Task.checkCancellation()
             if await AppInFront.isAway {
-                try await AppInFront.wait()
+                try await AppInFront.wait(started)
                 return try await diarize(fileURL: fileURL, started: started)
             }
             return try await backup.diarize(fileURL: fileURL, started: started)

@@ -81,7 +81,7 @@ public struct ClaudeTranscriptCorrector: TranscriptCorrector {
             "output_config": ["effort": "medium",
                               "format": ["type": "json_schema", "schema": Self.schema]] as [String: Any],
         ]
-        let httpBody = try JSONSerialization.data(withJSONObject: body)
+        let httpBody = try JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.timeoutInterval = 120

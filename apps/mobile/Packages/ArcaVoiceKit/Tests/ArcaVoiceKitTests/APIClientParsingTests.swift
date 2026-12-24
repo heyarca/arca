@@ -381,6 +381,84 @@ import ArcaVoiceKit
         #expect(JSONSerialization.isValidJSONObject(body))
     }
 
+    /// The newest models refuse a forced tool call. They get the shape of the
+    /// notes as the shape of their answer.
+    @Test func newestModelsAnswerInTheShapeOfTheNotes() throws {
+        let transcript = AttributedTranscript(turns: [
+            SpeakerTurn(speakerKey: "owner", text: "시작합시다", start: 0, end: 1, channel: .microphone),
+        ], speakerNames: ["owner": "지우"])
+        let body = ClaudeSummarizer.requestBody(model: "claude-sonnet-5-6", maxTokens: 16000, transcript: transcript,
+                                                userNotes: nil, style: .meetingSummary)
+        #expect(body["tools"] == nil && body["tool_choice"] == nil)
+        let output = try #require(body["output_config"] as? [String: Any])
+        let format = try #require(output["format"] as? [String: Any])
+        #expect(format["type"] as? String == "json_schema")
+        let schema = try #require(format["schema"] as? [String: Any])
+        #expect(Set(schema["required"] as? [String] ?? []).isSuperset(of: ["title", "tldr", "sections", "decisions", "actionItems"]))
+        #expect(JSONSerialization.isValidJSONObject(body))
+        #expect((body["system"] as? String)?.contains("record_meeting_notes") == false)
+        // "Omit it" in the text and "required" in the schema: 10 of 71 answers
+        // broke off right there, none of 72 since both allow null.
+        let items = (schema["properties"] as? [String: Any])?["actionItems"] as? [String: Any]
+        let fields = try #require((items?["items"] as? [String: Any])?["properties"] as? [String: [String: Any]])
+        for field in ["due", "assigneeName"] { #expect(fields[field]?["type"] as? [String] == ["string", "null"]) }
+        #expect((body["system"] as? String)?.contains("omit") == false)
+        // Asked for a name, it found one in the talk, and `ActionEvidence` took
+        // the task away from a "Speaker 3" it had never heard called that.
+        #expect((fields["assigneeName"]?["description"] as? String)?.contains("label in front of their lines") == true)
+
+        let answer = #"{"title":"봄 팝업","tldr":"성수에서 열어요.","sections":[],"decisions":[],"actionItems":[],"openQuestions":[]}"#
+        let reply = try JSONSerialization.data(withJSONObject: ["content": [["type": "text", "text": answer]],
+                                                                "stop_reason": "end_turn"] as [String: Any])
+        let notes = try ClaudeSummarizer.parseNotes(from: reply, style: .meetingSummary, userNotes: nil)
+        #expect(notes.title == "봄 팝업")
+        #expect(notes.summaryMarkdown.contains("성수에서 열어요."))
+    }
+
+    /// Knows only the older model, like an organization without the newest one.
+    private final class OlderModelOnly: URLProtocol {
+        nonisolated(unsafe) static var asked: [[String: Any]] = []
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+        override func startLoading() {
+            var data = request.httpBody ?? Data()
+            if let stream = request.httpBodyStream {
+                stream.open()
+                var buffer = [UInt8](repeating: 0, count: 65_536)
+                while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 { data.append(contentsOf: buffer[..<count]) }
+                stream.close()
+            }
+            let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            Self.asked.append(body)
+            let isKnown = body["model"] as? String == "claude-sonnet-5"
+            let notes = #"{"title":"봄 팝업","tldr":"성수에서 열어요.","sections":[],"decisions":[],"actionItems":[],"openQuestions":[]}"#
+            let reply = isKnown
+                ? #"{"content":[{"type":"tool_use","id":"t","name":"record_meeting_notes","input":\#(notes)}],"stop_reason":"tool_use"}"#
+                : #"{"error":{"type":"not_found_error","message":"model"}}"#
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: isKnown ? 200 : 404,
+                                                                  httpVersion: nil, headerFields: nil)!,
+                                cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(reply.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    @Test func withoutAccessToTheNewestModelTheOlderOneWrites() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [OlderModelOnly.self]
+        let transcript = AttributedTranscript(turns: [
+            SpeakerTurn(speakerKey: "owner", text: "성수에서 열죠", start: 0, end: 1, channel: .microphone),
+        ], speakerNames: ["owner": "지우"])
+        let notes = try await ClaudeSummarizer(apiKey: "test", endpoint: ArcaCloud.anthropicDirectURL,
+                                               urlSession: URLSession(configuration: configuration))
+            .summarize(transcript, userNotes: nil, style: .meetingSummary)
+        #expect(notes.title == "봄 팝업")
+        #expect(OlderModelOnly.asked.map { $0["model"] as? String } == ["claude-sonnet-5-6", "claude-sonnet-5"])
+        // Only the older one can be made to call the tool.
+        #expect(OlderModelOnly.asked.map { $0["tool_choice"] == nil } == [true, false])
+    }
+
     @Test func promptDemandsSpecificsRatherThanConciseness() {
         let system = ClaudeSummarizer.systemPrompt(style: .meetingSummary)
         // "concise" is what produced one-paragraph summaries of 100-minute meetings.
@@ -493,6 +571,20 @@ import ArcaVoiceKit
             transcript: transcript, userNotes: nil, style: .meetingSummary, today: today)
         #expect(prompt.contains("Today's date: 2026-08-26"))
         #expect(prompt.contains("about 63 minutes"))
+    }
+
+    /// Recordings that waited for their notes had every deadline counted from
+    /// the day they were written.
+    @MainActor @Test func deadlinesCountFromTheDayOfTheRecording() throws {
+        let day = try #require(ClaudeSummarizer.parseDate("2026-12-22"))
+        let transcript = AttributedTranscript(
+            turns: [SpeakerTurn(speakerKey: "owner", text: "금요일까지 보낼게요", start: 0, end: 3, channel: .microphone)],
+            recordedAt: day.addingTimeInterval(12 * 3_600))
+        let prompt = ClaudeSummarizer.userPrompt(transcript: transcript, userNotes: nil, style: .meetingSummary)
+        #expect(prompt.contains("Today's date: 2026-12-22 (Tuesday)"))
+        #expect(prompt.contains("2026-12-25 Fri"))
+        let record = RecordingSession(title: "Fictional", source: .voiceMemo, createdAt: day)
+        #expect(SessionResummarizer.transcript(from: record).recordedAt == day)
     }
 
     /// "수요일까지" said on a Wednesday must resolve against a real calendar.

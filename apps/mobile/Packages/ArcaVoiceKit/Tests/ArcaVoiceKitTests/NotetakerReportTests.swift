@@ -83,6 +83,9 @@ import Testing
         ("화자2님께 확인 (화자 2)", "지수", "지수님께 확인 (지수)"),
         ("화자 2가격", "지수", "지수가격"),
         ("화자 2가 말했고", "Kim", "Kim가 말했고"),
+        ("화자 2(지훈)가 화자 2 (지훈)에게, 화자 2(민수)", "지훈", "지훈이 지훈에게, 지훈(민수)"),
+        ("지훈(화자 2)는 지훈 (화자 2)의 표를, 김지훈(화자 2)", "지훈", "지훈은 지훈의 표를, 김지훈(지훈)"),
+        ("화자 2(A+B)와 A+B(화자 2)", "A+B", "A+B와 A+B"),
     ])
     func aNumberedLabelBecomesTheNameInProse(text: String, name: String, expected: String) {
         #expect(SpeakerLabel.rename("화자 2", to: name, in: text) == expected)

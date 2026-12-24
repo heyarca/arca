@@ -32,6 +32,12 @@ struct ProfileTabView: View {
     @State private var connect = ConnectCardModel.app()
     @State private var connectEditor: ConnectEditorRequest?
     @State private var insightSession: RecordingSession?
+    @AppStorage(EngineFactory.engineDefaultsKey) private var engineChoice: String?
+
+    /// Read through the stored choice, so the row changes with it.
+    private var noteEngine: TranscriptionEngine {
+        engineChoice.flatMap(TranscriptionEngine.init(rawValue:)) ?? EngineFactory.transcriptionEngine
+    }
 
     private var name: String {
         [profile.displayName, AccountDefaults.string("cloudAccountName") ?? "", ownerName]
@@ -148,8 +154,11 @@ struct ProfileTabView: View {
                     } label: {
                         ProfileSettingsRow(title: L("Arca 계정", "Arca account"), value: accountLabel)
                     }
+                    NavigationLink { NoteEnginePage() } label: {
+                        ProfileSettingsRow(title: L("회의록 엔진", "Note engine"), value: noteEngine.title)
+                    }
                     NavigationLink { ProfileVoiceSettingsView() } label: {
-                        ProfileSettingsRow(title: L("내 목소리", "Your voice"), value: L("받아쓰기", "Transcription"))
+                        ProfileSettingsRow(title: L("내 목소리", "Your voice"), value: L("이름과 언어", "Name and language"))
                     }
                     NavigationLink { ProfileConnectionsView(hub: hub) } label: {
                         ProfileSettingsRow(title: L("연결된 앱", "Connected apps"), value: hub.lastError == nil ? "\(hub.accounts.count)" : "—")
@@ -177,7 +186,7 @@ struct ProfileTabView: View {
             }
             .navigationDestination(isPresented: $editing) { ProfileView() }
             .navigationDestination(isPresented: $settings) { SettingsView() }
-            .navigationDestination(item: $insightSession) { SessionDetailView(session: $0) }
+            .navigationDestination(item: $insightSession) { RecordingPage(session: $0) }
             .navigationDestination(item: $connectEditor) { request in
                 ConnectCardEditor(model: connect, editor: connect.editorModel(for: request, profile: profile))
                     .onDisappear { Task { await connect.load() } }
@@ -1116,7 +1125,6 @@ struct ProfileConnectionsView: View {
 private struct ProfileVoiceSettingsView: View {
     @AppStorage("ownerName") private var ownerName = "Me"
     @AppStorage("transcribeLocale") private var locale = "auto"
-    @State private var engine = EngineFactory.transcriptionEngine
 
     var body: some View {
         Form {
@@ -1127,13 +1135,8 @@ private struct ProfileVoiceSettingsView: View {
                     Text(L("한국어", "Korean")).tag("ko-KR")
                     Text(L("영어", "English")).tag("en-US")
                 }
-                Picker(L("받아쓰기 엔진", "Transcription engine"), selection: $engine) {
-                    ForEach(TranscriptionEngine.allCases) { Text($0.title).tag($0) }
-                }.onChange(of: engine) { _, value in EngineFactory.transcriptionEngine = value }
-                Text(engine.detail).font(.caption).foregroundStyle(.secondary)
             }
             .listRowBackground(ArcaTheme.surface)
-            CohereModelSection(engine: engine).listRowBackground(ArcaTheme.surface)
         }
         .formStyle(.grouped).navigationTitle(L("내 목소리", "Your voice"))
         .scrollContentBackground(.hidden)

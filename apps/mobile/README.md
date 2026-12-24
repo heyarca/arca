@@ -23,16 +23,37 @@ xcodebuild test -project ARCA.xcodeproj -scheme ArcaSidebarUITests \
 
 See the [mobile agent guide](AGENTS.md) before changing generated project files.
 
+## The two note engines
+
+Settings › Note engine offers two. The choice decides every step of a recording
+([EngineFactory.swift](ArcaVoice/App/EngineFactory.swift)).
+
+| Step | Best | Free |
+| --- | --- | --- |
+| Words | ElevenLabs Scribe v3, spelling checked by Claude Haiku 5.5 | Cohere Nano on the iPhone |
+| Voices | Nemotron 3 on the iPhone, next to Scribe's own labels | Nemotron 3 on the iPhone |
+| Who said what | Claude Sonnet 5.6 rereads the conversation | – |
+| Notes | Claude Sonnet 5.6 | Apple's on-device model |
+| Needs | an ElevenLabs and an Anthropic key, or ARCA Cloud | Apple Intelligence for the notes |
+
+The free engine must never ask a model anywhere else, also not for tasks, names
+or memory. Its notes are pieced together from sentences of the transcript:
+the small model only points at lines, and
+[OnDeviceSummarizer.swift](Packages/ArcaVoiceKit/Sources/Intelligence/OnDeviceSummarizer.swift)
+keeps what the transcript bears out. Without Apple Intelligence it still writes
+the transcript, but no notes.
+
 ## Transcription models on the iPhone
 
-Recordings use the cloud by default. Cohere Nano (585 MB) and Cohere 2B
-(2.19 GB) can be downloaded in Settings. Nothing downloads until someone taps
-**Get**, and only over Wi-Fi.
+The speaker model (102 MB) downloads by itself. Cohere Nano (585 MB) follows
+when someone picks the free engine. Both wait for Wi-Fi and stay away once they
+were removed in Settings. Cohere 2B (2.19 GB) is no longer offered. Phones that
+have it keep it.
 
-- With "On this device", an installed model can replace Apple Speech.
-- With the cloud, an installed model stands in while the cloud is out of reach
-  or the month's minutes are used up. It reads each recording once, and the
-  recording still gets its cloud transcript later.
+- With the free engine, Apple Speech writes until Nano is there.
+- With the best engine, an installed model stands in while the cloud is out of
+  reach or the month's minutes are used up. It reads each recording once, and
+  the recording still gets its cloud transcript later.
 
 The files come from two third-party Hugging Face repositories,
 `FluidInference/cohere-transcribe-2.0-nano-coreml` (Apache-2.0) and
@@ -42,8 +63,8 @@ conversion. The app pins each revision and checks every file's size and SHA-256
 before installing it
 ([CohereModels.swift](Packages/ArcaVoiceKit/Sources/Transcribe/CohereModels.swift)).
 
-Speaker separation (102 MB) comes with either model or on its own. It is
-NVIDIA's Nemotron 3 Diarization in FluidAudio's Core ML conversion,
+Speaker separation is NVIDIA's Nemotron 3 Diarization in FluidAudio's Core ML
+conversion,
 `FluidInference/nemotron-3-diarization-coreml` (OpenMDW-1.1), pinned and checked
 the same way ([SpeakerModel.swift](Packages/ArcaVoiceKit/Sources/Transcribe/SpeakerModel.swift)).
 It tells up to eight voices apart on the Neural Engine while the words are being
@@ -59,11 +80,12 @@ or short of memory, captions pause and the saved recording falls back to Apple
 Speech.
 
 After someone stops a recording, a continued processing task
-([BackgroundPass.swift](ArcaVoice/App/BackgroundPass.swift)) lets Nano finish it
-with the screen off. iOS 27 also wants the entitlement
+([BackgroundPass.swift](ArcaVoice/App/BackgroundPass.swift)) lets Nano and the
+speaker model finish it with the screen off. iOS 27 also wants the entitlement
 `com.apple.developer.background-tasks.continued-processing.inference`, which
 needs Xcode 27 and a provisioning profile that has it. Without the entitlement
-the pass waits, and goes on when Arca is opened again.
+the pass waits, and goes on when Arca is opened again. Apple's on-device model
+writes the free engine's notes only while Arca is in front.
 
 ## GitHub sync in distribution builds
 

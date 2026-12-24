@@ -7,7 +7,7 @@ import SwiftUI
 @MainActor
 final class ListeningMotion {
     private(set) var level = 0.0
-    /// The same, slower: the outer rings and the ears trail behind the voice.
+    /// The same, slower: the ears trail behind the voice.
     private(set) var trail = 0.0
     private(set) var phase = 0.0
     private var last: Date?
@@ -68,7 +68,6 @@ struct ArcaListeningCharacter: View {
         .padding(-inset)
         .scaleEffect(x: 1 - 0.018 * level + 0.006 * breath, y: 1 + 0.035 * level + 0.012 * breath, anchor: .bottom)
         .rotationEffect(.degrees(isListening ? lean : 0), anchor: .bottom)
-        .background { rings(level: level, trail: trail) }
     }
 
     /// Two eyes on the face, drawn so they can blink: open while it listens,
@@ -81,15 +80,6 @@ struct ArcaListeningCharacter: View {
                 .frame(width: size * 0.1, height: size * 0.178 * open)
                 .position(x: size * (x + look), y: size * 0.503)
         }
-    }
-
-    private func rings(level: Double, trail: Double) -> some View {
-        ZStack {
-            Circle().fill(ArcaTheme.ember.opacity(0.05)).scaleEffect(1.02 + 0.62 * trail)
-            Circle().fill(ArcaTheme.ember.opacity(0.07)).scaleEffect(0.94 + 0.38 * (trail + level) / 2)
-            Circle().fill(ArcaTheme.ember.opacity(0.09)).scaleEffect(0.86 + 0.2 * level)
-        }
-        .opacity(isListening ? 1 : 0)
     }
 
     /// 1 with the eyes shut. Every 3.7 seconds, and twice in a row now and then.
@@ -111,8 +101,9 @@ struct ArcaListeningCharacter: View {
     }
 }
 
-/// The voice as one calm line instead of a row of bars.
-struct ArcaVoiceWave: View {
+/// How loud it is, as five short strokes. They stand still in a silence, so a
+/// dead microphone never looks like listening.
+struct ArcaVoiceMeter: View {
     var level: Double
     var isListening = true
 
@@ -124,28 +115,23 @@ struct ArcaVoiceWave: View {
         TimelineView(.animation(minimumInterval: 1 / 60, paused: reduceMotion || scenePhase != .active)) { context in
             let _ = motion.advance(to: context.date, level: isListening ? level : 0)
             // Without motion the height still says that sound is coming in.
-            let (height, phase) = reduceMotion ? (isListening ? level : 0, 0.0) : (motion.level, motion.phase)
+            let (loudness, phase) = reduceMotion ? (isListening ? level : 0, 0.0) : (motion.level, motion.phase)
             Canvas { canvas, size in
-                for (speed, share, opacity) in [(1.0, 0.55, 0.28), (1.45, 0.75, 0.45), (1.9, 1.0, 1.0)] {
-                    let line = Self.line(in: size, phase: phase * speed * 2.4, height: height * share, turns: 1.4 + speed * 0.5)
-                    canvas.stroke(line, with: .color((isListening ? ArcaTheme.ember : ArcaTheme.mute).opacity(opacity)),
-                                  style: StrokeStyle(lineWidth: opacity == 1 ? 2.5 : 2, lineCap: .round, lineJoin: .round))
+                for stroke in 0..<5 {
+                    let height = Self.height(of: stroke, loudness: loudness, phase: phase) * Double(size.height)
+                    let line = CGRect(x: Double(stroke) * 5, y: (Double(size.height) - height) / 2, width: 2.5, height: height)
+                    canvas.fill(Path(roundedRect: line, cornerRadius: 1.25), with: .color(isListening ? ArcaTheme.ink : ArcaTheme.mute))
                 }
             }
         }
+        .frame(width: 22.5, height: 16)
     }
 
-    private static func line(in size: CGSize, phase: Double, height: Double, turns: Double) -> Path {
-        Path { path in
-            let inset = 1.5, width = Double(size.width) - 2 * inset, middle = Double(size.height) / 2
-            for step in 0...48 {
-                let x = Double(step) / 48
-                let calm = pow(sin(x * .pi), 1.6)
-                let y = middle + sin(x * turns * 2 * .pi - phase) * calm * (1 + (middle - 3) * height)
-                let point = CGPoint(x: inset + x * width, y: y)
-                step == 0 ? path.move(to: point) : path.addLine(to: point)
-            }
-        }
+    /// The share of the full height: tallest in the middle, and never two alike.
+    static func height(of stroke: Int, loudness: Double, phase: Double) -> Double {
+        let shape = [0.55, 0.8, 1, 0.75, 0.5][stroke]
+        let sway = 0.75 + 0.25 * sin(phase * 5 + Double(stroke) * 1.9)
+        return 0.18 + 0.82 * min(1, max(0, loudness)) * shape * sway
     }
 }
 #endif

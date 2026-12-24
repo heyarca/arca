@@ -62,6 +62,13 @@ final class SyncSetupUITests: XCTestCase {
             .waitForExistence(timeout: timeout)
     }
 
+    /// The audio is with the words; a recording opens on its report.
+    private func openTranscript() {
+        let transcript = app.buttons["Transcript"]
+        XCTAssertTrue(transcript.waitForExistence(timeout: 10))
+        transcript.tap()
+    }
+
     private func openSyncSettings() {
         element("profile.sync", timeout: 15)
         scrollTo("profile.sync").tap()
@@ -188,6 +195,7 @@ final class SyncSetupUITests: XCTestCase {
         shot("ios-14-library")
 
         rowan.tap()
+        openTranscript()
         XCTAssertTrue(text("Ready to download", timeout: 15))
         let download = element("session-audio-download")
         let play = app.buttons["Play"].firstMatch
@@ -210,6 +218,7 @@ final class SyncSetupUITests: XCTestCase {
     func testLocalAudioRequiresExplicitSendConfirmation() {
         launch("connected", tab: "library")
         row("Juniper weekly").tap()
+        openTranscript()
         let send = element("recording.send")
         XCTAssertFalse(app.descendants(matching: .any)["recording.sent"].exists)
         send.tap()
@@ -238,6 +247,7 @@ final class SyncSetupUITests: XCTestCase {
         let customer = row("Customer call")
         shot("ios-18-library-not-configured")
         customer.tap()
+        openTranscript()
         element("recording.setupSync", timeout: 10).tap()
         shot("ios-19-recording-opens-setup")
         element("sync.authorize").tap()

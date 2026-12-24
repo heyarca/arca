@@ -71,52 +71,41 @@ struct WikiIndexView: View {
             .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in load() }
     }
 
-    @ViewBuilder private var content: some View {
-        if chapters.isEmpty {
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Today first: what happened today, then the long book.
+            TodayDigestRow(sessions: sessions)
             // No wiki yet: the existing screen owns the generate flow.
-            VStack(spacing: 0) {
-                TodayDigestCard(sessions: sessions)
-                    .padding(.bottom, 8)
-                UserWikiScreen()
-            }
-        } else {
-            indexBody
+            if chapters.isEmpty { UserWikiScreen() } else { indexBody }
         }
     }
 
     private var indexBody: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Today first: what happened today, then the long book.
-            TodayDigestCard(sessions: sessions)
-                .padding(.horizontal, -8)
-                .padding(.bottom, 28)
-            ArcaHeadline(plain: L("\(WikiTitle.ownerLabel(owner, korean: true))에 대해 ",
-                                   "The book on \(WikiTitle.ownerLabel(owner, korean: false)), "),
-                         ember: L("Arca가 쓴 책.", "by Arca."), style: .title1)
-            Text(meta).arcaText(.caption).monospacedDigit()
-                .foregroundStyle(ArcaTheme.mute).padding(.top, 10)
-
+            Text(L("\(WikiTitle.ownerLabel(owner, korean: true))에 대해 Arca가 쓴 책",
+                   "The book on \(WikiTitle.ownerLabel(owner, korean: false)), by Arca"))
+                .arcaText(.title2).foregroundStyle(ArcaTheme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(meta).arcaTypography(size: 13, lineHeight: 19).monospacedDigit()
+                .foregroundStyle(ArcaTheme.mute).padding(.top, 4)
+                .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 0) {
                 ForEach(chapters) { chapter in
                     treeRow(chapter)
-                    if chapter.number < chapters.count { ArcaTheme.line.frame(height: 1) }
+                    if chapter.number < chapters.count { ArcaHairline() }
                 }
             }
-            .padding(.vertical, 4)
-            .arcaCard()
-            .padding(.top, 24)
-            .padding(.horizontal, -8)
+            .padding(.top, 10)
         }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 32)
+        .padding(.top, 18).padding(.bottom, 32)
     }
 
     private var meta: String {
-        let date = generatedAt > 0
-            ? Date(timeIntervalSince1970: generatedAt).formatted(.dateTime.month().day().hour().minute())
-            : ""
-        return L("\(date) 업데이트 · 회의 \(sessions.count)개와 기억 \(facts.count)개로 썼어요",
-                 "Updated \(date) · written from \(sessions.count) meetings and \(facts.count) memories")
+        let sources = L("회의 \(sessions.count)개와 기억 \(facts.count)개로 썼어요",
+                        "From \(sessions.count == 1 ? "1 meeting" : "\(sessions.count) meetings") and \(facts.count == 1 ? "1 memory" : "\(facts.count) memories")")
+        guard generatedAt > 0 else { return sources }
+        let date = Date(timeIntervalSince1970: generatedAt).formatted(.dateTime.month().day().hour().minute())
+        return L("\(date) 업데이트 · \(sources)", "Updated \(date) · \(sources)")
     }
 
     /// Tree view (bencho.dev/blocks/tree-view): a chapter opens its sections
@@ -134,7 +123,7 @@ struct WikiIndexView: View {
                 ForEach(chapter.sections, id: \.self) { section in
                     NavigationLink { WikiChapterPage(chapter: chapter, meta: meta) } label: {
                         MarkdownInlineText(section, allowsLinks: false).arcaText(.sub).foregroundStyle(ArcaTheme.dim).lineLimit(1)
-                            .padding(.leading, 54).padding(.trailing, 16).padding(.vertical, 9)
+                            .padding(.leading, 38).padding(.vertical, 9)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
                     }
@@ -147,17 +136,17 @@ struct WikiIndexView: View {
 
     private func row(_ chapter: WikiChapter) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
-            Text(String(format: "%02d", chapter.number))
-                .font(.system(size: 13, weight: .semibold)).monospacedDigit()
-                .foregroundStyle(ArcaTheme.o1)
+            Text("\(chapter.number)")
+                .arcaText(.caption).monospacedDigit()
+                .foregroundStyle(ArcaTheme.mute)
                 .frame(width: 24, alignment: .leading)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 MarkdownInlineText(chapter.title, allowsLinks: false).arcaText(.headline).foregroundStyle(ArcaTheme.ink)
-                MarkdownInlineText(chapter.excerpt, allowsLinks: false).arcaText(.sub).foregroundStyle(ArcaTheme.mute).lineLimit(1)
+                MarkdownInlineText(chapter.excerpt, allowsLinks: false).arcaText(.caption).foregroundStyle(ArcaTheme.mute).lineLimit(1)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 16).padding(.vertical, 13)
+        .padding(.vertical, 13)
         .contentShape(Rectangle())
     }
 
@@ -174,6 +163,7 @@ struct MemoryWikiPane: View {
     @State private var people: [BrainPerson] = []
     @State private var pages: [BrainContext.PageCard] = []
     @State private var loading = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Brain page slugs: people/…, procs/…, objects/…, arcs/…; anything else is a topic or project.
     private var projectPages: [BrainContext.PageCard] {
@@ -182,7 +172,7 @@ struct MemoryWikiPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 chip(.me, L("나", "Me"))
                 chip(.people, L("사람", "People"))
                 chip(.projects, L("프로젝트", "Projects"))
@@ -208,11 +198,12 @@ struct MemoryWikiPane: View {
     }
 
     private func chip(_ value: Kind, _ title: String) -> some View {
-        Button { withAnimation(.snappy(duration: 0.2)) { kind = value } } label: {
+        Button { withAnimation(reduceMotion ? nil : .smooth(duration: 0.2)) { kind = value } } label: {
             Text(title).arcaTypography(size: 14, lineHeight: 18, weight: .semibold)
-                .foregroundStyle(kind == value ? ArcaTheme.primaryGlyph : ArcaTheme.ink)
+                .foregroundStyle(kind == value ? ArcaTheme.ink : ArcaTheme.mute)
                 .padding(.horizontal, 14).frame(height: 34)
-                .background(kind == value ? ArcaTheme.primaryButton : ArcaTheme.surface, in: Capsule())
+                .background(kind == value ? ArcaTheme.surface : .clear, in: Capsule())
+                .contentShape(.interaction, Rectangle().inset(by: -5))
         }
         .buttonStyle(.arcaPress)
         .accessibilityAddTraits(kind == value ? .isSelected : [])
@@ -222,27 +213,27 @@ struct MemoryWikiPane: View {
     private func list(_ rows: [(String, String, String, AnyView)], empty: String) -> some View {
         if rows.isEmpty {
             Text(loading ? L("불러오는 중…", "Loading…") : empty)
-                .arcaText(.sub).foregroundStyle(ArcaTheme.mute)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(16).arcaCard()
+                .arcaTypography(size: 15, lineHeight: 22).foregroundStyle(ArcaTheme.mute)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
         } else {
             VStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.element.0) { index, row in
                     NavigationLink { row.3 } label: {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(row.1).arcaText(.headline).foregroundStyle(ArcaTheme.ink).lineLimit(1)
                             if !row.2.isEmpty {
-                                Text(row.2).arcaText(.sub).foregroundStyle(ArcaTheme.mute).lineLimit(1)
+                                Text(row.2).arcaText(.caption).foregroundStyle(ArcaTheme.mute).lineLimit(1)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16).padding(.vertical, 12)
+                        .padding(.vertical, 13)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.arcaPress)
-                    if index < rows.count - 1 { ArcaTheme.line.frame(height: 1).padding(.leading, 16) }
+                    if index < rows.count - 1 { ArcaHairline() }
                 }
             }
-            .arcaCard()
         }
     }
 
@@ -339,8 +330,8 @@ private func digestSummary(_ session: RecordingSession) -> String {
     return L("정리하는 중이에요", "Still writing it up")
 }
 
-/// The wiki's first card: today's meetings, decisions, tasks and people.
-struct TodayDigestCard: View {
+/// The wiki's first row: how much today brought. A day without recordings has none.
+private struct TodayDigestRow: View {
     let sessions: [RecordingSession]
 
     private var digest: TodayDigest {
@@ -349,64 +340,31 @@ struct TodayDigestCard: View {
 
     var body: some View {
         let d = digest
-        if d.isEmpty {
-            HStack(spacing: 14) {
-                ArcaPet(size: 56, mood: .idle, animated: false)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(L("오늘 정리", "Today")).arcaText(.eyebrow).foregroundStyle(ArcaTheme.o1)
-                    Text(L("오늘은 아직 기록이 없어요. 라이브러리에서 Arca를 눌러 녹음해보세요.",
-                           "Nothing recorded yet today. Tap Arca in Library to record."))
-                        .arcaText(.sub).foregroundStyle(ArcaTheme.dim)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .arcaCard()
-        } else {
+        if !d.isEmpty {
             NavigationLink { TodayDigestPage(sessions: todaysSessions(sessions), digest: d) } label: {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text(L("오늘 정리", "Today")).arcaText(.eyebrow).foregroundStyle(ArcaTheme.o1)
-                        Spacer()
-                        Text(Date.now.formatted(.dateTime.month().day().weekday()))
-                            .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L("오늘 정리", "Today")).arcaText(.headline).foregroundStyle(ArcaTheme.ink)
+                        Text(stats(d)).arcaText(.caption).monospacedDigit().foregroundStyle(ArcaTheme.mute).lineLimit(1)
                     }
-                    Text(stats(d)).arcaText(.headline).foregroundStyle(ArcaTheme.ink)
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(Array(todaysSessions(sessions).prefix(3).enumerated()), id: \.offset) { _, session in
-                            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Text(session.createdAt.formatted(.dateTime.hour().minute()))
-                                    .arcaText(.caption).monospacedDigit().foregroundStyle(ArcaTheme.mute)
-                                    .frame(width: 58, alignment: .leading)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(session.title).arcaText(.sub).foregroundStyle(ArcaTheme.ink).lineLimit(1)
-                                    MarkdownInlineText(digestSummary(session), allowsLinks: false)
-                                        .arcaText(.caption).foregroundStyle(ArcaTheme.dim).lineLimit(1)
-                                }
-                            }
-                        }
-                    }
-                    HStack(spacing: 4) {
-                        Text(L("오늘 회의록 보기", "See today's notes"))
-                        Image(systemName: "chevron.right")
-                    }
-                    .arcaText(.caption).foregroundStyle(ArcaTheme.o1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(ArcaTheme.mute).accessibilityHidden(true)
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .arcaCard()
+                .padding(.vertical, 13)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.arcaPress)
+            ArcaHairline()
         }
     }
 
     private func stats(_ d: TodayDigest) -> String {
-        var parts = [L("회의 \(d.meetings.count)개", "\(d.meetings.count) meetings")]
-        if !d.decisions.isEmpty { parts.append(L("결정 \(d.decisions.count)개", "\(d.decisions.count) decisions")) }
-        if !d.tasks.isEmpty { parts.append(L("새 할 일 \(d.tasks.count)개", "\(d.tasks.count) new tasks")) }
-        if !d.people.isEmpty { parts.append(L("만난 사람 \(d.people.count)명", "\(d.people.count) people")) }
+        func count(_ number: Int, _ one: String, _ many: String) -> String { "\(number) \(number == 1 ? one : many)" }
+        var parts = [L("회의 \(d.meetings.count)개", count(d.meetings.count, "meeting", "meetings"))]
+        if !d.decisions.isEmpty { parts.append(L("결정 \(d.decisions.count)개", count(d.decisions.count, "decision", "decisions"))) }
+        if !d.tasks.isEmpty { parts.append(L("새 할 일 \(d.tasks.count)개", count(d.tasks.count, "new to-do", "new to-dos"))) }
+        if !d.people.isEmpty { parts.append(L("만난 사람 \(d.people.count)명", count(d.people.count, "person", "people"))) }
         return parts.joined(separator: " · ")
     }
 }
@@ -419,10 +377,10 @@ struct TodayDigestPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                ArcaHeadline(plain: L("오늘 ", "Today, "), ember: L("이렇게 지나갔어요.", "in short."), style: .title1)
+                Text(L("오늘 이렇게 지나갔어요", "Today, in short")).arcaText(.title1).foregroundStyle(ArcaTheme.ink)
                 group(L("회의", "Meetings")) {
                     ForEach(sessions) { session in
-                        NavigationLink { SessionDetailView(session: session) } label: {
+                        NavigationLink { RecordingPage(session: session) } label: {
                             HStack(spacing: 12) {
                                 Text(session.createdAt.formatted(.dateTime.hour().minute()))
                                     .arcaText(.caption).monospacedDigit().foregroundStyle(ArcaTheme.mute)
@@ -430,49 +388,48 @@ struct TodayDigestPage: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(session.title).arcaText(.headline).foregroundStyle(ArcaTheme.ink).lineLimit(1)
                                     MarkdownInlineText(digestSummary(session), allowsLinks: false)
-                                        .arcaText(.sub).foregroundStyle(ArcaTheme.dim).lineLimit(2)
+                                        .arcaText(.caption).foregroundStyle(ArcaTheme.mute).lineLimit(1)
                                 }
-                                Spacer(minLength: 4)
-                                Image(systemName: "chevron.right").foregroundStyle(ArcaTheme.mute)
+                                Spacer(minLength: 0)
                             }
                             .padding(.vertical, 10)
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                if !digest.decisions.isEmpty { group(L("결정한 것", "Decisions")) { bullets(digest.decisions, "checkmark.seal.fill") } }
-                if !digest.tasks.isEmpty { group(L("새로 생긴 할 일", "New tasks")) { bullets(digest.tasks, "circle") } }
+                if !digest.decisions.isEmpty { group(L("정한 것", "Decisions")) { decisions } }
+                if !digest.tasks.isEmpty { group(L("새로 생긴 할 일", "New to-dos")) { points(digest.tasks) } }
                 if !digest.people.isEmpty {
                     group(L("만난 사람", "People")) {
                         Text(digest.people.joined(separator: ", ")).arcaText(.body).foregroundStyle(ArcaTheme.ink)
                     }
                 }
             }
-            .padding(24)
+            .frame(maxWidth: ArcaReading.width, alignment: .leading)
+            .padding(.horizontal, ArcaReading.margin).padding(.vertical, 16)
+            .frame(maxWidth: .infinity)
         }
         .scrollContentBackground(.hidden)
         .background { ArcaBackground() }
         .navigationTitle(L("오늘 정리", "Today"))
+        .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func group<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).arcaText(.eyebrow).foregroundStyle(ArcaTheme.o1)
+    private func group<C: View>(_ title: String, @ViewBuilder _ content: @escaping () -> C) -> some View {
+        NotetakerSection(title: title) {
             VStack(alignment: .leading, spacing: 0) { content() }
-                .padding(.horizontal, 16).padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .arcaCard()
         }
     }
 
-    private func bullets(_ items: [String], _ symbol: String) -> some View {
-        ForEach(items, id: \.self) { item in
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: symbol).font(.caption).foregroundStyle(ArcaTheme.ember)
-                MarkdownInlineText(item).arcaText(.body).foregroundStyle(ArcaTheme.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.vertical, 7)
+    private var decisions: some View {
+        ForEach(digest.decisions, id: \.self) { line in
+            NotetakerDecision(decision: .init(line: line))
+            if line != digest.decisions.last { ArcaHairline() }
         }
+        .foregroundStyle(ArcaTheme.ink)
+    }
+
+    private func points(_ items: [String]) -> some View {
+        ForEach(items, id: \.self) { NotetakerPoint(text: $0).foregroundStyle(ArcaTheme.ink).padding(.vertical, 4) }
     }
 }

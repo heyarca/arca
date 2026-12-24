@@ -393,10 +393,6 @@ final class RecordingCoordinator {
                     }
                 } catch {
                     guard !Task.isCancelled else { return }
-                    guard model != nil else {
-                        self?.errorMessage = error.localizedDescription
-                        return
-                    }
                     // The saved audio still gets its full pass after the stop.
                     self?.volatileSegments[channel] = nil
                     self?.captionNotice = L("실시간 자막을 보여줄 수 없어요. 녹음은 계속돼요.",

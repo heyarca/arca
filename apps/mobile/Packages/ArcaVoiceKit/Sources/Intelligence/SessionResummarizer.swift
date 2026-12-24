@@ -29,7 +29,7 @@ public enum SessionResummarizer {
                     end: segment.end,
                     channel: channel)
             }
-        return AttributedTranscript(turns: turns)
+        return AttributedTranscript(turns: turns, recordedAt: record.createdAt)
     }
 
     /// The session's segments in transcript order. SwiftData hands a
@@ -51,7 +51,7 @@ public enum SessionResummarizer {
         _ record: RecordingSession,
         using summarizer: any Summarizer
     ) async throws -> MeetingNotes {
-        let rebuilt = transcript(from: record)
+        let rebuilt = transcript(from: record), marks = record.speakerMarks
         guard !rebuilt.turns.isEmpty else { throw ResummarizeError.noStoredTranscript }
 
         let rough = record.note?.roughMarkdown ?? ""
@@ -70,6 +70,8 @@ public enum SessionResummarizer {
         note.decisionsJSON = try? JSONEncoder().encode(notes.decisions)
         note.actionItemsJSON = try? JSONEncoder().encode(relinked)
         record.note = note
+        notes.title = record.renameNotes(since: marks, in: notes.title)
+        notes.summaryMarkdown = note.summaryMarkdown ?? ""
         // The title is deliberately left alone: a backfill silently renaming a
         // library of past meetings is not what the user asked for.
         record.touch()

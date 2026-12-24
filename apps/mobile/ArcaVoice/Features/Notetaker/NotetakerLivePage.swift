@@ -38,18 +38,25 @@ struct NotetakerLivePage: View {
                                     "Jot down what matters. The rest comes from the transcript."),
                                   text: $coordinator.roughNotes, axis: .vertical)
                             .focused($memoFocused)
-                            .font(ArcaFont.font(17)).lineSpacing(6).lineLimit(8...)
+                            .font(ArcaFont.font(16)).lineSpacing(7).lineLimit(8...)
                             .accessibilityIdentifier("notetaker-memo")
                     case .talk:
                         if coordinator.displaySegments.isEmpty {
-                            listening(L("말씀하시면 여기에 받아 적어요.", "Your words will appear here as you speak."))
+                            listening(coordinator.captionNotice
+                                      ?? L("말씀하시면 여기에 받아 적어요.", "Your words will appear here as you speak."))
                         }
                         ForEach(LiveParagraph.all(coordinator.displaySegments)) { LiveParagraphRow(paragraph: $0, isLast: $0.isLast) }
+                        // Text that has stopped moving looks like a recording that has.
+                        if let notice = coordinator.captionNotice, !coordinator.displaySegments.isEmpty {
+                            Text(notice).arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("live-caption-notice")
+                        }
                         Color.clear.frame(height: 1).id(Self.bottom)
                     }
                 }
-                .frame(maxWidth: 408, alignment: .leading)
-                .padding(.horizontal, 16).padding(.vertical, 18)
+                .frame(maxWidth: ArcaReading.width, alignment: .leading)
+                .padding(.horizontal, ArcaReading.margin).padding(.vertical, 20)
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
@@ -88,14 +95,14 @@ struct NotetakerLivePage: View {
     }
 
     private func listening(_ text: String) -> some View {
-        VStack(spacing: 44) {
-            ArcaListeningCharacter(size: 148, level: level, isListening: isAudioFlowing)
+        VStack(spacing: 20) {
+            ArcaListeningCharacter(size: 84, level: level, isListening: isAudioFlowing)
                 .matchedGeometryEffect(id: "character", in: character)
-            Text(text).arcaTypography(size: 17, lineHeight: 26).foregroundStyle(ArcaTheme.mute)
+            Text(text).arcaTypography(size: 15, lineHeight: 23).foregroundStyle(ArcaTheme.mute)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 280)
+                .frame(maxWidth: 260)
         }
-        .frame(maxWidth: .infinity).padding(.top, 84)
+        .frame(maxWidth: .infinity).padding(.top, 120)
     }
 
     #if DEBUG
@@ -121,23 +128,20 @@ struct NotetakerLivePage: View {
     }
 
     private var header: some View {
-        VStack(spacing: 10) {
-            ArcaFloatingHeader {
-                ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) {
-                    if let onClose { onClose() } else { dismiss() }
-                }
+        VStack(spacing: 0) {
+            ArcaReadingHeader {
+                if let onClose { onClose() } else { dismiss() }
             } center: {
-                HStack(spacing: 8) {
-                    Circle().fill(isAudioFlowing ? ArcaTheme.rec : Color.orange).frame(width: 8, height: 8)
+                HStack(spacing: 7) {
+                    Circle().fill(isAudioFlowing ? ArcaTheme.rec : ArcaTheme.mute).frame(width: 7, height: 7)
                     Text(isAudioFlowing ? L("녹음 중", "Recording") : L("일시정지", "Paused"))
-                        .arcaTypography(size: 17, lineHeight: 22, weight: .medium, tracking: -0.17)
+                        .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
                 }
-                .padding(.horizontal, 16).frame(height: 42).arcaGlass(radius: 21)
-                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .accessibilityElement(children: .combine)
             } trailing: { EmptyView() }
-            ArcaSegmented(selection: $tab, options: NotetakerTab.options)
+            ArcaTextTabs(selection: $tab, options: NotetakerTab.options)
+                .frame(maxWidth: ArcaReading.width).padding(.horizontal, ArcaReading.margin)
         }
-        .padding(.horizontal, 16).padding(.bottom, 6)
         .frame(maxWidth: .infinity)
         .background(ArcaTheme.bg)
     }
@@ -145,32 +149,34 @@ struct NotetakerLivePage: View {
     private var recordingBar: some View {
         HStack(spacing: 12) {
             if !showsHero {
-                ArcaListeningCharacter(size: 40, level: level, isListening: isAudioFlowing)
+                ArcaListeningCharacter(size: 30, level: level, isListening: isAudioFlowing)
                     .matchedGeometryEffect(id: "character", in: character)
             }
-            ArcaVoiceWave(level: level, isListening: isAudioFlowing)
-                .frame(maxWidth: 96).frame(height: 30)
+            ArcaVoiceMeter(level: level, isListening: isAudioFlowing)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(L("마이크 입력 수준", "Microphone input level"))
                 .accessibilityValue("\(Int(coordinator.micLevel * 100))%")
             if let startedAt = coordinator.startedAt, isAudioFlowing {
-                Text(startedAt, style: .timer).arcaTypography(size: 16, lineHeight: 20, weight: .medium).monospacedDigit()
+                Text(startedAt, style: .timer).arcaTypography(size: 15, lineHeight: 20, weight: .medium).monospacedDigit()
+                    .foregroundStyle(ArcaTheme.dim)
             }
             Spacer(minLength: 0)
             Button(action: stop) {
                 Text(coordinator.phase == .stopping ? L("마무리 중", "Finishing") : L("끝내기", "Stop"))
-                    .arcaText(.headline).foregroundStyle(ArcaTheme.primaryGlyph)
-                    .padding(.horizontal, 20).frame(height: 42)
+                    .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+                    .foregroundStyle(ArcaTheme.primaryGlyph)
+                    .padding(.horizontal, 20).frame(minHeight: 40)
                     .background(ArcaTheme.primaryButton, in: Capsule())
+                    .contentShape(.interaction, Rectangle().inset(by: -6))
             }
             .buttonStyle(.arcaPress)
             .disabled(coordinator.phase == .stopping)
             .accessibilityIdentifier("notetaker-stop")
         }
-        .padding(.leading, 18).padding(.trailing, 8).frame(maxWidth: 408, minHeight: 58)
-        .arcaGlass(radius: 29, floating: true)
+        .padding(.leading, 16).padding(.trailing, 6).frame(maxWidth: ArcaReading.width, minHeight: 52)
+        .background(ArcaTheme.surface, in: Capsule())
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .padding(.horizontal, 16).padding(.vertical, 8)
+        .padding(.horizontal, ArcaReading.margin).padding(.vertical, 8)
         .frame(maxWidth: .infinity)
         .background { NotetakerBarBackdrop() }
     }
@@ -179,18 +185,11 @@ struct NotetakerLivePage: View {
     @ViewBuilder private var healthNotice: some View {
         switch coordinator.captureHealth {
         case .capturing: EmptyView()
-        case .interrupted(let reason): notice(reason, symbol: "pause.circle.fill", tint: .orange)
-        case .stopped(let reason): notice(reason, symbol: "exclamationmark.triangle.fill", tint: .red)
-        }
-    }
-
-    private func notice(_ text: String, symbol: String, tint: Color) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: symbol)
-            Text(text).fixedSize(horizontal: false, vertical: true)
+        case .interrupted(let reason), .stopped(let reason):
+            Text(reason).arcaTypography(size: 15, lineHeight: 22).foregroundStyle(ArcaTheme.o1)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("recording-capture-health-message")
         }
-        .font(.caption).foregroundStyle(tint)
     }
 
     private func stop() {
@@ -261,7 +260,7 @@ private struct LiveParagraphRow: View {
                 Text(Duration.seconds(paragraph.start).formatted(.time(pattern: .minuteSecond))).monospacedDigit()
             }
             .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
-            Text(paragraph.text).arcaTypography(size: 17, lineHeight: 27, tracking: -0.17)
+            Text(paragraph.text).arcaTypography(size: 16, lineHeight: 26, tracking: -0.16)
                 .foregroundStyle(isLast ? ArcaTheme.ink : ArcaTheme.dim)
                 .fixedSize(horizontal: false, vertical: true)
         }

@@ -55,6 +55,8 @@ struct NotetakerTalk {
         let id: PersistentIdentifier
         let speaker: String
         var lines: [StoredSegment]
+        /// The first time this voice is heard. Only here does the page ask for a name.
+        let isFirst: Bool
         var start: TimeInterval { lines[0].start }
         var channel: CaptureChannel { CaptureChannel(rawValue: lines[0].channelRaw) ?? .mixed }
         var text: String { lines.map(\.text).joined(separator: " ") }
@@ -78,6 +80,7 @@ struct NotetakerTalk {
         var seconds: [String: TimeInterval] = [:]
         for line in session.segments.sorted(by: { ($0.start, $0.end) < ($1.start, $1.end) }) {
             let name = session.speakerLabel(for: line)
+            let isFirst = seconds[name] == nil
             seconds[name, default: 0] += max(0, line.end - line.start)
             if colors[name] == nil { colors[name] = ArcaTheme.speakerColors[colors.count % ArcaTheme.speakerColors.count] }
             // A long speech still gets a time to jump to every few lines.
@@ -85,7 +88,7 @@ struct NotetakerTalk {
                let previous = last.lines.last, previous.channelRaw == line.channelRaw, line.start - previous.end < 20 {
                 turns[turns.count - 1].lines.append(line)
             } else {
-                turns.append(Turn(id: line.persistentModelID, speaker: name, lines: [line]))
+                turns.append(Turn(id: line.persistentModelID, speaker: name, lines: [line], isFirst: isFirst))
             }
         }
         voices = seconds.map(Voice.init).sorted { ($1.seconds, $0.name) < ($0.seconds, $1.name) }
@@ -116,6 +119,10 @@ struct NotetakerPage: View {
     @State private var summaryError: String?
     @State private var marked: PersistentIdentifier?
     @State private var shared: SharedText?
+    @State private var titleHeight = CGFloat.infinity
+    @State private var titleIsGone = false
+    @State private var mastheadHeight = CGFloat.infinity
+    @State private var tabsArePinned = false
     @FocusState private var memoFocused: Bool
 
     private struct SharedText: Identifiable {
@@ -124,30 +131,43 @@ struct NotetakerPage: View {
     }
 
     private var audioSource: SessionAudioSource { SessionAudioSource(session: session) }
+    private static let tabsID = "notetaker-tabs"
 
     var body: some View {
         let talk = NotetakerTalk(session)
         ScrollViewReader { proxy in
             ScrollView {
-                ZStack(alignment: .topLeading) {
-                    switch tab {
-                    case .report:
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            report(talk) { open(at: $0, in: talk, proxy: proxy) }
+                // Only a long transcript is lazy. A long report in a lazy stack
+                // made an earlier page hang for good.
+                VStack(alignment: .leading, spacing: 0) {
+                    masthead(talk)
+                    tabs.id(Self.tabsID)
+                        .opacity(tabsArePinned ? 0 : 1).accessibilityHidden(tabsArePinned)
+                    Group {
+                        switch tab {
+                        case .report: report(talk) { open(at: $0, in: talk, proxy: proxy) }
+                        case .memo: NotetakerMemo(session: session, focused: $memoFocused)
+                        case .talk: transcript(talk)
                         }
-                        .transition(.opacity)
-                        .animation(reduceMotion ? nil : .smooth(duration: 0.5), value: isWorking)
-                    case .memo:
-                        NotetakerMemo(session: session, focused: $memoFocused).transition(.opacity)
-                    case .talk:
-                        LazyVStack(alignment: .leading, spacing: 0) { transcript(talk) }.transition(.opacity)
                     }
+                    .frame(maxWidth: ArcaReading.width, alignment: .leading)
+                    .padding(.horizontal, ArcaReading.margin)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: 408, alignment: .leading)
-                .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 32)
-                .frame(maxWidth: .infinity)
+                .padding(.bottom, 40)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.4), value: isWorking)
             }
             .scrollDismissesKeyboard(.interactively)
+            // Under tabs that stay in place, the other part starts at its beginning.
+            // A long transcript, being lazy, goes back to the title instead.
+            .onChange(of: tab) { if tabsArePinned { proxy.scrollTo(Self.tabsID, anchor: .top) } }
+            .onScrollGeometryChange(for: CGFloat.self) { max(0, $0.contentOffset.y + $0.contentInsets.top) } action: { _, offset in
+                if titleIsGone != (offset > titleHeight) {
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.2)) { titleIsGone.toggle() }
+                }
+                if tabsArePinned != (offset > mastheadHeight) { tabsArePinned.toggle() }
+            }
+            .overlay(alignment: .top) { if tabsArePinned { tabs.background { NotetakerTabsBackdrop() } } }
         }
         .background { ArcaBackground() }
         .foregroundStyle(ArcaTheme.ink)
@@ -164,7 +184,7 @@ struct NotetakerPage: View {
                 request: request, suggestions: suggestions(for: request, talk: talk), colors: talk.colors,
                 listen: listen(to: request.lines.first)) { name, email, onlyTheseLines in
                     SpeakerNaming.save(session, oldName: request.speaker, newName: name, email: email,
-                                       lines: onlyTheseLines ? request.lines : nil,
+                                       shown: request.shown, onlyTheseLines: onlyTheseLines,
                                        records: speakerRecords, context: modelContext)
                 }
         }
@@ -179,7 +199,7 @@ struct NotetakerPage: View {
         .task {
             if UserDefaults.standard.bool(forKey: "arcaNotetakerNaming"),
                let turn = talk.turns.first(where: { SpeakerLabel.needsName($0.speaker) }) {
-                naming = SpeakerNamingRequest(speaker: turn.speaker, lines: turn.lines, canPickLines: true)
+                naming = request(for: turn.speaker, lines: turn.lines, canPickLines: true)
             }
         }
         #endif
@@ -187,27 +207,52 @@ struct NotetakerPage: View {
 
     // MARK: Header and ask bar
 
+    private var title: String { SessionTitle.display(session.title, createdAt: session.createdAt) }
+
     private var header: some View {
-        VStack(spacing: 10) {
-            ArcaFloatingHeader {
-                ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back")) {
-                    if let onClose { onClose() } else { dismiss() }
-                }
-            } center: {
-                ArcaHeaderTitlePill(title: dateLine)
-            } trailing: { menu }
-            ArcaSegmented(selection: $tab, options: NotetakerTab.options)
-        }
-        .padding(.horizontal, 16).padding(.bottom, 6)
-        .frame(maxWidth: .infinity)
+        ArcaReadingHeader {
+            if let onClose { onClose() } else { dismiss() }
+        } center: {
+            Text(title).arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15).lineLimit(1)
+                .opacity(titleIsGone ? 1 : 0)
+                .accessibilityHidden(true)
+        } trailing: { menu }
         .background(ArcaTheme.bg)
     }
 
+    /// What this is and who was there, above everything the page can show.
+    private func masthead(_ talk: NotetakerTalk) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(dateLine).arcaText(.caption).monospacedDigit().foregroundStyle(ArcaTheme.mute)
+                Text(title).arcaText(.title1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
+            voices(talk).padding(.top, 10)
+        }
+        .frame(maxWidth: ArcaReading.width, alignment: .leading)
+        .padding(.horizontal, ArcaReading.margin).padding(.top, 6)
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mastheadHeight = $0 }
+    }
+
+    private var tabs: some View {
+        ArcaTextTabs(selection: $tab, options: NotetakerTab.options)
+            .frame(maxWidth: ArcaReading.width)
+            .padding(.horizontal, ArcaReading.margin).padding(.top, 8).padding(.bottom, 20)
+            .frame(maxWidth: .infinity)
+    }
+
+    /// The year shows only when it is another one.
     private var dateLine: String {
         let locale = Locale(identifier: L("ko_KR", "en_US"))
-        let day = session.createdAt.formatted(.dateTime.month(.abbreviated).day().locale(locale))
-        let minutes = Int(max(0, session.duration)) / 60
-        return minutes > 0 ? L("\(day) · \(minutes)분", "\(day) · \(minutes) min") : day
+        let isThisYear = Calendar.current.isDate(session.createdAt, equalTo: .now, toGranularity: .year)
+        let style = Date.FormatStyle.dateTime.month().day().weekday(.abbreviated).hour().minute().locale(locale)
+        let day = session.createdAt.formatted(isThisYear ? style : style.year())
+        guard session.duration > 0 else { return day }
+        return "\(day) · \(LibraryDuration.short(session.duration, korean: ArcaLanguageResolver.isKorean))"
     }
 
     private var menu: some View {
@@ -224,33 +269,27 @@ struct NotetakerPage: View {
             Button(action: writeReport) {
                 Label(L("리포트 다시 만들기", "Write the report again"), systemImage: "arrow.clockwise")
             }
-            .disabled(isSummarizing || session.segments.isEmpty)
+            .disabled(isWorking || session.segments.isEmpty)
             Divider()
             Button(action: onShowDetail) {
                 Label(L("보내기와 참석자 화면", "Sending and participants"), systemImage: "person.2")
             }
         } label: {
-            Image(systemName: "ellipsis").font(.system(size: 20, weight: .medium))
-                .foregroundStyle(ArcaTheme.ink)
-                .frame(width: 43, height: 43).arcaGlass(radius: 21.5)
+            ArcaPlainIcon(symbol: "ellipsis")
         }
         .accessibilityLabel(L("더 보기", "More"))
     }
 
     private var askBar: some View {
         Button { asksAboutMeeting = true } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "sparkles").foregroundStyle(ArcaTheme.ember)
-                Text(L("이 회의에 대해 물어보기", "Ask about this meeting")).foregroundStyle(ArcaTheme.mute)
-                Spacer(minLength: 0)
-            }
-            .arcaText(.body)
-            .padding(.horizontal, 18).frame(maxWidth: 408, minHeight: 50)
-            .arcaGlass(radius: 25, floating: true)
-            .contentShape(Capsule())
+            Text(L("이 회의에 대해 물어보기", "Ask about this meeting"))
+                .arcaText(.body).foregroundStyle(ArcaTheme.mute)
+                .padding(.horizontal, 18).frame(maxWidth: ArcaReading.width, minHeight: 46, alignment: .leading)
+                .background(ArcaTheme.surface, in: Capsule())
+                .contentShape(Capsule())
         }
         .buttonStyle(.arcaPress)
-        .padding(.horizontal, 16).padding(.vertical, 8)
+        .padding(.horizontal, ArcaReading.margin).padding(.vertical, 8)
         .frame(maxWidth: .infinity)
         .background { NotetakerBarBackdrop() }
         .disabled(session.segments.isEmpty)
@@ -263,68 +302,46 @@ struct NotetakerPage: View {
         let report = NotetakerReport(summary: session.note?.summaryMarkdown ?? "", decisions: decoded(session.note?.decisionsJSON))
         let items: [MeetingNotes.ActionItem] = decoded(session.note?.actionItemsJSON)
 
-        Text(SessionTitle.display(session.title, createdAt: session.createdAt))
-            .arcaText(.title1)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityAddTraits(.isHeader)
-        if !report.gist.isEmpty {
-            MarkdownText(report.gist, font: ArcaFont.font(17), tint: ArcaTheme.link)
-                .lineSpacing(5).foregroundStyle(ArcaTheme.dim)
-                .padding(.top, 10)
-        }
-        voices(talk).padding(.top, 18)
-        status
-        let drafts = LibraryPendingDrafts.tasks(for: session, from: pendingTasks).count
-        if drafts > 0 {
-            NotetakerPrompt(text: L("보내기 전에 확인할 초안이 \(drafts)개 있어요.",
-                                   drafts == 1 ? "One draft is waiting for your review." : "\(drafts) drafts are waiting for your review."),
-                           action: L("초안 보기", "Review"), perform: onShowDetail)
-        }
-
-        if report.isEmpty, items.isEmpty, !isWorking, session.state == .ready, !session.segments.isEmpty {
-            NotetakerPrompt(text: L("대화는 있고 리포트는 아직 없어요.", "There is a transcript, but no report yet."),
-                           action: L("리포트 만들기", "Write the report"), perform: writeReport)
-        }
-        let relayed = session.note?.relayTopics ?? []
-        if !report.topics.isEmpty || !relayed.isEmpty {
-            NotetakerSection(title: L("이야기한 주제", "Topics")) {
-                VStack(alignment: .leading, spacing: 28) {
-                    ForEach(Array(report.topics.enumerated()), id: \.offset) { NotetakerTopic(topic: $1, onTime: onTime) }
-                    ForEach(Array(relayed.enumerated()), id: \.offset) { _, topic in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(topic.title).arcaText(.headline)
-                            MarkdownText(topic.body)
+        VStack(alignment: .leading, spacing: 32) {
+            status
+            // Nothing to read yet, and the sound may be on another device.
+            if session.segments.isEmpty, !isWorking, SyncCenter.expectsAudio(session) {
+                SessionAudioBar(session: session, source: audioSource, playback: playback)
+            }
+            let drafts = LibraryPendingDrafts.tasks(for: session, from: pendingTasks).count
+            if drafts > 0 {
+                NotetakerPrompt(text: L("보내기 전에 확인할 초안이 \(drafts)개 있어요.",
+                                       drafts == 1 ? "One draft is waiting for your review." : "\(drafts) drafts are waiting for your review."),
+                               action: L("초안 보기", "Review"), perform: onShowDetail)
+            }
+            if report.isEmpty, items.isEmpty, !isWorking, session.state == .ready, !session.segments.isEmpty {
+                NotetakerPrompt(text: L("대화는 있고 리포트는 아직 없어요.", "There is a transcript, but no report yet."),
+                               action: L("리포트 만들기", "Write the report"), perform: writeReport)
+            }
+            if !report.gist.isEmpty {
+                MarkdownText(report.gist, font: ArcaFont.font(16), tint: ArcaTheme.link).lineSpacing(6)
+            }
+            if !report.decisions.isEmpty {
+                NotetakerSection(title: L("정한 것", "Decisions")) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(report.decisions.enumerated()), id: \.offset) { index, decision in
+                            NotetakerDecision(decision: decision)
+                            if index < report.decisions.count - 1 { ArcaHairline() }
                         }
                     }
                 }
             }
-        }
-        if !report.decisions.isEmpty {
-            NotetakerSection(title: L("정한 것", "Decisions")) {
-                VStack(spacing: 8) {
-                    ForEach(Array(report.decisions.enumerated()), id: \.offset) { NotetakerDecision(decision: $1, colors: talk.colors) }
-                }
+            if let note = session.note, !items.isEmpty {
+                NotetakerSection(title: L("할 일", "To-dos")) { NotetakerTodos(note: note, session: session) }
             }
-        }
-        if let note = session.note, !items.isEmpty {
-            ActionItemsCard(note: note, session: session, colors: talk.colors).padding(.top, 30)
-        }
-        let dated = items.compactMap { item in item.resolvedDue.map { (day: $0, item: item) } }.sorted { $0.day < $1.day }
-        if !dated.isEmpty {
-            NotetakerSection(title: L("일정", "Dates")) {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(Array(dated.enumerated()), id: \.offset) { NotetakerDate(day: $1.day, item: $1.item) }
-                }
+            ForEach(Array(report.topics.enumerated()), id: \.offset) { NotetakerTopic(topic: $1, onTime: onTime) }
+            ForEach(Array((session.note?.relayTopics ?? []).enumerated()), id: \.offset) { _, topic in
+                NotetakerSection(title: topic.title) { MarkdownText(topic.body).lineSpacing(5) }
             }
-        }
-        if !report.openQuestions.isEmpty {
-            NotetakerSection(title: L("아직 정하지 못한 것", "Open questions")) {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(report.openQuestions.enumerated()), id: \.offset) { _, question in
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Image(systemName: "questionmark.circle").foregroundStyle(ArcaTheme.o1).accessibilityHidden(true)
-                            MarkdownInlineText(question).arcaTypography(size: 16, lineHeight: 23)
-                        }
+            if !report.openQuestions.isEmpty {
+                NotetakerSection(title: L("아직 정하지 못한 것", "Open questions")) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(report.openQuestions.enumerated()), id: \.offset) { NotetakerPoint(text: $1) }
                     }
                 }
             }
@@ -333,26 +350,11 @@ struct NotetakerPage: View {
 
     @ViewBuilder private func voices(_ talk: NotetakerTalk) -> some View {
         if !talk.voices.isEmpty {
-            let total = max(1, talk.voices.reduce(0) { $0 + $1.seconds })
-            let unnamed = talk.voices.filter { SpeakerLabel.needsName($0.name) }.count
-            VStack(alignment: .leading, spacing: 10) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(talk.voices) { voice in
-                            VoiceChip(name: voice.name, color: talk.colors[voice.name] ?? ArcaTheme.mute, share: voice.seconds / total) {
-                                naming = SpeakerNamingRequest(
-                                    speaker: voice.name, lines: sample(of: voice.name, in: talk), canPickLines: false)
-                            }
-                        }
+            FlowRow(spacing: 14, lineSpacing: 2) {
+                ForEach(talk.voices) { voice in
+                    VoiceName(name: voice.name, color: talk.colors[voice.name] ?? ArcaTheme.mute) {
+                        naming = request(for: voice.name, lines: sample(of: voice.name, in: talk), canPickLines: false)
                     }
-                    .padding(.horizontal, 16)
-                }
-                .padding(.horizontal, -16)
-                if unnamed > 0 {
-                    Text(L("이름이 없는 목소리가 \(unnamed)명 있어요. 한 번 넣으면 리포트와 대화가 함께 바뀌어요.",
-                           unnamed == 1 ? "One voice has no name yet. Add it once and the report and transcript both change."
-                               : "\(unnamed) voices have no name yet. Add one once and the report and transcript both change."))
-                        .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
                 }
             }
         }
@@ -379,25 +381,23 @@ struct NotetakerPage: View {
 
     @ViewBuilder private var status: some View {
         if isWorking {
-            VStack(spacing: 18) {
-                ArcaPet(size: 84, mood: .working)
-                ShimmerText(text: workLine, base: ArcaTheme.mute, highlight: ArcaTheme.ink)
+            HStack(spacing: 12) {
+                ArcaPet(size: 36, mood: .working)
+                Text(workLine).arcaText(.body).foregroundStyle(ArcaTheme.dim).fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity).padding(.vertical, 40)
+            .accessibilityElement(children: .combine)
             .transition(.opacity)
         } else {
             if let error = session.processingError {
-                Label(SessionRecovery.isStoredSilentRecordingError(error) ? FinalPassRunner.silentRecordingMessage : error,
-                      systemImage: "exclamationmark.triangle.fill")
-                    .arcaText(.body).foregroundStyle(ArcaTheme.o1)
-                    .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .padding(.top, 18)
+                Text(SessionRecovery.isStoredSilentRecordingError(error) ? FinalPassRunner.silentRecordingMessage : error)
+                    .arcaTypography(size: 15, lineHeight: 22).foregroundStyle(ArcaTheme.o1)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("session-processing-error")
             }
             if session.state == .ready,
                session.qualityPassPending || session.segments.isEmpty && FinalPassRunner.hasRecoverableAudio(session) {
-                NotetakerPrompt(text: retryText, action: L("지금 받아쓰기", "Transcribe now")) {
+                NotetakerPrompt(text: retryText, action: FinalPassRunner.owesOnlyNotes(session)
+                                ? L("리포트 쓰기", "Write the report") : L("지금 받아쓰기", "Transcribe now")) {
                     FinalPassRunner.retry(record: session, ownerName: AppServices.shared.ownerName,
                                           languageHints: TranscriptionPrefs.languageHints, userInitiated: true)
                 }
@@ -405,29 +405,47 @@ struct NotetakerPage: View {
         }
     }
 
+    /// What the button does: whether sound leaves this phone, and what that costs.
     private var retryText: String {
+        if FinalPassRunner.owesOnlyNotes(session) {
+            return L("기다리지 않고 지금 쓸 수도 있어요. 소리는 다시 보내지 않아요.",
+                     "You don't have to wait. No audio is sent again.")
+        }
         let minutes = max(1, Int((FinalPassRunner.billableAudioSeconds([session]) / 60).rounded()))
+        guard FinalPassRunner.usesCloud(session) else {
+            return L("받아쓰기가 아직 남았어요. 약 \(minutes)분을 이 iPhone에서 무료로 받아 적어요.",
+                     "The transcript is still to come. This iPhone transcribes about \(minutes) min for free.")
+        }
         return L("정확한 받아쓰기를 아직 못 했어요. 소리는 이 기기에 있어요. 보낼 오디오는 약 \(minutes)분이고 채널별로 합산해 과금돼요.",
                  "The accurate transcript is still missing. The audio is on this device. About \(minutes) min would be sent; each channel is billed.")
     }
 
     private func writeReport() {
-        guard !isSummarizing else { return }
-        guard let summarizer = EngineFactory.summarizer() else {
-            summaryError = L("설정에서 Anthropic이나 OpenAI 키를 넣어주세요.", "Add an Anthropic or OpenAI key in Settings.")
-            return
-        }
+        guard !isWorking else { return }
         isSummarizing = true
         Task { @MainActor in
             defer { isSummarizing = false }
-            do { _ = try await SessionResummarizer.resummarize(session, using: summarizer) }
-            catch { summaryError = error.localizedDescription }
+            do {
+                _ = try await SessionResummarizer.resummarize(session, using: FinalPassRunner.writer(for: session))
+                // The app's own words: a better transcript may replace them.
+                FinalPassRunner.rememberNotes(of: session)
+            } catch { summaryError = error.localizedDescription }
         }
     }
 
     // MARK: Transcript
 
+    /// A lazy stack guesses its height until its rows are laid out. For a short
+    /// transcript the guess was too low, and the title ended up half under the header.
     @ViewBuilder private func transcript(_ talk: NotetakerTalk) -> some View {
+        if talk.turns.count < 40 {
+            VStack(alignment: .leading, spacing: 0) { transcriptRows(talk) }
+        } else {
+            LazyVStack(alignment: .leading, spacing: 0) { transcriptRows(talk) }
+        }
+    }
+
+    @ViewBuilder private func transcriptRows(_ talk: NotetakerTalk) -> some View {
         if SyncCenter.expectsAudio(session) {
             SessionAudioBar(session: session, source: audioSource, playback: playback).padding(.bottom, 20)
         }
@@ -437,7 +455,7 @@ struct NotetakerPage: View {
                 .arcaText(.caption).foregroundStyle(ArcaTheme.o1).padding(.bottom, 16)
         }
         if talk.turns.isEmpty {
-            status
+            VStack(alignment: .leading, spacing: 16) { status }
             if !isWorking, session.processingError == nil {
                 Text(L("받아 적은 말이 없어요.", "Nothing was transcribed."))
                     .arcaText(.body).foregroundStyle(ArcaTheme.mute)
@@ -452,9 +470,9 @@ struct NotetakerPage: View {
         ForEach(talk.turns) { turn in
             let canSeek = playback.canSeek(to: turn.start, channel: turn.channel, source: source)
             TurnRow(turn: turn, color: talk.colors[turn.speaker] ?? ArcaTheme.mute, isMarked: marked == turn.id,
-                    onName: { naming = SpeakerNamingRequest(speaker: turn.speaker, lines: turn.lines, canPickLines: true) },
+                    onName: { naming = request(for: turn.speaker, lines: turn.lines, canPickLines: true) },
                     onSeek: canSeek ? { playback.seek(to: turn.start, channel: turn.channel, source: source) } : nil)
-                .padding(.bottom, 20)
+                .padding(.bottom, 22)
                 .id(turn.id)
         }
     }
@@ -467,11 +485,17 @@ struct NotetakerPage: View {
         Task { @MainActor in
             // The rows exist only after the tab changed.
             try? await Task.sleep(for: .milliseconds(80))
-            withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(turn.id, anchor: .top) }
+            // A fifth of the way down: the top is under the tabs.
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo(turn.id, anchor: UnitPoint(x: 0.5, y: 0.2)) }
         }
     }
 
     // MARK: Names
+
+    private func request(for speaker: String, lines: [StoredSegment], canPickLines: Bool) -> SpeakerNamingRequest {
+        SpeakerNamingRequest(speaker: speaker, lines: lines, canPickLines: canPickLines, shown: ShownVoice(
+            all: session.segments.filter { session.speakerLabel(for: $0) == speaker }, sample: lines))
+    }
 
     /// The longest thing a voice said is the easiest to recognize.
     private func sample(of name: String, in talk: NotetakerTalk) -> [StoredSegment] {
@@ -534,12 +558,12 @@ private struct NotetakerMemo: View {
                         "Write anything you want to keep. The next report reads these notes too."),
                       text: $text, axis: .vertical)
                 .focused($focused)
-                .font(ArcaFont.font(17)).lineSpacing(6)
+                .font(ArcaFont.font(16)).lineSpacing(7)
                 .lineLimit(6...)
                 .accessibilityIdentifier("notetaker-memo")
             if let enhanced = session.note?.enhancedMarkdown, !enhanced.isEmpty {
-                NotetakerSection(title: L("대화를 보고 채운 메모", "Your notes, completed from the transcript"), top: 0) {
-                    MarkdownText(enhanced, font: ArcaFont.font(16), tint: ArcaTheme.link).lineSpacing(4)
+                NotetakerSection(title: L("대화를 보고 채운 메모", "Your notes, completed from the transcript")) {
+                    MarkdownText(enhanced, font: ArcaFont.font(16), tint: ArcaTheme.link).lineSpacing(5)
                 }
             }
         }
@@ -550,6 +574,10 @@ private struct NotetakerMemo: View {
             }
         }
         .onChange(of: text) { keep() }
+        // Another device has changed it: typing goes on from there.
+        .onChange(of: session.note?.roughMarkdown) { _, stored in
+            if let stored, stored != text { text = stored }
+        }
         .task(id: text) {
             // Typing pauses, then the note goes to disk.
             try? await Task.sleep(for: .milliseconds(700))
@@ -565,8 +593,16 @@ private struct NotetakerMemo: View {
     }
 
     private func save() {
-        keep()
         if modelContext.hasChanges { try? modelContext.save() }
+    }
+}
+
+/// Text slides away under the tabs instead of being cut at their line.
+private struct NotetakerTabsBackdrop: View {
+    var body: some View {
+        LinearGradient(stops: [.init(color: ArcaTheme.bg, location: 0.75), .init(color: ArcaTheme.bg.opacity(0), location: 1)],
+                       startPoint: .top, endPoint: .bottom)
+            .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
@@ -591,35 +627,42 @@ private struct ShareSheet: UIViewControllerRepresentable {
 
 struct NotetakerSection<Content: View>: View {
     let title: String
-    var top: CGFloat = 40
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title).arcaText(.eyebrow).foregroundStyle(ArcaTheme.mute).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).arcaTypography(size: 16, lineHeight: 22, weight: .semibold, tracking: -0.16)
+                .accessibilityAddTraits(.isHeader)
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, top)
     }
 }
 
+/// Something that waits for an answer.
 private struct NotetakerPrompt: View {
     let text: String
     let action: String
     let perform: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(text).arcaText(.body).foregroundStyle(ArcaTheme.dim).fixedSize(horizontal: false, vertical: true)
-            Button(action: perform) {
-                ArcaInsetPill { Text(action) }.contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
+        ArcaOutlinedNotice {
+            Text(text).arcaTypography(size: 15, lineHeight: 22).foregroundStyle(ArcaTheme.dim).fixedSize(horizontal: false, vertical: true)
+            ArcaWordButton(title: action, prominent: true, action: perform)
         }
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .padding(.top, 18)
+    }
+}
+
+struct NotetakerPoint: View {
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 11) {
+            Circle().fill(ArcaTheme.mute.opacity(0.6)).frame(width: 4, height: 4).offset(y: -4).accessibilityHidden(true)
+            MarkdownInlineText(text).arcaTypography(size: 16, lineHeight: 25)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -630,38 +673,27 @@ private struct NotetakerTopic: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !topic.title.isEmpty {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    MarkdownInlineText(topic.title).arcaTypography(size: 17, lineHeight: 23, weight: .semibold)
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    MarkdownInlineText(topic.title).arcaTypography(size: 16, lineHeight: 22, weight: .semibold, tracking: -0.16)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 0)
                     if let start = NotetakerReport.seconds(topic.timeRange) {
                         Button { onTime(start) } label: {
-                            Text(Self.clock(start)).font(.caption.monospacedDigit().weight(.medium))
-                                .foregroundStyle(ArcaTheme.link)
-                                .padding(.horizontal, 9).frame(minHeight: 26)
-                                .background(ArcaTheme.surface, in: Capsule())
-                                .contentShape(.interaction, Rectangle().inset(by: -9))
+                            Text(Self.clock(start)).arcaText(.caption).monospacedDigit().foregroundStyle(ArcaTheme.mute)
+                                .contentShape(.interaction, Rectangle().inset(by: -14))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(L("\(Self.clock(start))의 대화 보기", "Show the transcript at \(Self.clock(start))"))
                     }
                 }
             }
-            ForEach(Array(topic.keyPoints.enumerated()), id: \.offset) { _, point in
-                HStack(alignment: .firstTextBaseline, spacing: 9) {
-                    Circle().fill(ArcaTheme.mute).frame(width: 4, height: 4).offset(y: -4).accessibilityHidden(true)
-                    MarkdownInlineText(point).arcaTypography(size: 16, lineHeight: 25)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            ForEach(Array(topic.keyPoints.enumerated()), id: \.offset) { NotetakerPoint(text: $1) }
             ForEach(Array(topic.quotes.enumerated()), id: \.offset) { _, quote in
-                HStack(spacing: 11) {
-                    Capsule().fill(ArcaTheme.ember.opacity(0.6)).frame(width: 3)
-                    MarkdownInlineText(quote).arcaTypography(size: 15, lineHeight: 22).foregroundStyle(ArcaTheme.dim)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 2)
+                MarkdownInlineText(L("“\(quote)”", "“\(quote)”")).arcaTypography(size: 15, lineHeight: 23)
+                    .foregroundStyle(ArcaTheme.mute)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 15)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -672,81 +704,47 @@ private struct NotetakerTopic: View {
     }
 }
 
-private struct NotetakerDecision: View {
+struct NotetakerDecision: View {
     let decision: MeetingNotes.Decision
-    let colors: [String: Color]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            MarkdownInlineText(decision.decision).arcaTypography(size: 16, lineHeight: 23, weight: .semibold)
-            if let reason = decision.rationale {
-                MarkdownInlineText(reason).arcaTypography(size: 15, lineHeight: 22).foregroundStyle(ArcaTheme.dim)
-            }
-            if let name = decision.decidedBy {
-                Label {
-                    Text(L("\(name) 결정", "Decided by \(name)"))
-                } icon: {
-                    Circle().fill(colors[name] ?? ArcaTheme.mute).frame(width: 7, height: 7)
-                }
-                .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
+        VStack(alignment: .leading, spacing: 2) {
+            MarkdownInlineText(decision.decision).arcaTypography(size: 16, lineHeight: 24)
+            if !detail.isEmpty {
+                MarkdownInlineText(detail).arcaTypography(size: 13, lineHeight: 19).foregroundStyle(ArcaTheme.mute)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-        .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+
+    /// Who settled it, and why.
+    private var detail: String {
+        [decision.decidedBy, decision.rationale].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
-private struct NotetakerDate: View {
-    let day: Date
-    let item: MeetingNotes.ActionItem
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
-            Text(day.formatted(.dateTime.month(.abbreviated).day().weekday(.abbreviated).locale(Locale(identifier: L("ko_KR", "en_US")))))
-                .arcaTypography(size: 14, lineHeight: 20, weight: .semibold).foregroundStyle(ArcaTheme.o1)
-                .frame(minWidth: 92, alignment: .leading)
-            VStack(alignment: .leading, spacing: 2) {
-                MarkdownInlineText(item.text).arcaTypography(size: 16, lineHeight: 22)
-                if let name = item.assigneeName, !name.isEmpty {
-                    Text(name).arcaText(.caption).foregroundStyle(ArcaTheme.mute)
-                }
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct VoiceChip: View {
+/// A voice on the page's first lines. A tap names it.
+private struct VoiceName: View {
     let name: String
     let color: Color
-    let share: Double
     let action: () -> Void
 
     var body: some View {
         let needsName = SpeakerLabel.needsName(name)
         Button(action: action) {
-            HStack(spacing: 7) {
-                Circle().fill(color).frame(width: 8, height: 8)
-                Text(name).foregroundStyle(ArcaTheme.ink)
-                if needsName {
-                    Text(L("이름 넣기", "Add name")).foregroundStyle(ArcaTheme.link)
-                } else {
-                    Text(share.formatted(.percent.precision(.fractionLength(0)))).foregroundStyle(ArcaTheme.mute)
-                }
+            HStack(spacing: 6) {
+                Circle().fill(color).frame(width: 6, height: 6)
+                Text(name).foregroundStyle(needsName ? ArcaTheme.link : ArcaTheme.dim)
             }
-            .arcaTypography(size: 14, lineHeight: 18, weight: .medium)
-            .padding(.horizontal, 13).frame(height: 36)
-            .background(needsName ? .clear : ArcaTheme.surface, in: Capsule())
-            .overlay {
-                if needsName { Capsule().strokeBorder(ArcaTheme.mute.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [4, 3])) }
-            }
-            .contentShape(.interaction, Rectangle().inset(by: -4))
+            .arcaTypography(size: 14, lineHeight: 20, weight: .medium)
+            .frame(minHeight: 30)
+            .contentShape(.interaction, Rectangle().inset(by: -7))
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("notetaker-voice")
-        .accessibilityHint(L("이름을 바꿔요", "Changes the name"))
+        .accessibilityHint(needsName ? L("이름을 넣어요", "Adds a name") : L("이름을 바꿔요", "Changes the name"))
     }
 }
 
@@ -758,38 +756,42 @@ private struct TurnRow: View {
     let onSeek: (() -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 7) {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
                 Button(action: onName) {
                     HStack(spacing: 6) {
-                        Circle().fill(color).frame(width: 8, height: 8)
-                        Text(turn.speaker).arcaTypography(size: 14, lineHeight: 18, weight: .semibold)
-                        if SpeakerLabel.needsName(turn.speaker) {
+                        Circle().fill(color).frame(width: 6, height: 6)
+                        Text(turn.speaker).arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
+                        if turn.isFirst, SpeakerLabel.needsName(turn.speaker) {
                             Text(L("이름 넣기", "Add name")).arcaText(.caption).foregroundStyle(ArcaTheme.link)
                         }
                     }
-                    .contentShape(.interaction, Rectangle().inset(by: -10))
+                    .contentShape(.interaction, Rectangle().inset(by: -12))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("transcript-speaker")
                 if let onSeek {
-                    Button(action: onSeek) { time.foregroundStyle(ArcaTheme.link) }
+                    Button(action: onSeek) { time.contentShape(.interaction, Rectangle().inset(by: -12)) }
                         .buttonStyle(.plain)
                         .accessibilityLabel(L("\(NotetakerTopic.clock(turn.start)) 위치로 이동", "Seek to \(NotetakerTopic.clock(turn.start))"))
                 } else {
-                    time.foregroundStyle(ArcaTheme.mute)
+                    time
                 }
             }
-            Text(turn.text).arcaTypography(size: 16, lineHeight: 25)
+            Text(turn.text).arcaTypography(size: 16, lineHeight: 26)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(isMarked ? 12 : 0)
-        .background(isMarked ? ArcaTheme.surface : .clear, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        // Where a topic was opened. It reaches past the text, so the words stay in their column.
+        .background {
+            if isMarked {
+                RoundedRectangle(cornerRadius: ArcaRadius.sm, style: .continuous).fill(ArcaTheme.surface).padding(-10)
+            }
+        }
     }
 
     private var time: some View {
-        Text(NotetakerTopic.clock(max(0, turn.start))).font(.caption.monospacedDigit())
+        Text(NotetakerTopic.clock(max(0, turn.start))).arcaText(.caption).monospacedDigit().foregroundStyle(ArcaTheme.mute)
     }
 }

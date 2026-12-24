@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import ArcaVoiceKit
 @testable import Diarize
@@ -345,6 +346,34 @@ import Testing
             client?.urlProtocol(self, didLoad: Data(reply.utf8))
             client?.urlProtocolDidFinishLoading(self)
         }
+    }
+
+    /// Its first answer stops where it no longer fitted the schema.
+    private final class BreaksOffOnce: URLProtocol {
+        static let asked = Mutex(0)
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+        override func startLoading() {
+            let isFirst = Self.asked.withLock { $0 += 1; return $0 == 1 }
+            let reply = isFirst
+                ? #"{"content":[{"type":"text","text":"{\"lines\":[{\""}],"stop_reason":"schema_enforcement_failed"}"#
+                : #"{"content":[{"type":"text","text":"{\"lines\":[{\"n\":1,\"to\":\"V1\"}],\"names\":[]}"}],"stop_reason":"end_turn"}"#
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                                cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(reply.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    @Test func anAnswerThatBreaksOffIsAskedForAgain() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [BreaksOffOnce.self]
+        let reader = ClaudeSpeakerReader(apiKey: "test", endpoint: try #require(URL(string: "https://example.invalid/messages")),
+                                         urlSession: URLSession(configuration: configuration))
+        let reading = try await reader.read([line("V1", 0, "a"), line("V2", 3, "b")], participants: [])
+        #expect(reading.voices == ["V1", "V1"])
+        #expect(BreaksOffOnce.asked.withLock { $0 } == 2)
     }
 
     @Test func withoutAccessToTheFirstModelTheSecondReads() async throws {

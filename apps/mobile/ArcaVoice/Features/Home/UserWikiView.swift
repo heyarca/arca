@@ -21,11 +21,11 @@ struct UserWikiView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            header
+        VStack(alignment: .leading, spacing: 12) {
             if markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 emptyState
             } else {
+                header
                 ScrollView {
                     MarkdownText(markdown, font: .system(.body, design: .rounded), tint: ArcaTheme.link)
                         .font(.system(.body, design: .rounded))
@@ -37,15 +37,11 @@ struct UserWikiView: View {
                 }
             }
             if let errorText {
-                Text(errorText)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+                Text(errorText).arcaTypography(size: 13, lineHeight: 19).foregroundStyle(ArcaTheme.o1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(24)
+        .padding(.vertical, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear(perform: loadScopedWiki)
     }
@@ -66,50 +62,23 @@ struct UserWikiView: View {
                 }
             }
             Spacer()
-            Button {
-                generate()
-            } label: {
-                Label(markdown.isEmpty ? L("위키 만들기", "Create wiki") : L("다시 만들기", "Rebuild"), systemImage: "sparkles")
-                    .font(.system(.callout, design: .rounded, weight: .semibold))
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 8)
-                    .background(ArcaSkins.current.mid, in: RoundedRectangle(cornerRadius: 12))
-                    .foregroundStyle(.white)
-            }
-            .buttonStyle(.arcaPress)
-            .disabled(isGenerating)
+            ArcaWordButton(title: L("다시 만들기", "Rebuild"), action: generate).disabled(isGenerating)
         }
     }
 
     private var emptyState: some View {
-        VStack(spacing: 16) {
-            Spacer()
-            ArcaMascot.full.image(width: 118)
-            Text(isGenerating
-                 ? L("위키를 만드는 중이에요", "Writing your wiki")
-                 : L("Arca가 알게 된 내용으로 여기에 위키를 만들어요.",
-                     "Your wiki appears here, built from what Arca knows about you."))
-                .font(.system(.title3, design: .rounded, weight: .semibold))
-                .foregroundStyle(ArcaTheme.ink)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 520)
-            Button {
-                generate()
-            } label: {
-                Label(L("위키 만들기", "Create wiki"), systemImage: "book.closed.fill")
-                    .font(.system(.callout, design: .rounded, weight: .bold))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 9)
-                    .background(ArcaTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+        VStack(alignment: .leading, spacing: 4) {
+            Text(isGenerating ? L("위키를 만드는 중이에요", "Writing your wiki") : L("아직 위키가 없어요", "No wiki yet"))
+                .arcaText(.headline).foregroundStyle(ArcaTheme.ink)
+            Text(L("녹음과 대화에서 알게 된 내 이야기를 Arca가 한 권으로 정리해요.",
+                   "Arca writes one book about you from what your recordings and chats told it."))
+                .arcaTypography(size: 15, lineHeight: 22).foregroundStyle(ArcaTheme.mute)
+                .fixedSize(horizontal: false, vertical: true)
+            if !isGenerating {
+                ArcaWordButton(title: L("위키 만들기", "Create wiki"), prominent: true, action: generate).padding(.top, 12)
             }
-            .buttonStyle(.arcaPress)
-            .disabled(isGenerating)
-            Spacer()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-
-
 
     private func generate() {
         guard !isGenerating else { return }

@@ -5,7 +5,8 @@ import Store
 
 /// What the next attempt at a recording's final pass has to know about the
 /// ones before it. A small file beside the audio, so it goes with the
-/// recording. The app removes it when nothing is owed any more.
+/// recording. When nothing is owed any more, only the names somebody gave are
+/// kept: the voices can still be told apart again.
 public struct OwedPass: Codable, Equatable, Sendable {
     /// The names and terms sent with the first upload. They are part of what
     /// a finished chunk is kept under: with other ones, every chunk would be
@@ -16,11 +17,15 @@ public struct OwedPass: Codable, Equatable, Sendable {
     /// The stored words are this device's own, because it had no access to the
     /// cloud the user picked. They are for the meantime.
     public var awaitsCloud: Bool?
+    /// The names somebody gave the voices.
+    public var names: [GivenName]?
 
-    public init(hints: TranscriptHints? = nil, notes: String? = nil, awaitsCloud: Bool? = nil) {
+    public init(hints: TranscriptHints? = nil, notes: String? = nil, awaitsCloud: Bool? = nil,
+                names: [GivenName]? = nil) {
         self.hints = hints
         self.notes = notes
         self.awaitsCloud = awaitsCloud
+        self.names = names
     }
 
     private static func file(in directory: URL) -> URL {
@@ -40,8 +45,13 @@ public struct OwedPass: Codable, Equatable, Sendable {
         try? JSONEncoder().encode(self).write(to: Self.file(in: directory), options: options)
     }
 
-    public static func remove(from directory: URL) {
-        try? FileManager.default.removeItem(at: file(in: directory))
+    /// Nothing is owed any more.
+    public static func settle(in directory: URL) {
+        guard let names = load(from: directory).names, !names.isEmpty else {
+            try? FileManager.default.removeItem(at: file(in: directory))
+            return
+        }
+        OwedPass(names: names).save(to: directory)
     }
 
     /// Whether somebody changed the notes since the app wrote them, here or on

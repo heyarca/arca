@@ -129,13 +129,18 @@ public enum SpeakerLabel {
     ///
     /// Only numbered or lettered labels are replaced: they cannot be part of
     /// another word. A real name can ("민" in "국민"), so prose keeps it.
+    /// "화자 2(지훈)" and "지훈(화자 2)", from notes that heard the name in the
+    /// talk, become one 지훈.
     public static func rename(_ old: String, to new: String, in text: String) -> String {
         let label = old.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !new.isEmpty, let match = label.wholeMatch(of: /(?i)(speaker|화자|참석자|guest)\s*(\d+|[a-z])/),
-              let pattern = try? NSRegularExpression(
-                pattern: #"(?<![\p{L}\p{N}])\#(match.1)\s*\#(match.2)(?![\p{N}a-zA-Z])(이랑|랑|으로|로|[이가은는을를과와])?(?![가-힣])"#
-                    + #"|(?<![\p{L}\p{N}])\#(match.1)\s*\#(match.2)(?![\p{N}a-zA-Z])"#,
-                options: .caseInsensitive) else { return text }
+        guard !new.isEmpty, let match = label.wholeMatch(of: /(?i)(speaker|화자|참석자|guest)\s*(\d+|[a-z])/)
+        else { return text }
+        let name = NSRegularExpression.escapedPattern(for: new)
+        let number = #"\#(match.1)\s*\#(match.2)(?![\p{N}a-zA-Z])"#
+        let voice = #"(?<![\p{L}\p{N}])(?:\#(name)\s*\(\#(number)\)|\#(number)(?:\s*\(\#(name)\))?+)"#
+        guard let pattern = try? NSRegularExpression(
+            pattern: voice + "(이랑|랑|으로|로|[이가은는을를과와])?(?![가-힣])|" + voice,
+            options: .caseInsensitive) else { return text }
         var result = text
         for found in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
             guard let range = Range(found.range, in: result) else { continue }

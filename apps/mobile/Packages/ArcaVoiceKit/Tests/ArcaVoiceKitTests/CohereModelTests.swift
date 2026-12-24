@@ -47,6 +47,13 @@ struct CohereModelTests {
         #expect(!CohereModel.timesWords(in: empty))
     }
 
+    /// Somebody who never picked a model gets the best one there is.
+    @Test func theBestInstalledModelIsUsedUnlessOneWasPicked() {
+        #expect(CohereSelection.best(of: []) == .apple)
+        #expect(CohereSelection.best(of: [.nano]) == .nano)
+        #expect(CohereSelection.best(of: [.nano, .full]) == .full)
+    }
+
     @Test func pressureOrOverheatingStopsInferenceBeforeOpeningWeights() {
         #expect(CohereModel.nano.canStart(available: 1_500_000_000, thermal: .fair))
         #expect(!CohereModel.full.canStart(available: 1_500_000_000, thermal: .nominal))

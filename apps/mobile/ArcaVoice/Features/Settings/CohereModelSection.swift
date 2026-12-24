@@ -38,8 +38,6 @@ final class SpeechModelDownloads {
     private(set) var message: String?
     private(set) var finished = false
     private var job: Task<Void, Never>?
-    /// The running download is one that nobody asked for.
-    private var isAutomatic = false
     /// Something is being downloaded or removed. The next one waits.
     var busy: Bool { job != nil }
 
@@ -48,32 +46,75 @@ final class SpeechModelDownloads {
         speakers = SpeakerModel.installed
     }
 
-    /// Gets the speaker model by itself each time the app is opened, until it is
-    /// here. Wi-Fi only, like every model. Says nothing when it fails: the
-    /// built-in diarizer goes on, and the next opening tries again.
-    func installSpeakersIfDue(isRecording: Bool) {
-        guard job == nil, SpeakerAutoInstall().isDue(isRecording: isRecording) else { return }
+    /// The free engine's transcriber and speaker model. Without them it makes do
+    /// with what comes with iPhone.
+    var hasFreeEngine: Bool { speakers && (installed.contains(.nano) || !CohereModel.nano.supported) }
+
+    static var freeEngineSize: String { CohereModel.nano.supported ? L("690MB", "690 MB") : L("102MB", "102 MB") }
+
+    /// How much of the free engine is here, while the rest is on its way.
+    var freeEngineProgress: Double? {
+        guard let active, active != .cohere(.full) else { return nil }
+        let megabytes: [(SpeechDownload, Double)] = CohereModel.nano.supported
+            ? [(.speakers, 102), (.cohere(.nano), 585)] : [(.speakers, 102)]
+        let here = megabytes.reduce(0) { $0 + $1.1 * (active == $1.0 ? fraction : has($1.0) ? 1 : 0) }
+        return here / megabytes.reduce(0) { $0 + $1.1 }
+    }
+
+    /// Gets the models by itself each time the app is opened, until they are
+    /// here: the speaker model, and Cohere Nano for somebody who picked the free
+    /// engine. Wi-Fi only, like every model. Says nothing when it fails: what
+    /// comes with iPhone goes on, and the next opening tries again.
+    func installIfDue(isRecording: Bool) {
+        let isDue = ModelAutoInstall.speakers().isDue(isRecording: isRecording)
+            || wantsNano && ModelAutoInstall.nano().isDue(isRecording: isRecording)
+        guard job == nil, isDue else { return }
+        getDueModels(says: false)
+    }
+
+    /// Somebody picked the free engine, or asked for its models again.
+    func getFreeEngine() {
+        guard job == nil, !hasFreeEngine, !SidebarFixtureMode.isActive else { return }
+        ModelAutoInstall.speakers().declined = false
+        ModelAutoInstall.nano().declined = false
+        getDueModels(says: true)
+    }
+
+    private var wantsNano: Bool { CohereModel.nano.supported && EngineFactory.chosenLocalModel != nil }
+
+    private func getDueModels(says: Bool) {
         clearMessage()
-        isAutomatic = true
         // A short visit to the app is enough for most of the download.
-        let grace = FinalPassRunner.BackgroundGrace(name: "ARCA speaker model")
+        let grace = FinalPassRunner.BackgroundGrace(name: "ARCA models")
         job = Task {
             defer {
                 grace.end()
-                isAutomatic = false
                 active = nil
                 job = nil
                 refresh()
             }
             do {
-                try await CohereModelStore.shared.installSpeakers(progress: follow(.speakers))
-                DebugTrace.log("speaker model: installed")
-                await EngineFactory.prepareSpeakerModel()
-                DebugTrace.log("speaker model: ready")
+                if ModelAutoInstall.speakers().isDue(isRecording: false) {
+                    try await CohereModelStore.shared.installSpeakers(progress: follow(.speakers))
+                    refresh()
+                    await EngineFactory.prepareSpeakerModel()
+                    DebugTrace.log("speaker model: ready")
+                }
+                if wantsNano, ModelAutoInstall.nano().isDue(isRecording: false) {
+                    try await CohereModelStore.shared.install(.nano, progress: follow(.cohere(.nano)))
+                    DebugTrace.log("free engine: ready")
+                }
             } catch {
-                DebugTrace.log("speaker model: not installed, next opening tries again (\(error.localizedDescription))")
+                DebugTrace.log("models: not installed, next opening tries again (\(error.localizedDescription))")
+                if says, !Task.isCancelled { message = Self.message(for: error) }
             }
         }
+    }
+
+    private static func message(for error: any Error) -> String {
+        (error as? CohereAssetError)?.localizedDescription
+            ?? L("모델을 받지 못했어요. Wi-Fi 연결과 저장 공간을 확인하고 다시 시도해 주세요.",
+                 "Download failed. Check Wi-Fi and free space, then try again.")
     }
 
     fileprivate func has(_ item: SpeechDownload) -> Bool {
@@ -100,17 +141,13 @@ final class SpeechModelDownloads {
                     try await CohereModelStore.shared.installSpeakers(progress: follow(.speakers))
                     await EngineFactory.prepareSpeakerModel()
                 }
-                SpeakerAutoInstall().declined = false
+                ModelAutoInstall.speakers().declined = false
+                if item == .cohere(.nano) { ModelAutoInstall.nano().declined = false }
                 try Task.checkCancellation()
                 // Downloading must never override a later switch to the cloud.
                 finished = true
-            } catch where Task.isCancelled {
-                message = nil
-            } catch let error as CohereAssetError {
-                message = error.localizedDescription
             } catch {
-                message = L("모델을 받지 못했어요. Wi-Fi 연결과 저장 공간을 확인하고 다시 시도해 주세요.",
-                            "Download failed. Check Wi-Fi and free space, then try again.")
+                message = Task.isCancelled ? nil : Self.message(for: error)
             }
         }
     }
@@ -126,8 +163,13 @@ final class SpeechModelDownloads {
         }
     }
 
+    /// Stopped by hand, so it doesn't start again by itself.
     func cancel() {
-        if isAutomatic { SpeakerAutoInstall().declined = true }
+        switch active {
+        case .speakers: ModelAutoInstall.speakers().declined = true
+        case .cohere(.nano): ModelAutoInstall.nano().declined = true
+        case .cohere(.full), nil: break
+        }
         job?.cancel()
     }
     func clearMessage() {
@@ -143,14 +185,15 @@ final class SpeechModelDownloads {
             do {
                 guard case .cohere(let model) = item else {
                     try await CohereModelStore.shared.removeSpeakers()
-                    SpeakerAutoInstall().declined = true
+                    ModelAutoInstall.speakers().declined = true
                     return
                 }
                 try await CohereModelStore.shared.remove(model)
+                if model == .nano { ModelAutoInstall.nano().declined = true }
+                // Gone, and so is the choice: the best of the others stands in.
                 let defaults = UserDefaults.standard
                 if defaults.string(forKey: EngineFactory.localModelKey) == model.rawValue {
-                    let backup: CohereSelection = model == .full && CohereModel.nano.installed ? .nano : .apple
-                    defaults.set(backup.rawValue, forKey: EngineFactory.localModelKey)
+                    defaults.removeObject(forKey: EngineFactory.localModelKey)
                 }
             } catch {
                 message = L("모델을 지우지 못했어요. 다시 시도해 주세요.", "Couldn't remove the model. Try again.")
@@ -159,9 +202,12 @@ final class SpeechModelDownloads {
     }
 }
 
+/// The models on this iPhone, one by one. The note engine picks and gets what it
+/// needs by itself; this is for somebody who wants another one, or the space back.
 struct CohereModelSection: View {
     let engine: TranscriptionEngine
-    @AppStorage(EngineFactory.localModelKey) private var choice = CohereSelection.apple
+    /// Nil: the best one that is installed.
+    @AppStorage(EngineFactory.localModelKey) private var choice: CohereSelection?
     @State private var downloads = SpeechModelDownloads.shared
     @State private var removal: SpeechDownload?
 
@@ -174,7 +220,7 @@ struct CohereModelSection: View {
         Section {
             // With the cloud there is nothing to pick: the best one stands in.
             if engine == .localFree {
-                Picker(L("사용할 모델", "Model"), selection: Binding(get: { choice }, set: { selected in
+                Picker(L("사용할 모델", "Model"), selection: Binding(get: { choice ?? EngineFactory.bestInstalledModel }, set: { selected in
                     choice = selected
                     EngineFactory.transcriptionEngine = .localFree
                     downloads.clearMessage()
@@ -190,14 +236,14 @@ struct CohereModelSection: View {
                 .disabled(downloads.busy)
             }
 
-            ForEach(CohereModel.allCases.map(SpeechDownload.cohere) + [.speakers], id: \.self) { item in
-                row(item)
-            }
+            ForEach([SpeechDownload.cohere(.nano), .speakers], id: \.self) { row($0) }
+            // A point better at four times the size, for whoever has it already.
+            if downloads.installed.contains(.full) { row(.cohere(.full)) }
 
             if let message = downloads.message {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
             } else if downloads.finished {
-                Text(engine == .localFree && choice == .apple && !downloads.installed.isEmpty
+                Text(engine == .localFree && choice == .some(.apple) && !downloads.installed.isEmpty
                      ? L("설치를 마쳤어요. 위에서 사용할 모델을 고르세요.", "Installed. Choose the model above to use it.")
                      : L("설치를 마쳤어요.", "Installed."))
                     .font(.footnote).foregroundStyle(.secondary)
@@ -206,16 +252,16 @@ struct CohereModelSection: View {
             Text(L("iPhone 받아쓰기", "iPhone transcription"))
         } footer: {
             Text(engine == .localFree
-                 ? L("Wi-Fi로 모델을 한 번 받으면 오프라인에서도 받아적어요. 2B는 녹음이 끝난 뒤에만 써요. 자막은 설치한 Nano로 보여 주고 Nano가 없으면 Apple을 써요. 화면을 끄면 받아쓰기가 멈췄다가 앱을 다시 열 때 이어질 수 있어요. 2B는 앱을 열어둬야 해요. 기기가 뜨거워지면 자막이 잠시 멈출 수 있어요.",
-                     "Download over Wi-Fi once to transcribe offline. 2B runs after recording. With 2B selected, captions use Nano if installed, otherwise Apple. With the screen off, transcription may pause until you open Arca again. 2B needs Arca open. Captions may pause when the phone gets hot.")
-                 : L("모델을 받아두면 인터넷이 없거나 이번 달 클라우드 시간을 다 썼을 때 이 iPhone이 녹음을 받아 적어요. 화면을 끄면 멈췄다가 앱을 다시 열 때 이어질 수 있어요. 클라우드를 다시 쓸 수 있게 되면 클라우드로 다시 받아 적어요.",
-                     "With a model installed, this iPhone transcribes your recordings when you're offline or this month's cloud time is used up. With the screen off, it may pause until you open Arca again. Once the cloud is available again, it redoes them."))
+                 ? L("무료 엔진이 이 모델로 받아 적고 화자를 나눠요. Arca를 닫으면 멈췄다가 다시 열 때 이어서 해요. 기기가 뜨거워지면 자막이 잠시 멈출 수 있어요.",
+                     "The free engine transcribes and tells speakers apart with these. If you close Arca, it stops and goes on when you open it again. Captions may pause when the phone gets hot.")
+                 : L("모델을 받아두면 인터넷이 없거나 이번 달 클라우드 시간을 다 썼을 때 이 iPhone이 녹음을 받아 적어요. Arca를 닫으면 멈췄다가 다시 열 때 이어서 해요. 클라우드를 다시 쓸 수 있게 되면 클라우드로 다시 받아 적어요.",
+                     "With a model installed, this iPhone transcribes your recordings when you're offline or this month's cloud time is used up. If you close Arca, it stops and goes on when you open it again. Once the cloud is available again, it redoes them."))
         }
         .onAppear {
             downloads.refresh()
-            let current = EngineFactory.localModelPlan(choice).final
-            if choice != .apple, current?.rawValue != choice.rawValue {
-                choice = current == .nano ? .nano : .apple
+            // The model somebody picked is gone.
+            if let choice, choice != .apple, EngineFactory.localModelPlan(choice).final?.rawValue != choice.rawValue {
+                self.choice = nil
             }
         }
         .confirmationDialog(L("모델을 지울까요?", "Remove this model?"),

@@ -199,7 +199,7 @@ struct NoticeSheet: View {
                     Button(L("닫기", "Close")) { dismiss() }
                 }
             }
-            .navigationDestination(for: RecordingSession.self) { SessionDetailView(session: $0) }
+            .navigationDestination(for: RecordingSession.self) { RecordingPage(session: $0) }
         }
         .sheet(isPresented: $showShortcut) { ActionButtonSheet() }
         .sheet(item: Binding(get: { openTask.map(TaskRef.init) }, set: { openTask = $0?.id })) {

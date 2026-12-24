@@ -106,6 +106,21 @@ import ArcaVoiceKit
         #expect(output.transcript.turns.map(\.speakerKey) == ["Speaker 1", "Speaker 2"])
     }
 
+    /// Notes written days later still count "by Friday" from the recording.
+    @Test func theNotesKnowTheDayOfTheRecording() async throws {
+        struct Day: Summarizer {
+            func summarize(_ transcript: AttributedTranscript, userNotes: String?, style: NoteStyle) async throws -> MeetingNotes {
+                MeetingNotes(title: transcript.recordedAt.map { String(Int($0.timeIntervalSince1970)) } ?? "unknown", summaryMarkdown: "")
+            }
+        }
+        let url = try audio()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let pipeline = ProcessingPipeline(finalTranscriber: Words(), summarizer: Day())
+        let output = try await pipeline.process(files: [.microphone: url], ownerName: "Me",
+                                                recordedAt: Date(timeIntervalSince1970: 1_000))
+        #expect(output.notes?.title == "1000")
+    }
+
     @Test func voiceSeparationThatHangsCostsTheNamesNotTheNotes() async throws {
         let url = try audio()
         defer { try? FileManager.default.removeItem(at: url) }
@@ -128,6 +143,31 @@ import ArcaVoiceKit
         let turns = [SpeakerTurn(speakerKey: "a", text: "first person", start: 0, end: 4, channel: .microphone),
                      SpeakerTurn(speakerKey: "a", text: "second person", start: 5, end: 9, channel: .microphone)]
         let result = await pass.run(turns, micFile: URL(fileURLWithPath: "/dev/null"), ownerName: "Me")
+        #expect(result.diarizationError == nil)
+        #expect(result.kept.map(\.speakerKey) == ["Speaker 1", "Speaker 2"])
+    }
+
+    /// iOS gives the Neural Engine only to the app in front. The wait for it is
+    /// no work either, also when the voices got a head start.
+    @Test func waitingForTheAppIsNotCountedAsWork() async {
+        struct VoicesWithTheAppAway: VoiceDiarizer {
+            var worksAlongside: Bool { true }
+            func diarize(fileURL: URL) async throws -> VoiceDiarization { VoiceDiarization(segments: [], prints: [:]) }
+            func diarize(fileURL: URL, started: @escaping @Sendable () -> Void) async throws -> VoiceDiarization {
+                for _ in 0..<8 {
+                    started()
+                    try await Task.sleep(for: .milliseconds(500))
+                }
+                return VoiceDiarization(segments: [.init(voice: "S1", start: 0, end: 4), .init(voice: "S2", start: 5, end: 9)],
+                                        prints: [:])
+            }
+            func voicePrint(fileURL: URL, spans: [Range<TimeInterval>]) async throws -> [Float] { [] }
+        }
+        let pass = MeetingSpeakerPass(diarizer: VoicesWithTheAppAway(), ownerPrint: nil, timeLimit: 2)
+        let file = URL(fileURLWithPath: "/dev/null")
+        let turns = [SpeakerTurn(speakerKey: "a", text: "first person", start: 0, end: 4, channel: .microphone),
+                     SpeakerTurn(speakerKey: "a", text: "second person", start: 5, end: 9, channel: .microphone)]
+        let result = await pass.run(turns, micFile: file, ownerName: "Me", head: pass.headStart(micFile: file))
         #expect(result.diarizationError == nil)
         #expect(result.kept.map(\.speakerKey) == ["Speaker 1", "Speaker 2"])
     }

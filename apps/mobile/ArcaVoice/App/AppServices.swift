@@ -124,7 +124,7 @@ final class AppServices {
             // goes now, unless that recording really resumed.
             RecordingActivityController.shared.reconcile()
             self.retryFailedFinalPasses()
-            self.installSpeakerModelIfDue()
+            self.installModelsIfDue()
         }
         NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
@@ -133,7 +133,7 @@ final class AppServices {
                 guard let self else { return }
                 self.retryFailedFinalPasses()
                 PassRetryScheduler.shared.appBecameActive()
-                self.installSpeakerModelIfDue()
+                self.installModelsIfDue()
             }
         }
         Task { @MainActor in await self.backfillDetailedSummaries() }
@@ -143,9 +143,9 @@ final class AppServices {
 
     /// Only for an app somebody has opened. An intent or a finished upload also
     /// launches it, in the background, often to start recording.
-    private func installSpeakerModelIfDue() {
+    private func installModelsIfDue() {
         guard UIApplication.shared.applicationState == .active else { return }
-        SpeechModelDownloads.shared.installSpeakersIfDue(isRecording: coordinator.phase != .idle)
+        SpeechModelDownloads.shared.installIfDue(isRecording: coordinator.phase != .idle)
     }
 
     /// Adopts recordings the app lost track of — audio on disk with no row, and
@@ -209,7 +209,9 @@ final class AppServices {
         guard let mainContext else { return }
         let defaults = UserDefaults.standard
         guard !defaults.bool(forKey: Self.detailedSummaryBackfillKey) else { return }
-        guard let summarizer = EngineFactory.summarizer() else { return }
+        // Never this device's own model: these notes would come out worse.
+        guard EngineFactory.transcriptionEngine == .cloudDiarized,
+              let summarizer = EngineFactory.cloudSummarizer() else { return }
         defaults.set(true, forKey: Self.detailedSummaryBackfillKey)
 
         let report = await SessionResummarizer.backfillDetailedSummaries(

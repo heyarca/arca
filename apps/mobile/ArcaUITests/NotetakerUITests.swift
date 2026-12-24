@@ -96,7 +96,11 @@ final class NotetakerUITests: XCTestCase {
 
     @MainActor func testATopicTimeOpensTheTranscriptThere() {
         launch()
-        tap(app.buttons["Show the transcript at 20:14"])
+        let time = app.buttons["Show the transcript at 20:14"]
+        XCTAssertTrue(time.waitForExistence(timeout: 8))
+        // The topics follow what was decided and what is to be done.
+        for _ in 0..<6 where !time.isHittable { app.swipeUp(velocity: .slow) }
+        tap(time)
         let turn = text(containing: "I'd use a single colour")
         XCTAssertTrue(turn.waitForExistence(timeout: 5))
         XCTAssertTrue(turn.isHittable)

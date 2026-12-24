@@ -161,6 +161,7 @@ struct SessionDetailView: View {
 
     @State private var confirmingSilentDelete = false
     @State private var pendingSilentDelete: SilentDeletion?
+    @State private var silentDeletionFailed = false
 
     private var silentDeletionAccount: String? {
         #if DEBUG && targetEnvironment(simulator)
@@ -193,19 +194,19 @@ struct SessionDetailView: View {
         guard directory.deletingLastPathComponent().path == root.path,
               directory.resolvingSymlinksInPath().path == directory.path else { return }
         FinalPassRunner.cancel(deleting: deletion.uid)
-        let files = FileManager.default
-        do {
-            let attributes = try files.attributesOfItem(atPath: directory.path)
-            guard attributes[.type] as? FileAttributeType == .typeDirectory else { return }
-            try files.removeItem(at: directory)
-        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
-            // A silent recording can already have no local audio directory.
-        } catch {
+        // The row first: a row that comes back would have nothing behind it.
+        deletion.context.delete(session)
+        do { try deletion.context.save() } catch {
+            deletion.context.rollback()
+            silentDeletionFailed = true
             return
         }
         MeetingLibrarySync.recordLocalDeletion(deletion.uid, accountID: deletion.accountID)
-        deletion.context.delete(session)
-        try? deletion.context.save()
+        let files = FileManager.default
+        // A silent recording can already have no local audio directory.
+        if (try? files.attributesOfItem(atPath: directory.path))?[.type] as? FileAttributeType == .typeDirectory {
+            try? files.removeItem(at: directory)
+        }
         if let onClose { onClose() } else { dismiss() }
     }
 
@@ -450,6 +451,12 @@ struct SessionDetailView: View {
         #endif
         .sheet(isPresented: $showingMeetingChat) {
             MeetingChatSheet(session: session)
+        }
+        .alert(L("녹음을 지우지 못했어요", "Couldn't delete the recording"), isPresented: $silentDeletionFailed) {
+            Button(L("확인", "OK"), role: .cancel) {}
+        } message: {
+            Text(L("녹음은 그대로 있어요. iPhone에 남은 저장 공간을 확인해 주세요.",
+                   "It's still here. Check the free space on this iPhone."))
         }
         .alert(L("다시 요약하지 못했어요", "Couldn't summarize again"), isPresented: Binding(
             get: { resummarizeError != nil },
@@ -917,15 +924,11 @@ struct SessionDetailView: View {
 
     private func resummarize() {
         guard !isResummarizing else { return }
-        guard let summarizer = EngineFactory.summarizer() else {
-            resummarizeError = L("설정에서 Anthropic이나 OpenAI 키를 넣어주세요.", "Add an Anthropic or OpenAI key in Settings.")
-            return
-        }
         isResummarizing = true
         Task { @MainActor in
             defer { isResummarizing = false }
             do {
-                _ = try await SessionResummarizer.resummarize(session, using: summarizer)
+                _ = try await SessionResummarizer.resummarize(session, using: FinalPassRunner.writer(for: session))
                 FinalPassRunner.rememberNotes(of: session)
             } catch {
                 resummarizeError = error.localizedDescription

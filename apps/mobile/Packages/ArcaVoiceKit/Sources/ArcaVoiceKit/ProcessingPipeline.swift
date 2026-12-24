@@ -110,6 +110,7 @@ public struct ProcessingPipeline: Sendable {
 
     /// - Parameter speakerParticipants: Explicit attribution candidates when
     ///   spelling hints do not represent attendance. Nil uses the vocabulary.
+    /// - Parameter recordedAt: the day the deadlines in the talk count from.
     /// - Parameter liveFallback: the transcript already reconstructed from the
     ///   session's stored live segments, if it has any. Used only when nothing
     ///   could transcribe the audio — a cloud outage then costs the user note
@@ -127,6 +128,7 @@ public struct ProcessingPipeline: Sendable {
         hints: TranscriptHints = TranscriptHints(),
         speakerParticipants: [String]? = nil,
         userNotes: String? = nil,
+        recordedAt: Date? = nil,
         liveFallback: AttributedTranscript? = nil,
         liveFallbackHasNotes: Bool = false,
         onTranscribed: (@Sendable (AttributedTranscript) async -> Void)? = nil,
@@ -290,6 +292,7 @@ public struct ProcessingPipeline: Sendable {
         var summaryError: String?
         if let summarizer, !merged.turns.isEmpty {
             let style: NoteStyle = (userNotes?.isEmpty == false) ? .enhancedNotes : .meetingSummary
+            merged.recordedAt = recordedAt ?? merged.recordedAt
             do {
                 notes = try await summarizer.summarize(merged, userNotes: userNotes, style: style)
                 if var checked = notes {

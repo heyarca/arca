@@ -629,8 +629,9 @@ public struct MeetingSpeakerPass: Sendable {
     private static func diarize(_ file: URL, with diarizer: any VoiceDiarizer, head: Head?,
                                 started: @escaping @Sendable () -> Void) async throws -> VoiceDiarization {
         guard let head else { return try await diarizer.diarize(fileURL: file, started: started) }
-        for await _ in head.begun { break }
-        started()
+        // Once when it begins, and again for as long as it has to wait for the app.
+        let begun = Task { for await _ in head.begun { started() } }
+        defer { begun.cancel() }
         return try await withTaskCancellationHandler { try await head.task.value } onCancel: { head.cancel() }
     }
 

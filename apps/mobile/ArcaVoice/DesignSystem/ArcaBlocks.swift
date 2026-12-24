@@ -177,7 +177,7 @@ struct TreeDisclosure<Label: View, Children: View>: View {
             if isOpen {
                 VStack(alignment: .leading, spacing: 0) { children() }
                     .overlay(alignment: .leading) {
-                        ArcaTheme.line2.frame(width: 1).padding(.leading, 27).padding(.vertical, 6)
+                        ArcaTheme.line2.frame(width: 1).padding(.leading, 11).padding(.vertical, 6)
                     }
                     .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity),
                                             removal: .opacity))

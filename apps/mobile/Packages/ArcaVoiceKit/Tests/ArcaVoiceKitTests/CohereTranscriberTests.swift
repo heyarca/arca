@@ -59,6 +59,22 @@ struct CohereTranscriberTests {
         }
     }
 
+    /// Somebody who talks on without a pause used to be cut off at exactly 16
+    /// seconds, in the middle of a word.
+    @Test func aLongSentenceIsCutWhereItIsQuietest() async throws {
+        let recognizer = CohereTranscriber(language: "ko-KR") { samples, _ in String(samples.count) }
+        var speech = [Float](repeating: 0.07, count: 20 * rate)
+        // A breath between two words, too short to count as a pause.
+        for index in (14 * rate)..<(14 * rate + rate / 5) { speech[index] = 0.01 }
+        let input = try (0..<20).map { try audio(Array(speech[($0 * rate)..<(($0 + 1) * rate)]), at: Double($0)) }
+        let events = try await results(input, using: recognizer).filter { !$0.isVolatile }
+        #expect(events.count == 2)
+        let cut = try #require(events.first).end
+        #expect((14...14.2).contains(cut), "\(cut)")
+        #expect(abs(try #require(events.last).start - cut) < 0.0001)
+        #expect(events.compactMap { Int($0.text) }.reduce(0, +) == 20 * rate, "nothing is lost, nothing heard twice")
+    }
+
     @Test func silenceDoesNotInvokeModelAndGapsKeepTheirRealClock() async throws {
         let voice = [Float](repeating: 0.0006, count: 8_000)
         let silence = [Float](repeating: 0, count: rate * 2)
