@@ -314,7 +314,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
       if (action === "execute" && executeRequest.current?.commandId === request.commandId) executeRequest.current.pending = false;
     }
   }
-  const stored = Array.isArray(chat.messages) ? chat.messages : NO_MESSAGES;
+  const stored = chat.saved?.messages ?? (Array.isArray(chat.messages) ? chat.messages : NO_MESSAGES);
   const storedIds = useMemo(() => new Set(stored.map(message => message.id)), [stored]);
   // What each turn was asked, kept past a rewind that hides the turn, so Undo can put the prompt back.
   const promptsByRun = useRef(new Map<string, string>());
@@ -379,14 +379,16 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
   const loadedThread = useRef<ChatState["detail"]>(null);
   if (chat.detail?.id === chat.selectedId) loadedThread.current = chat.detail;
   const transcriptReady = Boolean(chat.selectedId && chat.detail?.id === chat.selectedId);
-  const thread: ThreadView | undefined = chat.selectedId && live.length > 0 && loadedThread.current
-    ? { id: loadedThread.current.id, title: loadedThread.current.title || t("newChat"), messages: live }
+  const renderedThread = chat.saved ?? loadedThread.current;
+  const thread: ThreadView | undefined = chat.selectedId && (live.length > 0 || chat.saved) && renderedThread
+    ? { id: renderedThread.id, title: renderedThread.title || t("newChat"), messages: live }
     : undefined;
   const mood = streaming ? "thinking" : "idle";
   const { name: characterName } = useCharacterName();
   // Work rows by run, shown above the reply of that run; the turn in flight shows its own rows.
   const byRun = useMemo(() => {
     const groups = new Map<string, ChatActivity[]>();
+    if (chat.saved) return groups;
     for (const row of chat.activity) {
       if (!row.runId) continue;
       const group = groups.get(row.runId);
@@ -394,7 +396,7 @@ export function ChatCanvas({ data, chat, onRecord, draft, onDraftUsed, onAskAbou
       else groups.set(row.runId, [row]);
     }
     return groups;
-  }, [chat.activity]);
+  }, [chat.activity, chat.saved]);
   // Stay pinned to the bottom only while the reader is there.
   const onScroll = () => { const el = threadRef.current; if (el) pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48; };
   useLayoutEffect(() => {
@@ -626,7 +628,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
               <button type="button" className="button new-chat-header" onClick={chat.newChat}>{t("newChat")}</button></div>
           </header>
           <h2 className="visually-hidden">{thread.title}</h2>
-          <ol className="thread-messages" inert={!transcriptReady || undefined}>{thread.messages.map((message, i) => {
+          <ol className="thread-messages" inert={(!transcriptReady && !chat.saved) || undefined}>{thread.messages.map((message, i) => {
             const previous = thread.messages[i - 1];
             const showTime = !previous || new Date(message.createdAt).getTime() - new Date(previous.createdAt).getTime() >= 30 * 60 * 1000
               || new Date(message.createdAt).toDateString() !== new Date(previous.createdAt).toDateString();
@@ -650,9 +652,10 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
                   }} />}
               </div> : undefined}
               work={work} workingSince={pendingReply ? workingSince : undefined} data={data}
-              onOpenFile={data.readMarkdownFile ? showMarkdown : undefined} openThread={openThread}
+              onOpenFile={transcriptReady && data.readMarkdownFile ? showMarkdown : undefined} openThread={openThread}
               briefingThread={briefing} onAskAbout={askAboutMessage} onChoose={respondToChoice} choiceDisabled={!transcriptReady}
-              captain={isMain && message.role === "assistant" && !pendingReply ? captainProps : undefined} />;
+              savedOnly={Boolean(chat.saved)}
+              captain={transcriptReady && isMain && message.role === "assistant" && !pendingReply ? captainProps : undefined} />;
           })}</ol>
           {chat.running && !workingSince && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
           {!briefing && data.answerQuestion && chat.detail?.id === thread.id && chat.detail.pendingQuestions?.map(q =>
@@ -673,7 +676,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
             onShowPr={data.threadPullRequest ? () => { setMdFile(null); setDiffPanel(null); setFiles(null); setPreview(null); setPrPanel(thread.id); } : undefined}
             diffOpen={diffPanel?.thread === thread.id} onViewDiff={() => diffPanel?.thread === thread.id ? setDiffPanel(null) : showDiff(thread.id, null)} data={data} thread={chat.detail} streaming={streaming} onOpenFile={data.readMarkdownFile ? showMarkdown : undefined}
             folder={threadFolder} />}
-          {!briefing && <HighlightBar container={threadRef} onGesture={(action, highlight) => { void onGesture(action, highlight); }}
+          {!briefing && !chat.saved && <HighlightBar container={threadRef} onGesture={(action, highlight) => { void onGesture(action, highlight); }}
             onQuote={quote => {
               const typed = draftStore.get(draftScope);
               const block = quote.split("\n").map(line => `> ${line}`).join("\n") + "\n\n";
@@ -694,8 +697,11 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           </> : <FirstRunConnect data={data} ai={ai} onConnect={(target) => setQueued(current => current
             ? { ...current, driver: target?.driver, provider: target?.provider } : current)} />}
           <MemoryImportOffer data={data} />
-        </div> : <div className="chat-transcript-loading" role="status" aria-label={t("loading")} />}
+        </div> : <div className="chat-transcript-loading" role={chat.opening ? undefined : "status"} aria-label={chat.opening ? undefined : t("loading")} />}
       {!briefing && <div className="chat-composer-area">
+        {chat.opening === "loading" && <p className="chat-notice" role="status">{t("chatEngineStarting")}</p>}
+        {chat.opening === "failed" && <p className="chat-notice chat-notice--failed" role="alert">{t("loadError")}{" "}
+          <button className="text-button" type="button" onClick={() => { if (chat.selectedId) void chat.openThread(chat.selectedId); }}>{t("tryAgain")}</button></p>}
         {restore?.thread === chat.selectedId && restore.type === "notice" && <p className="chat-notice" role="status">{t(restore.key)}</p>}
         {restore?.thread === chat.selectedId && restore.type === "pending" && <p className="chat-notice" role="status">{t("undoPending")}</p>}
         {restore?.thread === chat.selectedId && restore.type === "paused" && <p className="chat-notice" role="status">{t("undoUnknown")}{" "}
@@ -769,7 +775,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
 type CaptainProps = { mainId: string; mainProject: string | null; projects: ChatState["projects"]; providers: import("../data/contract").ChatProvider[];
   runs: import("../data/contract").CaptainRun[]; onStarted: () => void };
 
-const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, workingSince, data, onOpenFile, openThread, briefingThread, onAskAbout, onChoose, choiceDisabled, queue, canSteerNow, onFork, forkRun, onOpenNote, captain }: {
+const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, workingSince, data, onOpenFile, openThread, briefingThread, onAskAbout, onChoose, choiceDisabled, savedOnly, queue, canSteerNow, onFork, forkRun, onOpenNote, captain }: {
   /** Set on the main chat's replies: an `arca-split` block there shows as a split card. */
   captain?: CaptainProps;
   checkpoint?: ReactNode;
@@ -782,7 +788,7 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
   message: ChatMessage; threadId: string; showTime: boolean; work: ChatActivity[]; workingSince?: string;
   data: DesktopData;
   onOpenFile?: (path: string) => void; openThread: (id: string) => void;
-  briefingThread?: boolean; onAskAbout?: (message: ChatMessage) => void; onChoose: (text: string) => Promise<boolean>; choiceDisabled: boolean;
+  briefingThread?: boolean; onAskAbout?: (message: ChatMessage) => void; onChoose: (text: string) => Promise<boolean>; choiceDisabled: boolean; savedOnly: boolean;
 }) {
   const { lang, t } = useLanguage();
   const pendingReply = Boolean(workingSince);
@@ -806,7 +812,7 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
   </li>;
   const reaction = !briefingThread && message.role === "user" && !message.sender &&
     (!message.delivery || message.delivery === "sending" && !message.attachments?.length) ? arcaReaction(message.markdown) : null;
-  const actions = !briefingThread && !pendingReply && message.delivery !== "sending" && message.markdown
+  const actions = !savedOnly && !briefingThread && !pendingReply && message.delivery !== "sending" && message.markdown
     ? <MessageActions text={actionText} noteKey={`${threadId}\u001f${message.id}`} data={data} onFork={forkRun && onFork ? () => onFork(forkRun) : undefined} onOpenNote={onOpenNote} />
     : null;
   return <li data-role={message.role} data-fresh={fresh || undefined}>
@@ -816,14 +822,14 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
     {workingSince && !message.markdown ? <WorkingRow since={workingSince} />
       : <>
         {message.attachments?.length ? <MessageAttachments items={message.attachments}
-          src={(item) => item.previewUrl ?? (item.id.startsWith("sending-") ? undefined : data.attachmentUrl?.(threadId, item.id))} /> : null}
+          src={(item) => item.previewUrl ?? (savedOnly || item.id.startsWith("sending-") ? undefined : data.attachmentUrl?.(threadId, item.id))} /> : null}
         {(markdown || (!choice?.card && !message.attachments?.length)) && <div className="chat-bubble" data-streaming={pendingReply || undefined}><span className="visually-hidden">{t(message.role === "user" ? "me" : "product")}</span>
           <div data-message-id={message.id} data-thread-id={threadId} data-source-revision={sourceRevision} data-message-text={message.markdown}><MarkdownContent source={markdown} variant="chat" data={data} onOpenFile={onOpenFile} /></div>
         </div>}
         {choice?.card && <ChatChoiceCard card={choice.card} onChoose={onChoose} disabled={choiceDisabled} />}
         {split?.split && captain && <SplitCard data={data} split={split.split} cardId={`split-${message.id}`} mainId={captain.mainId} mainProject={captain.mainProject}
           projects={captain.projects} providers={captain.providers} run={captain.runs.find((r) => r.id === `split-${message.id}`)} onStarted={captain.onStarted} />}
-        {!briefingThread && message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} queue={queue} sendNow={canSteerNow} />}
+        {!savedOnly && !briefingThread && message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} queue={queue} sendNow={canSteerNow} />}
         {!reaction && actions}
         {!briefingThread && message.delivery === "sending" && <small className="queue-controls">{t("chatSending")}</small>}
         {!briefingThread && message.delivery === "steered" && <small className="queue-controls">{t("queueSteered")}</small>}

@@ -30,6 +30,7 @@ export function useChat(data: DesktopData) {
   const [pending, setPending] = useState<PendingReply>(null);
   const [activity, setActivity] = useState<ChatActivity[]>([]);
   const [detail, setDetail] = useState<ChatThread | null>(null);
+  const [opening, setOpening] = useState<{ status: "loading" | "failed"; saved?: ChatThread } | null>(null);
   const [projects, setProjects] = useState<ChatProject[]>([]);
   /// Where the next new chat runs: a project folder (or a new worktree of it), else Scratch.
   const [target, setTarget] = useState<{ projectId: string | null; workspace: "folder" | "worktree"; baseRef: string | null; worktreePath?: string | null }>({ projectId: null, workspace: "folder", baseRef: null });
@@ -59,6 +60,7 @@ export function useChat(data: DesktopData) {
       setMessages(thread.messages);
       setActivity(thread.activity ?? []);
       setDetail(thread);
+      setOpening(null);
     }
     return thread;
   }, [data]);
@@ -188,24 +190,50 @@ export function useChat(data: DesktopData) {
 
   const startingMain = useRef(false);
   const openThread = useCallback(async (id: string) => {
+    const readSaved = id === "arca-briefings" ? undefined : data.readSavedChatThread;
     startingMain.current = false;
-    void visit(id, true);
-    viewGeneration.current++;
+    const generation = ++viewGeneration.current;
+    const currentView = () => mounted.current && viewGeneration.current === generation && selectedRef.current === id;
     dispatchReady.current = null;
     setFollowUpError(false);
     setFollowing(false);
     selectedRef.current = id;
     setSelectedId(id);
+    const previousDetail = detailRef.current;
     setDetail(null);
-    // Keep the previous conversation painted while this one loads: clearing here
-    // rendered the welcome screen for a frame on every switch.
+    if (readSaved) {
+      setMessages(null);
+      setActivity([]);
+      setOpening(previous => ({
+        status: "loading",
+        saved: previousDetail?.id === id ? previousDetail : previous?.saved?.id === id ? previous.saved : undefined,
+      }));
+      void readSaved(id).then(thread => {
+        if (currentView() && thread.id === id) {
+          setOpening(previous => previous && { ...previous, saved: thread });
+        }
+      }, () => {});
+    } else {
+      setOpening(null);
+      void visit(id, true);
+    }
     setPending(null);
     sendingRef.current = false;
     try {
       const thread = await data.readChatThread(id);
-      if (mounted.current && selectedRef.current === id) { setMessages(thread.messages); setActivity(thread.activity ?? []); setDetail(thread); }
+      if (currentView()) {
+        setMessages(thread.messages);
+        setActivity(thread.activity ?? []);
+        setDetail(thread);
+        setOpening(null);
+        if (readSaved) void visit(id, true);
+      }
     } catch {
-      if (mounted.current && selectedRef.current === id) setMessages("error");
+      if (currentView()) {
+        if (readSaved) {
+          setOpening(previous => ({ ...previous, status: "failed" }));
+        } else setMessages("error");
+      }
     }
   }, [data, visit]);
 
@@ -220,6 +248,7 @@ export function useChat(data: DesktopData) {
     setMessages(null);
     setActivity([]);
     setDetail(null);
+    setOpening(null);
     setPending(null);
     sendingRef.current = false;
   }, []);
@@ -422,12 +451,12 @@ export function useChat(data: DesktopData) {
   const seenResult = useRef("");
   useEffect(() => {
     const open = selectedId && Array.isArray(threads) ? threads.find((row) => row.id === selectedId) : undefined;
-    if (!open || !(hasUnseenCompletion(open) || hasUnseenFailure(open)) || !document.hasFocus()) return;
+    if (opening || !open || !(hasUnseenCompletion(open) || hasUnseenFailure(open)) || !document.hasFocus()) return;
     const key = `${open.id}:${open.latestRun?.completedAt}`;
     if (seenResult.current === key) return;
     seenResult.current = key;
     void visit(open.id, false);
-  }, [threads, selectedId, visit]);
+  }, [threads, selectedId, visit, opening]);
 
   // Chat-event pipe: a committed message (a question, or a published briefing)
   // refreshes the open thread's stored messages in place and the thread list,
@@ -443,6 +472,7 @@ export function useChat(data: DesktopData) {
           setDetail(thread);
           setMessages(thread.messages);
           setActivity(thread.activity ?? []);
+          setOpening(null);
         }
       }, () => undefined);
     });
@@ -453,7 +483,7 @@ export function useChat(data: DesktopData) {
   const running = isChatTurnInProgress(detail ?? listed ?? null);
   const hasPending = pending !== null;
   useEffect(() => {
-    if (!selectedId || (!following && (!running || hasPending))) return;
+    if (!selectedId || opening || (!following && (!running || hasPending))) return;
     let reading = false;
     const generation = viewGeneration.current;
     const tick = async () => {
@@ -465,7 +495,7 @@ export function useChat(data: DesktopData) {
       } finally { reading = false; }
     };
     return pollWhileVisible(() => { void tick().catch(() => {}); }, 1000, false);
-  }, [running, selectedId, hasPending, following, refresh]);
+  }, [running, selectedId, hasPending, following, opening, refresh]);
 
   const updateQueued = useCallback(async (run: string, action: QueueAction) => {
     const id = selectedRef.current;
@@ -492,6 +522,8 @@ export function useChat(data: DesktopData) {
     messages,
     activity,
     detail,
+    saved: opening?.saved?.id === selectedId && detail?.id !== selectedId ? opening?.saved : undefined,
+    opening: detail?.id === selectedId ? null : opening?.status,
     projects,
     addProject: data.addProject ? addProject : undefined,
     cloneProject: data.cloneProject ? async (url: string) => projectAdded(await data.cloneProject!(url)) : undefined,
