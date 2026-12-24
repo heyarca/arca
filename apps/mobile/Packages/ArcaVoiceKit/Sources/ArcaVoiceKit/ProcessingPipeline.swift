@@ -376,6 +376,15 @@ public struct ProcessingPipeline: Sendable {
         return parts.filter { !$0.isEmpty }
     }
 
+    /// Listens to the voices of a part that was written down while the
+    /// recording runs. Its lines are the ones the speaker pass will ask about.
+    public static func hearVoices(of part: HeardParts.Part, in files: [URL], directory: URL,
+                                  with diarizer: any VoiceDiarizer) async {
+        let transcript = Transcript(channel: .microphone, segments: part.segments, languageCode: part.languageCode)
+        await MeetingSpeakerPass.hear(turns(from: transcript, channel: .microphone, grouped: false),
+                                      in: files, directory: directory, with: diarizer)
+    }
+
     /// Splits at sentence ends, sharing out the time by length.
     static func sentences(_ text: String, start: TimeInterval, end: TimeInterval)
         -> [(String, TimeInterval, TimeInterval)] {

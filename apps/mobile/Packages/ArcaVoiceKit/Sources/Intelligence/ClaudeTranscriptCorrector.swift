@@ -9,13 +9,15 @@ import Transcribe
 /// the memory glossary took names from 39% to 63% for about $0.06 an hour
 /// (RESULTS-v2.md). Segments go out in batches with the meeting's opening as
 /// context; each corrected line still has to pass `CorrectionGuard`.
+///
+/// Only the lines that change come back. Writing all of them again took most
+/// of the wait for the notes, 104 of 309 seconds for half an hour of talk, and
+/// found no more: on 13 synthetic Korean and mixed recordings the error went
+/// from 6.9 to 6.8 % (mixed) and from 1.4 to 1.6 % (Korean), 1.5 % uncorrected.
 public struct ClaudeTranscriptCorrector: TranscriptCorrector {
     public static let defaultModel = "claude-haiku-5-5"
-    static let toolName = "corrected_segments"
-    /// About four minutes of Scribe segments. The bench used 40; doubled so
-    /// an hour costs ~12 calls of the shared ARCA Cloud chat budget, not ~25.
+    /// A dense five-minute part has about 110 segments: two calls.
     static let batchSize = 80
-    static let maxConcurrentBatches = 3
 
     private let apiKey: String
     private let model: String
@@ -32,42 +34,40 @@ public struct ClaudeTranscriptCorrector: TranscriptCorrector {
         self.urlSession = urlSession
     }
 
-    public func correct(_ transcript: Transcript, hints: TranscriptHints) async throws -> Transcript {
-        let texts = transcript.segments.map(\.text)
-        let opening = String(texts.joined(separator: " ").prefix(1500))
+    public func correct(_ segments: [Transcript.Segment], context: CorrectionContext,
+                        hints: TranscriptHints) async throws -> [Transcript.Segment] {
         let glossary = Array(Set(hints.vocabulary + hints.keyterms)).sorted().joined(separator: ", ")
-        let batches = stride(from: 0, to: texts.count, by: Self.batchSize).map {
-            $0..<min($0 + Self.batchSize, texts.count)
-        }
-
-        var replies: [Int: String] = [:]
-        for groupStart in stride(from: 0, to: batches.count, by: Self.maxConcurrentBatches) {
-            let group = batches[groupStart..<min(groupStart + Self.maxConcurrentBatches, batches.count)]
-            try await withThrowingTaskGroup(of: [Int: String].self) { tasks in
-                for range in group {
-                    tasks.addTask {
-                        let previous = texts[max(0, range.lowerBound - 5)..<range.lowerBound].joined(separator: " ")
-                        let prompt = Self.userPrompt(glossary: glossary, opening: opening, previous: previous,
-                                                     segments: range.map { ($0, transcript.segments[$0]) })
-                        return try await send(prompt)
-                    }
-                }
-                for try await reply in tasks {
-                    replies.merge(reply) { $1 }
-                    TranscriptionProgress.alive()
+        let replies = try await withThrowingTaskGroup(of: [Int: String].self) { group in
+            for range in Self.batches(segments.count) {
+                group.addTask {
+                    let before = segments[max(0, range.lowerBound - 5)..<range.lowerBound].map(\.text)
+                    let prompt = Self.userPrompt(
+                        glossary: glossary, opening: context.opening,
+                        previous: before.isEmpty ? context.previous : before.joined(separator: " "),
+                        segments: range.map { ($0, segments[$0]) })
+                    return try await send(prompt)
                 }
             }
+            var replies: [Int: String] = [:]
+            for try await reply in group {
+                replies.merge(reply) { $1 }
+                TranscriptionProgress.alive()
+            }
+            return replies
         }
-
-        var corrected = transcript
-        for index in corrected.segments.indices {
+        return segments.indices.map { index in
+            var segment = segments[index]
             let new = (replies[index] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let old = corrected.segments[index].text
-            if !new.isEmpty, new != old, CorrectionGuard.accepts(original: old, corrected: new) {
-                corrected.segments[index].text = new
-            }
+            if !new.isEmpty, CorrectionGuard.accepts(original: segment.text, corrected: new) { segment.text = new }
+            return segment
         }
-        return corrected
+    }
+
+    /// As few batches as fit, all about the same length: they are asked at
+    /// once, and the longest one is what everybody waits for.
+    static func batches(_ count: Int) -> [Range<Int>] {
+        let parts = (count + batchSize - 1) / batchSize
+        return (0..<parts).map { count * $0 / parts..<count * ($0 + 1) / parts }
     }
 
     private func send(_ prompt: String) async throws -> [Int: String] {
@@ -75,12 +75,11 @@ public struct ClaudeTranscriptCorrector: TranscriptCorrector {
             "model": model,
             "max_tokens": 16000,
             "system": Self.systemPrompt,
-            "messages": [["role": "user", "content": prompt + "\n\n\(Self.toolName) 도구로 답하라."]],
-            "tools": [Self.toolDefinition],
-            // The 5.5 models reject a forced tool_choice; strict schema plus
-            // the instruction above gets the call (bench/asr/llm.py).
-            "tool_choice": ["type": "auto"],
-            "output_config": ["effort": "medium"],
+            "messages": [["role": "user", "content": prompt]],
+            // The 5.5 models reject a forced tool call; a schema for the
+            // answer does the same job.
+            "output_config": ["effort": "medium",
+                              "format": ["type": "json_schema", "schema": Self.schema]] as [String: Any],
         ]
         let httpBody = try JSONSerialization.data(withJSONObject: body)
         var request = URLRequest(url: endpoint)
@@ -98,18 +97,23 @@ public struct ClaudeTranscriptCorrector: TranscriptCorrector {
     }
 
     static func decode(_ data: Data) throws -> [Int: String] {
+        struct Message: Decodable {
+            struct Block: Decodable { var type: String; var text: String? }
+            var content: [Block]
+            var stop_reason: String?
+        }
         struct Reply: Decodable {
             struct Segment: Decodable { var id: Int; var text: String }
             var segments: [Segment]
         }
-        guard let input = try ClaudeSummarizer.toolUseInput(from: data) else {
-            throw ClaudeSummarizerError.invalidResponse
-        }
-        let reply = try JSONDecoder().decode(Reply.self, from: JSONSerialization.data(withJSONObject: input))
+        let message = try JSONDecoder().decode(Message.self, from: data)
+        guard message.stop_reason == "end_turn" else { throw ClaudeSummarizerError.invalidResponse }
+        let text = message.content.compactMap { $0.type == "text" ? $0.text : nil }.joined()
+        let reply = try JSONDecoder().decode(Reply.self, from: Data(text.utf8))
         return Dictionary(reply.segments.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
     }
 
-    // MARK: - Prompt (bench/asr/correct.py, verbatim)
+    // MARK: - Prompt (bench/asr/correct.py, but only what changes is returned)
 
     static func userPrompt(glossary: String, opening: String, previous: String,
                            segments: [(Int, Transcript.Segment)]) -> String {
@@ -143,29 +147,16 @@ public struct ClaudeTranscriptCorrector: TranscriptCorrector {
        다른 언어로 옮겨 적힌 것(번역)은 고치지 않는다(원래 말을 모르므로). 한글로 음차된 일본어·중국어 문장이 분명하면 원래 문자로 되돌린다(예: 아리가토 고자이마스→ありがとうございます).
     3. 발음이 비슷한 다른 말로 잘못 적혀 문맥상 말이 안 되는 곳만 고친다. 확신이 없으면 원문 그대로.
     4. 숫자의 값은 바꾸지 않는다. 수량·퍼센트는 아라비아 숫자로 써도 된다(이십 퍼센트→20%).
-    5. 원문에 없는 말을 덧붙이지 않는다. 세그먼트 수·순서·id를 그대로 유지하고 각 id의 text만 돌려준다.
-    출력: {"segments":[{"id":정수,"text":"교정된 텍스트"}, ...]} JSON만.
+    5. 원문에 없는 말을 덧붙이지 않는다. 고칠 것이 있는 세그먼트만 id와 함께 전체 text로 돌려준다. 고칠 것이 없는 세그먼트는 답에 넣지 않는다. 하나도 없으면 빈 목록을 돌려준다.
+    출력: {"segments":[{"id":정수,"text":"교정된 세그먼트 전체"}, ...]} JSON만.
     """
 
-    static var toolDefinition: [String: Any] { [
-        "name": toolName,
-        "description": "교정된 세그먼트",
-        "strict": true,
-        "input_schema": [
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["segments"],
-            "properties": [
-                "segments": [
-                    "type": "array",
-                    "items": [
-                        "type": "object",
-                        "additionalProperties": false,
-                        "required": ["id", "text"],
-                        "properties": ["id": ["type": "integer"], "text": ["type": "string"]],
-                    ],
-                ],
-            ],
-        ],
-    ] }
+    static var schema: [String: Any] {
+        let segment: [String: Any] = [
+            "type": "object", "additionalProperties": false, "required": ["id", "text"],
+            "properties": ["id": ["type": "integer"], "text": ["type": "string"]],
+        ]
+        return ["type": "object", "additionalProperties": false, "required": ["segments"],
+                "properties": ["segments": ["type": "array", "items": segment] as [String: Any]]]
+    }
 }

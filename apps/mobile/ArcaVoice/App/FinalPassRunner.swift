@@ -120,6 +120,57 @@ enum FinalPassRunner {
     static let audioQuietLimit = 600
     static let notesQuietLimit = 1_800
 
+    /// Recordings that are being written down while they run.
+    private static var early: [String: [EarlyTranscriber]] = [:]
+
+    /// Starts on a recording before it is over. Every five minutes are sent as
+    /// soon as they are there, and the final pass goes on where this ends.
+    /// - Parameter names: who is expected in the recording, asked when the
+    ///   first part is ready.
+    static func listenEarly(to dir: String, channels: Set<CaptureChannel>, names: @escaping @MainActor () -> [String]) {
+        guard early[dir] == nil else { return }
+        installProgressSink()
+        let accountId = ArcaVoiceApp.activeAccountId
+        let directory = SessionPaths.directory(for: dir)
+        early[dir] = channels.map { channel in
+            let transcriber = EarlyTranscriber(
+                directory: directory, channel: channel,
+                sources: { RecordingParts.files(in: directory, channel: channel) },
+                log: { DebugTrace.log($0) },
+                heard: { part in
+                    guard channel == .microphone, let diarizer = EngineFactory.voiceDiarizer else { return }
+                    await ProcessingPipeline.hearVoices(of: part, in: RecordingParts.files(in: directory, channel: channel),
+                                                        directory: directory, with: diarizer)
+                },
+                engine: {
+                    await MainActor.run {
+                        guard AccountStore.currentAccountId() == accountId,
+                              let engine = EngineFactory.earlyTranscriber(accountId: accountId) else { return nil }
+                        return (engine, hints(in: directory, languages: TranscriptionPrefs.languageHints, names: names))
+                    }
+                })
+            Task { await transcriber.start() }
+            return transcriber
+        }
+    }
+
+    /// The recording is about to stop: no new part is begun.
+    static func endListening(to dir: String) async {
+        for transcriber in early[dir] ?? [] { await transcriber.end() }
+    }
+
+    /// The names and terms sent with every part of a recording. They are part
+    /// of what a finished part is kept under, so the first answer stands.
+    private static func hints(in directory: URL, languages: [String], names: () -> [String]) -> TranscriptHints {
+        var owed = OwedPass.load(from: directory)
+        if let hints = owed.hints { return hints }
+        let hints = TranscriptHints(vocabulary: names(), languageCodes: languages,
+                                    keyterms: BrainClient.cachedContext?.glossary ?? [])
+        owed.hints = hints
+        owed.save(to: directory)
+        return hints
+    }
+
     static func run(
         record: RecordingSession,
         files: [CaptureChannel: URL],
@@ -170,6 +221,8 @@ enum FinalPassRunner {
                         // this device", which must not cost them their edits.
                         if !staysOnDevice(record) { OwedPass.remove(from: SessionPaths.directory(for: dir)) }
                         CloudStandIn.clear(in: SessionPaths.directory(for: dir))
+                        HeardParts.remove(from: SessionPaths.directory(for: dir))
+                        MeetingSpeakerPass.forgetVoices(in: SessionPaths.directory(for: dir))
                         UploadResultCache.shared.removeAll(recording: dir)
                     }
                     forget(dir)
@@ -213,7 +266,10 @@ enum FinalPassRunner {
                 await summarizeStoredTranscript(record: record, ownerName: ownerName)
                 return
             }
+            let listeners = early.removeValue(forKey: dir) ?? []
+            let lastPart = Task { for listener in listeners { await listener.finish() } }
             let files = await compactRecordingFiles(record: record, files: files)
+            await lastPart.value
             let offline = await PassRetryScheduler.isOffline()
             guard !Task.isCancelled, inFlight[dir] == token,
                   AccountStore.currentAccountId() == accountId else { return }
@@ -241,6 +297,7 @@ enum FinalPassRunner {
     static func cancel(deleting directoryName: String) {
         if let token = inFlight[directoryName] { queue.finish(token) }
         passTasks[directoryName]?.cancel()
+        for transcriber in early.removeValue(forKey: directoryName) ?? [] { Task { await transcriber.cancel() } }
         forget(directoryName)
         unfinished.clear(directoryName)
         attempts[directoryName] = nil
@@ -489,7 +546,7 @@ enum FinalPassRunner {
         // A pass that stays pending runs again; the user hears about the
         // summary once, not on every retry.
         let alreadyNotified = hasNotes(record)
-        var owed = OwedPass.load(from: directory)
+        let owed = OwedPass.load(from: directory)
         // This device has listened to the file already, for want of the cloud.
         // It would only hear the same again.
         let deviceIsDone = owed.awaitsCloud == true
@@ -507,27 +564,22 @@ enum FinalPassRunner {
             return
         }
 
-        let hints = owed.hints ?? {
-            // A retry has no meeting screen to read, only the names typed before.
-            let roster = rosterSnapshots.isEmpty
-                ? [RosterSnapshot(capturedAt: record.createdAt,
-                                  roster: MeetingRoster(participants: record.participants.map(\.name)))]
-                : rosterSnapshots
-            return TranscriptHints(vocabulary: RosterNameMapper.participantNames(in: roster, ownerName: ownerName),
-                                   languageCodes: languageHints,
-                                   keyterms: BrainClient.cachedContext?.glossary ?? [])
-        }()
-        owed.hints = hints
-        owed.save(to: directory)
+        // A retry has no meeting screen to read, only the names typed before.
+        let roster = rosterSnapshots.isEmpty
+            ? [RosterSnapshot(capturedAt: record.createdAt,
+                              roster: MeetingRoster(participants: record.participants.map(\.name)))]
+            : rosterSnapshots
+        let names = RosterNameMapper.participantNames(in: roster, ownerName: ownerName)
+        let hints = hints(in: directory, languages: languageHints) { names }
 
         do {
-            let speakerParticipants: [String]? = nil
             nonisolated(unsafe) let pending = record
             let output = try await pipeline.process(
                 files: files,
                 ownerName: ownerName,
                 hints: hints,
-                speakerParticipants: speakerParticipants,
+                // Somebody can have been added after the first part was sent.
+                speakerParticipants: names,
                 userNotes: (userNotes?.isEmpty == false) ? userNotes : nil,
                 liveFallback: liveFallback.turns.isEmpty ? nil : liveFallback,
                 liveFallbackHasNotes: alreadyNotified,

@@ -1,7 +1,7 @@
 import Foundation
 
 /// One word and when it was said, in seconds of the recording.
-public struct SpokenWord: Sendable, Equatable {
+public struct SpokenWord: Sendable, Codable, Equatable {
     public var text: String
     public var start: TimeInterval
     public var end: TimeInterval

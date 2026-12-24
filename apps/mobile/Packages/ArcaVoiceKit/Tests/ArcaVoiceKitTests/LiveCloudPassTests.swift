@@ -73,11 +73,9 @@ struct LiveCloudPassTests {
             apiKey: invite, endpoint: base.appendingPathComponent("api/arca/transcribe"),
             auth: .arcaCloud, backend: .scribe)
         let raw = try await scribe.transcribe(fileURL: audio, channel: .microphone, hints: hints)
-        let corrected = try await CorrectingTranscriber(
-            base: Fixed(transcript: raw),
-            corrector: ClaudeTranscriptCorrector(apiKey: invite, endpoint: messages),
-            log: { print($0) }
-        ).transcribe(fileURL: audio, channel: .microphone, hints: hints)
+        var corrected = raw
+        corrected.segments = try await ClaudeTranscriptCorrector(apiKey: invite, endpoint: messages)
+            .correct(raw.segments, context: CorrectionContext(), hints: hints)
 
         let changed = zip(raw.segments, corrected.segments).filter { $0.text != $1.text }
         print("---- scribe: \(raw.segments.count) segments, language \(raw.languageCode ?? "?"), corrected \(changed.count)")

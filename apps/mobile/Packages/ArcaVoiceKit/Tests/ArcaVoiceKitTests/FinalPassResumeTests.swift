@@ -408,7 +408,7 @@ import AVFoundation
 }
 
 /// Gives every request the same answer, on this machine only.
-private final class LocalServer: Sendable {
+final class LocalServer: Sendable {
     private final class Counter: Sendable { let value = Mutex(0) }
 
     private let listener: NWListener
@@ -416,7 +416,7 @@ private final class LocalServer: Sendable {
     /// Every answer closes its connection, so connections are requests.
     var requests: Int { counter.value.withLock { $0 } }
 
-    init(status: Int, body: String) throws {
+    init(status: Int, body: String, after delay: TimeInterval = 0) throws {
         let loopback = NWParameters.tcp
         loopback.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: loopback)
@@ -425,7 +425,7 @@ private final class LocalServer: Sendable {
         listener.newConnectionHandler = { [counter] connection in
             counter.value.withLock { $0 += 1 }
             connection.start(queue: .global())
-            Self.read(connection, received: Data(), answer: answer)
+            Self.read(connection, received: Data(), answer: answer, after: delay)
         }
     }
 
@@ -448,12 +448,16 @@ private final class LocalServer: Sendable {
 
     func stop() { listener.cancel() }
 
-    private static func read(_ connection: NWConnection, received: Data, answer: Data) {
+    private static func read(_ connection: NWConnection, received: Data, answer: Data, after delay: TimeInterval) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { data, _, isComplete, error in
             let all = received + (data ?? Data())
-            guard isComplete || error != nil || isWhole(all) else { return read(connection, received: all, answer: answer) }
-            connection.send(content: answer, contentContext: .finalMessage, isComplete: true,
-                            completion: .contentProcessed { _ in connection.cancel() })
+            guard isComplete || error != nil || isWhole(all) else {
+                return read(connection, received: all, answer: answer, after: delay)
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
+                connection.send(content: answer, contentContext: .finalMessage, isComplete: true,
+                                completion: .contentProcessed { _ in connection.cancel() })
+            }
         }
     }
 

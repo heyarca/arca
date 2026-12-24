@@ -86,22 +86,44 @@ enum EngineFactory {
     /// `OpenAIDiarizedTranscriber.cloudEngines`. nil when no engine can run.
     static func cloudTranscriber(loopFallback: (any FinalTranscriber)? = nil,
                                  cacheAccountId: String? = nil) -> (any FinalTranscriber)? {
-        let engines = OpenAIDiarizedTranscriber.cloudEngines(
+        let engines = cloudEngines(loopFallback: loopFallback, cacheAccountId: cacheAccountId)
+        guard let scribe = engines.scribe else { return engines.whisper }
+        guard let whisper = engines.whisper else { return scribe }
+        return FallbackTranscriber(primary: scribe, fallback: whisper, fallbackOnEmpty: false,
+                                   log: { DebugTrace.log($0) })
+    }
+
+    /// What writes down a recording while it is still running: the same engine
+    /// as the final pass, and only when that one would use it. Someone who
+    /// chose this device keeps the audio here.
+    static func earlyTranscriber(accountId: String) -> OpenAIDiarizedTranscriber? {
+        guard transcriptionEngine == .cloudDiarized, cloudIsUsable else { return nil }
+        // Not the background session: the app stays awake while it records, and
+        // iOS holds back uploads that were started with the screen off.
+        return cloudEngines(cacheAccountId: cacheAccount(accountId), urlSession: earlySession).scribe
+    }
+
+    private static let earlySession = URLSession(configuration: .default)
+
+    /// ARCA, ARCA Beta and ARCA-Test do not share the launch store.
+    private static func cacheAccount(_ accountId: String) -> String {
+        "\(ArcaEdition.dataFolderName):\(accountId)"
+    }
+
+    private static func cloudEngines(loopFallback: (any FinalTranscriber)? = nil, cacheAccountId: String?,
+                                     urlSession: URLSession = .shared)
+        -> (scribe: OpenAIDiarizedTranscriber?, whisper: OpenAIDiarizedTranscriber?) {
+        let corrector = transcriptCorrectionEnabled
+            ? ArcaCloud.anthropicKey.flatMap { $0.isEmpty ? nil : ClaudeTranscriptCorrector(apiKey: $0) } : nil
+        return OpenAIDiarizedTranscriber.cloudEngines(
             openAIKey: KeychainStore.get(.openAI), elevenLabsKey: KeychainStore.get(.elevenLabs),
             inviteToken: ArcaCloud.inviteToken,
             arcaCloudURL: ArcaCloud.baseURL.deletingLastPathComponent().appendingPathComponent("transcribe"),
             loopFallback: loopFallback,
             cacheAccountId: cacheAccountId,
-            minutesUsedUp: CloudMonthlyLimit().isReached())
-        guard let base = engines.scribe else { return engines.whisper }
-        var scribe: any FinalTranscriber = base
-        if transcriptCorrectionEnabled, let key = ArcaCloud.anthropicKey, !key.isEmpty {
-            scribe = CorrectingTranscriber(base: scribe, corrector: ClaudeTranscriptCorrector(apiKey: key),
-                                           log: { DebugTrace.log($0) })
-        }
-        guard let whisper = engines.whisper else { return scribe }
-        return FallbackTranscriber(primary: scribe, fallback: whisper, fallbackOnEmpty: false,
-                                   log: { DebugTrace.log($0) })
+            minutesUsedUp: CloudMonthlyLimit().isReached(),
+            corrector: corrector, urlSession: urlSession,
+            log: { DebugTrace.log($0) })
     }
 
     /// Corrects the voices of a recording from what is said in it. Without
@@ -257,10 +279,8 @@ enum EngineFactory {
         case let (.cloudDiarized, includeFallback):
             // A looped whisper chunk goes on-device on its own; without the
             // on-device engine it fails the pass and the live transcript stays.
-            // ARCA, ARCA Beta and ARCA-Test do not share the launch store.
-            let cacheAccountId = "\(ArcaEdition.dataFolderName):\(accountId)"
             let cloud = cloudTranscriber(loopFallback: includeFallback ? onDeviceTranscriber() : nil,
-                                         cacheAccountId: cacheAccountId)
+                                         cacheAccountId: cacheAccount(accountId))
                 .map { standIn?.covering($0) ?? $0 }
             switch (cloud, includeFallback) {
             case let (cloud?, true):

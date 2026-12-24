@@ -57,28 +57,66 @@ enum SpeechChunker {
         AVEncoderBitRateKey: 32_000,
     ] }
 
+    /// - Parameter seconds: where to begin; everything before it was
+    ///   transcribed while the recording was still running.
+    /// - Parameter index: the number of the first chunk.
     static func export(_ source: URL, into directory: URL,
+                       from seconds: TimeInterval = 0, index: Int = 0,
                        target: TimeInterval = 300,
                        maxExtension: TimeInterval = 30) throws -> [Chunk] {
         let file = try AVAudioFile(forReading: source)
-        guard file.length > 0 else { return [] }
+        let first = AVAudioFramePosition((seconds * file.processingFormat.sampleRate).rounded())
+        guard file.length > first else { return [] }
+        file.framePosition = first
+        var writer = try ChunkWriter(directory: directory, from: seconds, index: index,
+                                     target: target, maxExtension: maxExtension)
+        try feed(file, to: &writer) { _ in false }
+        return try writer.finish()
+    }
+
+    /// The next chunk of a recording that is still being written. Nil while
+    /// there isn't enough audio to know where it ends.
+    /// - Parameter sources: the recording's files in order; a restarted
+    ///   recording has several.
+    static func next(in sources: [URL], from seconds: TimeInterval, index: Int, into directory: URL,
+                     target: TimeInterval = 300, maxExtension: TimeInterval = 30) throws -> Chunk? {
+        // Like the merge at the end, which skips a part that never got a sample.
+        let files = sources.compactMap { try? AVAudioFile(forReading: $0) }.filter { $0.length > 0 }
+        let lengths = files.map { Double($0.length) / $0.processingFormat.sampleRate }
+        guard lengths.reduce(0, +) >= seconds + target + maxExtension + 1 else { return nil }
+        var writer = try ChunkWriter(directory: directory, from: seconds, index: index,
+                                     target: target, maxExtension: maxExtension)
+        var skip = seconds
+        for (file, length) in zip(files, lengths) {
+            guard skip < length else { skip -= length; continue }
+            file.framePosition = AVAudioFramePosition((skip * file.processingFormat.sampleRate).rounded())
+            skip = 0
+            try feed(file, to: &writer) { !$0.chunks.isEmpty }
+            if let chunk = writer.chunks.first { return chunk }
+        }
+        return nil
+    }
+
+    /// Seconds of audio in a file, or 0 when it can't be opened.
+    static func duration(of url: URL) -> TimeInterval {
+        (try? AVAudioFile(forReading: url)).map { Double($0.length) / $0.processingFormat.sampleRate } ?? 0
+    }
+
+    private static func feed(_ file: AVAudioFile, to writer: inout ChunkWriter,
+                             until isDone: (ChunkWriter) -> Bool) throws {
         guard let speechFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate,
                                                channels: 1, interleaved: false),
               let readBuffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16_384) else {
             throw BufferConverter.ConversionError.bufferAllocationFailed
         }
         let converter = BufferConverter()
-        var writer = ChunkWriter(directory: directory, format: speechFormat,
-                                 targetSamples: Int(target * sampleRate),
-                                 maxTailSamples: Int(maxExtension * sampleRate))
-        while file.framePosition < file.length {
+        while file.framePosition < file.length, !isDone(writer) {
             try file.read(into: readBuffer, frameCount: readBuffer.frameCapacity)
             guard readBuffer.frameLength > 0 else { break }
             let speech = try converter.convert(readBuffer, to: speechFormat)
             guard let samples = speech.floatChannelData?[0] else { continue }
             try writer.append(UnsafeBufferPointer(start: samples, count: Int(speech.frameLength)))
         }
-        return try writer.finish()
     }
 
     /// Cuts `[start, end)` (chunk time, lead-in excluded) out of a chunk into
@@ -111,11 +149,12 @@ enum SpeechChunker {
         let format: AVAudioFormat
         let targetSamples: Int
         let maxTailSamples: Int
+        let firstIndex: Int
 
-        private var chunks: [Chunk] = []
+        private(set) var chunks: [Chunk] = []
         private var current: AVAudioFile?
         private var currentURL: URL?
-        private var currentStart = 0
+        private var currentStart: Int
         private var currentSamples = 0
         private var tail: [Float] = []
         private var windowRMS: [Float] = []
@@ -123,11 +162,18 @@ enum SpeechChunker {
         private var windowFill = 0
         private var hasher = SHA256()
 
-        init(directory: URL, format: AVAudioFormat, targetSamples: Int, maxTailSamples: Int) {
+        init(directory: URL, from seconds: TimeInterval, index: Int,
+             target: TimeInterval, maxExtension: TimeInterval) throws {
+            guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate,
+                                             channels: 1, interleaved: false) else {
+                throw BufferConverter.ConversionError.bufferAllocationFailed
+            }
             self.directory = directory
             self.format = format
-            self.targetSamples = targetSamples
-            self.maxTailSamples = maxTailSamples
+            targetSamples = Int(target * sampleRate)
+            maxTailSamples = Int(maxExtension * sampleRate)
+            firstIndex = index
+            currentStart = Int((seconds * sampleRate).rounded())
         }
 
         mutating func append(_ samples: UnsafeBufferPointer<Float>) throws {
@@ -217,7 +263,7 @@ enum SpeechChunker {
             guard let file = current, let url = currentURL else { return }
             file.close()
             flushWindow()
-            chunks.append(Chunk(index: chunks.count,
+            chunks.append(Chunk(index: firstIndex + chunks.count,
                                 start: Double(currentStart) / SpeechChunker.sampleRate,
                                 duration: Double(currentSamples) / SpeechChunker.sampleRate,
                                 url: url,

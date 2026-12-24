@@ -110,6 +110,25 @@ import Testing
         #expect(result.readingError == nil)
     }
 
+    /// The on-device model knows when each word was said. Two people in one
+    /// turn become two lines, and the conversation is read line by line.
+    @Test func aTurnSharedByTwoVoicesIsReadAsTwoLines() async {
+        var turn = SpeakerTurn(speakerKey: "microphone:S1", text: "shall we go yes", start: 0, end: 19, channel: .microphone)
+        turn.words = [SpokenWord(text: "shall", start: 0, end: 2), SpokenWord(text: "we", start: 2, end: 4),
+                      SpokenWord(text: "go", start: 4, end: 6), SpokenWord(text: "yes", start: 12, end: 14)]
+        let ears = Ears(sounds: sounds, segments: [.init(voice: "S1", start: 0, end: 7), .init(voice: "S2", start: 11, end: 15)])
+        let reader = Reader { lines in
+            #expect(lines.map(\.text) == ["shall we go", "yes"])
+            return SpeakerReading(voices: lines.map(\.voice), names: ["S2": "Haneul"])
+        }
+        let result = await MeetingSpeakerPass(diarizer: ears, ownerPrint: nil, reader: reader)
+            .run([turn], micFile: file, ownerName: "Min")
+        #expect(result.readingError == nil)
+        #expect(result.turns.count == 1)
+        #expect(result.kept.map(\.text) == ["shall we go", "yes"])
+        #expect(result.kept.map(\.speakerKey) == ["Speaker 1", "Haneul"])
+    }
+
     @Test func withoutTheReadingTheVoicesStand() async {
         let failing = Reader { _ in throw URLError(.notConnectedToInternet) }
         let short = Reader { _ in SpeakerReading(voices: ["V1"]) }

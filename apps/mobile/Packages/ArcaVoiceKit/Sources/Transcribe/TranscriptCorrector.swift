@@ -7,38 +7,25 @@ import ArcaVoiceCore
 /// is the default.
 public protocol TranscriptCorrector: Sendable {
     /// Same segments, same order, same times and speakers; only `text` changes.
-    func correct(_ transcript: Transcript, hints: TranscriptHints) async throws -> Transcript
+    func correct(_ segments: [Transcript.Segment], context: CorrectionContext,
+                 hints: TranscriptHints) async throws -> [Transcript.Segment]
 }
 
-/// Runs `corrector` over `base`'s output. Correction is polish, never a
-/// reason to lose the words: if it fails, the uncorrected transcript stands.
-public struct CorrectingTranscriber: FinalTranscriber {
-    private let base: any FinalTranscriber
-    private let corrector: any TranscriptCorrector
-    private let log: (@Sendable (String) -> Void)?
+/// What was said before the segments to correct. Only there to be understood.
+public struct CorrectionContext: Equatable, Sendable {
+    /// How the recording begins.
+    public var opening: String
+    /// The last lines before.
+    public var previous: String
 
-    public init(base: any FinalTranscriber, corrector: any TranscriptCorrector,
-                log: (@Sendable (String) -> Void)? = nil) {
-        self.base = base
-        self.corrector = corrector
-        self.log = log
+    public init(opening: String = "", previous: String = "") {
+        self.opening = opening
+        self.previous = previous
     }
 
-    public func transcribe(fileURL: URL, channel: CaptureChannel,
-                           hints: TranscriptHints) async throws -> Transcript {
-        let transcript = try await base.transcribe(fileURL: fileURL, channel: channel, hints: hints)
-        guard !transcript.segments.isEmpty else { return transcript }
-        do {
-            let corrected = try await corrector.correct(transcript, hints: hints)
-            guard corrected.segments.count == transcript.segments.count else {
-                log?("correct: \(corrected.segments.count) segments back for \(transcript.segments.count), keeping original")
-                return transcript
-            }
-            return corrected
-        } catch {
-            log?("correct: failed on \(channel.rawValue) — \(error.localizedDescription), keeping original")
-            return transcript
-        }
+    init(first: [Transcript.Segment], before: [Transcript.Segment]) {
+        opening = String(first.map(\.text).joined(separator: " ").prefix(1500))
+        previous = before.suffix(5).map(\.text).joined(separator: " ")
     }
 }
 

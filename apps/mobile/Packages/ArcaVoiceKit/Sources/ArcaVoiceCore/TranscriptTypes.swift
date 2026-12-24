@@ -28,7 +28,7 @@ public struct LiveSegment: Sendable, Identifiable {
 
 /// A finished, high-quality transcript for one audio file (one channel).
 public struct Transcript: Sendable {
-    public struct Segment: Sendable {
+    public struct Segment: Sendable, Codable, Equatable {
         public var text: String
         public var start: TimeInterval
         public var end: TimeInterval

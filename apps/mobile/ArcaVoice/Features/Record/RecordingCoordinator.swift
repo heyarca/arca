@@ -265,6 +265,7 @@ final class RecordingCoordinator {
             }
 
             attachLivePipeline(session, channels: channels, locale: locale, localChoice: localChoice)
+            if localChoice == nil { listenEarly(to: dirName, channels: channels) }
 
             liveActivity.start(title: L("회의를 녹음하는 중이에요", "Recording meeting"), startedAt: startedAt ?? .now)
             DebugTrace.log("record started, channels: \(channels.map(\.rawValue).sorted())")
@@ -283,6 +284,15 @@ final class RecordingCoordinator {
             try choice.save(in: directory)
         } catch {
             DebugTrace.log("record: could not write the on-device choice beside the audio — \(error)")
+        }
+    }
+
+    /// The final pass starts now, on the parts that are finished. Only for a
+    /// recording that began with the cloud: one made "on this device" keeps its
+    /// audio here, whatever the setting is by then.
+    private func listenEarly(to directoryName: String, channels: Set<CaptureChannel>) {
+        FinalPassRunner.listenEarly(to: directoryName, channels: channels) { [weak self] in
+            self?.plannedParticipants.vocabulary(excluding: Self.ownerName) ?? []
         }
     }
 
@@ -445,6 +455,7 @@ final class RecordingCoordinator {
             try? record.modelContext?.save()
         }
         attachLivePipeline(session, channels: channels, locale: locale, localChoice: localChoice)
+        if localChoice == nil { listenEarly(to: record.directoryName, channels: channels) }
         liveActivity.start(title: L("회의를 녹음하는 중이에요", "Recording meeting"), startedAt: record.createdAt)
         Task { await session.resume() }
     }
@@ -606,6 +617,7 @@ final class RecordingCoordinator {
         do {
             // Generous: a recording that restarted capture folds its parts back
             // into one file here, which for hours of audio takes a while.
+            await FinalPassRunner.endListening(to: directoryName)
             let artifacts = try await withTimeout(seconds: 60) { try await session.stop() }
             // The watchdog may have force-reset while stop was in flight; that
             // path already queued the row. Carrying on would build a second row
