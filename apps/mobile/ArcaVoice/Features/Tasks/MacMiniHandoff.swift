@@ -118,7 +118,7 @@ struct HandoffStatusLine: View {
                 StateDot(color: dotColor(task), live: live)
                 Text(task.handoffStateText)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(task.state == .needsUser ? ChatInk.accent : ChatInk.primary)
+                    .foregroundStyle(task.state == .needsUser ? ArcaTheme.o1 : ChatInk.primary)
                 ElapsedLabel(steps: steps, live: live)
                     .font(.caption)
                     .foregroundStyle(ChatInk.secondary)

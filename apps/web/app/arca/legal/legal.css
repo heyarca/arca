@@ -15,7 +15,7 @@
 .legal-back {
   display: inline-block;
   margin-bottom: 28px;
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 700;
   font-size: 14.5px;
   text-decoration: none;
@@ -60,7 +60,7 @@
 }
 
 .legal-card a {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 

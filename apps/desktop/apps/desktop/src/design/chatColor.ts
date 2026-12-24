@@ -98,6 +98,23 @@ export function bubbleFor(hex: string) {
   return { bg, fg: inkFor(bg) };
 }
 
+// The hardest surfaces small accent text sits on: --surface3 in light and in dark.
+const LIGHT_SURFACE = "#e8e9ed";
+const DARK_SURFACE = "#353536";
+
+/** The swatch as small text: same hue, moved just far enough to read at 4.5:1 on each appearance. */
+export function accentTextFor(hex: string) {
+  const [h, s, l] = toHsl(parse(hex));
+  const reach = (surface: string, step: number) => {
+    let text = hex;
+    for (let i = 1; contrast(text, surface) < 4.5 && i <= 100; i += 1) {
+      text = toHex(fromHsl([h, s, Math.min(1, Math.max(0, l + i * step))]));
+    }
+    return text;
+  };
+  return { light: reach(LIGHT_SURFACE, -0.01), dark: reach(DARK_SURFACE, 0.01) };
+}
+
 export function swatchById(id: string | null | undefined) {
   return SWATCHES.find((swatch) => swatch.id === id) ?? SWATCHES[0]!;
 }
@@ -116,7 +133,9 @@ export function applyChatColor(id: string | null | undefined, root: HTMLElement 
   root.style.setProperty("--userInk", fg);
   const onAccent = inkFor(swatch.hex);
   root.style.setProperty("--accent", swatch.hex);
-  root.style.setProperty("--accentText", swatch.hex);
+  const text = accentTextFor(swatch.hex);
+  // tokens.css sets color-scheme per appearance, so light-dark() follows it.
+  root.style.setProperty("--accentText", `light-dark(${text.light}, ${text.dark})`);
   root.style.setProperty("--onAccent", onAccent);
   root.style.setProperty("--onAccentFilter", onAccent === LIGHT_INK ? "brightness(0) invert(1)" : "brightness(0)");
   root.dataset.chatColor = swatch.id;

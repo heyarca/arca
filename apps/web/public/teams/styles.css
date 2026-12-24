@@ -96,7 +96,7 @@ input, textarea, .selectable { user-select: text; }
 .avatar-pick { display: flex; align-items: center; gap: 14px; }
 .avatar {
   width: 64px; height: 64px; border-radius: 50%; flex: none; overflow: hidden;
-  background: var(--accent-soft); color: var(--accent); display: grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center;
   font-weight: 700; font-size: 22px; border: 1px solid var(--line);
 }
 .avatar img { width: 100%; height: 100%; object-fit: cover; }
@@ -155,7 +155,7 @@ input, textarea, .selectable { user-select: text; }
 .actions .btn.small { height: 26px; padding: 0 10px; }
 .row:hover .actions, .row:focus-within .actions { opacity: 1; }
 .tile { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: #f3eee8; color: var(--mut); }
-.tile.meeting { background: var(--accent-soft); color: var(--accent); }
+.tile.meeting { background: var(--accent-soft); color: var(--accent-text); }
 .tile svg { width: 18px; }
 .row-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-sub { font-size: 13px; color: var(--mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

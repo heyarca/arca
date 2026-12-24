@@ -660,7 +660,7 @@
 .os-segment { display: flex; gap: 10px; font-size: 13px; line-height: 1.6; }
 
 .os-segment-speaker { flex: none; font-weight: 600; font-size: 12px; padding-top: 1px; }
-.os-segment-speaker--0 { color: var(--accent); }
+.os-segment-speaker--0 { color: #ff7a1a; } /* speaker palette, not the key color */
 .os-segment-speaker--1 { color: var(--calm); }
 .os-segment-speaker--2 { color: #b99bff; }
 .os-segment-text { color: var(--ink-2); }

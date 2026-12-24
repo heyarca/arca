@@ -9,6 +9,7 @@ import AppIntents
 
 enum ArcaTint {
     static let orange = Color(red: 1, green: 0.376, blue: 0)
+    static let onOrange = Color(red: 0.063, green: 0.067, blue: 0.075)
 }
 
 /// What a presentation needs to know, without ActivityKit.
@@ -110,11 +111,12 @@ struct IslandActionLabel: View {
     let title: String
     let symbol: String
     let fill: Color
+    var ink: Color = .white
 
     var body: some View {
         Label(title, systemImage: symbol)
             .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(ink)
             .lineLimit(1)
             .frame(maxWidth: .infinity)
             .frame(height: 40)
@@ -240,7 +242,7 @@ struct IslandExpandedBottom: View {
             } else {
                 Button(intent: ArcaStartRecordingIntent()) {
                     IslandActionLabel(title: WidgetCopy.pick("녹음", "Record"), symbol: "mic.fill",
-                                      fill: ArcaTint.orange)
+                                      fill: ArcaTint.orange, ink: ArcaTint.onOrange)
                 }
                 .buttonStyle(.plain)
                 Button(intent: ArcaTalkIntent()) {

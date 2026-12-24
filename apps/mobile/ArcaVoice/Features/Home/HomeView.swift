@@ -367,7 +367,7 @@ struct HomeView: View {
                     // Two plain sentences: what a tap does, what a hold does.
                     VStack(spacing: 2) {
                         Text(L("누르면 녹음해요", "Tap to record")).foregroundStyle(ArcaTheme.ink)
-                        Text(L("길게 누르면 대화해요", "Hold to talk")).foregroundStyle(ArcaTheme.o1)
+                        Text(L("길게 누르면 대화해요", "Hold to talk")).foregroundStyle(ArcaTheme.ember)
                     }
                     .arcaTypography(size: 26, lineHeight: 32, weight: .bold, tracking: -0.624)
                 }

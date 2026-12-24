@@ -60,7 +60,7 @@ Adaptive pairs; light value / dark value. The desktop implements three schemes: 
 | `--live` | `#23A55A` | `#4CD98A` | 43 |
 | `--progressTrack` | `#DADCE2` | `#3C3E45` | 45 |
 
-`#FF6000` is the Arca key color. Fills, icons and large type use it as is, with ink (`#101113`, 6.2:1) on top, never white (3:1). Small orange text on a light surface uses `--o1`; small text in the user's chosen accent uses `--accentText`.
+`#FF6000` is the Arca key color. Fills, icons and large type use it as is, with ink (`#101113`, 6.2:1) on top, never white (3:1). The one exception is the Record capsule, which is `--rec` red with white text. Small orange text on a light surface uses `--o1`; small text in the user's chosen accent uses `--accentText`, which `accentTextFor` derives from the swatch at 4.5:1 for each appearance.
 
 Speaker palette `--speaker-0` through `--speaker-7` (`#FF6000`, `#3B6FD8`, `#2A9D6F`, `#8A5CD0`, `#D6457A`, `#1C93A8`, `#B7791F`, `#5B6B8C`) colors transcript speaker avatars, matching the Swift speaker style in `Features/Sessions/SessionSpeakerStyle.swift`.
 

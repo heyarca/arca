@@ -16,7 +16,7 @@
   --field: #f7f8fa;
   --accent: #ff6000;
   --accent-text: #b8400c; /* small text: #ff6000 is only 3:1 on white */
-  --accent-press: #e65600;
+  --accent-press: #eb5a00;
   --tint: rgba(255, 96, 0, 0.06);
   --tint-strong: rgba(255, 96, 0, 0.12);
   --shadow-card: 0 -4px 16px rgba(0, 0, 0, 0.04), 0 12px 32px rgba(0, 0, 0, 0.05);
