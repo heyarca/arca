@@ -1,7 +1,7 @@
 import SwiftUI
 import NotchCore
 
-private let ember = Color(red: 0.91, green: 0.34, blue: 0.16)
+private let ember = Color(red: 1, green: 0.376, blue: 0)
 
 /// Flat top that merges with the notch (or the top edge), rounded bottom corners.
 private struct NotchShape: Shape {

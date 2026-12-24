@@ -1,9 +1,9 @@
 /* Threads that know about each other: the overlap banner, the main chat's thread map and the split card. */
 .overlap-banner { display: grid; gap: 6px; margin-bottom: 8px; }
 .overlap-row { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: start; gap: 4px 10px; padding: 9px 12px;
-  border: 1px solid color-mix(in srgb, #e8572a 38%, var(--line2)); border-radius: var(--radius-md); background: color-mix(in srgb, #e8572a 7%, var(--surface2));
+  border: 1px solid color-mix(in srgb, var(--ember) 38%, var(--line2)); border-radius: var(--radius-md); background: color-mix(in srgb, var(--ember) 7%, var(--surface2));
   color: var(--ink); font: 500 13px/1.45 var(--font); }
-.overlap-row > .icon { width: 16px; height: 16px; margin-top: 2px; color: #e8572a; }
+.overlap-row > .icon { width: 16px; height: 16px; margin-top: 2px; color: var(--ember); }
 .overlap-row p { margin: 0; overflow-wrap: anywhere; }
 .overlap-actions { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .overlap-actions button, .thread-map-head, .thread-map-rows button { border: 0; background: transparent; color: var(--ink); cursor: pointer; font: inherit; padding: 0; }
@@ -22,18 +22,18 @@
 .thread-map-rows { display: grid; gap: 2px; margin: 0; padding: 0 6px 6px; list-style: none; max-height: 168px; overflow: auto; }
 .thread-map-rows button { display: grid; grid-template-columns: 8px minmax(0, 1fr); align-items: center; gap: 0 8px; width: 100%; padding: 5px 6px; border-radius: 10px; text-align: start; }
 .thread-map-rows button:hover, .thread-map-rows button:focus-visible { background: var(--surface); }
-.thread-map-rows button:focus-visible { outline: 2px solid #e8572a; outline-offset: -2px; }
+.thread-map-rows button:focus-visible { outline: 2px solid var(--ember); outline-offset: -2px; }
 .map-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mute); }
 .map-dot[data-status="working"] { background: var(--live); }
 .map-dot[data-status="blocked"] { background: #e8a317; }
-.map-dot[data-status="overlap"] { background: #e8572a; }
+.map-dot[data-status="overlap"] { background: var(--ember); }
 .map-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .map-meta { grid-column: 2; color: var(--mute); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .map-run { display: grid; padding: 5px 6px 5px 22px; }
 
 .split-card { width: min(100%, 560px); margin-top: 6px; padding: 14px; border-radius: 20px 20px 20px 6px; background: var(--surface); color: var(--ink); font: 500 14px/20px var(--font); }
 .split-card h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding-inline: 4px; font: 650 16px/22px var(--font); }
-.split-card h3 .icon { width: 16px; height: 16px; color: #e8572a; }
+.split-card h3 .icon { width: 16px; height: 16px; color: var(--ember); }
 .split-card ol { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; counter-reset: part; }
 .split-card li { display: grid; gap: 2px; padding: 9px 12px 9px 38px; border-radius: 12px; background: var(--bg); position: relative; counter-increment: part; }
 .split-card li::before { content: counter(part); position: absolute; left: 10px; top: 9px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px;

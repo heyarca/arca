@@ -210,7 +210,7 @@ export function sanitizeProfile(raw: unknown): CompanyProfile | null {
 /* --------------------------- Generation --------------------------- */
 
 const EYE_PALETTES = [
-  { top: "#ffe7cc", mid: "#ff9a3c", glow: "#ff7a1a" },
+  { top: "#ffe7cc", mid: "#ff9a3c", glow: "#ff6000" },
   { top: "#fff1dc", mid: "#ffb26b", glow: "#ff8a2a" },
   { top: "#ffe2c8", mid: "#ff8a5c", glow: "#ff5c1a" },
 ] as const;

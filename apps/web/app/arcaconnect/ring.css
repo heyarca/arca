@@ -14,12 +14,13 @@
   --ter: #8b95a1;
   --line: #f2f4f6;
   --field: #f7f8fa;
-  --accent: #f73b20;
-  --accent-press: #e2331a;
-  --tint: rgba(247, 59, 32, 0.06);
-  --tint-strong: rgba(247, 59, 32, 0.12);
+  --accent: #ff6000;
+  --accent-text: #b8400c; /* small text: #ff6000 is only 3:1 on white */
+  --accent-press: #e65600;
+  --tint: rgba(255, 96, 0, 0.06);
+  --tint-strong: rgba(255, 96, 0, 0.12);
   --shadow-card: 0 -4px 16px rgba(0, 0, 0, 0.04), 0 12px 32px rgba(0, 0, 0, 0.05);
-  --shadow-cta: 0 8px 24px rgba(247, 59, 32, 0.28);
+  --shadow-cta: 0 8px 24px rgba(255, 96, 0, 0.28);
 
   min-height: 100dvh;
   background: var(--canvas);
@@ -69,7 +70,7 @@
   font-size: 11.5px;
   font-weight: 800;
   letter-spacing: 0.16em;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .ring-hero h1 {
@@ -104,7 +105,7 @@
   font-weight: 700;
   padding: 7px 13px;
   border-radius: 9999px;
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--tint);
 }
 
@@ -118,7 +119,7 @@
   margin: 18px 0 0;
   font-size: 14.5px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .ring-again b {
@@ -242,7 +243,7 @@
   font-weight: 800;
   font-family: inherit;
   letter-spacing: -0.01em;
-  color: #fff;
+  color: var(--ink);
   text-decoration: none;
   cursor: pointer;
   background: var(--accent);
@@ -270,7 +271,7 @@
   margin: 0;
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* ── Connected ── */
@@ -283,7 +284,7 @@
   border-radius: 50%;
   font-size: 26px;
   font-weight: 800;
-  color: #fff;
+  color: var(--ink);
   background: var(--accent);
   box-shadow: var(--shadow-cta);
 }
@@ -318,7 +319,7 @@
   border-radius: 50%;
   font-size: 11.5px;
   font-weight: 800;
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--tint-strong);
 }
 
@@ -361,7 +362,7 @@
   font-style: normal;
   font-size: 15px;
   font-weight: 800;
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--tint);
 }
 
@@ -422,7 +423,7 @@
 
 .ring-body em {
   font-style: normal;
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 700;
 }
 
@@ -467,7 +468,7 @@
   font-size: 15px;
   font-weight: 800;
   font-family: inherit;
-  color: #fff;
+  color: var(--ink);
   cursor: pointer;
   background: var(--accent);
   box-shadow: var(--shadow-cta);
@@ -477,7 +478,7 @@
   margin: 20px 0 8px;
   font-size: 15px;
   font-weight: 700;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* ── Features ── */
@@ -584,7 +585,7 @@
   padding: 5px 13px;
   border-radius: 9999px;
   background: var(--accent);
-  color: #fff;
+  color: var(--ink);
   font-size: 12.5px;
   font-weight: 800;
 }
@@ -611,7 +612,7 @@
   place-items: center;
   border-radius: 50%;
   background: var(--accent);
-  color: #fff;
+  color: var(--ink);
   font-size: 9px;
   font-weight: 800;
 }
@@ -624,7 +625,7 @@
   place-items: center;
   border-radius: 50%;
   background: var(--tint-strong);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 22px;
   z-index: 2;
 }
@@ -643,7 +644,7 @@
   font-size: 9.5px;
   font-weight: 800;
   letter-spacing: 0.22em;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* companion orb */
@@ -652,7 +653,7 @@
   height: 46px;
   border-radius: 50%;
   background: radial-gradient(circle at 32% 28%, #ff8a5c, var(--accent));
-  box-shadow: 0 6px 18px rgba(247, 59, 32, 0.35);
+  box-shadow: 0 6px 18px rgba(255, 96, 0, 0.35);
   z-index: 2;
 }
 
@@ -701,7 +702,7 @@
   place-items: center;
   border-radius: 50%;
   background: var(--accent);
-  color: #fff;
+  color: var(--ink);
   font-size: 11px;
   font-weight: 800;
   z-index: 2;
@@ -748,7 +749,7 @@
   width: 62px;
   height: 62px;
   pointer-events: none;
-  filter: drop-shadow(0 8px 18px rgba(247, 59, 32, 0.32));
+  filter: drop-shadow(0 8px 18px rgba(255, 96, 0, 0.32));
 }
 
 .dkb svg {

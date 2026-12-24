@@ -8,7 +8,7 @@ import AppIntents
 // missing or the timer stops fitting on one line.
 
 enum ArcaTint {
-    static let orange = Color(red: 1.0, green: 0.478, blue: 0.102)
+    static let orange = Color(red: 1, green: 0.376, blue: 0)
 }
 
 /// What a presentation needs to know, without ActivityKit.

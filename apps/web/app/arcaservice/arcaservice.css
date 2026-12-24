@@ -17,7 +17,7 @@
   --line: rgba(220, 80, 0, 0.24);
   --line-2: rgba(255, 237, 215, 0.16);
   --hairline: rgba(255, 237, 215, 0.08);
-  --accent: #ff7a1a;
+  --accent: #ff6000;
   --accent-deep: #ffedd7;
   --accent-soft: rgba(220, 80, 0, 0.18);
   --copper: #dc5000;
@@ -28,9 +28,9 @@
   min-height: 100vh;
   color: var(--ink);
   background:
-    linear-gradient(180deg, rgba(255, 122, 26, 0.08), transparent 480px),
+    linear-gradient(180deg, rgba(255, 96, 0, 0.08), transparent 480px),
     radial-gradient(circle at 84% 12%, rgba(220, 80, 0, 0.18), transparent 28%),
-    radial-gradient(circle at 18% 0%, rgba(255, 122, 26, 0.16), transparent 34%),
+    radial-gradient(circle at 18% 0%, rgba(255, 96, 0, 0.16), transparent 34%),
     #000;
 }
 

@@ -1,11 +1,11 @@
 // Chat color supplies the shared primary-action accent and a softened user bubble.
 // Character color and semantic recording/status colors remain independent. The default id
-// keeps the tokens.css values: Arca deep orange and bubbleFor(#e8572a) = #ec9478.
+// keeps the tokens.css values: the Arca key color and bubbleFor(#ff6000) = #fa995e.
 
 export interface ChatSwatch { readonly id: string; readonly hex: string }
 
-/** The Arca deep orange: the character's own color, the welcome halo and the default accent. */
-export const ARCA_HEX = "#e8572a";
+/** The Arca key color: the welcome halo and the default accent. */
+export const ARCA_HEX = "#ff6000";
 export const DEFAULT_COLOR_ID = "arca";
 export const COLOR_STORAGE_KEY = "arcaChatColor";
 
@@ -106,7 +106,7 @@ export function swatchById(id: string | null | undefined) {
 export function applyChatColor(id: string | null | undefined, root: HTMLElement = document.documentElement) {
   const swatch = swatchById(id);
   if (swatch.id === DEFAULT_COLOR_ID) {
-    for (const name of ["--userBubble", "--userInk", "--accent", "--onAccent", "--onAccentFilter"]) root.style.removeProperty(name);
+    for (const name of ["--userBubble", "--userInk", "--accent", "--accentText", "--onAccent", "--onAccentFilter"]) root.style.removeProperty(name);
     delete root.dataset.chatColor;
     delete root.dataset.chatInk;
     return;
@@ -116,6 +116,7 @@ export function applyChatColor(id: string | null | undefined, root: HTMLElement 
   root.style.setProperty("--userInk", fg);
   const onAccent = inkFor(swatch.hex);
   root.style.setProperty("--accent", swatch.hex);
+  root.style.setProperty("--accentText", swatch.hex);
   root.style.setProperty("--onAccent", onAccent);
   root.style.setProperty("--onAccentFilter", onAccent === LIGHT_INK ? "brightness(0) invert(1)" : "brightness(0)");
   root.dataset.chatColor = swatch.id;

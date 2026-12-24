@@ -82,8 +82,8 @@ export const RaisedHand = () => <g className="gear-hand">
 /** The "!" bubble over the head of an agent that needs the person. */
 export const AskBubble = () => <g className="gear-ask">
   <path d="M352 40 H470 Q494 40 494 64 V122 Q494 146 470 146 H430 L402 176 L408 146 H352 Q328 146 328 122 V64 Q328 40 352 40 Z" fill="#ffffff" stroke={INK} strokeWidth="8" strokeLinejoin="round" />
-  <rect x="402" y="62" width="20" height="50" rx="10" fill="#e8572a" />
-  <circle cx="412" cy="128" r="11" fill="#e8572a" />
+  <rect x="402" y="62" width="20" height="50" rx="10" fill="#ff6000" />
+  <circle cx="412" cy="128" r="11" fill="#ff6000" />
 </g>;
 
 /** Smoke over the head of an agent that failed. */

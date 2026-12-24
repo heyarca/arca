@@ -54,11 +54,13 @@ Adaptive pairs; light value / dark value. The desktop implements three schemes: 
 | `--control` | `#FFFFFF` | `#131414` | 32 |
 | `--primaryButton` / `--primaryGlyph` | ink / bg | | 35-36 |
 | `--o1` | `#B8400C` | `#FF914E` | 39 |
-| `--ember` | `#E8590C` | `#FF7A2E` | 40 |
-| `--emberDeep` | `#E8590C` | `#FF6000` | 41 |
+| `--ember` | `#FF6000` (both schemes) | | 41 |
+| `--emberDeep` | same as `--ember` | | 42 |
 | `--rec` | `#FF4A1C` | | 42 |
 | `--live` | `#23A55A` | `#4CD98A` | 43 |
 | `--progressTrack` | `#DADCE2` | `#3C3E45` | 45 |
+
+`#FF6000` is the Arca key color. Fills, icons and large type use it as is, with ink (`#101113`, 6.2:1) on top, never white (3:1). Small orange text on a light surface uses `--o1`; small text in the user's chosen accent uses `--accentText`.
 
 Speaker palette `--speaker-0` through `--speaker-7` (`#FF6000`, `#3B6FD8`, `#2A9D6F`, `#8A5CD0`, `#D6457A`, `#1C93A8`, `#B7791F`, `#5B6B8C`) colors transcript speaker avatars, matching the Swift speaker style in `Features/Sessions/SessionSpeakerStyle.swift`.
 

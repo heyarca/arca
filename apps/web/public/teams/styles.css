@@ -10,7 +10,7 @@
   --text: #1c1814;
   --mut: #7c7268;
   --faint: #a59b91;
-  --accent: #e8590c;
+  --accent: #ff6000; --accent-text: #a8420b;
   --accent-soft: #fdeee4;
   --danger: #c2410c;
   --radius: 12px;
@@ -54,7 +54,7 @@ input, textarea, .selectable { user-select: text; }
 
 .field { display: grid; gap: 6px; }
 .field label { font-size: 12.5px; font-weight: 500; color: var(--mut); }
-.field label b { color: var(--accent); font-weight: 500; }
+.field label b { color: var(--accent-text); font-weight: 500; }
 .input, .textarea {
   width: 100%; border: 1px solid var(--line); background: var(--panel);
   border-radius: 10px; padding: 9px 12px; outline: none; transition: border-color .12s, box-shadow .12s;
@@ -192,8 +192,8 @@ input, textarea, .selectable { user-select: text; }
 
 /* ---------- web additions (v0.1): board, meetings, toast, mobile ---------- */
 .page.wide { max-width: 1120px; }
-.btn.accent { background: var(--accent); border-color: var(--accent); color: #fff; }
-.btn.accent:hover { background: #d24f09; }
+.btn.accent { background: var(--accent); border-color: var(--accent); color: #101113; }
+.btn.accent:hover { background: #e65600; }
 .select {
   height: 36px; border: 1px solid var(--line); background: var(--panel); border-radius: 10px;
   padding: 0 30px 0 10px; appearance: none; outline: none; max-width: 100%;
@@ -261,7 +261,7 @@ input[type=date].input { height: 36px; padding: 0 10px; width: auto; }
   .me .avatar.sm { width: 28px; height: 28px; }
   .nav { grid-auto-flow: column; grid-auto-columns: 1fr; width: 100%; }
   .nav button { flex-direction: column; height: 50px; gap: 3px; justify-content: center; font-size: 11px; padding: 0; }
-  .nav button.on { background: transparent; box-shadow: none; color: var(--accent); }
+  .nav button.on { background: transparent; box-shadow: none; color: var(--accent-text); }
   .page { padding: 24px 16px 40px; }
   .head { flex-wrap: wrap; align-items: center; }
   .search { width: 100%; }

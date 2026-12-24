@@ -90,4 +90,4 @@ button.meeting-share-chip { min-height: 30px; padding-inline-end: 10px; border: 
   .meeting-pdf-chip[aria-busy] small { animation: none; }
 }
 .meeting-share-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.meeting-share .text-button { padding: 0; border: 0; background: none; color: var(--accent); font-weight: 600; font-size: inherit; cursor: pointer; }
+.meeting-share .text-button { padding: 0; border: 0; background: none; color: var(--accentText); font-weight: 600; font-size: inherit; cursor: pointer; }

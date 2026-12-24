@@ -13,9 +13,9 @@
 }
 .chat-choice-options button:not(:disabled):hover,
 .chat-choice-options button:focus-visible { border-color: var(--line2); background: var(--surface2); }
-.chat-choice-options button:focus-visible { outline: 2px solid #e8572a; outline-offset: 2px; }
+.chat-choice-options button:focus-visible { outline: 2px solid var(--ember); outline-offset: 2px; }
 .chat-choice-options button:disabled:not([data-chosen]) { opacity: .65; }
-.chat-choice-options button[data-chosen] > .icon { color: #e8572a; }
+.chat-choice-options button[data-chosen] > .icon { color: var(--ember); }
 .chat-choice-options button > .icon { grid-column: 4; width: 14px; height: 14px; color: var(--mute); }
 .chat-choice-icon { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 8px; background: var(--surface); color: var(--dim); font-size: 16px; }
 .chat-choice-icon .icon, .chat-choice-recommended .icon { width: 15px; height: 15px; }

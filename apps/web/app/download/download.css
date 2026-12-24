@@ -14,9 +14,10 @@
   --ter: #8b95a1;
   --line: #f2f4f6;
   --field: #f7f8fa;
-  --accent: #f73b20;
-  --accent-press: #e2331a;
-  --tint: rgba(247, 59, 32, 0.06);
+  --accent: #ff6000;
+  --accent-text: #b8400c; /* small text: #ff6000 is only 3:1 on white */
+  --accent-press: #e65600;
+  --tint: rgba(255, 96, 0, 0.06);
 
   min-height: 100dvh;
   background: var(--canvas);
@@ -36,7 +37,7 @@
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--accent-text);
   margin: 0 0 14px;
 }
 
@@ -97,7 +98,7 @@
   padding: 13px 20px;
   border-radius: 12px;
   background: var(--accent);
-  color: #fff;
+  color: var(--ink);
   font-size: 15px;
   font-weight: 700;
   text-decoration: none;

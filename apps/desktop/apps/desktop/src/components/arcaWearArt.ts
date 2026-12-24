@@ -34,14 +34,14 @@ export const HAT_ART: Record<Exclude<HatId, "none">, Shape[]> = {
   cap: [group("translate(0 20) rotate(-5 255 110)", [
     path("M166 134 C166 70 208 46 262 46 C316 46 352 74 354 134 Z", { fill: "#2c3139" }),
     path("M262 46 L262 134", { stroke: "#3d444e", "stroke-width": 5 }),
-    path("M318 120 C372 108 426 120 440 144 C396 156 346 152 318 142 Z", { fill: "#e8572a" }),
+    path("M318 120 C372 108 426 120 440 144 C396 156 346 152 318 142 Z", { fill: "#ff6000" }),
     rect(158, 124, 196, 20, 10, { fill: "#232830" }),
-    circle(262, 48, 9, { fill: "#e8572a" }),
+    circle(262, 48, 9, { fill: "#ff6000" }),
   ])],
   crown: [group("translate(0 22) rotate(-5 255 110)", [
     path("M170 134 L162 62 L208 96 L256 44 L304 96 L350 62 L342 134 Z", { fill: "#f6c945", stroke: "#d9a521", "stroke-width": 6, "stroke-linejoin": "round" }),
     rect(166, 118, 180, 22, 11, { fill: "#f6c945", stroke: "#d9a521", "stroke-width": 5 }),
-    circle(256, 128, 8, { fill: "#e8572a" }), circle(212, 128, 6, { fill: "#4a8af7" }), circle(300, 128, 6, { fill: "#4a8af7" }),
+    circle(256, 128, 8, { fill: "#ff6000" }), circle(212, 128, 6, { fill: "#4a8af7" }), circle(300, 128, 6, { fill: "#4a8af7" }),
     circle(162, 60, 8, { fill: "#fff3b8" }), circle(256, 42, 8, { fill: "#fff3b8" }), circle(350, 60, 8, { fill: "#fff3b8" }),
   ])],
   party: [group("translate(0 26) rotate(-8 255 110)", [
@@ -75,9 +75,9 @@ export const GLASSES_ART: Record<Exclude<GlassesId, "none">, Shape[]> = {
   ],
   goggles: [
     path("M56 244 C120 210 400 196 470 232", { fill: "none", stroke: "#2c3139", "stroke-width": 20, "stroke-linecap": "round" }),
-    circle(203, 258, 56, { fill: "#8fe6f0", "fill-opacity": 0.28, stroke: "#e8572a", "stroke-width": 15 }),
-    circle(346, 252, 50, { fill: "#8fe6f0", "fill-opacity": 0.28, stroke: "#e8572a", "stroke-width": 15 }),
-    rect(254, 236, 44, 18, 9, { fill: "#e8572a" }),
+    circle(203, 258, 56, { fill: "#8fe6f0", "fill-opacity": 0.28, stroke: "#ff6000", "stroke-width": 15 }),
+    circle(346, 252, 50, { fill: "#8fe6f0", "fill-opacity": 0.28, stroke: "#ff6000", "stroke-width": 15 }),
+    rect(254, 236, 44, 18, 9, { fill: "#ff6000" }),
     path("M172 228 C180 218 192 214 204 216", { fill: "none", stroke: "#ffffff", "stroke-opacity": 0.6, "stroke-width": 7, "stroke-linecap": "round" }),
   ],
 };
@@ -94,7 +94,7 @@ export const HELD_ART: Record<Exclude<HeldId, "none">, Shape[]> = {
     rect(346, 394, 82, 62, 5, { fill: WHITE }),
     path("M387 394 V456", { stroke: "#c9c2b6", "stroke-width": 4 }),
     path("M354 410 H380 M354 422 H378 M396 410 H420 M396 422 H418", { stroke: "#b9b1a4", "stroke-width": 4, "stroke-linecap": "round" }),
-    path("M366 388 V420 L376 412 L386 420 V388", { fill: "#e8572a" }),
+    path("M366 388 V420 L376 412 L386 420 V388", { fill: "#ff6000" }),
   ])],
   flower: [group("rotate(6 388 420)", [
     path("M388 478 C386 452 390 432 392 410", { fill: "none", stroke: "#3f9d63", "stroke-width": 9, "stroke-linecap": "round" }),
