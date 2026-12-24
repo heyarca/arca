@@ -202,8 +202,14 @@ struct ApproveSendCard: View {
     @ViewBuilder private var approveState: some View {
         Label(L("회의록 보내기", "Send the notes"), systemImage: "paperplane")
             .arcaTypography(size: 16, lineHeight: 20, weight: .semibold, tracking: -0.16)
-        Text(L("확인하고 승인하면 바로 보내요.", "Check it, approve, and it goes out."))
-            .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(L("확인하고 승인하면 바로 보내요.", "Check it, approve, and it goes out."))
+                .arcaTypography(size: 13, lineHeight: 18).foregroundStyle(ArcaTheme.mute)
+            Spacer(minLength: 0)
+            Button(editing ? L("완료", "Done") : L("고치기", "Edit")) { editing.toggle() }
+                .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
+                .foregroundStyle(ArcaTheme.link)
+        }
 
         Group {
             if editing {
@@ -220,12 +226,6 @@ struct ApproveSendCard: View {
         .arcaTypography(size: 14, lineHeight: 20)
         .padding(12)
         .background(ArcaTheme.bg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(alignment: .topTrailing) {
-            Button(editing ? L("완료", "Done") : L("고치기", "Edit")) { editing.toggle() }
-                .arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
-                .foregroundStyle(ArcaTheme.link)
-                .padding(8)
-        }
 
         Text(L("받는 사람", "To")).arcaTypography(size: 13, lineHeight: 18, weight: .semibold)
             .foregroundStyle(ArcaTheme.dim)
