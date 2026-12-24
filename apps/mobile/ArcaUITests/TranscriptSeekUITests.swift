@@ -9,7 +9,9 @@ final class TranscriptSeekUITests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launchArguments = ["-arcaUITestFixture", "-appLanguage", "english",
-                               "-arcaLibraryPreview", "transcript-seek"]
+                               "-arcaLibraryPreview", "transcript-seek",
+                               // These cover the detailed page; NotetakerUITests covers the new one.
+                               "-notetakerPage", "NO"]
         app.launch()
         tap(app.buttons["tab-library"])
     }

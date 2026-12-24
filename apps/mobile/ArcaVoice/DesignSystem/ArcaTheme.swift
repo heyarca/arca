@@ -267,16 +267,23 @@ struct ArcaChip: View {
 struct ArcaSegmented<T: Hashable>: View {
     @Binding var selection: T
     let options: [(T, String)]
+    @Namespace private var pill
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         HStack(spacing: 0) {
             ForEach(options.indices, id: \.self) { i in
                 let (value, title) = options[i]
-                Button { withAnimation(.easeOut(duration: 0.16)) { selection = value } } label: {
+                Button { withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) { selection = value } } label: {
                     Text(title).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                         .foregroundStyle(selection == value ? ArcaTheme.ink : ArcaTheme.mute)
                         .frame(maxWidth: .infinity).frame(height: 36)
                         .contentShape(Capsule())
-                        .background(selection == value ? ArcaTheme.selectedTab : .clear, in: Capsule())
+                        .background {
+                            if selection == value {
+                                Capsule().fill(ArcaTheme.selectedTab).matchedGeometryEffect(id: "pill", in: pill)
+                            }
+                        }
                 }
                 .buttonStyle(.plain)
             }

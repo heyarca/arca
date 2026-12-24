@@ -24,9 +24,14 @@ public enum RecordingParts {
     /// Seconds already recorded across the top-level file and every part — the
     /// offset a resumed recording's transcript continues from.
     public static func recordedDuration(in directory: URL, channel: CaptureChannel = .microphone) -> TimeInterval {
+        files(in: directory, channel: channel).reduce(0) { $0 + AudioFinalizer.duration(of: $1) }
+    }
+
+    /// One channel's files so far, in the order `consolidate` joins them.
+    public static func files(in directory: URL, channel: CaptureChannel) -> [URL] {
         ([directory] + partDirectories(in: directory))
             .map { $0.appendingPathComponent("\(channel.rawValue).\(AudioFinalizer.recordingExtension)") }
-            .reduce(0) { $0 + AudioFinalizer.duration(of: $1) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     /// `part-N` subdirectories in numeric order.

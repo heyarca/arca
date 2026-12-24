@@ -214,10 +214,14 @@ struct SessionListView: View {
     private func delete(_ session: RecordingSession) {
         let accountID = ArcaVoiceApp.activeAccountId
         guard AccountStore.currentAccountId() == accountID else { return }
+        FinalPassRunner.cancel(deleting: session.directoryName)
         MeetingLibrarySync.recordLocalDeletion(session.directoryName, accountID: accountID)
         if selection?.persistentModelID == session.persistentModelID { selection = nil }
         try? FileManager.default.removeItem(at: SessionPaths.directory(for: session.directoryName))
         modelContext.delete(session)
+        // The audio is already gone. Until the store saves by itself, some seconds
+        // later, closing the app would bring the row back with nothing behind it.
+        try? modelContext.save()
     }
 
     /// The compact renderer projects the whole summary before the row's line cap.
@@ -273,11 +277,7 @@ struct SessionListView: View {
                     Text(app)
                 }
                 if !silent { LibraryAudioChip(session: session).padding(.leading, 2) }
-                if session.state == .processing {
-                    Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6).padding(.leading, 4)
-                    ShimmerText(text: L("정리하는 중이에요", "Writing it up"), font: ArcaFont.font(12, weight: .medium),
-                                base: ArcaTheme.o1, highlight: ArcaTheme.ink)
-                }
+                if !silent { LibraryPassLabel(session: session) }
             }
             .font(ArcaFont.font(12, weight: .medium))
             .monospacedDigit()
@@ -285,6 +285,9 @@ struct SessionListView: View {
             .padding(.top, 3)
         }
         .padding(.vertical, 13)
+        // The empty part of a row opens it too, and brings up its menu.
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
         // Copy without opening the record — the library is where you go
         // when you already know which note you want.
         .contextMenu {
@@ -306,6 +309,21 @@ struct SessionListView: View {
         }
     }
 
+}
+
+/// Where a recording without notes stands. Its own view, so a chunk that
+/// finishes redraws one label and not the whole list.
+private struct LibraryPassLabel: View {
+    let session: RecordingSession
+
+    var body: some View {
+        if let label = FinalPassStatus.libraryLabel(for: session) {
+            Circle().fill(ArcaTheme.ember).frame(width: 6, height: 6).padding(.leading, 4)
+            ShimmerText(text: label, font: ArcaFont.font(12, weight: .medium),
+                        base: ArcaTheme.o1, highlight: ArcaTheme.ink)
+                .accessibilityIdentifier("library-pass-status")
+        }
+    }
 }
 
 struct LibraryRecordingWarnings: View, Equatable {
@@ -337,7 +355,9 @@ struct LibraryRecordingWarnings: View, Equatable {
                 } onCancel: { worker.cancel() }
                 guard let updated, !Task.isCancelled else { return }
                 if updated.recoverableCount > 0 {
-                    engine = EngineFactory.transcriptionEngine
+                    // The engine a rebuild uses, which for recordings made
+                    // "on this device" isn't always today's.
+                    engine = updated.onDeviceCount == updated.recoverableCount ? .localFree : EngineFactory.transcriptionEngine
                     hasFinalPassKey = engine == .localFree && EngineFactory.hasFinalPassKey
                 }
                 warnings = updated
@@ -348,8 +368,10 @@ struct LibraryRecordingWarnings: View, Equatable {
         if warnings.recoverableCount > 0 || warnings.silentCount > 0 {
             VStack(alignment: .leading, spacing: 12) {
                 if warnings.recoverableCount > 0 {
-                    let minutes = max(1, Int((warnings.billableSeconds / 60).rounded()))
+                    let seconds = warnings.billableSeconds + (engine == .localFree ? warnings.onDeviceSeconds : 0)
+                    let minutes = max(1, Int((seconds / 60).rounded()))
                     recoveryBanner(count: warnings.recoverableCount, minutes: minutes, engine: engine,
+                                   someStayHere: engine != .localFree && warnings.onDeviceCount > 0,
                                    hasFinalPassKey: hasFinalPassKey, modelContext: modelContext)
                 }
                 if warnings.silentCount > 0 {
@@ -371,7 +393,7 @@ struct LibraryRecordingWarnings: View, Equatable {
 
 /// Quotes the estimated audio minutes, then leaves the rebuild decision to the user.
 @MainActor
-private func recoveryBanner(count: Int, minutes: Int, engine: TranscriptionEngine,
+private func recoveryBanner(count: Int, minutes: Int, engine: TranscriptionEngine, someStayHere: Bool,
                             hasFinalPassKey: Bool, modelContext: ModelContext) -> some View {
     return VStack(alignment: .leading, spacing: 8) {
         Label(L("받아쓰기가 빠진 녹음 \(count)개가 있어요. 오디오는 남아 있어요",
@@ -385,7 +407,9 @@ private func recoveryBanner(count: Int, minutes: Int, engine: TranscriptionEngin
              ? L("오디오 약 \(minutes)분을 이 기기에서 다시 받아써요. 무료이고 인터넷이 없어도 돼요. 시간이 조금 걸려요.",
                  "About \(minutes) min of audio, transcribed again on this device. Free, works offline. It takes a while.")
              : L("오디오 약 \(minutes)분을 클라우드로 보내요. 채널을 합친 시간만큼 요금이 나가요.",
-                 "About \(minutes) min of audio goes to the cloud. You're billed for all channels combined."))
+                 "About \(minutes) min of audio goes to the cloud. You're billed for all channels combined.")
+                + (someStayHere ? L(" '기기에서'를 고르고 녹음한 것은 이 기기에서 무료로 받아써요.",
+                                    " Recordings made with \"On this device\" are transcribed here for free.") : ""))
             .font(.caption)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -397,8 +421,7 @@ private func recoveryBanner(count: Int, minutes: Int, engine: TranscriptionEngin
                 FinalPassRunner.recoverAll(
                     context: modelContext,
                     ownerName: AppServices.shared.ownerName,
-                    languageHints: TranscriptionPrefs.languageHints,
-                    engine: engine)
+                    languageHints: TranscriptionPrefs.languageHints)
             }
             .buttonStyle(.borderedProminent)
 

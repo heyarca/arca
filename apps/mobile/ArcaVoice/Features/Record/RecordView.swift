@@ -148,7 +148,13 @@ struct RecordView: View {
                         .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
                 }
             }
-            if coordinator.displaySegments.isEmpty {
+            if let notice = coordinator.captionNotice {
+                Label(notice, systemImage: "captions.bubble")
+                    .arcaText(.caption)
+                    .foregroundStyle(ArcaTheme.mute)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if coordinator.displaySegments.isEmpty && coordinator.captionNotice == nil {
                 Text(L("말씀하시면 여기에 받아 적어요", "Your words will appear here as you speak"))
                     .arcaText(.body)
                     .foregroundStyle(ArcaTheme.mute)

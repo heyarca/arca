@@ -8,6 +8,7 @@ struct LibraryTabView: View {
     @State private var selectedSession: RecordingSession?
     @State private var showRecorder = false
     @AppStorage("memoryPane") private var pane: MemoryPane = .meetings
+    @AppStorage(RecordingPage.settingKey) private var usesNotetaker = true
     @State private var openNote: String?
     @State private var notes = NoteCenter.shared
     @State private var searchText = ""
@@ -35,7 +36,7 @@ struct LibraryTabView: View {
                         }
                         .id(openNote)
                     } else if let selectedSession {
-                        SessionDetailView(session: selectedSession, onClose: { self.selectedSession = nil })
+                        RecordingPage(session: selectedSession, onClose: { self.selectedSession = nil })
                             .id(selectedSession.persistentModelID)
                     } else {
                         VStack(spacing: 12) {
@@ -62,7 +63,7 @@ struct LibraryTabView: View {
                     libraryList
                         .navigationDestination(isPresented: $showRecorder) { recorder }
                         .navigationDestination(item: $selectedSession) { session in
-                            SessionDetailView(session: session)
+                            RecordingPage(session: session)
                         }
                         .navigationDestination(item: $openNote) { id in
                             NoteEditorScreen(id: id)
@@ -89,6 +90,14 @@ struct LibraryTabView: View {
             case "transcript-seek" where SidebarFixtureMode.isActive:
                 do { selectedSession = try LibraryCraftPreviews.seedTranscriptSeek(in: modelContext) }
                 catch { print("Library transcript seek fixture failed: \(error)") }
+            #endif
+            #if targetEnvironment(simulator)
+            case "notetaker":
+                do { selectedSession = try NotetakerPreviews.seed(in: modelContext) }
+                catch { print("Notetaker fixture failed: \(error)") }
+            case "notetaker-live":
+                coordinator.prepareInertRecordingPreview()
+                coordinator.roughNotes = NotetakerPreviews.memo
             #endif
             case "notes": selectedSession = LibraryCraftPreviews.seed(in: modelContext)
             case "recording": coordinator.prepareInertRecordingPreview()
@@ -267,10 +276,16 @@ struct LibraryTabView: View {
     }
     #endif
 
-    private var recorder: some View {
-        RecordView(onClose: horizontalSizeClass == .regular ? { showRecorder = false } : nil) { saved in
+    @ViewBuilder private var recorder: some View {
+        let close = horizontalSizeClass == .regular ? { showRecorder = false } : nil
+        let open: (RecordingSession) -> Void = { saved in
             showRecorder = false
             selectedSession = saved
+        }
+        if usesNotetaker, coordinator.phase != .idle {
+            NotetakerLivePage(onClose: close, onSaved: open)
+        } else {
+            RecordView(onClose: close, onSaved: open)
         }
     }
 

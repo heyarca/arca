@@ -23,6 +23,48 @@ xcodebuild test -project ARCA.xcodeproj -scheme ArcaSidebarUITests \
 
 See the [mobile agent guide](AGENTS.md) before changing generated project files.
 
+## Transcription models on the iPhone
+
+Recordings use the cloud by default. Cohere Nano (585 MB) and Cohere 2B
+(2.19 GB) can be downloaded in Settings. Nothing downloads until someone taps
+**Get**, and only over Wi-Fi.
+
+- With "On this device", an installed model can replace Apple Speech.
+- With the cloud, an installed model stands in while the cloud is out of reach
+  or the month's minutes are used up. It reads each recording once, and the
+  recording still gets its cloud transcript later.
+
+The files come from two third-party Hugging Face repositories,
+`FluidInference/cohere-transcribe-2.0-nano-coreml` (Apache-2.0) and
+`Muesli-HQ/cohere-transcribe-2.0-metal-q8q4`. The second one states no licence.
+Before a release offers Cohere 2B, get its owner's permission or publish our own
+conversion. The app pins each revision and checks every file's size and SHA-256
+before installing it
+([CohereModels.swift](Packages/ArcaVoiceKit/Sources/Transcribe/CohereModels.swift)).
+
+Speaker separation (102 MB) comes with either model or on its own. It is
+NVIDIA's Nemotron 3 Diarization in FluidAudio's Core ML conversion,
+`FluidInference/nemotron-3-diarization-coreml` (OpenMDW-1.1), pinned and checked
+the same way ([SpeakerModel.swift](Packages/ArcaVoiceKit/Sources/Transcribe/SpeakerModel.swift)).
+It tells up to eight voices apart on the Neural Engine while the words are being
+written. Cohere's word times then split a line that two people share. Chinese
+and Japanese have no word times, so there a line keeps one speaker. Without this
+model, or if it fails, the app uses its built-in voice separation.
+
+Nano runs on the Neural Engine, in every iPhone that Arca supports. Never let
+it run on the main processor alone: its Korean turns into noise there. Cohere 2B
+needs an Apple GPU of family 9 or later (iPhone 15 Pro), and iOS allows that work
+only while Arca is in front. Neither runs in the simulator. When the phone is hot
+or short of memory, captions pause and the saved recording falls back to Apple
+Speech.
+
+After someone stops a recording, a continued processing task
+([BackgroundPass.swift](ArcaVoice/App/BackgroundPass.swift)) lets Nano finish it
+with the screen off. iOS 27 also wants the entitlement
+`com.apple.developer.background-tasks.continued-processing.inference`, which
+needs Xcode 27 and a provisioning profile that has it. Without the entitlement
+the pass waits, and goes on when Arca is opened again.
+
 ## GitHub sync in distribution builds
 
 GitHub setup is optional. A build without the public GitHub App Client ID can

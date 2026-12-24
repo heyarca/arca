@@ -28,21 +28,25 @@ public struct LiveSegment: Sendable, Identifiable {
 
 /// A finished, high-quality transcript for one audio file (one channel).
 public struct Transcript: Sendable {
-    public struct Segment: Sendable {
+    public struct Segment: Sendable, Codable, Equatable {
         public var text: String
         public var start: TimeInterval
         public var end: TimeInterval
         public var confidence: Double?
         /// Diarization label local to this transcript (e.g. "S1"), if the engine provided one.
         public var speakerLabel: String?
+        /// When each word was said, if the engine told. A correction may have
+        /// changed `text` since: read them through `SpokenWord.fit`.
+        public var words: [SpokenWord]
 
         public init(text: String, start: TimeInterval, end: TimeInterval,
-                    confidence: Double? = nil, speakerLabel: String? = nil) {
+                    confidence: Double? = nil, speakerLabel: String? = nil, words: [SpokenWord] = []) {
             self.text = text
             self.start = start
             self.end = end
             self.confidence = confidence
             self.speakerLabel = speakerLabel
+            self.words = words
         }
     }
 
@@ -58,7 +62,7 @@ public struct Transcript: Sendable {
 }
 
 /// Context passed to the final-pass engine to boost accuracy.
-public struct TranscriptHints: Sendable {
+public struct TranscriptHints: Sendable, Codable, Equatable {
     /// Vocabulary likely to appear: attendee names, product terms, company jargon.
     public var vocabulary: [String]
     public var languageCodes: [String]

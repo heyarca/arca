@@ -6,6 +6,8 @@ import ArcaVoiceKit
 struct ActionItemsCard: View {
     let note: SessionNote
     let session: RecordingSession
+    /// Colours the surrounding page already gave these people.
+    var colors: [String: Color] = [:]
 
     @Environment(\.modelContext) private var modelContext
     @State private var editing: EditingDraft?
@@ -319,6 +321,7 @@ struct ActionItemsCard: View {
     }
 
     private func color(for name: String) -> Color {
+        if let color = colors[name] { return color }
         let scalars = name.unicodeScalars.reduce(0) { $0 + Int($1.value) }
         return ArcaTheme.speakerColors[abs(scalars) % ArcaTheme.speakerColors.count]
     }

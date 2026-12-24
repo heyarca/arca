@@ -192,6 +192,7 @@ struct SessionDetailView: View {
         let directory = root.appendingPathComponent(deletion.uid, isDirectory: true)
         guard directory.deletingLastPathComponent().path == root.path,
               directory.resolvingSymlinksInPath().path == directory.path else { return }
+        FinalPassRunner.cancel(deleting: deletion.uid)
         let files = FileManager.default
         do {
             let attributes = try files.attributesOfItem(atPath: directory.path)
@@ -212,7 +213,11 @@ struct SessionDetailView: View {
         let model = makeTranscriptModel()
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                // Not lazy: in a lazy stack the layout never finished at some scroll
+                // positions, and the page froze for good. The cards are few, but between
+                // one line and several screens tall, and a lazy stack has to guess the
+                // height of those off screen.
+                VStack(alignment: .leading, spacing: 12) {
                     header
 
                     if !isSilent, SyncCenter.expectsAudio(session) {
@@ -337,7 +342,10 @@ struct SessionDetailView: View {
 
                     PrivateMeetingCopiesView(session: session).analyticsPrivate()
                     Color.clear.frame(height: 1).id("transcript")
-                    transcriptSection(model: model).analyticsPrivate()
+                    // Only the transcript is long enough to need a lazy stack.
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        transcriptSection(model: model).analyticsPrivate()
+                    }
                     }
                 }
                 .frame(maxWidth: 408, alignment: .leading)
@@ -378,6 +386,15 @@ struct SessionDetailView: View {
                     }
                     .disabled(isResummarizing || session.segments.isEmpty)
                     resplitButton
+                    if FinalPassRunner.canTranscribeAgain(session) {
+                        Button { transcribeAgain() } label: {
+                            // The one way such audio leaves this device, so it says so.
+                            Label(FinalPassRunner.staysOnDevice(session)
+                                  ? L("클라우드에서 정확하게 다시 받아쓰기", "Transcribe again in the cloud")
+                                  : L("정확하게 다시 받아쓰기", "Transcribe again"),
+                                  systemImage: "arrow.trianglehead.2.clockwise")
+                        }
+                    }
                     Button { copyTranscript() } label: {
                         Label(L("받아쓰기 복사하기", "Copy transcript"), systemImage: "doc.on.doc")
                     }
@@ -861,6 +878,10 @@ struct SessionDetailView: View {
         let seconds = FinalPassRunner.billableAudioSeconds([session])
         guard seconds > 0 else { return "" }
         let minutes = max(1, Int((seconds / 60).rounded()))
+        guard FinalPassRunner.usesCloud(session) else {
+            return L("오디오 약 \(minutes)분을 이 기기에서 무료로 받아써요.",
+                     "About \(minutes) min of audio, transcribed on this device for free.")
+        }
         return L("다시 받아쓸 오디오는 약 \(minutes)분이에요. 채널별로 합산해 과금돼요.",
                  "About \(minutes) min of audio to transcribe again. Each channel is billed.")
     }
@@ -905,10 +926,16 @@ struct SessionDetailView: View {
             defer { isResummarizing = false }
             do {
                 _ = try await SessionResummarizer.resummarize(session, using: summarizer)
+                FinalPassRunner.rememberNotes(of: session)
             } catch {
                 resummarizeError = error.localizedDescription
             }
         }
+    }
+
+    private func transcribeAgain() {
+        FinalPassRunner.transcribeAgain(session, ownerName: AppServices.shared.ownerName,
+                                        languageHints: TranscriptionPrefs.languageHints)
     }
 
     private func copyTranscript() {
@@ -916,63 +943,9 @@ struct SessionDetailView: View {
         UIPasteboard.general.string = text
     }
 
-    private func renameSpeaker(oldName: String, newName: String) {
-        for segment in session.segments where displayName(for: segment) == oldName {
-            if segment.relaySpeakerName != nil {
-                segment.relaySpeakerName = newName
-            } else {
-                segment.speakerKey = newName
-            }
-        }
-        if let note = session.note,
-           let data = note.actionItemsJSON,
-           var items = try? JSONDecoder().decode([MeetingNotes.ActionItem].self, from: data) {
-            var changed = false
-            for index in items.indices where items[index].assigneeName == oldName {
-                items[index].assigneeName = newName
-                changed = true
-            }
-            if changed {
-                note.actionItemsJSON = try? JSONEncoder().encode(items)
-            }
-        }
-
-    }
-
     private func saveSpeaker(oldName: String, newName: String, email: String?) {
-        let trimmedName = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedEmail = email?.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else { return }
-        renameSpeaker(oldName: oldName, newName: trimmedName)
-
-        let record = speakerRecords.first {
-            $0.name.caseInsensitiveCompare(oldName) == .orderedSame
-                || $0.name.caseInsensitiveCompare(trimmedName) == .orderedSame
-        } ?? SpeakerRecord(name: trimmedName, colorHex: SessionSpeakerStyle.hexColor(for: trimmedName))
-        record.name = trimmedName
-        record.colorHex = record.colorHex.isEmpty ? SessionSpeakerStyle.hexColor(for: trimmedName) : record.colorHex
-        record.email = trimmedEmail?.isEmpty == false ? trimmedEmail : nil
-        if record.modelContext == nil {
-            modelContext.insert(record)
-        }
-
-        session.touch()
-        try? modelContext.save()
-        linkSpeakerToPerson(name: trimmedName, email: record.email)
-    }
-
-    /// docs/ARCA-PEOPLE.md §6 step 4: a speaker named with an email becomes
-    /// (or matches) a person in ARCA Brain, with this meeting as an encounter.
-    /// Name-only speakers are not sent — with no identity the server could not
-    /// tell this 김철수 from last week's, and each meeting would mint another
-    /// row. Fire-and-forget: the local rename already happened.
-    private func linkSpeakerToPerson(name: String, email: String?) {
-        guard let email, !email.isEmpty, PeopleClient.isAvailable else { return }
-        let ref = session.directoryName
-        let at = session.createdAt
-        Task.detached {
-            _ = await PeopleClient.linkSpeaker(name: name, email: email, meetingRef: ref, meetingAt: at)
-        }
+        SpeakerNaming.save(session, oldName: oldName, newName: newName, email: email, editsPerson: true,
+                           records: speakerRecords, context: modelContext)
     }
 
     private func addParticipantOnly(name: String, email: String) {

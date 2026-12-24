@@ -60,16 +60,6 @@ import Foundation
         #expect(CorrectionGuard.accepts(original: "스타트업 유튜브 채널", corrected: "스타트업 YouTube 채널"))
     }
 
-    @Test func correctionFailureKeepsTheTranscript() async throws {
-        let base = StubTranscriber(segments: ["유튜브 영상", "노션 정리"])
-        let failing = CorrectingTranscriber(base: base, corrector: StubCorrector(result: .failure))
-        #expect(try await failing.transcribe(fileURL: URL(fileURLWithPath: "/x"), channel: .microphone,
-                                             hints: TranscriptHints()).segments.map(\.text) == ["유튜브 영상", "노션 정리"])
-        let working = CorrectingTranscriber(base: base, corrector: StubCorrector(result: .rewrite))
-        #expect(try await working.transcribe(fileURL: URL(fileURLWithPath: "/x"), channel: .microphone,
-                                             hints: TranscriptHints()).segments.map(\.text) == ["YouTube 영상", "Notion 정리"])
-    }
-
     @Test func emptyScribeResultIsFinalWhenFallbackOnEmptyIsOff() async throws {
         let chain = FallbackTranscriber(primary: StubTranscriber(segments: []),
                                         fallback: StubTranscriber(segments: ["감사합니다"]),
@@ -78,11 +68,21 @@ import Foundation
                                            hints: TranscriptHints()).segments.isEmpty)
     }
 
-    @Test func correctorParsesToolReplyAndAppliesGuardPerSegment() throws {
-        let reply = #"{"content":[{"type":"tool_use","name":"corrected_segments","input":{"segments":[{"id":0,"text":"YouTube 영상"},{"id":1,"text":"오후 5시"}]}}]}"#
-        let decoded = try ClaudeTranscriptCorrector.decode(Data(reply.utf8))
+    @Test func correctorReadsOnlyFinishedAnswers() throws {
+        func reply(_ stop: String) -> Data {
+            Data(#"{"content":[{"type":"text","text":"{\"segments\":[{\"id\":0,\"text\":\"YouTube 영상\"},{\"id\":1,\"text\":\"오후 5시\"}]}"}],"stop_reason":"\#(stop)"}"#.utf8)
+        }
+        let decoded = try ClaudeTranscriptCorrector.decode(reply("end_turn"))
         #expect(decoded == [0: "YouTube 영상", 1: "오후 5시"])
         #expect(!CorrectionGuard.accepts(original: "오후 4시", corrected: decoded[1]!))
+        #expect(throws: ClaudeSummarizerError.self) { try ClaudeTranscriptCorrector.decode(reply("max_tokens")) }
+    }
+
+    @Test func batchesAreAboutTheSameLength() {
+        #expect(ClaudeTranscriptCorrector.batches(0).isEmpty)
+        #expect(ClaudeTranscriptCorrector.batches(80) == [0..<80])
+        #expect(ClaudeTranscriptCorrector.batches(110) == [0..<55, 55..<110])
+        #expect(ClaudeTranscriptCorrector.batches(161).map(\.count) == [53, 54, 54])
     }
 }
 
@@ -92,21 +92,5 @@ private struct StubTranscriber: FinalTranscriber {
         Transcript(channel: channel, segments: segments.enumerated().map {
             .init(text: $0.element, start: Double($0.offset), end: Double($0.offset) + 1)
         })
-    }
-}
-
-private struct StubCorrector: TranscriptCorrector {
-    enum Result { case failure, rewrite }
-    struct Boom: Error {}
-    let result: Result
-    func correct(_ transcript: Transcript, hints: TranscriptHints) async throws -> Transcript {
-        guard result == .rewrite else { throw Boom() }
-        var out = transcript
-        for i in out.segments.indices {
-            out.segments[i].text = out.segments[i].text
-                .replacingOccurrences(of: "유튜브", with: "YouTube")
-                .replacingOccurrences(of: "노션", with: "Notion")
-        }
-        return out
     }
 }
