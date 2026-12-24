@@ -228,6 +228,7 @@ impl BrainStore {
         }
         // Tables added after schema v3 that need no migration: created when missing.
         conn.execute_batch(crate::notes::NOTES_TABLE)?;
+        conn.execute_batch(crate::reviews::SIDES_TABLE)?;
         Ok(BrainStore {
             conn: Mutex::new(conn),
             subscribers: Mutex::new(Vec::new()),

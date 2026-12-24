@@ -589,6 +589,7 @@ pub(super) async fn resummarize(
             .any(|p| p.person_id.is_none())
     {
         notes::link_participants(&s, &mut current)?;
+        counterparts::settle(&s, &mut current)?;
     } else if same_notes {
         return Ok(Json(false));
     }

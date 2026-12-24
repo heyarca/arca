@@ -40,7 +40,7 @@ struct Replacements {
 
 pub(super) const EVIDENCE: &str = "Read turns in order. Keep only the latest accepted version of each fact, amount, unit, owner and deadline. A handoff cancels the earlier assignment. A question, backchannel, objection or tentative proposal is not a decision. Keep unresolved questions separate. Speaker numbers are anonymous within this recording. A channel is not a person. Do not attribute uncertain speech or infer who recorded the meeting.";
 
-fn anonymous(who: &str) -> bool {
+pub(super) fn anonymous(who: &str) -> bool {
     let key = normalized(who);
     matches!(
         key.as_str(),
@@ -820,6 +820,7 @@ pub(super) fn parse_note_text(raw: &str, indices: std::ops::Range<usize>) -> Res
     }
     for p in &mut notes.promises {
         p.receipt = None;
+        p.action_id = None;
     }
     Ok(draft)
 }
@@ -827,8 +828,19 @@ pub(super) fn brain_error(_: arca_brain::BrainError) -> Failure {
     Failure("could not save meeting to the local brain")
 }
 
-fn recording_event(s: &MeetingsApp, m: &Meeting) -> Result<arca_brain::Event> {
+fn recording_event(s: &Meetings, m: &Meeting) -> Result<arca_brain::Event> {
     let id = m.id.to_string();
+    // A sync with the phone writes the same transcript with other channel names. It stays the
+    // recording its promises already cite.
+    let known = s
+        .brain()
+        .import_events(EventChannel::Recording, "local", Some(&id), false, 8)
+        .map_err(brain_error)?;
+    for event in known.into_iter().filter(|e| e.segment_key == "transcript") {
+        if !s.brain().event_is_revoked(&event.id).map_err(brain_error)? {
+            return Ok(event);
+        }
+    }
     let digest =
         hash(&serde_json::to_string(&m.segments).map_err(|_| Failure("invalid transcript"))?);
     s.brain()
@@ -851,7 +863,7 @@ fn recording_event(s: &MeetingsApp, m: &Meeting) -> Result<arca_brain::Event> {
         .map_err(brain_error)
 }
 
-pub(super) fn directory(s: &MeetingsApp) -> Result<Vec<(String, String, String)>> {
+pub(super) fn directory(s: &Meetings) -> Result<Vec<(String, String, String)>> {
     // (normalized name, display name, id) for every person page but the owner,
     // read once and extended as this meeting creates people.
     Ok(s.brain()
@@ -895,10 +907,30 @@ pub(super) fn person(
         .map_err(brain_error)?
         .value
         .id;
+    // The page this name first made may have been merged into another since.
+    let id = brain.canonical_id(&id).map_err(brain_error)?;
     if !people.iter().any(|(_, _, known)| *known == id) {
         people.push((wanted, name.trim().to_owned(), id.clone()));
     }
     Ok(id)
+}
+
+/// Who a note says a promise is owed to. A self word in somebody else's speech names nobody.
+fn receiver(
+    s: &Meetings,
+    people: &mut Vec<(String, String, String)>,
+    noted: Option<&str>,
+    owner: &[String],
+) -> Result<Option<String>> {
+    match noted.map(str::trim) {
+        Some(name) if !name.is_empty() && !placeholder(name) => {
+            if ownership::candidate(name, owner) {
+                return Ok(Some(s.chat.memory.owner.clone()));
+            }
+            person(s.brain(), people, name).map(Some)
+        }
+        _ => Ok(None),
+    }
 }
 
 /// Stands for the other side of a promise that names nobody.
@@ -971,6 +1003,9 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     let owner_names = ownership::names(s);
     let mut people = directory(s)?;
     resolve_participants(s, m, &event.id, &mut people)?;
+    let ids: Vec<_> = (0..m.notes.as_ref().map_or(0, |n| n.promises.len()))
+        .map(|i| sync::actions_wire::native_id(m, i))
+        .collect();
     let notes = m.notes.as_mut().ok_or(Failure("missing notes"))?;
     let lines: Vec<_> = m.segments.iter().map(ownership::Line::from).collect();
     // Promises this meeting already wrote, by commitment key. The ledger is
@@ -982,6 +1017,7 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
         .into_iter()
         .map(|p| (p.commitment_key, (p.id, [p.promisor_id, p.beneficiary_id])))
         .collect();
+    let worked_out = brain.promise_sides().map_err(brain_error)?;
     // The two sides of every promise this meeting saved, for its page links.
     let mut sides: Vec<String> = Vec::new();
     for (i, p) in notes.promises.iter_mut().enumerate() {
@@ -999,8 +1035,14 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
                     "the recording does not establish the owner",
                 )?;
             }
+            if p.receipt.is_none() {
+                p.action_id = p.action_id.or(ids[i]);
+            }
             p.receipt = Some(existing.clone());
-            sides.extend(both.iter().cloned());
+            // What a name on a voice worked out can change, and a link stays.
+            if !worked_out.contains_key(existing) {
+                sides.extend(both.iter().cloned());
+            }
             continue;
         }
         // Anonymous action items remain in the note, with a seekable source.
@@ -1033,43 +1075,25 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
         } else {
             (person(brain, &mut people, p.who.trim())?, None)
         };
-        let named = match p.beneficiary.as_deref().map(str::trim) {
-            Some(name) if !name.is_empty() && !anonymous(name) => {
-                Some(person(brain, &mut people, name)?)
-            }
-            _ => None,
-        };
+        let named = receiver(s, &mut people, p.beneficiary.as_deref(), &owner_names)?;
         let to = match named.filter(|to| *to != who) {
             Some(to) => to,
             None => participants_topic(brain, m.id)?,
         };
         sides.extend([who.clone(), to.clone()]);
-        let input = NewPromise {
-            commitment_key: key.clone(),
-            promisor_id: who,
-            beneficiary_id: to,
-            action: p.what.clone(),
-            source_event_id: event.id.clone(),
-            source_span: source.map_or(SourceSpan::Record, |source| SourceSpan::Audio {
-                start_ms: source.start_ms,
-                end_ms: source.end_ms,
-            }),
-            due: p.due.as_ref().map(|d| DueSpec::LocalDate {
-                date: d.clone(),
-                timezone: if m.choice.timezone.is_empty() {
-                    "UTC".into()
-                } else {
-                    m.choice.timezone.clone()
-                },
-            }),
-        };
-        let content = serde_json::to_string(&input).map_err(|_| Failure("invalid promise"))?;
-        let saved = brain
-            .add_promise(&commit(&key, &content), input, None)
-            .map_err(brain_error)?;
-        p.receipt = Some(saved.value.id.clone());
+        let due = p.due.as_ref().map(|d| DueSpec::LocalDate {
+            date: d.clone(),
+            timezone: if m.choice.timezone.is_empty() {
+                "UTC".into()
+            } else {
+                m.choice.timezone.clone()
+            },
+        });
+        let what = p.what.clone();
+        let saved = file_item(brain, &event.id, source, what, due, &key, who, to)?;
+        p.receipt = Some(saved.clone());
         if let Some(reason) = ask_reason {
-            ownership::ask(brain, &saved.value.id, reason)?;
+            ownership::ask(brain, &saved, reason)?;
         }
     }
     // Put the meeting on the pages it is about, so it shows in their history
@@ -1106,7 +1130,75 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     for entity in linked.iter().filter(|e| *e != owner) {
         link(s, m.id, &event.id, entity)?;
     }
+    counterparts::settle(s, m)?;
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn file_item(
+    brain: &arca_brain::BrainStore,
+    event: &str,
+    source: Option<&Segment>,
+    what: String,
+    due: Option<DueSpec>,
+    key: &str,
+    who: String,
+    to: String,
+) -> Result<String> {
+    let input = NewPromise {
+        commitment_key: key.to_owned(),
+        promisor_id: who,
+        beneficiary_id: to,
+        action: what,
+        source_event_id: event.to_owned(),
+        source_span: source.map_or(SourceSpan::Record, |source| SourceSpan::Audio {
+            start_ms: source.start_ms,
+            end_ms: source.end_ms,
+        }),
+        due,
+    };
+    let content = serde_json::to_string(&input).map_err(|_| Failure("invalid promise"))?;
+    let saved = brain
+        .add_promise(&commit(key, &content), input, None)
+        .map_err(brain_error)?;
+    Ok(saved.value.id)
+}
+
+/// Gives an item its receipt late. The phone may already know it, so it keeps its id.
+pub(super) fn keep_receipt(m: &mut Meeting, index: usize, receipt: String) {
+    let id = sync::actions_wire::native_id(m, index);
+    if let Some(p) = m.notes.as_mut().and_then(|n| n.promises.get_mut(index)) {
+        p.action_id = id;
+        p.receipt = Some(receipt);
+    }
+}
+
+/// Files an item that waited in the note for its numbered voice to get a name, as the phone shows
+/// it by now. It starts out unclear, and who said it settles the rest.
+pub(super) fn file_unclear(
+    s: &Meetings,
+    m: &mut Meeting,
+    index: usize,
+    key: &str,
+    item: &Value,
+) -> Result<String> {
+    let (event, brain) = (recording_event(s, m)?.id, s.brain());
+    let missing = Failure("missing notes");
+    let p = m
+        .notes
+        .as_ref()
+        .and_then(|n| n.promises.get(index))
+        .ok_or(missing)?;
+    let owner = ownership::names(s);
+    let to = receiver(s, &mut directory(s)?, p.beneficiary.as_deref(), &owner)?;
+    let to = to.map_or_else(|| participants_topic(brain, m.id), Ok)?;
+    let what = item["text"].as_str().unwrap_or(&p.what).trim().to_owned();
+    let (source, due) = (m.segments.get(p.segment), sync::filing::due(m, item));
+    let who = ownership::unassigned(brain)?;
+    let receipt = file_item(brain, &event, source, what, due, key, who, to)?;
+    ownership::ask(brain, &receipt, "the voice it came from has no name")?;
+    keep_receipt(m, index, receipt.clone());
+    Ok(receipt)
 }
 
 #[cfg(test)]

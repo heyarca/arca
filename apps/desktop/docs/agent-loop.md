@@ -159,6 +159,12 @@ The ledger counts a recording item as the owner's only when the owner entity mad
 
 An unresolved item appears under `unclearWhose` without the guessed name. It stays out of morning and deadline messages, personal Quests, hand-off and calendar actions. If the review list cannot be read, ownership remains unknown. Quests links once to each recording with questions. Choosing mine, another person or not a to-do updates the ledger for the next chat turn and survives a new summary, sync and restart. An answer given on the Mac also stays when the phone later names the owner. Removing the phone item or giving it to someone else retires that promise. An item that never reached the ledger, such as one in an imported recording, keeps the name its note has and is nobody's to-do.
 
+### Who is it owed to?
+
+In a recording made on this Mac whose voices were told apart, naming a numbered voice files the promises that voice made and settles whose they are. When exactly one other person is known to have been there, exactly two voices were heard and no invited guest is unaccounted for, the other side is filled in too. An invitation alone does not count as having been there. The ledger keeps how each side came to be, so what was worked out is taken back when a name changes, and what somebody said or chose stays.
+
+A name on a single line, on lines no voice was found for, or from the phone is shown and decides nothing. In a recording made on the phone nothing is worked out. There, as everywhere, the owner can choose the other side on the to-do.
+
 ## Answering a promise
 
 When the person explicitly says they finished something, want to drop it or want to postpone it, the main chat can name the item in plain words and end its reply with a hidden block.

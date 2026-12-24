@@ -27,7 +27,9 @@ import "../styles/meeting-diagram.css";
 
 import type { DesktopData } from "../data/contract";
 import type { MeetingGateway, MeetingGatewayUpdate, MeetingModel } from "../data/localMeetings";
+import { MeetingPromiseTo } from "../components/MeetingPromiseTo";
 import { OwnershipQuestion } from "../components/OwnershipQuestion";
+import { VoiceQuestion } from "../components/VoiceQuestion";
 import { billingOf, BILLING_KEYS } from "../components/ModelPicker";
 import { baseName } from "../data/modelFilter";
 import type { RecordingController, RecordingStatus } from "../data/recording";
@@ -537,6 +539,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
   const processingError = m.error && meetingActionFailureCopy({ message: m.error }, nextStep ? "meetingNotesWaiting" : "meetingFailedHelp");
   const settingsStep = nextStep && nextStep !== "tryAgain" ? noteSteps[nextStep] : undefined;
   const ownership = value.ownership ?? [];
+  const voice = value.voiceQuestion;
   const showLine = (segment: number) => {
     setTab("transcript");
     requestAnimationFrame(() => document.getElementById("segment-" + segment)?.scrollIntoView({ block: "center" }));
@@ -647,7 +650,11 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
         <>
           {notes && (
           <>
-            {ownership.length > 0 && api.answerOwnership && (
+            {/* One question at a time: a name for this voice can answer the ones below. */}
+            {voice && value.speakers && api.answerVoice ? (
+              <VoiceQuestion key={voice.speakerId} question={voice} revision={value.speakers.revision} showLine={showLine} settling={edits.settling}
+                answer={input => api.answerVoice!(id, input)} refresh={refreshDetail} />
+            ) : ownership.length > 0 && api.answerOwnership && (
               <OwnershipQuestion receipts={ownership} showLine={showLine} memory={readIndex} settling={edits.settling}
                 answer={input => api.answerOwnership!(id, input)} refresh={refreshDetail} />
             )}
@@ -658,10 +665,11 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
                   const span = m.segments[p.segment];
                   const { due: effective } = effectiveDue(value.promiseStates, p.receipt);
                   return (
-                    <div key={i} className="meeting-todo-row" data-note-ref={"promise:" + i}>
+                    <div key={p.receipt ?? i} className="meeting-todo-row" data-note-ref={"promise:" + i}>
                       <p>{p.what}</p>
                       <div className="meeting-todo-meta">
                         <span>{p.ownerConfirmed ? t("me") : p.who}</span>
+                        <MeetingPromiseTo api={api} detail={value} {...edits} promise={p} />
                         <MeetingPromiseDue api={api} detail={value} {...edits} receipt={p.receipt} noted={p.due} />
                         {span && (
                           <button

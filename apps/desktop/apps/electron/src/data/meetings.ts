@@ -33,6 +33,8 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
     detail: (id) => client.json("GET", base + "/" + encodeURIComponent(id)),
     deviceOnly: (id, on) => client.json("POST", `${base}/${encodeURIComponent(id)}/device-only`, { on }),
     answerOwnership: (id, input) => client.json("POST", `${base}/${encodeURIComponent(id)}/ownership`, input),
+    answerVoice: (id, input) => client.json("POST", `${base}/${encodeURIComponent(id)}/voice`, input),
+    choosePromiseSide: (id, input) => client.json("POST", `${base}/${encodeURIComponent(id)}/promises/to`, input),
     ...(baseUrl ? { getAudio: async (id: string, signal?: AbortSignal): Promise<LocalMeetingAudio | null> => {
       const path = `${base}/${encodeURIComponent(id)}/audio`;
       const audio = await client.json<Omit<LocalMeetingAudio, "url"> | null>("GET", path, undefined, signal);

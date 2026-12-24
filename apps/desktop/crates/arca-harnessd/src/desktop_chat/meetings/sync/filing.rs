@@ -65,7 +65,7 @@ fn only_voice(wire: &Value) -> Option<String> {
 }
 
 /// "Speaker 2", "화자 1", "microphone:S1": a label, not a name.
-fn unnamed(name: &str) -> bool {
+pub(in super::super) fn unnamed(name: &str) -> bool {
     let name = normalized(name);
     let numbered = ["speaker", "화자", "참석자", "guest"].iter().any(|label| {
         name.strip_prefix(label).is_some_and(|rest| {
@@ -235,7 +235,7 @@ fn is_ahead(m: &Meeting, item: &Value) -> bool {
     }
 }
 
-fn due(m: &Meeting, item: &Value) -> Option<DueSpec> {
+pub(in super::super) fn due(m: &Meeting, item: &Value) -> Option<DueSpec> {
     match actions_wire::deadline(item)? {
         actions_wire::Deadline::Day(date) => Some(DueSpec::LocalDate {
             date: date.to_owned(),

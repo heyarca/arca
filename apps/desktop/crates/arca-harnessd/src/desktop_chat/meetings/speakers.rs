@@ -25,6 +25,15 @@ pub(super) struct Annotations {
     // clustering pass may turn a single-line correction into a group rename.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     corrections: BTreeMap<String, Correction>,
+    /// Voices the owner said are their own. The name on them can change with the account.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    mine: BTreeSet<String>,
+    /// Voices whose name was last given on the phone.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    phoned: BTreeSet<String>,
+    /// The owner could not say whose voice it was.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    skipped: bool,
 }
 
 pub(in crate::desktop_chat) const FILE_NAME: &str = "speakers.json";
@@ -151,6 +160,76 @@ pub(super) fn ordinals(s: &Meetings, m: &Meeting) -> Vec<Option<usize>> {
     keys.iter()
         .map(|key| annotations.voices.get(annotations.turns.get(key)?)?.number)
         .collect()
+}
+
+/// Who said one line, as far as the owner told on this Mac.
+pub(super) struct Voice {
+    pub id: String,
+    pub number: Option<usize>,
+    /// Typed here. Never a label, this Mac's guess or a name from the phone.
+    pub name: Option<String>,
+    pub mine: bool,
+    /// Something else calls this line another person: a name on this one line or on a whole
+    /// track, or one from the phone. It is shown, and never becomes a person or a side of a promise.
+    pub doubted: bool,
+    /// Called by a name its voice does not have. Then two voices do not mean two people.
+    pub elsewhere: bool,
+}
+
+/// The voices of a recording made on this Mac.
+pub(super) fn voices(s: &Meetings, m: &Meeting) -> Result<Vec<Voice>> {
+    let annotations = load(s, m.id)?;
+    let keys = keys(m);
+    let heard = resolved(m, &keys, &annotations);
+    let mut turns = heard.clone();
+    correct_labels(&mut turns, &keys, &annotations);
+    Ok(turns
+        .into_iter()
+        .zip(&heard)
+        .map(|(turn, heard)| {
+            let single = turn.id.starts_with("turn:");
+            let voice = if single { heard } else { &turn };
+            // Lines no voice was found for share the name of their track, whoever said them.
+            let here =
+                voice.edited && voice.number.is_some() && !annotations.phoned.contains(&voice.id);
+            let mine = here && annotations.mine.contains(&voice.id);
+            let called = turn.name.as_deref();
+            let own = called.is_some_and(|name| own(s, name));
+            let called = called.filter(|name| own || !sync::filing::unnamed(name));
+            let elsewhere = called.is_some()
+                && match (single, own) {
+                    (true, true) => !mine,
+                    (true, false) => turn.name != heard.name,
+                    (false, _) => !here,
+                };
+            Voice {
+                elsewhere,
+                // The owner's own name on a whole track agrees with a promise that was theirs.
+                doubted: elsewhere && (!own || single && here),
+                number: voice.number,
+                mine,
+                id: voice.id.clone(),
+                name: voice.name.clone().filter(|_| here),
+            }
+        })
+        .collect())
+}
+
+pub(super) fn skipped(s: &Meetings, id: Uuid) -> bool {
+    load(s, id).is_ok_and(|annotations| annotations.skipped)
+}
+
+pub(super) fn skip(s: &Meetings, id: Uuid) -> Result<()> {
+    let mut annotations = load(s, id)?;
+    annotations.skipped = true;
+    save(s, id, &annotations)
+}
+
+pub(super) fn own(s: &Meetings, name: &str) -> bool {
+    let names = ownership::names(s);
+    !name.trim().is_empty()
+        && ownership::candidate(name, &names)
+        && crate::desktop_chat::agent_loop::only_owner(name, &names)
 }
 
 fn digest(value: &impl Serialize) -> String {
@@ -351,12 +430,39 @@ pub(super) fn apply_wire_labels(
         }
     }
     if !renamed.is_empty() {
+        // Shown on this Mac, but what it says about promises is not taken over.
+        annotations.phoned.extend(renamed.keys().cloned());
         annotations
             .names
             .extend(renamed.into_iter().map(|(id, name)| (id, name.to_owned())));
         return Ok(Some(annotations));
     }
     Ok(None)
+}
+
+/// Gives every line the voice with that number.
+#[cfg(test)]
+pub(super) fn set_voices(s: &Meetings, m: &Meeting, numbers: &[usize]) {
+    let mut annotations = Annotations {
+        analysis: Some(Analysis::Complete),
+        ..Default::default()
+    };
+    for (key, number) in keys(m).into_iter().zip(numbers) {
+        let id = format!("voice-{number}");
+        annotations.voices.insert(
+            id.clone(),
+            Speaker {
+                id: id.clone(),
+                name: None,
+                edited: false,
+                fallback: Fallback::Numbered,
+                number: Some(*number),
+                corrected_from: None,
+            },
+        );
+        annotations.turns.insert(key, id);
+    }
+    save(s, m.id, &annotations).unwrap();
 }
 
 fn path(s: &Meetings, id: Uuid) -> PathBuf {
@@ -431,6 +537,7 @@ pub(in crate::desktop_chat) fn confirmed_names(meeting: &Value, path: &FsPath) -
     resolved(&m, &keys(&m), &annotations)
         .into_iter()
         .filter(|speaker| speaker.edited)
+        .filter(|speaker| !annotations.mine.contains(&speaker.id))
         .filter_map(|speaker| speaker.name)
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -628,6 +735,16 @@ pub(super) struct TurnEdit {
     choice: Option<Correction>,
 }
 
+/// What is said about a voice also says who made its promises.
+fn learn(s: &Meetings, mut m: Meeting) -> Result<Meeting> {
+    if counterparts::settle(s, &mut m)? {
+        s.save(&m)?;
+    } else {
+        s.refresh_index(&m)?;
+    }
+    Ok(m)
+}
+
 pub(super) async fn correct_turn(
     State(s): State<MeetingsApp>,
     Path(id): Path<Uuid>,
@@ -679,6 +796,7 @@ pub(super) async fn correct_turn(
         annotations.corrections.remove(key);
     }
     save(&s, id, &annotations)?;
+    learn(&s, m)?;
     Ok(Json(()))
 }
 
@@ -703,34 +821,48 @@ pub(super) async fn rename(
     Path(id): Path<Uuid>,
     Json(request): Json<Rename>,
 ) -> Result<Json<View>> {
+    let name = Some(request.name.as_str());
+    name_voice(&s, id, &request.revision, request.speaker_id, name).map(Json)
+}
+
+/// Without a name the voice is the owner's.
+pub(super) fn name_voice(
+    s: &MeetingsApp,
+    id: Uuid,
+    revision: &str,
+    speaker_id: String,
+    name: Option<&str>,
+) -> Result<View> {
     let _guard = s
         .worker
         .try_lock()
         .map_err(|_| Failure("speaker edit busy"))?;
     let m = s.get(id)?;
-    let mut annotations = load(&s, id)?;
-    let before = view(&s, &m, &annotations, separating(&s, id));
-    if !before.editable || before.revision != request.revision {
+    let mut annotations = load(s, id)?;
+    let before = view(s, &m, &annotations, separating(s, id));
+    if !before.editable || before.revision != revision {
         return Err(Failure("speaker transcript changed"));
     }
-    if !before
-        .turns
-        .iter()
-        .any(|speaker| speaker.id == request.speaker_id)
-    {
+    if !before.turns.iter().any(|speaker| speaker.id == speaker_id) {
         return Err(Failure("speaker is not part of this transcript"));
     }
-    let name = speaker_name(&request.name)?;
-    if name.is_empty() {
-        annotations.names.remove(&request.speaker_id);
+    let account = ownership::names(s).into_iter().next();
+    let mine = name.is_none_or(|name| own(s, name));
+    let name = speaker_name(name.or(account.as_deref()).unwrap_or("Me"))?;
+    annotations.phoned.remove(&speaker_id);
+    if mine {
+        annotations.mine.insert(speaker_id.clone());
     } else {
-        annotations
-            .names
-            .insert(request.speaker_id, name.to_owned());
+        annotations.mine.remove(&speaker_id);
     }
-    save(&s, id, &annotations)?;
-    s.refresh_index(&m)?;
-    Ok(Json(view(&s, &m, &annotations, separating(&s, id))))
+    if name.is_empty() {
+        annotations.names.remove(&speaker_id);
+    } else {
+        annotations.names.insert(speaker_id, name.to_owned());
+    }
+    save(s, id, &annotations)?;
+    let m = learn(s, m)?;
+    Ok(view(s, &m, &annotations, separating(s, id)))
 }
 
 const TEMP_PREFIX: &str = "speaker-work-";
@@ -839,7 +971,7 @@ pub(super) async fn resplit(
             });
             annotations.analysis = Some(Analysis::Complete);
             save(&s, id, &annotations)?;
-            s.refresh_index(&m)?;
+            learn(&s, m)?;
             Ok(Json(Outcome::Split { count }))
         }
     }
@@ -950,7 +1082,7 @@ fn save_late_analysis(
     }
     annotations.corrections = edits.corrections;
     save(s, latest.id, &annotations)?;
-    s.refresh_index(&latest)
+    learn(s, latest).map(drop)
 }
 
 /// A live number is a display hint only. Keep the saved clustering intact.
