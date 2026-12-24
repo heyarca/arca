@@ -15,6 +15,8 @@ public enum StoredSpeakers {
         public var droppedCopies: Int
         public var micVoices: Int
         public var ownerMatched: Bool
+        /// Why the conversation wasn't read for wrong voices, if it wasn't.
+        public var readingError: String?
     }
 
     public enum SplitError: Error, Equatable {
@@ -37,7 +39,8 @@ public enum StoredSpeakers {
                                    with pass: MeetingSpeakerPass, oneVoiceIsOwner: Bool) async throws -> Split {
         let stored = SessionResummarizer.orderedSegments(record)
         let before = stored.map { Row($0) }
-        let result = await pass.run(sentences(of: stored), micFile: micFile, ownerName: ownerName)
+        let result = await pass.run(sentences(of: stored), micFile: micFile, ownerName: ownerName,
+                                    participants: record.participants.map(\.name))
         try Task.checkCancellation()
         if let error = result.diarizationError { throw SplitError.voices(error) }
         guard unchanged(record, since: before) else { throw SplitError.changedMeanwhile }
@@ -48,7 +51,7 @@ public enum StoredSpeakers {
             return turn
         })
         return Split(droppedCopies: result.droppedCopies, micVoices: result.micVoices,
-                     ownerMatched: result.ownerMatched)
+                     ownerMatched: result.ownerMatched, readingError: result.readingError)
     }
 
     /// Works out the speakers from the conversation, for rows nobody has named.

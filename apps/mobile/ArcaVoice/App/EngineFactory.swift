@@ -104,8 +104,15 @@ enum EngineFactory {
                                    log: { DebugTrace.log($0) })
     }
 
-    /// Works out who said what from the conversation — the only speaker
-    /// separation a single iPhone microphone can get.
+    /// Corrects the voices of a recording from what is said in it. Without
+    /// access to the cloud they stay as they sound.
+    static func speakerReader() -> (any SpeakerReader)? {
+        guard let key = ArcaCloud.anthropicKey, !key.isEmpty else { return nil }
+        return ClaudeSpeakerReader(apiKey: key)
+    }
+
+    /// Works out who said what from the conversation alone, for a recording in
+    /// which no two voices were found.
     static func speakerAttributor() -> (any SpeakerAttributor)? {
         guard let key = ArcaCloud.anthropicKey, !key.isEmpty else { return nil }
         return ClaudeSpeakerAttributor(apiKey: key)
@@ -279,12 +286,13 @@ enum EngineFactory {
 
     /// Cross-channel dedup plus on-device voice separation of the microphone,
     /// on by default for every engine — a room of five people all arrives on
-    /// the mic, and only voices can tell them apart. Free: diarization runs on
-    /// this device, so it adds nothing to the transcription bill.
+    /// the mic, and only voices can tell them apart. That part is free: it runs
+    /// on this device. The reading that follows is a model call.
     /// - Parameter timeLimit: notes are waiting for a final pass, so it gives
     ///   up after five minutes. Nothing waits for the user's own "Redo speakers".
     static func speakerPass(timeLimit: Int = 300) -> MeetingSpeakerPass {
-        MeetingSpeakerPass(diarizer: voiceDiarizer, ownerPrint: OwnerVoice.print, timeLimit: timeLimit)
+        MeetingSpeakerPass(diarizer: voiceDiarizer, ownerPrint: OwnerVoice.print, timeLimit: timeLimit,
+                           reader: speakerReader())
     }
 
     /// The downloaded speaker model when there is one, the built-in one if not.

@@ -95,9 +95,10 @@ public struct ProcessingPipeline: Sendable {
     private let speakerAttributor: (any SpeakerAttributor)?
     private let speakerPass: MeetingSpeakerPass?
 
-    /// - Parameter speakerPass: drops lines both channels heard and splits
-    ///   the microphone by voice. Where it finds several voices, the
-    ///   conversation-based `speakerAttributor` is not needed and is skipped.
+    /// - Parameter speakerPass: drops lines both channels heard, splits the
+    ///   microphone by voice and reads the conversation for lines the sound got
+    ///   wrong. `speakerAttributor` works from the conversation alone, for
+    ///   recordings where no two voices were found.
     public init(finalTranscriber: any FinalTranscriber, summarizer: (any Summarizer)?,
                 speakerAttributor: (any SpeakerAttributor)? = nil,
                 speakerPass: MeetingSpeakerPass? = nil) {
@@ -240,11 +241,12 @@ public struct ProcessingPipeline: Sendable {
         if source == .finalPass, let speakerPass {
             let all = channelTurns.values.flatMap { $0 }.sorted { $0.start < $1.start }
             let result = await speakerPass.run(all, micFile: files[.microphone], ownerName: ownerName,
+                                               participants: speakerParticipants ?? hints.vocabulary,
                                                head: voices)
             try Task.checkCancellation()
             droppedCopies = result.droppedCopies
             micVoices = result.micVoices
-            attributionError = result.diarizationError
+            attributionError = result.diarizationError ?? result.readingError
             var kept: [CaptureChannel: [SpeakerTurn]] = [:]
             for turn in result.kept { kept[turn.channel, default: []].append(turn) }
             merged = micVoices >= 2

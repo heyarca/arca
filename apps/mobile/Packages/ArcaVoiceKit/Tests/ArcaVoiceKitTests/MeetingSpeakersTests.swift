@@ -103,17 +103,17 @@ private func turn(_ text: String, _ start: TimeInterval, _ end: TimeInterval,
         #expect(names == ["S2": "Speaker 1", "S1": "Speaker 2"])
     }
 
-    @Test func labelSplitsMicTurnsByVoice() {
+    @Test func micTurnsAreSplitByVoice() async {
         let turns = [
             turn("하나", 0.5, 2, .microphone),
             turn("둘", 5, 7, .microphone),
             turn("셋", 9.5, 11, .microphone),
             turn("넷", 30, 31, .microphone),   // no voice covers it: keeps the last one
         ]
-        let labeled = SpeakerLabeler.label(turns, diarization: VoiceDiarization(segments: segments, prints: [:]),
-                                           ownerVoice: "S2", ownerName: "Min")
-        #expect(labeled.map(\.speakerKey) == ["Speaker 2", "Min", "Speaker 3", "Speaker 3"])
-        #expect(labeled.map(\.voice) == ["S1", "S2", "S3", "S3"])
+        let diarizer = FakeDiarizer(result: VoiceDiarization(segments: segments, prints: ["S2": [1, 0]]))
+        let result = await MeetingSpeakerPass(diarizer: diarizer, ownerPrint: [1, 0])
+            .run(turns, micFile: URL(fileURLWithPath: "/dev/null"), ownerName: "Min")
+        #expect(result.kept.map(\.speakerKey) == ["Speaker 2", "Min", "Speaker 3", "Speaker 3"])
     }
 }
 

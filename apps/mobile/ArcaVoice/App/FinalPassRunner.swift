@@ -1105,6 +1105,7 @@ enum FinalPassRunner {
         }
         record.touch()
         try? record.modelContext?.save()
+        if let readingError = split.readingError { DebugTrace.log("speakers: not read for \(dir) — \(readingError)") }
         DebugTrace.log("speakers: resplit \(dir) — dropped \(split.droppedCopies) copies, mic voices \(split.micVoices), owner matched \(split.ownerMatched)")
         return ResplitOutcome(droppedCopies: split.droppedCopies,
                               speakers: Set(record.segments.compactMap(\.speakerKey)).count,

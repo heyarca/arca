@@ -65,6 +65,12 @@ public final class NemotronVoiceDiarizer: VoiceDiarizer {
         try await backup.voicePrint(fileURL: fileURL, spans: spans)
     }
 
+    /// Asked for explicitly: the protocol's own answer is that there are none.
+    public func voicePrints(fileURL: URL, spans: [Range<TimeInterval>],
+                            started: @escaping @Sendable () -> Void) async throws -> [[Float]?] {
+        try await backup.voicePrints(fileURL: fileURL, spans: spans, started: started)
+    }
+
     private static func segments(of fileURL: URL, folder: URL) async throws -> [VoiceSegment] {
         guard let config = Nemotron3Config.preset(named: preset) else {
             throw Nemotron3Error.modelLoadFailed(preset)
