@@ -202,13 +202,22 @@ public enum BrainClient {
         return reply.inserted
     }
 
+    static func clearContext() {
+        AccountDefaults.set(UUID().uuidString, for: "brainContextGeneration")
+        AccountDefaults.set(nil, for: cacheKey)
+    }
+
     /// Fetches the current context and caches it for `cachedContext`.
     @discardableResult
     public static func refreshContext() async -> BrainContext? {
+        let account = AccountDefaults.key(cacheKey)
+        let generation = AccountDefaults.string("brainContextGeneration")
         guard let request = request("context") else { return nil }
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200,
-              let context = try? decoder.decode(BrainContext.self, from: data) else { return nil }
+              let context = try? decoder.decode(BrainContext.self, from: data),
+              account == AccountDefaults.key(cacheKey),
+              generation == AccountDefaults.string("brainContextGeneration") else { return nil }
         if let raw = try? encoder.encode(context), let text = String(data: raw, encoding: .utf8) {
             AccountDefaults.set(text, for: cacheKey)
         }

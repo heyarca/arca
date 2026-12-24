@@ -16,6 +16,7 @@ import type { useRelay } from "../data/useRelay";
 import type { useSignIn } from "../data/useSignIn";
 import { useLanguage } from "../strings/language";
 import { MemoryImportPanel } from "../components/MemoryImport";
+import { CloudSettings } from "../components/CloudMemory";
 import { GmailMemoryPanel } from "../components/GmailMemoryPanel";
 import { Select, SelectItem } from "../components/Select";
 import { SETTINGS_SECTION_EVENT, takeSettingsSection } from "../data/settingsNav";
@@ -88,7 +89,7 @@ export function settingsSections(data?: DesktopData): SettingsSection[] {
       : section === "autoYes" ? Boolean(data?.localMeetings?.autoYes)
         : section === "briefings" ? Boolean(data?.briefings)
           : section === "recording" ? Boolean(data?.localMeetings)
-            : section === "memory" ? Boolean(data?.notes?.openFolder || data?.memoryImport || data?.gmailMemory)
+            : section === "memory" ? Boolean(data?.notes?.openFolder || data?.cloudMemory || data?.memoryImport || data?.gmailMemory)
             : section === "snapshots" ? Boolean(data?.snapshots)
               : section === "screenAsk" ? Boolean(data?.screenAsk)
                 : true);
@@ -168,7 +169,7 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
                   {transcriptionOptions}
                   <MeetingPreferences api={data.localMeetings} providers={data.listChatProviders} />
                 </>
-                : section === "memory" && data && (data.notes?.openFolder || data.memoryImport || data.gmailMemory) ? <MemorySettings key={signIn.ownerGeneration} data={data} />
+                : section === "memory" && data ? <MemorySettings key={signIn.ownerGeneration} data={data} signIn={signIn} />
 
                 : section === "snapshots" && data?.snapshots ? <><ScreenSnapshotSettings api={data.snapshots} /><SnapshotInsights api={data.snapshots} listProjects={data.listProjects} /></>
                   : section === "screenAsk" && data?.screenAsk ? <ScreenAskSettings api={data.screenAsk} />
@@ -181,11 +182,17 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
 }
 
 /** Settings → Memory: bring in what the Mac already holds, and the folder Arca's own memories live in. */
-function MemorySettings({ data }: { data: DesktopData }) {
+function MemorySettings({ data, signIn }: { data: DesktopData; signIn: ReturnType<typeof useSignIn> }) {
   const { t } = useLanguage();
   const folder = data.notes?.openFolder;
   const connect = data.localMeetings?.share?.connect;
   return <>
+    {data.cloudMemory && (signIn.state.status === "linked"
+      ? <CloudSettings key={signIn.state.identity.userId} api={data.cloudMemory} account={signIn.state.identity.userId} />
+      : <section className="sa-section">
+        <h3>{t("cloudMemory.title")}</h3>
+        <PhoneLink signIn={signIn} message={t("cloudMemory.signedOut")} />
+      </section>)}
     {data.memoryImport && <section className="swift-profile-section">
       <p className="settings-note">{t("miHint")}</p>
       <MemoryImportPanel api={data.memoryImport} openLink={url => data.openMarkdownLink(url)} />
@@ -221,7 +228,6 @@ function SettingsRow({ label, action, onClick }: { label: string; action: string
 function Devices({ relay, signIn }: { relay: ReturnType<typeof useRelay> | null; signIn: ReturnType<typeof useSignIn> }) {
   const { t } = useLanguage();
   const { state } = signIn;
-  const { status } = state;
   return <>
     <section className="swift-profile-section">
       <p className="settings-device">{t("profileUi.thisMac")}</p>
@@ -230,11 +236,18 @@ function Devices({ relay, signIn }: { relay: ReturnType<typeof useRelay> | null;
       : state.status === "linked" ? <section className="swift-profile-section">
         <p className="settings-note">{t("phoneLinkedHint").replace("{email}", state.identity.email)}</p>
       </section>
-      : status !== "loading" && <section className="swift-profile-section">
-        <p className="settings-note">{t(status === "waiting" || status === "starting" || status === "saving" ? "phoneOfferWaiting" : "phoneOfferTitle")}</p>
-        {status !== "waiting" && status !== "starting" && status !== "saving" &&
-          <div><button type="button" className="button" onClick={() => void signIn.start()}>{t("phoneOfferLink")}</button></div>}
-      </section>}
+      : <section className="swift-profile-section"><PhoneLink signIn={signIn} message={t("phoneOfferTitle")} /></section>}
+  </>;
+}
+
+function PhoneLink({ signIn, message }: { signIn: ReturnType<typeof useSignIn>; message: string }) {
+  const { t } = useLanguage();
+  const { status } = signIn.state;
+  if (status === "loading") return null;
+  const waiting = status === "waiting" || status === "starting" || status === "saving";
+  return <>
+    <p className="settings-note" role="status">{waiting ? t("phoneOfferWaiting") : message}</p>
+    {!waiting && <div><button type="button" className="button" onClick={() => void signIn.start()}>{t("phoneOfferLink")}</button></div>}
   </>;
 }
 

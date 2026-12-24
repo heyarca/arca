@@ -457,6 +457,7 @@ struct SettingsView: View {
             }
             if let email = AccountDefaults.string("cloudAccountEmail") {
                 LabeledContent(L("계정", "Account"), value: email)
+                if PhoneMemory.shared.copy.owner != nil { CloudMemoryLink() }
             } else {
                 Button(signingIn ? L("여는 중이에요", "Opening") : L("Google로 로그인", "Sign in with Google")) {
                     signingIn = true

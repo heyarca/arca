@@ -163,6 +163,7 @@ pub(super) struct Briefing {
     clock: RwLock<Arc<dyn Clock>>,
     /// Wakes the loop without waiting for the minute tick.
     pub(super) notify: tokio::sync::Notify,
+    pub(super) cloud_changed: tokio::sync::Notify,
 }
 
 pub(super) type BriefingApp = Arc<Briefing>;
@@ -179,6 +180,7 @@ impl Briefing {
             notifier: RwLock::new(Arc::new(StdoutNotifier)),
             clock: RwLock::new(Arc::new(schedule::SystemClock)),
             notify: tokio::sync::Notify::new(),
+            cloud_changed: tokio::sync::Notify::new(),
         })
     }
 

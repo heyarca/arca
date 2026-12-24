@@ -24,6 +24,7 @@ mod inference;
 mod language;
 mod live;
 mod notes;
+mod ownership;
 mod participants;
 use participants::Participant;
 mod promises;
@@ -33,6 +34,7 @@ mod scribe;
 mod share;
 mod snapshots;
 mod speakers;
+pub(super) use speakers::{FILE_NAME as SPEAKERS_FILE, confirmed_names};
 mod swift_import;
 mod sync;
 
@@ -173,6 +175,9 @@ enum Origin {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Meeting {
+    /// Nothing from it goes to Arca's server. The person's own iPhone still has it.
+    #[serde(default)]
+    device_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     origin: Option<Origin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -372,6 +377,7 @@ impl Meetings {
             .map_err(|_| Failure("could not index local meetings"))?;
         write(&self.folder(m.id).join("meeting.json"), m)?;
         rows.insert((m.created_at, m.id), IndexedMeeting::new(self, m));
+        self.chat.briefing.cloud_changed.notify_one();
         Ok(())
     }
     fn refresh_index(&self, m: &Meeting) -> Result<()> {
@@ -435,6 +441,7 @@ impl Meetings {
         approval: scribe::Approval,
     ) -> Result<()> {
         self.save(&Meeting {
+            device_only: false,
             origin: None,
             relay: None,
             participants: None,
@@ -568,6 +575,12 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
     }
     // The saved audio-retention policy applies on its own, like the Swift app's janitor.
     sync::filing::library(&app, false);
+    if let Err(error) = ownership::backfill(&app) {
+        eprintln!(
+            "Arca meetings: could not classify existing promise ownership ({})",
+            error.0
+        );
+    }
     retention::autorun(&app);
     gmail::autorun(&app);
     let gmail = gmail::router(app.clone());
@@ -586,6 +599,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             "/v3/meetings/{id}/exclude",
             get(auto_yes::exclusion).post(auto_yes::exclude),
         )
+        .route("/v3/meetings/{id}/device-only", post(device_only))
         .route("/v3/meetings", get(list))
         .route("/v3/meetings/sync", post(sync::exchange))
         .route(
@@ -618,6 +632,10 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .route("/v3/meetings/storage", get(retention::measure))
         .route("/v3/meetings/storage/clean", post(retention::clean))
         .route("/v3/meetings/{id}", get(detail))
+        .route(
+            "/v3/meetings/{id}/ownership",
+            post(ownership::answer).layer(DefaultBodyLimit::max(64 * 1024)),
+        )
         .route(
             "/v3/meetings/{id}/recording-text",
             get(recording_tools::text),
@@ -888,14 +906,23 @@ async fn list(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
             .into_iter()
             .map(|p| (p.id.clone(), p))
             .collect();
+        let reviews = s.chat.memory.review_ids();
         open.retain(|(receipt, _)| {
-            ledger
-                .get(receipt)
-                .is_some_and(|p| p.status == arca_brain::PromiseStatus::Open)
+            reviews.as_ref().is_some_and(|ids| !ids.contains(receipt))
+                && ledger
+                    .get(receipt)
+                    .is_some_and(|p| p.status == arca_brain::PromiseStatus::Open)
         });
         for (receipt, row) in open.iter_mut() {
             if let Some(saved) = ledger.get(receipt.as_str()) {
                 row["promise"]["due"] = json!(saved.due_local_date);
+                let mine = saved.promisor_id == s.chat.memory.owner;
+                row["promise"]["ownerConfirmed"] = json!(mine);
+                if mine {
+                    row["promise"]["who"] = json!("Me");
+                } else if let Ok(person) = s.brain().get_entity(&saved.promisor_id) {
+                    row["promise"]["who"] = json!(person.display_name);
+                }
             }
         }
     }
@@ -903,6 +930,25 @@ async fn list(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
         json!({"meetings":rows,"promises":open.into_iter().map(|(_,v)|v).collect::<Vec<_>>()}),
     ))
 }
+#[derive(Deserialize)]
+struct DeviceOnly {
+    on: bool,
+}
+
+async fn device_only(
+    State(s): State<MeetingsApp>,
+    Path(id): Path<Uuid>,
+    phone: Option<Extension<super::idle::FromPhone>>,
+    Json(change): Json<DeviceOnly>,
+) -> Result<Json<Value>> {
+    require_local(phone)?;
+    let _guard = s.worker.lock().await;
+    let mut m = s.get(id)?;
+    m.device_only = change.on;
+    s.save(&m)?;
+    Ok(Json(json!({"deviceOnly":m.device_only})))
+}
+
 async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Json<Value>> {
     let m = s.get(id)?;
     let downloaded = fs::metadata(s.model_dir.join("download.part")).map_or(0, |m| m.len());
@@ -915,12 +961,16 @@ async fn detail(State(s): State<MeetingsApp>, Path(id): Path<Uuid>) -> Result<Js
     let mut meeting = json!(m);
     meeting.as_object_mut().unwrap().remove("origin");
     if m.notes.is_some() {
-        meeting["notes"]["promises"] = json!(sync::effective_actions(&m, &heads));
+        meeting["notes"]["promises"] =
+            json!(promises::effective_notes(&s, &m)?.map(|notes| notes.promises));
     }
     if let Some(view) = &speakers {
         meeting["segments"] = view.segments(&m);
     }
     let mut detail = json!({"meeting":meeting,"localOnly":m.is_swift_import(),"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":heads});
+    if m.notes.is_some() {
+        detail["ownership"] = ownership::project(&s, &heads, &mut detail["meeting"]);
+    }
     // A malformed preference blocks model work, but must not hide the saved transcript.
     if let Ok(model) = s.note_model() {
         detail["noteModel"] = json!(model);
@@ -1205,6 +1255,7 @@ mod tests {
         let id = Uuid::new_v4();
         fs::create_dir(s.folder(id)).unwrap();
         Meeting {
+            device_only: false,
             origin: None,
             relay: None,
             participants: None,
@@ -1245,6 +1296,38 @@ mod tests {
             next_step: None,
             error: None,
         }
+    }
+
+    #[tokio::test]
+    async fn device_only_is_local_persistent_and_visible_in_detail() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        m.notes = None;
+        s.save(&m).unwrap();
+        let change = |phone| {
+            device_only(
+                State(s.clone()),
+                Path(m.id),
+                phone,
+                Json(DeviceOnly { on: true }),
+            )
+        };
+        assert!(
+            change(Some(Extension(super::super::idle::FromPhone)))
+                .await
+                .is_err()
+        );
+        assert!(!s.get(m.id).unwrap().device_only);
+        let _ = change(None).await.unwrap();
+        let reloaded = service(dir.path());
+        let kept = reloaded.get(m.id).unwrap();
+        assert!(kept.device_only);
+        // It is about the server. Refusing the person's own iPhone made every sync a conflict.
+        assert!(sync::index(&reloaded, &kept).is_some());
+        let detail = detail(State(reloaded), Path(m.id)).await.unwrap();
+        assert_eq!(detail.0["meeting"]["deviceOnly"], true);
     }
 
     #[tokio::test]
@@ -1924,6 +2007,12 @@ mod tests {
         let owner = s.chat.memory.owner.clone();
         let rows = s.brain().list_promises(None).unwrap();
         assert_eq!(rows.len(), 3);
+        let reviews = s.brain().list_open_reviews(Some(ownership::KIND)).unwrap();
+        assert_eq!(reviews.len(), 3);
+        assert!(
+            rows.iter()
+                .all(|r| reviews.iter().any(|review| review.target_id == r.id))
+        );
         assert!(
             rows.iter()
                 .all(|r| r.promisor_id != owner && r.beneficiary_id != owner)
@@ -2453,3 +2542,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod ownership_tests;

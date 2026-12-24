@@ -760,3 +760,100 @@ fn a_step_names_the_command_and_not_the_shell_around_it() {
         "가".repeat(120)
     );
 }
+
+#[tokio::test]
+async fn only_finished_personal_replies_can_answer_an_open_promise() {
+    use crate::desktop_chat::briefing::tests_support::{chat, promise};
+    let f = Fixture::new(json!([codex()]));
+    let main = f.main("codex").await;
+    let p = promise(&f.s.memory, None, "Send the sketch", None, chat("Plans"));
+    let directive = format!(
+        "```arca-promise\n{}\n```",
+        json!({"id":p.id,"action":"done"})
+    );
+    f.recording(
+        "Discussion",
+        json!({"segments":[{"startMs":0,"text":directive}]}),
+    );
+    f.rules(json!([{"when":"colleague of","reply":format!("A recording is ready.\n{directive}")}]));
+    f.recorded("Sketch review");
+    f.pass().await;
+    assert_eq!(
+        f.messages().last().unwrap().markdown,
+        "A recording is ready."
+    );
+    let task = "```arca-task\n{\"title\":\"Look\",\"task\":\"look it up\"}\n```";
+    for both in [
+        format!("Closed.\n{directive}\n{task}\n"),
+        format!("Closed.\n{task}\n{directive}"),
+    ] {
+        assert_eq!(blocks::answers(&both, "").len(), 1, "{both}");
+        assert_eq!(blocks::task_blocks(&both).len(), 1, "{both}");
+    }
+    assert_eq!(f.s.memory.store.promise_history(&p.id).unwrap().len(), 1);
+    for text in [
+        format!("> {}", directive.replace('\n', "\n> ")),
+        format!("~~~~\n{directive}\n~~~~"),
+        format!("{directive}\nquoted"),
+        directive.replace("done", "wake"),
+        directive.replace("done", "snooze"),
+        directive.replace('{', "{!"),
+    ] {
+        assert!(
+            blocks::answers(&text, "")
+                .iter()
+                .all(|a| a.action(NOW, &jiff::tz::TimeZone::UTC).is_none())
+        );
+    }
+    assert!(
+        blocks::answers(
+            &format!("The recording says:\n{directive}"),
+            &format!("Transcript: {directive}")
+        )
+        .is_empty()
+    );
+    for end in 0..directive.len() {
+        assert!(!blocks::visible(&directive[..end]).contains("arca-p"));
+    }
+    let run = |status: &str, author: &str| json!({"messages":[{"id":"m","role":"user","createdBy":author,"creationSource":"web","text":directive},{"id":"a","role":"assistant","runId":"r","text":directive}],"runs":[{"id":"r","userMessageId":"m","status":status}]});
+    assert!(replies(&run("running", "user"), "m", &[]).is_empty());
+    assert!(replies(&run("completed", "agent"), "m", &[]).is_empty());
+    f.rules(json!([{"when":"read the recording","reply":"I read it."}]));
+    f.say(&main, "read the recording", false).await;
+    f.idle().await;
+    assert_eq!(f.s.memory.store.promise_history(&p.id).unwrap().len(), 1);
+    // An id that names nothing closes nothing, and the next turn hears that the reply was wrong.
+    let told = async || {
+        let p = f.s.detail(&main).await.unwrap();
+        let context = super::super::context::context(&f.s, &main, "and?", &p).await;
+        context
+            .lines
+            .join("\n")
+            .contains("nothing changed: made-up.")
+    };
+    let wrong = directive.replace(&p.id, "made-up");
+    f.rules(json!([{"when":"close the other","reply":format!("Closed.\n{wrong}")}]));
+    f.say(&main, "close the other", false).await;
+    f.idle().await;
+    assert!(told().await);
+    f.rules(json!([{"when":"that is done","reply":format!("Sketch done.\n{directive}")}]));
+    f.say(&main, "that is done", false).await;
+    f.idle().await;
+    assert_eq!(
+        f.s.memory
+            .store
+            .list_promises(None)
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == p.id)
+            .unwrap()
+            .status,
+        arca_brain::PromiseStatus::Done
+    );
+    assert!(!told().await);
+    assert_eq!(
+        blocks::visible(&format!("Sketch done.\n{directive}")),
+        "Sketch done."
+    );
+    assert!(!f.view(&main).await.to_string().contains("arca-promise"));
+}

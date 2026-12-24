@@ -1,5 +1,5 @@
 import type { ClaimPredicate, EventChannel } from "./brain";
-import { isMeetingOwner } from "./meetingOwner";
+import { isMeetingOwner, isSelfWord } from "./meetingOwner";
 
 // The local Brain as the Memory screen reads it: GET /v3/memory (index),
 // /v3/memory/entities/:id (one page), /v3/memory/search?q= (remembered notes).
@@ -45,6 +45,7 @@ export type MemoryPromise = {
   source: MemorySource | null;
   /** A to-do typed in Actions; only these offer discard and reopen. */
   todo?: boolean;
+  unclearWhose?: boolean;
 };
 
 export type MemoryClaim = {
@@ -194,14 +195,22 @@ export function isOwner(index: MemoryIndex, id: string, ownerName: string | null
 
 /** A promise the owner made. */
 export function isOwnersPromise(index: MemoryIndex, promise: MemoryPromise, ownerName: string | null): boolean {
+  if (promise.unclearWhose) return false;
+  if (promise.source?.meetingId || promise.source?.channel === "recording") return promise.promisorId === index.ownerId;
   return isOwner(index, promise.promisorId, ownerName);
+}
+
+/** What someone else promised the owner. "Me" in a recording is whoever was speaking, so only their own name counts there. */
+export function isPromisedToOwner(index: MemoryIndex, promise: MemoryPromise, ownerName: string | null): boolean {
+  if (promise.unclearWhose || !isOwner(index, promise.beneficiaryId, ownerName)) return false;
+  if (promise.beneficiaryId === index.ownerId || !(promise.source?.meetingId || promise.source?.channel === "recording")) return true;
+  return !isSelfWord(index.entries.find((entry) => entry.id === promise.beneficiaryId)?.name ?? "");
 }
 
 /** What the owner promised and what is promised to them. */
 export function openOwnerPromises(index: MemoryIndex, now: Date = new Date(), ownerName: string | null = null): MemoryPromise[] {
-  const owner = new Set([index.ownerId, ...index.entries.filter((entry) => isOwner(index, entry.id, ownerName)).map(({ id }) => id)]);
   return index.promises
-    .filter(p => p.status === "open" && (owner.has(p.beneficiaryId) || owner.has(p.promisorId)))
+    .filter(p => p.status === "open" && (isOwnersPromise(index, p, ownerName) || isPromisedToOwner(index, p, ownerName)))
     .sort((a, b) => comparePromises(a, b, now));
 }
 

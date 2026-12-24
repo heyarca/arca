@@ -9,6 +9,7 @@
 
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   bigserial,
   boolean,
   check,
@@ -744,3 +745,47 @@ export const cloudEnrollments = pgTable(
     index("cloud_enrollments_created_idx").on(table.createdAt),
   ],
 );
+
+// Cloud memory. Only metadata and opaque IDs are queryable.
+export const memoryKeys = pgTable("memory_keys", {
+  owner: text("owner").primaryKey(),
+  epoch: uuid("epoch").notNull(),
+  writer: text("writer").notNull(),
+  wrappedKey: text("wrapped_key").notNull(),
+  lastWakeAt: timestamp("last_wake_at", { withTimezone: true }),
+  change: bigint("change", { mode: "number" }).notNull().default(0),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}).enableRLS();
+
+export const memoryRecords = pgTable("memory_records", {
+  owner: text("owner").notNull().references(() => memoryKeys.owner, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  id: text("id").notNull(),
+  revision: bigint("revision", { mode: "number" }).notNull(),
+  change: bigint("change", { mode: "number" }).notNull(),
+  wakeAt: timestamp("wake_at", { withTimezone: true }),
+  notifiedWakeAt: timestamp("notified_wake_at", { withTimezone: true }),
+  body: text("body"),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.owner, t.kind, t.id] }),
+  uniqueIndex("memory_records_change_idx").on(t.owner, t.change),
+  index("memory_records_wake_idx").on(t.wakeAt).where(sql`${t.wakeAt} is not null`),
+  check("memory_records_check", sql`(${t.body} is null) = (${t.deletedAt} is not null)`),
+]).enableRLS();
+
+export const memoryAnswers = pgTable("memory_answers", {
+  owner: text("owner").notNull().references(() => memoryKeys.owner, { onDelete: "cascade" }),
+  id: text("id").notNull(),
+  body: text("body").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.owner, t.id] })]).enableRLS();
+
+export const memoryReads = pgTable("memory_reads", {
+  owner: text("owner").notNull(),
+  at: timestamp("at", { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+  who: text("who").notNull(),
+  why: text("why").notNull(),
+  count: integer("count").notNull(),
+}, (t) => [index("memory_reads_owner_at_idx").on(t.owner, t.at)]).enableRLS();

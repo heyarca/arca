@@ -235,3 +235,22 @@ article.meeting-document {
 .meeting-summary-more { margin-top: 8px; padding: 0; border: 0; background: none; color: var(--mute); font: 500 14px/20px var(--font); cursor: pointer; }
 .meeting-summary-more:hover { color: var(--ink); }
 .meeting-summary-more:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 4px; }
+.ownership-question header, .ownership-row > div, .ownership-row form {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+}
+.ownership-question header { justify-content: space-between; }
+.ownership-question header h3 { margin: 0; }
+.ownership-row { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+.ownership-row p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.ownership-question button, .ownership-row input {
+  border-radius: 16px; padding: 5px 11px; border: 1px solid var(--line2);
+  background: transparent; color: var(--ink); font-size: 13px; line-height: 18px;
+}
+.ownership-question button:hover { background: var(--surface2); }
+.ownership-question button:disabled { color: var(--mute); }
+.ownership-row input { flex: 1 1 200px; min-width: 0; border-radius: 10px; }
+.ownership-question .ownership-said {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  margin: -4px 0 8px; padding: 0; border: 0; border-radius: 0; background: none; color: var(--mute); text-align: left; overflow-wrap: anywhere;
+}
+.ownership-question .ownership-said:hover { background: none; color: var(--ink); text-decoration: underline; }

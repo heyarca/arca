@@ -107,7 +107,7 @@ pub(crate) fn list_promises_tx(
 /// evidence. `due_override` replaces the due fields when a deadline edit
 /// travels with the transition.
 #[allow(clippy::too_many_arguments)]
-fn insert_history_row_tx(
+pub(crate) fn insert_history_row_tx(
     tx: &Transaction<'_>,
     promise_id: &str,
     seq: i64,
@@ -354,14 +354,37 @@ impl BrainStore {
         expected_seq: i64,
         next: PromiseState,
     ) -> Result<WriteOutcome<Promise>, BrainError> {
-        if let PromiseState::Snoozed { until } = &next
+        self.transition(commit, promise_id, expected_seq, Some(next), false)
+    }
+
+    /// An explicit answer also settles the ownership question in the same transaction.
+    /// None retires the promise without a verdict.
+    pub fn answer_promise(
+        &self,
+        commit: &Commit,
+        promise_id: &str,
+        expected_seq: i64,
+        next: Option<PromiseState>,
+    ) -> Result<WriteOutcome<Promise>, BrainError> {
+        self.transition(commit, promise_id, expected_seq, next, true)
+    }
+
+    fn transition(
+        &self,
+        commit: &Commit,
+        promise_id: &str,
+        expected_seq: i64,
+        next: Option<PromiseState>,
+        answer: bool,
+    ) -> Result<WriteOutcome<Promise>, BrainError> {
+        if let Some(PromiseState::Snoozed { until }) = &next
             && *until <= 0
         {
             return Err(BrainError::Invalid(
                 "snooze_until must be a positive epoch time".to_string(),
             ));
         }
-        if let PromiseState::Done { evidence } | PromiseState::Broken { evidence } = &next
+        if let Some(PromiseState::Done { evidence } | PromiseState::Broken { evidence }) = &next
             && evidence.event_id.trim().is_empty()
         {
             return Err(BrainError::Invalid(
@@ -377,7 +400,7 @@ impl BrainStore {
                     current_seq: current.seq,
                 });
             }
-            let (status, snooze, evidence) = row_write(&next);
+            let (status, snooze, evidence) = next.as_ref().map(row_write).unwrap_or((PromiseStatus::Discarded, None, None));
             // Done and broken are verdicts; discarded is the owner's
             // retirement. None of them takes another boundary state.
             if matches!(
@@ -389,7 +412,7 @@ impl BrainStore {
                     current.status.as_str()
                 )));
             }
-            if let PromiseState::Done { evidence } | PromiseState::Broken { evidence } = &next
+            if let Some(PromiseState::Done { evidence } | PromiseState::Broken { evidence }) = &next
                 && fetch_event_tx(tx, &evidence.event_id)?.is_none()
             {
                 return Err(BrainError::NotFound(format!("event {}", evidence.event_id)));
@@ -414,6 +437,9 @@ impl BrainStore {
                 snooze,
                 evidence,
             )?;
+            if answer {
+                tx.execute("UPDATE review_candidates SET resolved_seq = ?1 WHERE target_id = ?2 AND kind = 'promise_owner' AND resolved_seq IS NULL", params![receipt.seq, promise_id])?;
+            }
             context.touch(&current.promisor_id);
             context.touch(&current.beneficiary_id);
             let stored = fetch_promise_tx(tx, promise_id)?
@@ -485,50 +511,7 @@ impl BrainStore {
         promise_id: &str,
         expected_seq: i64,
     ) -> Result<WriteOutcome<Promise>, BrainError> {
-        self.with_tx(|tx, context| {
-            let current = fetch_promise_tx(tx, promise_id)?
-                .ok_or_else(|| BrainError::NotFound(format!("promise {promise_id}")))?;
-            if current.seq != expected_seq {
-                return Err(BrainError::VersionConflict {
-                    expected_seq,
-                    current_seq: current.seq,
-                });
-            }
-            if matches!(
-                current.status,
-                PromiseStatus::Done | PromiseStatus::Broken | PromiseStatus::Discarded
-            ) {
-                return Err(BrainError::InvalidTransition(format!(
-                    "promise is already {}",
-                    current.status.as_str()
-                )));
-            }
-            let receipt = self.record_commit_tx(tx, context, commit)?;
-            if receipt.replayed {
-                return match fetch_promise_tx(tx, promise_id)? {
-                    Some(existing) => Ok(WriteOutcome::existing(existing)),
-                    None => Err(BrainError::Internal(format!(
-                        "commit {} replayed but its promise is missing",
-                        commit.command_id
-                    ))),
-                };
-            }
-            insert_history_row_tx(
-                tx,
-                promise_id,
-                receipt.seq,
-                PromiseStatus::Discarded,
-                Some(&current),
-                None,
-                None,
-                None,
-            )?;
-            context.touch(&current.promisor_id);
-            context.touch(&current.beneficiary_id);
-            let stored = fetch_promise_tx(tx, promise_id)?
-                .ok_or_else(|| BrainError::Internal("updated promise is missing".to_string()))?;
-            Ok(WriteOutcome::fresh(stored))
-        })
+        self.transition(commit, promise_id, expected_seq, None, false)
     }
 
     /// Correct what an open or snoozed promise says. The wording is no state, so
@@ -654,6 +637,18 @@ impl BrainStore {
             }
             Ok(outcomes)
         })
+    }
+
+    /// Commit times of the current promise_history rows, keyed by their sequence.
+    pub fn promise_change_times(&self) -> Result<std::collections::HashMap<i64, i64>, BrainError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT c.seq, c.recorded_at FROM current_promises p
+             JOIN commits c ON c.seq = p.seq WHERE p.status IN ('open', 'snoozed')",
+        )?;
+        Ok(stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?)
     }
 
     /// Every recorded transition of one promise, oldest first.

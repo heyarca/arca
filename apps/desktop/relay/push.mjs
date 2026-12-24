@@ -24,6 +24,10 @@ async function providerToken(env) {
 
 export async function deliver(env, device, payload, eventId) {
   if (!env.APNS_PRIVATE_KEY || !env.APNS_KEY_ID || !env.APNS_TEAM_ID) return { retry: true };
+  if (payload.kind === "promise") {
+    const title = device.lang === "ko" ? "Arca · 챙길 약속이 있어요" : "Arca · Something you promised is due";
+    payload = { aps: { alert: { title }, sound: "default" }, kind: "promise", account: device.account };
+  }
   const origin = device.sandbox ? "https://api.sandbox.push.apple.com" : "https://api.push.apple.com";
   const response = await fetch(origin + "/3/device/" + device.token, {
     method: "POST", redirect: "manual", headers: {

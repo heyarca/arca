@@ -64,8 +64,18 @@ fn sent(wire: &Value) -> Vec<Value> {
 fn ledger_rows(s: &MeetingsApp) -> Vec<(String, String, Option<String>)> {
     let mut rows: Vec<_> = s.brain().list_promises(None).unwrap();
     rows.sort_by(|a, b| (&a.action, a.seq).cmp(&(&b.action, b.seq)));
-    let owner = &s.chat.memory.owner;
-    assert!(rows.iter().all(|p| p.promisor_id == *owner));
+    // Every recording in these fixtures has multiple voices. The owner's name
+    // or a blank assignee alone no longer makes any of its items theirs.
+    let reviews = s.brain().list_open_reviews(Some(ownership::KIND)).unwrap();
+    for p in &rows {
+        assert_eq!(
+            s.brain().get_entity(&p.promisor_id).unwrap().display_name,
+            "Unassigned"
+        );
+        if p.status == PromiseStatus::Open {
+            assert!(reviews.iter().any(|r| r.target_id == p.id));
+        }
+    }
     rows.into_iter()
         .map(|p| (p.action, p.status.as_str().to_owned(), p.due_local_date))
         .collect()
@@ -358,7 +368,7 @@ async fn what_synced_before_this_mac_knew_the_owner_is_filed_when_it_does() {
     let dir = tempdir().unwrap();
     let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
     let shown = put(&s, &recording(0, &items())).await;
-    // Nobody in particular is the owner's in any case; 민성 could be anyone.
+    // The unnamed item needs review. 민성 could be anyone.
     assert_eq!(ledger_rows(&s), [row("회의실 예약", "open", None)]);
     let id = Uuid::parse_str(shown["uid"].as_str().unwrap()).unwrap();
     let settled = async || {
@@ -488,4 +498,152 @@ fn a_lone_named_voice_stands_in_only_for_an_unknown_name() {
     };
     write(&s.dir.join("preferences.json"), &known).unwrap();
     assert_eq!(heard(json!([line("김교수")]), json!([])), ["박민성"]);
+}
+
+#[tokio::test]
+async fn phone_requires_a_named_short_solo_memo_and_no_other_action_or_participant() {
+    for case in [
+        "solo",
+        "long",
+        "other item",
+        "joint",
+        "another voice",
+        "nobody",
+        "unlabelled",
+        "participant",
+    ] {
+        let (s, _dir) = mac().await;
+        let mut list = vec![json!({"id":REPORT, "text":"Draft the plan","assigneeName":"Me"})];
+        if case == "other item" {
+            list.push(json!({"id":ROOM,"text":"Send it","assigneeName":"Casey"}));
+        }
+        if case == "joint" {
+            list[0]["assigneeName"] = json!("Me & Casey");
+        }
+        if case == "nobody" {
+            list[0]["assigneeName"] = Value::Null;
+        }
+        let mut wire = recording(0, &list);
+        wire["duration"] = json!(if case == "long" { 601 } else { 600 });
+        if case != "participant" {
+            wire["participants"] = json!([]);
+        }
+        if case != "another voice" {
+            wire["segments"][1]["speakerKey"] = wire["segments"][0]["speakerKey"].clone();
+        }
+        if case == "unlabelled" {
+            wire["segments"][1]["speakerKey"] = Value::Null;
+        }
+        put(&s, &wire).await;
+        let rows = s.brain().list_promises(None).unwrap();
+        assert_eq!(rows.len(), 1, "{case}");
+        assert_eq!(
+            rows[0].promisor_id == s.chat.memory.owner,
+            case == "solo",
+            "{case}"
+        );
+        let open = s.brain().list_open_reviews(Some(ownership::KIND)).unwrap();
+        assert_eq!(open.len(), usize::from(case != "solo"), "{case}");
+    }
+}
+
+#[tokio::test]
+async fn phone_answers_survive_resync_restart_and_yield_to_reassignment() {
+    let (s, dir) = mac().await;
+    let wire = put(&s, &recording(0, &items())).await;
+    let id = Uuid::parse_str(wire["uid"].as_str().unwrap()).unwrap();
+    let view = detail(State(s.clone()), Path(id)).await.unwrap().0;
+    let questions = view["ownership"].as_array().unwrap();
+    assert_eq!(questions.len(), 2);
+    for (i, choice) in ["mine", "notTodo"].iter().enumerate() {
+        let req = json!({"receiptIds":[questions[i]["id"]],"answer":choice});
+        assert!(
+            ownership::answer(
+                State(s.clone()),
+                Path(id),
+                None,
+                Json(serde_json::from_value(req).unwrap())
+            )
+            .await
+            .unwrap()
+            .0
+        );
+    }
+    drop(s);
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    // The app lists its saved recordings when it starts.
+    s.save(&s.get(id).unwrap()).unwrap();
+    let mut edited = sent(&wire);
+    edited[0]["text"] = json!("Draft the revised plan");
+    let wire = put(&s, &with(wire, &edited)).await;
+    let rows = s.brain().list_promises(None).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .any(|p| p.promisor_id == s.chat.memory.owner && p.action == "Draft the revised plan")
+    );
+    assert_eq!(
+        rows.iter()
+            .filter(|p| p.status == PromiseStatus::Discarded)
+            .count(),
+        1
+    );
+    assert!(
+        s.brain()
+            .list_open_reviews(Some(ownership::KIND))
+            .unwrap()
+            .is_empty()
+    );
+    edited[0]["assigneeName"] = json!("Casey");
+    put(&s, &with(wire, &edited)).await;
+    assert!(
+        s.brain()
+            .list_promises(None)
+            .unwrap()
+            .iter()
+            .all(|p| p.status == PromiseStatus::Discarded)
+    );
+}
+
+#[tokio::test]
+async fn a_second_voice_reopens_only_automatic_phone_ownership() {
+    let (s, _dir) = mac().await;
+    let mut wire = recording(0, &items()[..1]);
+    let second = wire["segments"][1].clone();
+    wire["participants"] = json!([]);
+    wire["segments"].as_array_mut().unwrap().pop();
+    let mut wire = put(&s, &wire).await;
+    assert_eq!(
+        s.brain().list_promises(None).unwrap()[0].promisor_id,
+        s.chat.memory.owner
+    );
+    wire["segments"].as_array_mut().unwrap().push(second);
+    let wire = put(&s, &wire).await;
+    let open = s.brain().list_open_reviews(Some(ownership::KIND)).unwrap();
+    assert_eq!(open.len(), 1);
+    assert_ne!(
+        s.brain().list_promises(None).unwrap()[0].promisor_id,
+        s.chat.memory.owner
+    );
+    let id = Uuid::parse_str(wire["uid"].as_str().unwrap()).unwrap();
+    let req = json!({"receiptIds":[open[0].id],"answer":"mine"});
+    let _ = ownership::answer(
+        State(s.clone()),
+        Path(id),
+        None,
+        Json(serde_json::from_value(req).unwrap()),
+    )
+    .await
+    .unwrap();
+    put(&s, &wire).await;
+    assert!(
+        s.brain()
+            .list_open_reviews(Some(ownership::KIND))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        s.brain().list_promises(None).unwrap()[0].promisor_id,
+        s.chat.memory.owner
+    );
 }

@@ -424,7 +424,7 @@ pub(super) fn parse_note_text(raw: &str, indices: std::ops::Range<usize>) -> Res
     }
     Ok(draft)
 }
-fn brain_error(_: arca_brain::BrainError) -> Failure {
+pub(super) fn brain_error(_: arca_brain::BrainError) -> Failure {
     Failure("could not save meeting to the local brain")
 }
 
@@ -452,7 +452,7 @@ fn recording_event(s: &MeetingsApp, m: &Meeting) -> Result<arca_brain::Event> {
         .map_err(brain_error)
 }
 
-fn directory(s: &MeetingsApp) -> Result<Vec<(String, String, String)>> {
+pub(super) fn directory(s: &MeetingsApp) -> Result<Vec<(String, String, String)>> {
     // (normalized name, display name, id) for every person page but the owner,
     // read once and extended as this meeting creates people.
     Ok(s.brain()
@@ -472,7 +472,7 @@ fn directory(s: &MeetingsApp) -> Result<Vec<(String, String, String)>> {
 // by the exact spelling is created rather than guessing who it was.
 // The owner is never matched: a promisor written as "Me" in a meeting
 // is not evidence that the account owner made it.
-fn person(
+pub(super) fn person(
     brain: &arca_brain::BrainStore,
     people: &mut Vec<(String, String, String)>,
     name: &str,
@@ -569,9 +569,11 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     let brain = s.brain();
     let id = m.id.to_string();
     let owner = &s.chat.memory.owner;
+    let owner_names = ownership::names(s);
     let mut people = directory(s)?;
     resolve_participants(s, m, &event.id, &mut people)?;
     let notes = m.notes.as_mut().ok_or(Failure("missing notes"))?;
+    let lines: Vec<_> = m.segments.iter().map(ownership::Line::from).collect();
     // Promises this meeting already wrote, by commitment key. The ledger is
     // the durable record, so this holds even when the receipt never reached
     // meeting.json (a crash between the Brain write and the meeting save).
@@ -588,12 +590,35 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
         // A retry keeps what an earlier save wrote rather than resolving the
         // names again against a directory that may have changed since.
         if let Some((existing, both)) = saved.get(&key) {
+            if brain
+                .get_entity(&both[0])
+                .is_ok_and(|e| e.kind == EntityKind::Topic && e.display_name == "Unassigned")
+            {
+                ownership::ask(
+                    brain,
+                    existing,
+                    "the recording does not establish the owner",
+                )?;
+            }
             p.receipt = Some(existing.clone());
             sides.extend(both.iter().cloned());
             continue;
         }
-        let source = &m.segments[p.segment];
-        let who = person(brain, &mut people, p.who.trim())?;
+        let source = m.segments.get(p.segment);
+        let (who, ask_reason) = if ownership::candidate(&p.who, &owner_names) {
+            match ownership::decide(
+                p.who.trim(),
+                &owner_names,
+                lines.get(p.segment).copied(),
+                &lines,
+                None,
+            ) {
+                ownership::Decision::Mine => (owner.clone(), None),
+                ownership::Decision::Ask(reason) => (ownership::unassigned(brain)?, Some(reason)),
+            }
+        } else {
+            (person(brain, &mut people, p.who.trim())?, None)
+        };
         let named = match p.beneficiary.as_deref().map(str::trim) {
             Some(name) if !name.is_empty() => Some(person(brain, &mut people, name)?),
             _ => None,
@@ -609,10 +634,10 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
             beneficiary_id: to,
             action: p.what.clone(),
             source_event_id: event.id.clone(),
-            source_span: SourceSpan::Audio {
+            source_span: source.map_or(SourceSpan::Record, |source| SourceSpan::Audio {
                 start_ms: source.start_ms,
                 end_ms: source.end_ms,
-            },
+            }),
             due: p.due.as_ref().map(|d| DueSpec::LocalDate {
                 date: d.clone(),
                 timezone: if m.choice.timezone.is_empty() {
@@ -623,13 +648,13 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
             }),
         };
         let content = serde_json::to_string(&input).map_err(|_| Failure("invalid promise"))?;
-        p.receipt = Some(
-            brain
-                .add_promise(&commit(&key, &content), input, None)
-                .map_err(brain_error)?
-                .value
-                .id,
-        );
+        let saved = brain
+            .add_promise(&commit(&key, &content), input, None)
+            .map_err(brain_error)?;
+        p.receipt = Some(saved.value.id.clone());
+        if let Some(reason) = ask_reason {
+            ownership::ask(brain, &saved.value.id, reason)?;
+        }
     }
     // Put the meeting on the pages it is about, so it shows in their history
     // and dates their last interaction: the people its saved promises name,

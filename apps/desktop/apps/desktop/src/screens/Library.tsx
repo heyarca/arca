@@ -27,8 +27,8 @@ import "../styles/swift-library.css";
 // re-read under the replacement scope.
 const livePhases = new Set<RecordingPhase>(["starting", "recording", "paused", "stopping", "recovering"]);
 
-export function Library({ data, relay, openProfile, onRecord, recording, recordingControl, focus = null, startWiki = false, onWiki, promiseId, noteId, onOpenChat, newNote = 0, onNewNoteTaken }: {
-  data: DesktopData; relay: ReturnType<typeof useRelay> | null; openProfile: () => void;
+export function Library({ data, account, relay, openProfile, onRecord, recording, recordingControl, focus = null, startWiki = false, onWiki, promiseId, noteId, onOpenChat, newNote = 0, onNewNoteTaken }: {
+  data: DesktopData; account?: string; relay: ReturnType<typeof useRelay> | null; openProfile: () => void;
   onRecord?: () => void; recording?: RecordingStatus;
   /** The shell's capture controller, for the live entry's own stop, pause and resume. */
   recordingControl?: RecordingController;
@@ -91,7 +91,7 @@ export function Library({ data, relay, openProfile, onRecord, recording, recordi
   }
   let panes: ReactNode;
   if (wiki) {
-    panes = <MemoryWiki data={data} chrome={chrome} initialPromiseId={personId || noteId ? undefined : promiseId} initialPersonId={personId} initialNoteId={noteId} onOpenChat={onOpenChat} newNote={newNote}
+    panes = <MemoryWiki data={data} account={account} chrome={chrome} initialPromiseId={personId || noteId ? undefined : promiseId} initialPersonId={personId} initialNoteId={noteId} onOpenChat={onOpenChat} newNote={newNote}
       onNewNoteTaken={onNewNoteTaken} onOpenLibrary={openRecording} />;
   } else if (data.localMeetings) {
     panes = <LocalLibrary key={opened ?? ""} data={data} api={data.localMeetings} chrome={chrome} query={query} initial={opened}

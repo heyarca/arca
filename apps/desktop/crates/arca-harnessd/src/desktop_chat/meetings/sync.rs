@@ -439,6 +439,7 @@ fn apply(
             .map_or(Some(true), |replica| replica.local_author),
     };
     let mut m = old.unwrap_or_else(|| Meeting {
+        device_only: false,
         origin: None,
         relay: None,
         participants: None,

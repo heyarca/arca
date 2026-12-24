@@ -18,15 +18,18 @@ const digital = /\b(draft|write|prepare|summari[sz]e|research|review|compare|ana
 
 // The iOS owner rule, plus the unassigned words: these actions are explicit and user-initiated.
 function isOwners(promise: Commitment, ownerName: string | null) {
+  if (promise.ownerConfirmed !== undefined) return promise.ownerConfirmed;
   return ownerAliases.has(promise.who.trim().toLowerCase()) || isMeetingOwner(promise.who, ownerName ?? "");
 }
 
 export function canHandOff(promise: Commitment, ownerName: string | null) {
+  if (promise.unclearWhose) return false;
   // ponytail: the owner's names and common English/Korean task words; ambiguous speakers and unfamiliar tasks need human judgment.
   return isOwners(promise, ownerName) && digital.test(promise.what) && !inPerson.test(promise.what);
 }
 
 // A calendar follow-up is personal: the owner's own promises, whatever the work is.
 export function canCalendar(promise: Commitment, ownerName: string | null) {
+  if (promise.unclearWhose) return false;
   return isOwners(promise, ownerName);
 }

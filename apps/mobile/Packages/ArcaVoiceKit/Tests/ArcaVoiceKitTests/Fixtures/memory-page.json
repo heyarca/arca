@@ -1,0 +1,76 @@
+{
+  "records": [
+    {
+      "kind": "person",
+      "id": "me",
+      "revision": 1,
+      "body": {
+        "name": "Me",
+        "aliases": [
+          "QuasarFixture"
+        ]
+      }
+    },
+    {
+      "kind": "person",
+      "id": "friend",
+      "revision": 1,
+      "body": {
+        "name": "Mina",
+        "aliases": [
+          "QuasarFixture"
+        ]
+      }
+    },
+    {
+      "kind": "promise",
+      "id": "p",
+      "revision": 1,
+      "wakeAt": "2027-01-04T00:00:00.000Z",
+      "body": {
+        "action": "DeliverFixture",
+        "promisor": "me",
+        "beneficiary": "friend",
+        "status": "open",
+        "due": {
+          "day": "2027-01-05",
+          "timezone": "Asia/Seoul"
+        },
+        "quote": "QuoteFixture",
+        "source": {
+          "title": "TitleFixture",
+          "at": 1000
+        }
+      }
+    },
+    {
+      "kind": "promise",
+      "id": "past",
+      "revision": 2,
+      "deleted": true
+    },
+    {
+      "kind": "encounter",
+      "id": "e",
+      "revision": 1,
+      "body": {
+        "at": 1234,
+        "people": [
+          "friend"
+        ],
+        "via": "recording"
+      }
+    },
+    {
+      "kind": "claim",
+      "id": "c",
+      "revision": 1,
+      "body": {
+        "subject": "friend",
+        "text": "Designer"
+      }
+    }
+  ],
+  "change": 6,
+  "more": false
+}

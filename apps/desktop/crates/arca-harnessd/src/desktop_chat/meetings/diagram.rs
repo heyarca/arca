@@ -184,7 +184,7 @@ pub(super) fn prompt(notes: &Notes) -> String {
         "title": notes.title,
         "summary": notes.tldr,
         "decisions": notes.decisions.iter().enumerate().map(|(i, d)| json!({"ref": format!("decision:{i}"), "text": d})).collect::<Vec<_>>(),
-        "promises": notes.promises.iter().enumerate().map(|(i, p)| json!({"ref": format!("promise:{i}"), "who": p.who, "to": p.beneficiary, "what": p.what, "due": p.due})).collect::<Vec<_>>(),
+        "promises": notes.promises.iter().enumerate().map(|(i, p)| json!({"ref": format!("promise:{i}"), "who": super::ownership::named(&p.who), "to": p.beneficiary, "what": p.what, "due": p.due})).collect::<Vec<_>>(),
         "topics": notes.topics.iter().enumerate().map(|(i, t)| json!({"ref": format!("topic:{i}"), "title": t.title, "body": clip(&t.body, 300)})).collect::<Vec<_>>(),
     })
     .to_string();

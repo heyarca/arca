@@ -9,6 +9,7 @@ mod calendar;
 mod captain;
 mod chat_sync;
 mod checkpoints;
+mod cloud_memory;
 mod composer;
 mod engine;
 mod git;
@@ -240,6 +241,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     // Reviewed calendar events stay off the phone relay's copy of the chat
     // routes: only this Mac's shell may list calendars or confirm a write.
     let routes = routes.merge(calendar::router(app.clone()));
+    let routes = routes.merge(cloud_memory::router(&app)?);
     // The relay has no routes for local raw recording bytes or waveforms.
     #[cfg(target_os = "macos")]
     let routes = routes.merge(meeting_media::router(&state));

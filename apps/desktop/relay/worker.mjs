@@ -28,10 +28,39 @@ async function authenticateCredential(credential, env, lookup) {
   return { account: identity.userId, device: identity.deviceId };
 }
 
+async function readBody(req) {
+  const reader = req.body?.getReader();
+  if (!reader) return null;
+  let text = "";
+  const decoder = new TextDecoder();
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    text += decoder.decode(value, { stream: true });
+    if (text.length > 1024) { await reader.cancel(); return result(413); }
+  }
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+async function wake(request, env) {
+  if (!env.WAKE_KEY?.trim()) return result(401);
+  const digest = value => crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  const actual = await digest(request.headers.get("authorization") ?? "");
+  const expected = await digest("Bearer " + env.WAKE_KEY);
+  if (!crypto.subtle.timingSafeEqual(actual, expected)) return result(401);
+  const body = await readBody(request);
+  if (body instanceof Response) return body;
+  if (!id(body?.account) || !id(body.event) || Object.keys(body).length !== 2) return result(400);
+  return object(env.ACCOUNTS, body.account).fetch("https://internal/wake", {
+    method: "POST", headers: { "x-owner-account": body.account, "x-wake-event": body.event }
+  });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/health" && request.method === "GET") return result(200, { service: "Arca phone link" });
+    if (url.pathname === "/wake" && request.method === "POST") return wake(request, env);
     if (routes.get(url.pathname) !== request.method) return result(404);
     const owner = await authenticate(request, env).catch(() => null);
     if (!owner) return result(401);
@@ -52,6 +81,10 @@ export class Account {
     const url = new URL(req.url);
     const device = req.headers.get("x-owner-device");
     const account = req.headers.get("x-owner-account");
+    if (url.pathname === "/wake") {
+      await this.enqueue("job::wake:" + req.headers.get("x-wake-event"), { kind: "promise", account });
+      return result(202);
+    }
     if (await this.ctx.storage.get("revoked:" + device)) return result(403);
     if (url.pathname === "/identity") return result(200, { account, device });
     if (url.pathname === "/hosts") return result(200, this.peers("hosts").map(ws => ws.deserializeAttachment().device));
@@ -65,22 +98,13 @@ export class Account {
       return result(200);
     }
     if (url.pathname === "/push") {
-      const reader = req.body?.getReader();
-      if (!reader) return result(400);
-      let text = "";
-      const decoder = new TextDecoder();
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        text += decoder.decode(value, { stream: true });
-        if (text.length > 1024) { await reader.cancel(); return result(413); }
-      }
-      let body;
-      try { body = JSON.parse(text); } catch { return result(400); }
+      const body = await readBody(req);
+      if (body instanceof Response) return body;
+      if (body?.lang !== undefined && !["ko", "en"].includes(body.lang)) return result(400);
       if (!body || typeof body.token !== "string" || !/^(?:[a-f0-9]{2}){16,128}$/.test(body.token) || typeof body.sandbox !== "boolean") return result(400);
       const owner = { account, device };
       await object(this.env.INSTALLS, body.token).fetch("https://internal/claim", { method: "POST", body: JSON.stringify(owner) });
-      await this.ctx.storage.put("push:" + device, { ...owner, token: body.token, sandbox: body.sandbox, registered: Date.now() });
+      await this.ctx.storage.put("push:" + device, { ...owner, token: body.token, sandbox: body.sandbox, lang: body.lang, registered: Date.now() });
       return result(200);
     }
     if (req.headers.get("Upgrade") !== "websocket") return result(426);
@@ -118,14 +142,7 @@ export class Account {
       ws.send(JSON.stringify({ type: "renewed" }));
     } else if (peer.isHost && msg.type === "event") {
       if (!["finished", "approval"].includes(msg.kind) || !id(msg.thread) || !eventId(msg.event)) return ws.close(1003, "Invalid event");
-      const key = "job:" + peer.device + ":" + msg.event;
-      const now = Date.now();
-      if (!await this.ctx.storage.get(key)) {
-        const devices = [...(await this.ctx.storage.list({ prefix: "push:" })).values()].map(p => p.device);
-        await this.ctx.storage.put(key, { devices, payload: notification(msg.kind, peer.host, msg.thread, peer.account), event: crypto.randomUUID(), expires: now + 900000, tries: 0 });
-      }
-      const scheduled = await this.ctx.storage.getAlarm();
-      if (scheduled === null || scheduled > now + 100) await this.ctx.storage.setAlarm(now + 100);
+      await this.enqueue("job:" + peer.device + ":" + msg.event, notification(msg.kind, peer.host, msg.thread, peer.account));
       ws.send(JSON.stringify({ type: "queued", event: msg.event }));
     } else if (peer.isHost) {
       if (!id(msg.channel) || !id(msg.request) || !["snapshot", "delta", "reply", "done", "error", "threads", "questions", "answered", "thumbnail", "libraryResult", "accepted", "created", "approvals", "approved"].includes(msg.type)) return ws.close(1003, "Invalid response");
@@ -172,17 +189,32 @@ export class Account {
       for (const phone of this.ctx.getWebSockets("to:" + peer.host)) phone.close(1001, "Mac offline");
     }
   }
+  async enqueue(key, payload) {
+    const now = Date.now();
+    await this.ctx.storage.transaction(async storage => {
+      if (!await storage.get(key)) {
+        const phones = await storage.list({ prefix: "push:" });
+        const promise = payload.kind === "promise";
+        const devices = [...phones.values()].filter(p => !promise || p.lang).map(p => p.device);
+        // Keep the receipt through UTC midnight, but never retry a stale alert.
+        await storage.put(key, { devices, payload, event: crypto.randomUUID(), tries: 0,
+          expires: now + (promise ? 86400000 : 900000), retryUntil: now + 900000 });
+      }
+      const scheduled = await storage.getAlarm();
+      if (scheduled === null || scheduled > now + 100) await storage.setAlarm(now + 100);
+    });
+  }
   async alarm() {
     const jobs = await this.ctx.storage.list({ prefix: "job:" });
     let next = Infinity;
     for (const [key, job] of jobs) {
       if (job.expires <= Date.now()) { await this.ctx.storage.delete(key); continue; }
       next = Math.min(next, job.expires);
-      if (!job.devices.length) continue;
+      if (!job.devices.length || job.retryUntil <= Date.now()) continue;
       const retry = [];
       for (const device of job.devices) {
         const registration = await this.ctx.storage.get("push:" + device);
-        if (!registration) continue;
+        if (!registration || (job.payload.kind === "promise" && !registration.lang)) continue;
         const response = await object(this.env.INSTALLS, registration.token).fetch("https://internal/send", {
           method: "POST", body: JSON.stringify({ registration, payload: job.payload, event: job.event })
         }).then(r => r.json()).catch(() => ({ retry: true }));

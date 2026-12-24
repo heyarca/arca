@@ -196,7 +196,7 @@ fn chat_prompt(m: &Meeting, notes: Option<&Notes>, turns: &[Exchange], question:
     let notes = notes.map(|n| {
         // Never send receipts, recipient addresses, or anything from the share files.
         let public = json!({"title":n.title,"summary":n.tldr,"topics":n.topics,"decisions":n.decisions,
-            "actionItems":n.promises.iter().map(|p|json!({"who":p.who,"what":p.what,"due":p.due})).collect::<Vec<_>>()});
+            "actionItems":n.promises.iter().map(|p|json!({"who":ownership::named(&p.who),"what":p.what,"due":p.due})).collect::<Vec<_>>()});
         prefix(&public.to_string(), CHAT_NOTE_BYTES).to_owned()
     });
     format!(
