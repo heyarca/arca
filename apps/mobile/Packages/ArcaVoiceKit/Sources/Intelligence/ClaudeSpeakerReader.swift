@@ -17,6 +17,10 @@ import ArcaVoiceCore
 ///     downloaded model, Opus 5.6        27.5 %   10.0 %   $0.97
 ///
 /// With the downloaded model the recognizer's names are its second opinion.
+///
+/// It is also asked which voices are one person. Before that one of the made
+/// recordings came out at 1 % or 28 %, depending on whether an answer happened
+/// to move a whole voice line by line (25 December 2026).
 public struct ClaudeSpeakerReader: SpeakerReader {
     /// Longer recordings are read in windows. All of them know the voices of
     /// the whole recording, so they can be read at once.
@@ -170,6 +174,8 @@ public struct ClaudeSpeakerReader: SpeakerReader {
         - A label that says things which cannot all come from one person holds two people. Move the lines of the second person to the label that fits. If no label fits, call that person N1, the next one N2, always the same name for the same person.
         - When the signs contradict each other or are weak, leave the line as it is. A wrong change is worse than a missed one.
 
+        One person under two labels: the software sometimes gives one person two labels, for instance when they move, speak up or come back later. Go through the labels in pairs and list under "same" every pair that is one person. Signs: both are called by the same name or answer to it, tell of the same work or plans in the first person, or one goes on with the sentence or the argument of the other; and they never talk to each other, ask each other or answer each other. A low likeness speaks against it but does not rule it out. Two people who only agree or do similar work are not one person. "why" says in a few words what shows it. When no pair is one person, the list is empty.
+
         Names: when the talk makes clear what the person behind a label is called, give that name under "names", spelled as in the transcript, without a title or an ending. "line" is the number of the line that shows it: somebody else calls them by that name and they react, or they introduce themselves in it. Whoever says a name is nearly always speaking to that person or about somebody, not about themselves, and people who are only talked about have no label. Leave out every label you are not sure of. A missing name is better than a wrong one.
 
 
@@ -189,7 +195,8 @@ public struct ClaudeSpeakerReader: SpeakerReader {
         }
         let text = ["type": "string"], number = ["type": "integer"]
         return object(["lines": list(["n": number, "to": text]),
-                       "names": list(["label": text, "name": text, "line": number])])
+                       "names": list(["label": text, "name": text, "line": number]),
+                       "same": list(["a": text, "b": text, "why": text])])
     }
 
     // MARK: - Answer
@@ -197,8 +204,10 @@ public struct ClaudeSpeakerReader: SpeakerReader {
     struct Answer: Decodable, Sendable {
         struct Move: Decodable, Sendable { var n: Int; var to: String }
         struct Name: Decodable, Sendable { var label: String; var name: String; var line: Int }
+        struct Pair: Decodable, Sendable { var a: String; var b: String }
         var lines: [Move]
         var names: [Name]
+        var same: [Pair]?
     }
 
     static func decode(_ data: Data) throws -> Answer {
@@ -246,7 +255,24 @@ public struct ClaudeSpeakerReader: SpeakerReader {
                 return more.0 != more.1 ? more.0 < more.1 : a.offset > b.offset
             }?.element
         }
-        return SpeakerReading(voices: voices, names: names)
+        var home: [String: String] = [:]
+        func person(_ voice: String) -> String {
+            var voice = voice
+            while let next = home[voice] { voice = next }
+            return voice
+        }
+        for (window, answer) in answers.enumerated() {
+            for pair in answer.same ?? [] {
+                guard let a = voice(pair.a, window).map(person), let b = voice(pair.b, window).map(person), a != b,
+                      // Two names are two people, whatever else speaks for one.
+                      Set(names.filter { [a, b].contains(person($0.key)) }.values).count < 2 else { continue }
+                home[a] = b
+            }
+        }
+        var joinedNames: [String: String] = [:]
+        for (voice, name) in names { joinedNames[person(voice)] = name }
+        return SpeakerReading(voices: voices.map(person), names: joinedNames,
+                              joined: home.keys.reduce(into: [:]) { $0[$1] = person($1) })
     }
 
     /// Whether the line does show the name: it is said there, either by the

@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 import ArcaVoiceCore
 
@@ -144,5 +145,125 @@ enum VoiceLinking {
             for index in sum.indices where index < print.count { sum[index] += print[index] * Float(weight) }
         }
         return (sum, speech)
+    }
+
+    // MARK: - Two people under one voice
+
+    /// A voice is cut where its two halves are less alike than this.
+    static let twoPeople: Float = 0.3
+    /// Each half needs this much speech: less is a cough or a crossing voice.
+    static let leastHalf: TimeInterval = 6
+    /// Shorter lines don't decide where a voice is cut.
+    static let tellingLine: TimeInterval = 1
+
+    /// The software that follows people gives two of them one voice when they
+    /// sound alike to it or take turns quickly. Reading the talk rarely mends
+    /// that, so such a voice is cut by its sound first: "S3" keeps the half
+    /// that spoke longer, the other becomes "S3x1".
+    ///
+    /// Measured together with the reader's question which voices are one person
+    /// (tcpWER, three rounds each, 25 December 2026): 1.1 points better on the
+    /// 37 recordings the limits were chosen on, 0.9 [0.2, 1.8] on 19 others.
+    static func split(voices: [String], spans: [Range<TimeInterval>], prints: [[Float]?]) -> [String] {
+        var voices = voices
+        let sounds = prints.map { print in print.flatMap { $0.contains { $0 != 0 } ? VoicePrint.normalized($0) : nil } }
+        let lengths = spans.map { $0.upperBound - $0.lowerBound }
+        var waiting = Set(voices).sorted()
+        var pieces: [String: Int] = [:]
+        while !waiting.isEmpty {
+            let voice = waiting.removeFirst()
+            let mine = voices.indices.filter { voices[$0] == voice }
+            let telling = mine.filter { lengths[$0] >= tellingLine && sounds[$0] != nil }
+            guard let halves = halves(telling.map { sounds[$0] ?? [] }, weights: telling.map { min(longestLine, lengths[$0]) }),
+                  halves.alike < twoPeople, min(halves.speech.0, halves.speech.1) >= leastHalf else { continue }
+            let root = String(voice.prefix { $0 != "x" })
+            pieces[root, default: 0] += 1
+            let piece = "\(root)x\(pieces[root, default: 1])"
+            let leaves = Dictionary(uniqueKeysWithValues: zip(telling, halves.isOther))
+            for line in mine {
+                let goes: Bool
+                if let decided = leaves[line] {
+                    goes = decided
+                } else if lengths[line] >= 0.5, let sound = sounds[line] {
+                    goes = dot(sound, halves.centers.1) > dot(sound, halves.centers.0)
+                } else {
+                    // Too short to hear: like the nearest line that was heard.
+                    func gap(_ other: Int) -> TimeInterval {
+                        max(spans[other].lowerBound - spans[line].upperBound, spans[line].lowerBound - spans[other].upperBound, 0)
+                    }
+                    goes = telling.min { gap($0) < gap($1) }.flatMap { leaves[$0] } ?? false
+                }
+                if goes { voices[line] = piece }
+            }
+            waiting += [voice, piece]
+        }
+        return voices
+    }
+
+    private struct Halves {
+        /// The half with less speech.
+        var isOther: [Bool]
+        var centers: ([Float], [Float])
+        var speech: (TimeInterval, TimeInterval)
+        var alike: Float
+    }
+
+    /// The best way to put some sounds in two groups by their direction. Tried
+    /// from the pairs that are least alike.
+    private static func halves(_ sounds: [[Float]], weights: [TimeInterval]) -> Halves? {
+        guard sounds.count >= 4 else { return nil }
+        // Hours of one voice: comparing all pairs of a part of it will do.
+        let step = max(1, (sounds.count + 399) / 400)
+        let some = Array(stride(from: 0, to: sounds.count, by: step))
+        var pairs: [(value: Float, a: Int, b: Int)] = []
+        for (index, a) in some.enumerated() {
+            for b in some[(index + 1)...] {
+                let value = dot(sounds[a], sounds[b])
+                if pairs.count == 6, value >= pairs[5].value { continue }
+                pairs.insert((value, a, b), at: pairs.firstIndex { value < $0.value } ?? pairs.count)
+                if pairs.count > 6 { pairs.removeLast() }
+            }
+        }
+        var best: (value: Double, isOther: [Bool], centers: ([Float], [Float]))?
+        for pair in pairs {
+            var centers = (sounds[pair.a], sounds[pair.b])
+            var isOther: [Bool] = []
+            var isCut = true
+            for _ in 0..<12 {
+                let next = sounds.map { dot($0, centers.1) > dot($0, centers.0) }
+                isCut = next.contains(true) && next.contains(false)
+                if !isCut || next == isOther { break }
+                isOther = next
+                centers = (center(sounds, weights, isOther.map(!)), center(sounds, weights, isOther))
+            }
+            guard isCut else { continue }
+            let value = zip(sounds, weights).reduce(0.0) {
+                $0 + $1.1 * Double(max(dot($1.0, centers.0), dot($1.0, centers.1)))
+            }
+            if value > best?.value ?? -.infinity { best = (value, isOther, centers) }
+        }
+        guard var best else { return nil }
+        func speech(_ isOther: Bool) -> TimeInterval {
+            zip(best.isOther, weights).reduce(0) { $0 + ($1.0 == isOther ? $1.1 : 0) }
+        }
+        var spoken = (speech(false), speech(true))
+        if spoken.0 < spoken.1 {
+            best.isOther = best.isOther.map(!)
+            best.centers = (best.centers.1, best.centers.0)
+            spoken = (spoken.1, spoken.0)
+        }
+        return Halves(isOther: best.isOther, centers: best.centers, speech: spoken, alike: dot(best.centers.0, best.centers.1))
+    }
+
+    private static func center(_ sounds: [[Float]], _ weights: [TimeInterval], _ isMember: [Bool]) -> [Float] {
+        var sum = [Float](repeating: 0, count: sounds[0].count)
+        for index in sounds.indices where isMember[index] {
+            sum = vDSP.add(sum, vDSP.multiply(Float(weights[index]), sounds[index]))
+        }
+        return VoicePrint.normalized(sum)
+    }
+
+    private static func dot(_ a: [Float], _ b: [Float]) -> Float {
+        a.count == b.count ? vDSP.dot(a, b) : 0
     }
 }

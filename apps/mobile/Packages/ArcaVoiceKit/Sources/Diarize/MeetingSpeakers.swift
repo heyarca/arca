@@ -466,7 +466,7 @@ public struct MeetingSpeakerPass: Sendable {
         result.micVoices = heard.count
         // One voice on the mic is the owner alone: the channel label is right.
         guard heard.count >= 2 else { return result }
-        let owner = VoicePrint.ownerVoice(in: heard.prints, enrolled: ownerPrint)
+        var owner = VoicePrint.ownerVoice(in: heard.prints, enrolled: ownerPrint)
         result.ownerMatched = owner != nil
 
         var known: [String: String] = [:]
@@ -479,6 +479,7 @@ public struct MeetingSpeakerPass: Sendable {
                 guard reading.voices.count == spoken.count else { throw ReadingError.wrongCount }
                 heard.voices = reading.voices
                 known = reading.names
+                owner = owner.map { reading.joined[$0] ?? $0 }
             } catch {
                 result.readingError = "\(error)"
             }
@@ -609,8 +610,13 @@ public struct MeetingSpeakerPass: Sendable {
         // the lines were listened to while the recording was running.
         if let prints = try? await HeardVoices.load(from: file.deletingLastPathComponent())
             .prints(for: spans, file: file, with: diarizer, started: started), prints.count == spans.count {
-            heard.likeness = VoiceLinking.likeness(voices: voices, lengths: spans.map { $0.upperBound - $0.lowerBound },
-                                                   prints: prints)
+            let lengths = spans.map { $0.upperBound - $0.lowerBound }
+            heard.voices = VoiceLinking.split(voices: voices, spans: spans, prints: prints)
+            heard.count += Set(heard.voices).subtracting(voices).count
+            // What was cut sounds like its own lines now, not like both people.
+            let cut = Set(zip(voices, heard.voices).filter { $0 != $1 }.flatMap { [$0, $1] })
+            heard.prints.merge(centers(of: cut, voices: heard.voices, lengths: lengths, prints: prints)) { $1 }
+            heard.likeness = VoiceLinking.likeness(voices: heard.voices, lengths: lengths, prints: prints)
         }
         try Task.checkCancellation()
         return heard
@@ -654,16 +660,24 @@ public struct MeetingSpeakerPass: Sendable {
         let parts = Dictionary(uniqueKeysWithValues: Set(heard).map {
             ($0, $0.split(separator: "/").dropLast().joined(separator: "/"))
         })
-        let voices = VoiceLinking.link(names: heard, parts: parts, lengths: lengths, prints: prints)
-        guard Set(voices).count >= 2 else { return nil }
+        let joined = VoiceLinking.link(names: heard, parts: parts, lengths: lengths, prints: prints)
+        guard Set(joined).count >= 2 else { return nil }
+        let voices = VoiceLinking.split(voices: joined, spans: spans, prints: prints)
+        return Heard(turns: mic, origins: Array(mic.indices), lines: lines, voices: voices, count: Set(voices).count,
+                     prints: centers(of: Set(voices), voices: voices, lengths: lengths, prints: prints),
+                     likeness: VoiceLinking.likeness(voices: voices, lengths: lengths, prints: prints))
+    }
+
+    /// What each of `wanted` sounds like, where it spoke enough to tell.
+    private static func centers(of wanted: Set<String>, voices: [String], lengths: [TimeInterval],
+                                prints: [[Float]?]) -> [String: [Float]] {
         var centers: [String: [Float]] = [:]
-        for voice in Set(voices) {
+        for voice in wanted {
             let (sum, speech) = VoiceLinking.center(of: voices.indices.filter { voices[$0] == voice },
                                                     lengths: lengths, prints: prints)
             if speech >= VoiceLinking.leastSpeech { centers[voice] = VoicePrint.normalized(sum) }
         }
-        return Heard(turns: mic, origins: Array(mic.indices), lines: lines, voices: voices, count: Set(voices).count, prints: centers,
-                     likeness: VoiceLinking.likeness(voices: voices, lengths: lengths, prints: prints))
+        return centers
     }
 
     private static func same(_ a: SpeakerTurn, _ b: SpeakerTurn) -> Bool {

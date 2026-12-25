@@ -53,6 +53,36 @@ import Testing
         let turns = [turn(0, 2), turn(2.5, 4), turn(6, 7), turn(7, 8), turn(8, 20), turn(20, 24)]
         #expect(VoiceLinking.lines(turns, names: ["a", "a", "a", "b", "b", "b"]) == [[0, 1], [2], [3, 4], [5]])
     }
+
+    /// Lines of four seconds, one after the other.
+    private func split(_ voices: [String], _ prints: [[Float]?], _ lengths: [TimeInterval]? = nil) -> [String] {
+        let spans = voices.indices.map { Double($0) * 10..<Double($0) * 10 + (lengths?[$0] ?? 4) }
+        return VoiceLinking.split(voices: voices, spans: spans, prints: prints)
+    }
+
+    @Test func aVoiceThatHoldsTwoPeopleIsCut() {
+        #expect(split(["S1", "S1", "S2", "S1", "S1", "S1"], [a, b, a, a, b, a]) == ["S1", "S1x1", "S2", "S1", "S1x1", "S1"])
+        // Three people: the pieces are looked at again.
+        let c: [Float] = [0, 0, 1]
+        let three = split(Array(repeating: "S1", count: 7), [a, b, c, a, b, c, a])
+        #expect(Set(three) == ["S1", "S1x1", "S1x2"])
+        #expect(three[1] == three[4] && three[2] == three[5] && three[0] == three[3] && three[0] == three[6])
+    }
+
+    @Test func oneVoiceInTwoMoodsStaysOne() {
+        let louder: [Float] = [0.6, 0.8, 0]
+        #expect(Set(split(Array(repeating: "S1", count: 4), [a, louder, a, louder])) == ["S1"])
+        // Four seconds of something else are not a person.
+        #expect(Set(split(Array(repeating: "S1", count: 5), [a, a, a, a, b])) == ["S1"])
+        #expect(split([], []) == [])
+        #expect(split(["S1", "S1"], [nil, nil]) == ["S1", "S1"])
+    }
+
+    /// "Yes" is too short to hear: it goes with the line next to it.
+    @Test func aShortLineGoesWithItsNeighbour() {
+        let cut = split(Array(repeating: "S1", count: 6), [a, a, a, b, b, nil], [4, 4, 4, 4, 4, 0.3])
+        #expect(cut == ["S1", "S1", "S1", "S1x1", "S1x1", "S1x1"])
+    }
 }
 
 @Suite struct SpeakerReadingPassTests {
@@ -143,6 +173,33 @@ import Testing
                          started: @escaping @Sendable () -> Void) async throws -> [[Float]?] {
             spans.map { Int($0.lowerBound / 10).isMultiple(of: 2) ? [1, 0] : [0, 1] }
         }
+    }
+
+    /// S1 holds two people. The owner is one of them, and still is after the
+    /// reader found that a third voice is the owner too.
+    @Test func theOwnerIsFoundInACutVoiceAndKeptWhenVoicesAreJoined() async {
+        struct Ears: VoiceDiarizer {
+            var worksAlongside: Bool { true }
+            func diarize(fileURL: URL) async throws -> VoiceDiarization {
+                VoiceDiarization(segments: [.init(voice: "S1", start: 0, end: 46), .init(voice: "S2", start: 50, end: 56)],
+                                 prints: ["S1": [0.7, 0.7], "S2": [0.6, 0.8]], seats: 8)
+            }
+            func voicePrint(fileURL: URL, spans: [Range<TimeInterval>]) async throws -> [Float] { [] }
+            func voicePrints(fileURL: URL, spans: [Range<TimeInterval>],
+                             started: @escaping @Sendable () -> Void) async throws -> [[Float]?] {
+                spans.map { [10, 30].contains($0.lowerBound) ? [0, 1] : [1, 0] }
+            }
+        }
+        let reader = Reader { lines in
+            #expect(lines.map(\.voice) == ["S1", "S1x1", "S1", "S1x1", "S1", "S2"])
+            return SpeakerReading(voices: ["S1", "S2", "S1", "S2", "S1", "S2"], joined: ["S1x1": "S2"])
+        }
+        let result = await MeetingSpeakerPass(diarizer: Ears(), ownerPrint: [0, 1], reader: reader)
+            .run(turns(Array(repeating: nil, count: 6)), micFile: file, ownerName: "Min")
+        #expect(result.readingError == nil)
+        #expect(result.micVoices == 3)
+        #expect(result.ownerMatched)
+        #expect(result.kept.map(\.speakerKey) == ["Speaker 2", "Min", "Speaker 2", "Min", "Speaker 2", "Min"])
     }
 
     /// The recognizer's names used to win over the better model. Now they are
@@ -301,6 +358,21 @@ import Testing
         #expect(try names(#"{"label":"V2","name":"민호","line":0}"#).isEmpty)
         #expect(try names(#"{"label":"V2","name":"Speaker 2","line":0}"#).isEmpty)
         #expect(try names(#"{"label":"V2","name":"세훈","line":70}"#).isEmpty)
+    }
+
+    @Test func labelsOfOnePersonAreJoined() throws {
+        let lines = [line("S1", 0, "하늘 님, 어때요?"), line("S2", 3, "좋아요."), line("S3", 6, "저는 지아예요."), line("S4", 9, "저도요.")]
+        func read(_ same: String, names: String = "") throws -> SpeakerReading {
+            ClaudeSpeakerReader.apply([try answer(#"{"lines":[],"names":[\#(names)],"same":[\#(same)]}"#)], of: [0..<4], to: lines)
+        }
+        let one = try read(#"{"a":"S2","b":"S4","why":"x"},{"a":"S4","b":"S2","why":"x"},{"a":"S9","b":"S1","why":"x"}"#,
+                           names: #"{"label":"S2","name":"하늘","line":0}"#)
+        #expect(one == SpeakerReading(voices: ["S1", "S4", "S3", "S4"], names: ["S4": "하늘"], joined: ["S2": "S4"]))
+        // In a chain everybody ends up at the last one.
+        #expect(try read(#"{"a":"S1","b":"S2","why":"x"},{"a":"S2","b":"S4","why":"x"}"#).voices == ["S4", "S4", "S3", "S4"])
+        // Two names are two people.
+        let two = #"{"label":"S2","name":"하늘","line":0},{"label":"S3","name":"지아","line":2}"#
+        #expect(try read(#"{"a":"S2","b":"S3","why":"x"}"#, names: two).voices == ["S1", "S2", "S3", "S4"])
     }
 
     /// Half an answer moves lines without the ones that belong with them.

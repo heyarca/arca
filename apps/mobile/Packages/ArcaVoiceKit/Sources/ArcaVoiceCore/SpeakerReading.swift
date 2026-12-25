@@ -29,10 +29,13 @@ public struct SpeakerReading: Sendable, Equatable {
     public var voices: [String]
     /// What the talk shows the people behind the voices are called.
     public var names: [String: String]
+    /// Voices that turned out to be somebody who has another one, and which.
+    public var joined: [String: String]
 
-    public init(voices: [String], names: [String: String] = [:]) {
+    public init(voices: [String], names: [String: String] = [:], joined: [String: String] = [:]) {
         self.voices = voices
         self.names = names
+        self.joined = joined
     }
 }
 
