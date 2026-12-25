@@ -94,6 +94,17 @@ it("does not forward the host-only Swift archive import route", async () => {
   expect(up.seen).toHaveLength(0);
 });
 
+it("does not forward the host-only desktop window visibility route", async () => {
+  const up = await startUpstream();
+  const url = await startProxy(up.port);
+  const response = await fetch(url + "/desktop-window/visibility", {
+    method: "POST",
+    body: JSON.stringify({ visible: true }),
+  });
+  expect(response.status).toBe(404);
+  expect(up.seen).toHaveLength(0);
+});
+
 it("delivers buffered terminal events before EOF when the daemon disconnects", async () => {
   upstream = createServer((_request, response) => {
     response.writeHead(200, { "content-type": "text/event-stream" });

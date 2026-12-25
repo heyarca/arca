@@ -616,6 +616,7 @@ export interface DesktopData {
   /** POST /v3/gestures: a highlight or reaction saved to the local brain. */
   dispatchGesture?(request: import("./brain").GestureRequest): Promise<import("./brain").GestureReceipt>;
   readChatThread(threadId: string): Promise<ChatThread>;
+  readSavedChatThread?(threadId: string): Promise<ChatThread>;
   /** Names the worktree that stayed (it had unsaved changes); archiving never removes one. */
   deleteChatThread(threadId: string): Promise<{ keptWorktree?: string } | null | void>;
   /** Rename, pin or archive a thread through the engine's thread commands. */

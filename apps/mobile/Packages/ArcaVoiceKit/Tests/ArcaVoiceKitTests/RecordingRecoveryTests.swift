@@ -69,6 +69,42 @@ import ArcaVoiceKit
         #expect(orphans == ["lost-a", "lost-b"])
     }
 
+    /// Notes from the draft can only be improved by the cloud. Asking it again
+    /// after a refusal used to send the whole recording every time.
+    @Test(arguments: [
+        // notes, only notes owed, cloud picked, cloud usable
+        (false, false, true, false, true),
+        (true, false, true, false, false),
+        (true, false, true, true, true),
+        // The words are there and what is left needs no minutes.
+        (true, true, true, false, true),
+        // Picked "on this device" in the meantime.
+        (true, false, false, false, true),
+    ])
+    func retriesOnlyWhatAnotherPassCanImprove(_ hasNotes: Bool, _ owesOnlyNotes: Bool, _ usesCloud: Bool,
+                                              _ cloudIsUsable: Bool, _ expected: Bool) {
+        #expect(SessionRecovery.isWorthRetrying(hasNotes: hasNotes, owesOnlyNotes: owesOnlyNotes,
+                                                usesCloud: usesCloud, cloudIsUsable: cloudIsUsable) == expected)
+    }
+
+    @Test func silenceIsJudgedByEachFilesOwnLength() {
+        func isSilent(_ files: (bytes: Int, seconds: TimeInterval)...) -> Bool {
+            SessionRecovery.isDigitallySilent(files.map { .init(bytes: $0.bytes, seconds: $0.seconds) })
+        }
+        // An hour of zeros on both channels, at what AAC spends on silence.
+        #expect(isSilent((1_150_000, 3_600), (1_000_000, 3_600)))
+        // One channel heard something.
+        #expect(!isSilent((1_150_000, 3_600), (14_400_000, 3_600)))
+        // Ten minutes of speech from a recording that ran for an hour on the
+        // clock, alone and beside a channel with nothing in it.
+        #expect(!isSilent((2_400_000, 600)))
+        #expect(!isSilent((1_150_000, 3_600), (2_400_000, 600)))
+        // Too short to tell, and nothing at all.
+        #expect(!isSilent((900, 2)))
+        #expect(!isSilent((0, 3_600)))
+        #expect(!isSilent())
+    }
+
     @Test func liveTranscriptStandsInOnlyWhenItCoversTheRecording() {
         // Covers the whole meeting — re-running the same on-device model over the
         // file would be duplicated work.

@@ -135,6 +135,12 @@ public enum ArcaConfig {
         return generated
     }
 
+    /// What `BundledKeys.plist` calls each key a personal build can carry.
+    static let bundledKeyNames: [String: ApiKeyKind] = [
+        "anthropic": .anthropic, "openAI": .openAI, "elevenLabs": .elevenLabs,
+        "githubToken": .github, "composioApiKey": .composio,
+    ]
+
     /// Keys shipped inside the app bundle (personal build) — imported into the
     /// Keychain whenever the bundled file changes. iOS has no ~/.arca, so this
     /// is how the iPhone/Watch builds get their keys. Works on macOS too as a
@@ -155,10 +161,7 @@ public enum ArcaConfig {
                   changed || KeychainStore.get(kind) == nil else { return }
             try? KeychainStore.set(value, for: kind)
         }
-        store(dict["anthropic"], as: .anthropic)
-        store(dict["openAI"], as: .openAI)
-        store(dict["githubToken"], as: .github)
-        store(dict["composioApiKey"], as: .composio)
+        for (name, kind) in bundledKeyNames { store(dict[name], as: kind) }
         if let repo = dict["githubRepo"], !repo.isEmpty {
             defaults.set(repo, forKey: "relayRepo")
         }

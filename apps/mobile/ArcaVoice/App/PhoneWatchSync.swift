@@ -77,12 +77,14 @@ final class PhoneWatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
         return item
     }
 
-    private func pushContext() {
+    func pushContext() {
         guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return }
-        var context: [String: Any] = [:]
+        // Each push replaces the last one. What an earlier launch sent stays
+        // until this one has something newer.
+        var context = WCSession.default.applicationContext
+        context["transcription"] = EngineFactory.chosenLocalModel?.rawValue ?? "cloud"
         if let lastVitals { context["vitals"] = lastVitals }
         if let lastTodos { context["todos"] = lastTodos }
-        guard !context.isEmpty else { return }
         try? WCSession.default.updateApplicationContext(context)
     }
 
@@ -222,6 +224,8 @@ final class PhoneWatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
         let duration = (file.metadata?["duration"] as? Double) ?? 0
         let startedAt = (file.metadata?["createdAt"] as? Double).map(Date.init(timeIntervalSince1970:)) ?? .now
         let isMemo = (file.metadata?["kind"] as? String) == "memo"
+        // The setting when it was recorded, which can be hours ago.
+        let madeWith = file.metadata?["transcription"] as? String
 
         Task { @MainActor in
             guard let container = self.container else { return }
@@ -242,6 +246,9 @@ final class PhoneWatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
                 directoryName: directoryName,
                 createdAt: startedAt)
             record.duration = duration
+            // An older watch app doesn't say.
+            let choice = madeWith ?? EngineFactory.chosenLocalModel?.rawValue
+            record.onDeviceTranscriptionRaw = choice == "cloud" ? nil : choice
             record.state = .processing
             record.audioAssets.append(AudioAsset(
                 channel: .microphone,
@@ -249,6 +256,14 @@ final class PhoneWatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
                 duration: duration))
             record.note = SessionNote()
             context.insert(record)
+            // An old one that was still on the watch belongs to the backlog.
+            guard !FinalPassRunner.isHeld(record) else {
+                record.state = .ready
+                record.qualityPassPending = true
+                try? context.save()
+                NotificationCenter.default.post(name: FinalPassRunner.backlogHoldChanged, object: nil)
+                return
+            }
             try? context.save()
 
             FinalPassRunner.run(

@@ -31,7 +31,7 @@ async fn no_channels_named_owner_requires_review_and_answer_survives_new_summary
     let id = m.id;
     // Keep automatic diagrams from racing the scripted summary call.
     let action = s.recording_action.lock().await;
-    let view = detail(State(s.clone()), Path(id)).await.unwrap().0;
+    let view = detail(State(s.clone()), Path(id), None).await.unwrap().0;
     drop(action);
     assert_eq!(view["ownership"].as_array().unwrap().len(), 1);
     assert!(view["ownership"][0]["reason"].is_string());
@@ -81,7 +81,7 @@ async fn no_channels_named_owner_requires_review_and_answer_survives_new_summary
     drop(s);
     let s = app(dir.path());
     ownership::backfill(&s).unwrap();
-    let view = detail(State(s.clone()), Path(id)).await.unwrap().0;
+    let view = detail(State(s.clone()), Path(id), None).await.unwrap().0;
     assert_eq!(view["meeting"]["notes"]["tldr"], "Updated notes.");
     assert_eq!(view["meeting"]["notes"]["promises"][0]["who"], "Casey");
     assert_eq!(view["ownership"], json!([]));
@@ -264,7 +264,7 @@ async fn all_mine_is_atomic_and_updates_the_ledger_and_detail_immediately() {
             .0
         );
     }
-    let view = detail(State(s.clone()), Path(m.id)).await.unwrap().0;
+    let view = detail(State(s.clone()), Path(m.id), None).await.unwrap().0;
     assert_eq!(view["ownership"], json!([]));
     assert!(
         view["meeting"]["notes"]["promises"]
@@ -292,7 +292,7 @@ async fn copies_and_questions_carry_the_answer_and_never_the_guess() {
     };
     assert_eq!(noted(&s), "");
     assert_eq!(ownership::named(""), "unclear whose");
-    let view = detail(State(s.clone()), Path(m.id)).await.unwrap().0;
+    let view = detail(State(s.clone()), Path(m.id), None).await.unwrap().0;
     let question = &view["ownership"][0];
     assert_eq!(question["quote"], "I will send the report.");
     assert_eq!(question["segment"], 0);
@@ -301,7 +301,7 @@ async fn copies_and_questions_carry_the_answer_and_never_the_guess() {
     let done = ownership::answer(State(s.clone()), Path(m.id), None, answer).await;
     assert!(done.unwrap().0);
     assert_eq!(noted(&s), "Mina");
-    let view = detail(State(s.clone()), Path(m.id)).await.unwrap().0;
+    let view = detail(State(s.clone()), Path(m.id), None).await.unwrap().0;
     assert_eq!(view["meeting"]["notes"]["promises"][0]["who"], "Mina");
     assert_eq!(
         view["meeting"]["notes"]["promises"][0]["ownerConfirmed"],

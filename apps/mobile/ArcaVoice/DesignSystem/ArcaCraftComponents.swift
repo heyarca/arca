@@ -1,3 +1,4 @@
+import ArcaVoiceKit
 import SwiftUI
 
 struct ArcaGlassStyle: ViewModifier {
@@ -95,6 +96,160 @@ struct ArcaHeaderRoundButton: View {
             .contentShape(.interaction, Rectangle())
         }
         .buttonStyle(.plain).foregroundStyle(ArcaTheme.ink).accessibilityLabel(label)
+    }
+}
+
+/// An icon that stands on the page itself: no fill and no outline, 44 points to tap.
+struct ArcaPlainIcon: View {
+    var symbol: String
+
+    var body: some View {
+        Image(systemName: symbol).font(.system(size: 19, weight: .medium))
+            .foregroundStyle(ArcaTheme.ink)
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+    }
+}
+
+struct ArcaPlainIconButton: View {
+    var symbol: String
+    var label: String
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) { ArcaPlainIcon(symbol: symbol) }
+            .buttonStyle(.arcaPress).accessibilityLabel(label)
+    }
+}
+
+/// The top of a page for reading: the way back, at most two icons, and between
+/// them what the page is once its own title has scrolled away.
+struct ArcaReadingHeader<Center: View, Trailing: View>: View {
+    var back: () -> Void
+    @ViewBuilder var center: () -> Center
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        ZStack {
+            center().padding(.horizontal, 92)
+            HStack(spacing: 0) {
+                ArcaPlainIconButton(symbol: "chevron.left", label: L("뒤로", "Back"), action: back)
+                Spacer(minLength: 0)
+                trailing()
+            }
+        }
+        .foregroundStyle(ArcaTheme.ink)
+        // The chevron itself, not its tap area, lines up with the text below.
+        .padding(.horizontal, 4)
+        .frame(maxWidth: ArcaReading.width + 2 * ArcaReading.margin).frame(minHeight: 44)
+        .frame(maxWidth: .infinity)
+        .background { ArcaSwipeBack().frame(width: 0, height: 0).accessibilityHidden(true) }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+}
+
+/// UIKit turns off the swipe back from the edge together with its own bar. A
+/// page with this header keeps it.
+private struct ArcaSwipeBack: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> Keeper { Keeper() }
+    func updateUIViewController(_ keeper: Keeper, context: Context) {}
+
+    final class Keeper: UIViewController, UIGestureRecognizerDelegate {
+        private weak var swipe: UIGestureRecognizer?
+        private weak var usual: (any UIGestureRecognizerDelegate)?
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            guard let edge = navigationController?.interactivePopGestureRecognizer, edge.delegate !== self else { return }
+            swipe = edge
+            usual = edge.delegate
+            edge.delegate = self
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            if swipe?.delegate === self { swipe?.delegate = usual }
+        }
+
+        /// At the bottom of the stack there is nothing to go back to, and trying hangs it.
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let navigationController else { return false }
+            return navigationController.viewControllers.count > 1 && navigationController.transitionCoordinator == nil
+        }
+    }
+}
+
+/// The column every page for reading shares.
+enum ArcaReading {
+    static let margin: CGFloat = 20
+    static let width: CGFloat = 400
+}
+
+/// The parts of one document as words, with a line under the one being read.
+struct ArcaTextTabs<T: Hashable>: View {
+    @Binding var selection: T
+    let options: [(T, String)]
+    @Namespace private var line
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 24) {
+            ForEach(options.indices, id: \.self) { index in
+                let (value, title) = options[index]
+                let isSelected = selection == value
+                Button { withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { selection = value } } label: {
+                    Text(title).arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+                        .foregroundStyle(isSelected ? ArcaTheme.ink : ArcaTheme.mute)
+                        .frame(minHeight: 44)
+                        .overlay(alignment: .bottom) {
+                            if isSelected {
+                                Rectangle().fill(ArcaTheme.ink).frame(height: 2).matchedGeometryEffect(id: "line", in: line)
+                            }
+                        }
+                        .contentShape(.interaction, Rectangle().inset(by: -10))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .overlay(alignment: .bottom) { ArcaHairline() }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+}
+
+/// The line between two rows. Space comes first; this is for where space is not enough.
+struct ArcaHairline: View {
+    var body: some View {
+        Rectangle().fill(ArcaTheme.hairline).frame(height: 1).accessibilityHidden(true)
+    }
+}
+
+/// A button with a word in it. `prominent` is for the one thing a page asks for.
+struct ArcaWordButton: View {
+    var title: String
+    var prominent = false
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+                .foregroundStyle(prominent ? ArcaTheme.primaryGlyph : ArcaTheme.ink)
+                .padding(.horizontal, 16).frame(minHeight: 36)
+                .background(prominent ? ArcaTheme.primaryButton : ArcaTheme.surface, in: Capsule())
+                .contentShape(.interaction, Rectangle().inset(by: -4))
+        }
+        .buttonStyle(.arcaPress)
+    }
+}
+
+/// Something the person can answer, open or approve. The outline is the only card there is.
+struct ArcaOutlinedNotice<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10, content: content)
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(RoundedRectangle(cornerRadius: ArcaRadius.md, style: .continuous).strokeBorder(ArcaTheme.line2))
     }
 }
 

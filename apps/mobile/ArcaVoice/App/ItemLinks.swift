@@ -154,7 +154,7 @@ private struct ItemLinkSheet: View {
         case .action(let proposal):
             ItemLinkActionSummary(proposal: proposal)
         case .note(let session):
-            NavigationStack { SessionDetailView(session: session, onClose: { dismiss() }) }
+            NavigationStack { RecordingPage(session: session, onClose: { dismiss() }) }
         case .missing:
             ItemLinkMissingView()
         }

@@ -52,31 +52,50 @@ struct AIAccountView: View {
     }
 }
 
-/// Paste a Claude key. One field, one button; then a done state.
 struct ClaudeKeyView: View {
+    var body: some View {
+        APIKeyPage(kind: .anthropic, placeholder: "sk-ant-…",
+                   title: L("Claude API 키를 넣어주세요", "Paste your Claude API key"),
+                   savedTitle: L("Claude 키를 저장했어요", "Claude key saved"),
+                   savedSub: L("이제 요약과 대화에 이 키를 써요.", "Summaries and chat use this key now."),
+                   mark: (slug: "claude", tile: Color(hex: 0xD97757)))
+    }
+}
+
+/// Paste a key. One field, one button; then a done state.
+struct APIKeyPage: View {
+    let kind: ApiKeyKind
+    let placeholder: String
+    let title: String
+    let savedTitle: String
+    let savedSub: String
+    var mark: (slug: String, tile: Color)? = nil
+    /// Where somebody without a key gets one.
+    var create: URL? = nil
+
     @Environment(\.dismiss) private var dismiss
-    @State private var claudeKey = KeychainStore.get(.anthropic) ?? ""
+    @Environment(\.openURL) private var openURL
+    @State private var key = ""
     @State private var saved = false
     @State private var failed = false
+
+    private var typedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         Group {
             if saved {
-                OneJobPage(title: L("Claude 키를 저장했어요", "Claude key saved"),
-                           sub: L("이제 요약과 대화에 이 키를 써요.", "Summaries and chat use this key now."),
-                           cta: L("확인", "Done"), action: { dismiss() }) {
-                    BrandMark(slug: "claude", tile: Color(hex: 0xD97757), size: 88)
+                OneJobPage(title: savedTitle, sub: savedSub, cta: L("확인", "Done"), action: { dismiss() }) {
+                    if let mark { BrandMark(slug: mark.slug, tile: mark.tile, size: 88) }
                 }
             } else {
-                OneJobPage(title: L("Claude API 키를 넣어주세요", "Paste your Claude API key"),
+                OneJobPage(title: title,
                            sub: failed ? L("저장하지 못했어요. 다시 눌러주세요.", "Couldn't save. Tap again.")
                                        : L("키는 이 기기의 키체인에만 저장해요.", "The key stays in this device's Keychain."),
-                           cta: L("저장하기", "Save"),
-                           ctaDisabled: claudeKey.trimmingCharacters(in: .whitespaces).isEmpty,
-                           action: save) {
+                           cta: L("저장하기", "Save"), ctaDisabled: typedKey.isEmpty, action: save,
+                           secondary: create.map { url in (L("키 만들러 가기", "Create a key"), { openURL(url) }) }) {
                     VStack(spacing: 28) {
-                        BrandMark(slug: "claude", tile: Color(hex: 0xD97757), size: 64)
-                        SecureField("sk-ant-…", text: $claudeKey)
+                        if let mark { BrandMark(slug: mark.slug, tile: mark.tile, size: 64) }
+                        SecureField(placeholder, text: $key)
                             .font(.system(size: 17, design: .monospaced))
                             .foregroundStyle(ArcaTheme.ink)
                             .padding(.vertical, 12)
@@ -87,16 +106,14 @@ struct ClaudeKeyView: View {
         }
         .background { ArcaBackground() }
         .navigationTitle(L("API 키", "API key"))
-        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .onAppear { if key.isEmpty { key = KeychainStore.get(kind) ?? "" } }
     }
 
     private func save() {
-        let key = claudeKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty else { return }
+        guard !typedKey.isEmpty else { return }
         do {
-            try KeychainStore.set(key, for: .anthropic)
+            try KeychainStore.set(typedKey, for: kind)
             PassRetryScheduler.shared.keysChanged()
             withAnimation { saved = true }
         } catch {

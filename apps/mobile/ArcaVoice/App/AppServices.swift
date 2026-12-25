@@ -124,6 +124,7 @@ final class AppServices {
             // goes now, unless that recording really resumed.
             RecordingActivityController.shared.reconcile()
             self.retryFailedFinalPasses()
+            self.installModelsIfDue()
         }
         NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
@@ -132,12 +133,19 @@ final class AppServices {
                 guard let self else { return }
                 self.retryFailedFinalPasses()
                 PassRetryScheduler.shared.appBecameActive()
+                self.installModelsIfDue()
             }
         }
-        Task { @MainActor in await self.backfillDetailedSummaries() }
 
     }
 
+
+    /// Only for an app somebody has opened. An intent or a finished upload also
+    /// launches it, in the background, often to start recording.
+    private func installModelsIfDue() {
+        guard UIApplication.shared.applicationState == .active else { return }
+        SpeechModelDownloads.shared.installIfDue(isRecording: coordinator.phase != .idle)
+    }
 
     /// Adopts recordings the app lost track of — audio on disk with no row, and
     /// rows left in `.recording` by a kill — into the processing queue, so the
@@ -183,30 +191,6 @@ final class AppServices {
         FinalPassRunner.retryFailed(context: mainContext,
                                     ownerName: ownerName,
                                     languageHints: TranscriptionPrefs.languageHints)
-    }
-
-    /// Key for the one-shot sweep below. Bumping the version re-runs it once.
-    private static let detailedSummaryBackfillKey = "didBackfillDetailedSummaryV1"
-
-    /// Re-summarizes every stored meeting once, so notes written under the old
-    /// shallow prompt/schema get the detailed treatment without the user having
-    /// to open each meeting and ask.
-    ///
-    /// Runs at most once ever, and the flag is set *before* the sweep starts: a
-    /// crash or a force-quit halfway through must not restart it on the next
-    /// launch and re-bill the whole library. Anything it misses is still
-    /// reachable from 세션 상세 → "다시 요약".
-    func backfillDetailedSummaries() async {
-        guard let mainContext else { return }
-        let defaults = UserDefaults.standard
-        guard !defaults.bool(forKey: Self.detailedSummaryBackfillKey) else { return }
-        guard let summarizer = EngineFactory.summarizer() else { return }
-        defaults.set(true, forKey: Self.detailedSummaryBackfillKey)
-
-        let report = await SessionResummarizer.backfillDetailedSummaries(
-            context: mainContext,
-            summarizer: summarizer,
-            log: { DebugTrace.log($0) })
     }
 
     func startRecording(meetingApp: String? = nil,

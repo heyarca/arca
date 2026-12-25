@@ -14,6 +14,8 @@ enum ArcaTheme {
     static let surface3 = Color.adaptive(light: 0xE8E9ED, dark: 0x353536)
     static let line = Color.adaptive(light: 0x101113, dark: 0x5E5E60, lightOpacity: 0.07)
     static let line2 = Color.adaptive(light: 0x101113, dark: 0x656668).opacity(0.18)
+    /// Between two rows of text: as quiet in the dark as on white.
+    static let hairline = Color.adaptive(light: 0x101113, dark: 0x292B30, lightOpacity: 0.07)
     static let ink = Color.adaptive(light: 0x101113, dark: 0xF4F5F7)
     static let dim = Color.adaptive(light: 0x4A4E57, dark: 0xB7BAC3)
     static let mute = Color.adaptive(light: 0x5F636C, dark: 0x8D8E92)
@@ -29,8 +31,9 @@ enum ArcaTheme {
     // The reference placeholder fails contrast; muted text remains readable.
     static let placeholder = mute
     static let o1 = Color.adaptive(light: 0xB8400C, dark: 0xFF914E)
-    static let ember = Color.adaptive(light: 0xE8590C, dark: 0xFF7A2E)
-    static let emberDeep = Color.adaptive(light: 0xE8590C, dark: 0xFF6000)
+    /// The Arca key color. Small text on light surfaces uses `o1`: this is only 3:1 on white.
+    static let ember = Color(hex: 0xFF6000)
+    static let emberDeep = ember
     static let rec = Color(hex: 0xFF4A1C)
     static let live = Color.adaptive(light: 0x23A55A, dark: 0x4CD98A)
 
@@ -214,7 +217,7 @@ struct ArcaPrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 16.5, weight: .semibold)).tracking(-0.3)
-            .foregroundStyle(.white)
+            .foregroundStyle(Color(hex: 0x101113))
             .frame(maxWidth: .infinity, minHeight: height)
             .background(LinearGradient(colors: [Color(hex: 0xFF8238), ArcaTheme.emberDeep],
                                        startPoint: .top, endPoint: .bottom),
@@ -267,32 +270,28 @@ struct ArcaChip: View {
 struct ArcaSegmented<T: Hashable>: View {
     @Binding var selection: T
     let options: [(T, String)]
+    @Namespace private var pill
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         HStack(spacing: 0) {
             ForEach(options.indices, id: \.self) { i in
                 let (value, title) = options[i]
-                Button { withAnimation(.easeOut(duration: 0.16)) { selection = value } } label: {
+                Button { withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) { selection = value } } label: {
                     Text(title).arcaTypography(size: 15, lineHeight: 20, weight: .medium, tracking: -0.15)
                         .foregroundStyle(selection == value ? ArcaTheme.ink : ArcaTheme.mute)
                         .frame(maxWidth: .infinity).frame(height: 36)
                         .contentShape(Capsule())
-                        .background(selection == value ? ArcaTheme.selectedTab : .clear, in: Capsule())
+                        .background {
+                            if selection == value {
+                                Capsule().fill(ArcaTheme.selectedTab).matchedGeometryEffect(id: "pill", in: pill)
+                            }
+                        }
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(4).frame(maxWidth: 408).frame(height: 44).arcaGlass(radius: 22)
-    }
-}
-
-/// The one-strong-line headline: plain part + ember part. "민에 대해 / ARCA가 쓴 책."
-struct ArcaHeadline: View {
-    let plain: String
-    let ember: String
-    var style: ArcaType = .display
-    var body: some View {
-        (Text(plain).foregroundStyle(ArcaTheme.ink) + Text(ember).foregroundStyle(ArcaTheme.ember))
-            .arcaText(style)
     }
 }
 

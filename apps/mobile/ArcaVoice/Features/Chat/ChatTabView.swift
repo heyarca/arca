@@ -234,7 +234,7 @@ private struct ChatTabContent: View {
         }
         .background(ArcaBackground())
         .sheet(item: $savedRecording) { session in
-            SessionDetailView(session: session, onClose: { savedRecording = nil })
+            RecordingPage(session: session, onClose: { savedRecording = nil })
         }
         .alert(L("녹음을 시작하지 못했어요", "Couldn't start recording"), isPresented: Binding(
             get: { recording.errorMessage != nil },

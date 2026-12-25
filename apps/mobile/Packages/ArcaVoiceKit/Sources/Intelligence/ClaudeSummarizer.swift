@@ -4,26 +4,31 @@ import ArcaVoiceCore
 /// Meeting-intelligence `Summarizer` backed by the Anthropic Messages API.
 ///
 /// Builds a prompt from the speaker-attributed transcript (+ optional user notes
-/// and a `NoteStyle`) and forces a structured response via a single tool whose
-/// `input_schema` mirrors `MeetingNotes`. Forcing `tool_choice` to that tool
-/// makes the response parse deterministically instead of scraping prose.
+/// and a `NoteStyle`) and asks for an answer in the shape of `MeetingNotes`, so
+/// it parses deterministically instead of scraping prose. The newest models take
+/// that shape as a schema for the answer, the older one as a tool it has to call.
 ///
 /// BYOK: the key is passed at init (read from the Keychain by the caller).
 /// Meetings are Korean by default — the model is instructed to write notes in
 /// the transcript's own language.
 public struct ClaudeSummarizer: Summarizer {
     private static let toolName = "record_meeting_notes"
+    /// The last model that can be made to call a tool. ARCA Cloud knows this
+    /// name and picks its own model for it.
+    private static let toolModel = "claude-sonnet-5"
 
     private let apiKey: String
-    private let model: String
+    private let models: [String]
     private let endpoint: URL
     private let anthropicVersion: String
     private let maxTokens: Int
     private let urlSession: URLSession
 
+    /// - Parameter models: the first one writes. The next is asked only when an
+    ///   organization has no access to it, or when it can't finish its answer.
     public init(
         apiKey: String,
-        model: String = "claude-sonnet-5",
+        models: [String]? = nil,
         endpoint: URL = ArcaCloud.anthropicMessagesURL,
         anthropicVersion: String = "2023-06-01",
         // A 90-minute meeting needs room for per-topic sections, quotes and
@@ -34,7 +39,8 @@ public struct ClaudeSummarizer: Summarizer {
         urlSession: URLSession = .shared
     ) {
         self.apiKey = apiKey
-        self.model = model
+        self.models = models ?? (endpoint == ArcaCloud.anthropicDirectURL
+            ? ["claude-sonnet-5-6", Self.toolModel] : [Self.toolModel])
         self.endpoint = endpoint
         self.anthropicVersion = anthropicVersion
         self.maxTokens = maxTokens
@@ -42,6 +48,21 @@ public struct ClaudeSummarizer: Summarizer {
     }
 
     public func summarize(_ transcript: AttributedTranscript, userNotes: String?, style: NoteStyle) async throws -> MeetingNotes {
+        var refused: (any Error)?
+        for model in models {
+            do {
+                return try await write(transcript, userNotes: userNotes, style: style, with: model)
+            } catch ClaudeSummarizerError.api(let status, let message) where [400, 403, 404].contains(status) {
+                refused = ClaudeSummarizerError.api(status: status, message: message)
+            } catch ClaudeSummarizerError.brokeOff {
+                refused = ClaudeSummarizerError.brokeOff
+            }
+        }
+        throw refused ?? ClaudeSummarizerError.invalidResponse
+    }
+
+    private func write(_ transcript: AttributedTranscript, userNotes: String?, style: NoteStyle,
+                       with model: String) async throws -> MeetingNotes {
         let body = Self.requestBody(
             model: model,
             maxTokens: maxTokens,
@@ -51,7 +72,9 @@ public struct ClaudeSummarizer: Summarizer {
         )
         let httpBody: Data
         do {
-            httpBody = try JSONSerialization.data(withJSONObject: body)
+            // Sorted, so that the schema is the same one every time: the newest
+            // models compile it, and keep it for a day.
+            httpBody = try JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
         } catch {
             throw ClaudeSummarizerError.encoding(error)
         }
@@ -133,6 +156,12 @@ public struct ClaudeSummarizer: Summarizer {
         guard (200..<300).contains(http.statusCode) else {
             throw ClaudeSummarizerError.api(status: http.statusCode, message: apiErrorMessage(from: data))
         }
+        // Success as far as HTTP goes, but the answer stops where it no longer
+        // fitted the schema. There is nothing to keep of it.
+        struct Message: Decodable { var stop_reason: String? }
+        if (try? JSONDecoder().decode(Message.self, from: data))?.stop_reason == "schema_enforcement_failed" {
+            throw ClaudeSummarizerError.brokeOff
+        }
         return data
     }
 
@@ -145,22 +174,32 @@ public struct ClaudeSummarizer: Summarizer {
         userNotes: String?,
         style: NoteStyle
     ) -> [String: Any] {
-        [
+        let callsTool = model == toolModel
+        let tool = toolDefinition(style: style)
+        var body: [String: Any] = [
             "model": model,
             "max_tokens": maxTokens,
-            "system": systemPrompt(style: style),
+            "system": systemPrompt(style: style, callsTool: callsTool),
             "messages": [
                 [
                     "role": "user",
                     "content": userPrompt(transcript: transcript, userNotes: userNotes, style: style),
                 ]
             ],
-            "tools": [toolDefinition(style: style)],
-            "tool_choice": ["type": "tool", "name": toolName],
         ]
+        if callsTool {
+            body["tools"] = [tool]
+            body["tool_choice"] = ["type": "tool", "name": toolName]
+        } else if let schema = tool["input_schema"] {
+            // The newest models reject a forced tool call; a schema for the
+            // answer does the same job.
+            body["output_config"] = ["effort": "low",
+                                     "format": ["type": "json_schema", "schema": schema]] as [String: Any]
+        }
+        return body
     }
 
-    public static func systemPrompt(style: NoteStyle) -> String {
+    public static func systemPrompt(style: NoteStyle, callsTool: Bool = true) -> String {
         var lines = [
             "You are ARCA, a meeting-intelligence assistant. You turn a speaker-attributed transcript into the report a busy person actually wants: whether or not they attended, they get the full picture in three minutes without touching the transcript.",
             "",
@@ -174,7 +213,7 @@ public struct ClaudeSummarizer: Summarizer {
             "- tldr: 2–3 sentences — what this conversation was, the single most important outcome or takeaway, and what happens next.",
             "- sections: 2–6 topics ordered by importance, not chronology. Each heading names the topic concretely (\"미국 D2C 진출 채널\", not \"사업 논의\"). Each bullet is one standalone fact, claim, or argument, with its owner and its specifics.",
             "- decisions: only what was actually agreed or settled — a wish or an idea is not a decision. State each decision together with its stated reason or consequence.",
-            "- actionItems: each must be executable weeks later without re-reading anything — start with a verb, name the concrete deliverable, and carry the needed context (a bare \"look into X\" is banned: say what, why, and how far). Resolve relative deadlines (\"다음 주까지\", \"by Friday\") into ISO dates using today's date from the prompt; omit due when none was stated.",
+            "- actionItems: each must be executable weeks later without re-reading anything — start with a verb, name the concrete deliverable, and carry the needed context (a bare \"look into X\" is banned: say what, why, and how far). Resolve relative deadlines (\"다음 주까지\", \"by Friday\") into ISO dates using today's date from the prompt; due is null when none was stated.",
             "- openQuestions: questions raised but left unresolved — the things the attendees must not forget.",
             "",
             "Reading the transcript:",
@@ -184,10 +223,11 @@ public struct ClaudeSummarizer: Summarizer {
             "",
             "Rules:",
             "- Write every output field in the output language the prompt names — that is the language the meeting was held in.",
-            "- Use speaker names exactly as they appear in the transcript. An action item's assigneeName is the person who took the task on — they said they would do it, or were asked and accepted. Whoever merely mentioned it is not the owner. Leave it empty when that isn't clear; never guess.",
+            "- Use speaker names exactly as they appear in the transcript. An action item's assigneeName is the person who took the task on — they said they would do it, or were asked and accepted — given by the label in front of their lines, copied exactly: \"Speaker 3\" stays \"Speaker 3\", also when the talk shows a name. Whoever merely mentioned it is not the owner. It is null when that isn't clear; never guess.",
             "- Every action item cites `evidence`: the [hh:mm:ss] times of the transcript lines showing the request and the acceptance.",
             "- Never invent content, decisions, owners, or deadlines that are not in the transcript.",
-            "- Call the \(toolName) tool exactly once with your result.",
+            callsTool ? "- Call the \(toolName) tool exactly once with your result."
+                : "- Answer with the report as JSON.",
         ]
         if style == .enhancedNotes {
             lines.append("- The user provided rough notes: complete and clean them up using the transcript, preserving the user's intent and structure, and return them in enhancedNotesMarkdown.")
@@ -196,7 +236,7 @@ public struct ClaudeSummarizer: Summarizer {
     }
 
     static func userPrompt(transcript: AttributedTranscript, userNotes: String?, style: NoteStyle,
-                           today: Date = Date()) -> String {
+                           today: Date? = nil) -> String {
         var sections: [String] = []
 
         let styleHint: String
@@ -212,7 +252,8 @@ public struct ClaudeSummarizer: Summarizer {
         sections.append("Output language: \(outputLanguage(for: transcript)).")
 
         // The model needs an anchor date to turn "다음 주 금요일까지" into a real
-        // due date — summarization runs right after the meeting, so now ≈ then.
+        // due date: the day of the recording, which can be weeks ago.
+        let today = today ?? transcript.recordedAt ?? Date()
         var context = ["Today's date: \(dateLine(from: today))."]
         let minutes = Int((transcript.turns.map(\.end).max() ?? 0) / 60)
         if minutes >= 1 {
@@ -353,8 +394,11 @@ public struct ClaudeSummarizer: Summarizer {
                     "type": "object",
                     "properties": [
                         "text": ["type": "string", "description": "Verb-first, concrete deliverable, with enough context to act without re-reading the meeting. Never a bare \"알아보기\"/\"look into\"."],
-                        "assigneeName": ["type": "string", "description": "The person responsible, if stated. Use the speaker's name from the transcript."],
-                        "due": ["type": "string", "description": "Due date as an ISO 8601 date (YYYY-MM-DD). Resolve relative mentions using today's date from the prompt; omit if no deadline was stated."],
+                        // What may be missing has to be allowed to be null. The
+                        // newest models stop in the middle of the answer where
+                        // the text says "omit" and the schema says "required".
+                        "assigneeName": ["type": ["string", "null"], "description": "Who took it on: the label in front of their lines in the transcript, copied exactly."],
+                        "due": ["type": ["string", "null"], "description": "Due date as an ISO 8601 date (YYYY-MM-DD). Resolve relative mentions using today's date from the prompt; null if no deadline was stated."],
                         "evidence": ["type": "array", "items": ["type": "string"],
                                      "description": "The [hh:mm:ss] times of the lines where the task was asked for and accepted."],
                     ],
@@ -598,8 +642,8 @@ public struct ClaudeSummarizer: Summarizer {
         text.unicodeScalars.contains { (0xAC00...0xD7A3).contains($0.value) }
     }
 
-    /// Walk the response `content` array and return the first `tool_use` block's
-    /// `input` object.
+    /// The notes as the model sent them: the input of its tool call, or the JSON
+    /// it was asked to answer with.
     static func toolUseInput(from data: Data) throws -> [String: Any]? {
         let object: Any
         do {
@@ -617,7 +661,8 @@ public struct ClaudeSummarizer: Summarizer {
                 return input
             }
         }
-        return nil
+        let text = content.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined()
+        return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
     }
 
     public static func parseDate(_ string: String?) -> Date? {
@@ -656,6 +701,7 @@ public enum ClaudeSummarizerError: Error, CustomStringConvertible, LocalizedErro
     case invalidResponse
     case api(status: Int, message: String)
     case missingToolUse
+    case brokeOff
     case decoding(Error)
 
     public var description: String {
@@ -670,6 +716,8 @@ public enum ClaudeSummarizerError: Error, CustomStringConvertible, LocalizedErro
             return "Anthropic summarization failed (HTTP \(status)): \(message)"
         case .missingToolUse:
             return "Anthropic response did not contain the expected structured notes."
+        case .brokeOff:
+            return "Anthropic's answer broke off before its end."
         case .decoding(let error):
             return "Could not parse the structured notes: \(error.localizedDescription)"
         }
@@ -681,6 +729,8 @@ public enum ClaudeSummarizerError: Error, CustomStringConvertible, LocalizedErro
         switch self {
         case .transport(let error): return isTransientTransportError(error)
         case .api(let status, _): return isTransientHTTPStatus(status)
+        // The same question often gets a whole answer the next time.
+        case .brokeOff: return true
         case .encoding, .invalidResponse, .missingToolUse, .decoding: return false
         }
     }

@@ -28,11 +28,14 @@ final class WatchSync: NSObject, WCSessionDelegate, @unchecked Sendable {
         guard !WCSession.default.outstandingFileTransfers.contains(where: {
             $0.file.fileURL.lastPathComponent == filename
         }) else { return }
-        WCSession.default.transferFile(file, metadata: [
+        var metadata: [String: Any] = [
             "duration": duration,
             "createdAt": createdAt.timeIntervalSince1970,
             "kind": kind,
-        ])
+        ]
+        // The phone's setting now. By the time the file gets there it may be another.
+        metadata["transcription"] = WCSession.default.receivedApplicationContext["transcription"]
+        WCSession.default.transferFile(file, metadata: metadata)
         WatchTransferStatus.shared.began()
     }
 

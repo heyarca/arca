@@ -14,6 +14,8 @@ struct RootView: View {
     @AppStorage(AccountStore.currentAccountIdKey) private var relayAccount = "default"
     /// Cold launch reopens the tab left last; the first launch is Chat (PhoneLastSpot).
     @State private var selectedTab: ArcaPhoneTab = PhoneLaunch.restoreTab()
+    /// Memory shows one recording or note instead of its list.
+    @State private var memoryIsReading = false
     @State private var macLink = PhoneMacLink.shared
     @State private var showWorld = false
     @State private var showSettings = false
@@ -22,8 +24,12 @@ struct RootView: View {
     @State private var toasts: [ArcaToast] = []
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var coordinator: RecordingCoordinator { services.coordinator }
+
+    /// A page for reading has a bar of its own at the bottom, or none.
+    private var hidesTabBar: Bool { selectedTab == .memory && memoryIsReading }
 
     var body: some View {
         GeometryReader { geometry in
@@ -35,9 +41,9 @@ struct RootView: View {
                         .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
                 } label: { Label(L("채팅", "Chat"), image: "TabChat") }
                 Tab(value: ArcaPhoneTab.memory) {
-                    LibraryTabView().analyticsScreen("라이브러리")
+                    LibraryTabView(isReading: $memoryIsReading).analyticsScreen("라이브러리")
                         .toolbar(.hidden, for: .tabBar)
-                        .padding(.bottom, max(0, 83 - geometry.safeAreaInsets.bottom))
+                        .padding(.bottom, hidesTabBar ? 0 : max(0, 83 - geometry.safeAreaInsets.bottom))
                 } label: { Label(ArcaPhoneTab.memory.title, image: "TabMemory") }
                 Tab(value: ArcaPhoneTab.actions) {
                     TaskListView().analyticsScreen("할 일")
@@ -57,9 +63,14 @@ struct RootView: View {
                         .frame(maxWidth: .infinity)
                         .background(ArcaTheme.bg)
                         .frame(maxHeight: .infinity, alignment: .bottom)
+                        .offset(y: hidesTabBar ? 120 : 0)
+                        .opacity(hidesTabBar ? 0 : 1)
+                        .accessibilityHidden(hidesTabBar)
                 }
                 .ignoresSafeArea(.all, edges: .bottom)
+                .allowsHitTesting(!hidesTabBar)
             }
+            .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: hidesTabBar)
             .overlayPreferenceValue(ChatComposerBoundsKey.self) { composerBounds in
                 ArcaToastStack(toasts: $toasts)
                     .padding(.horizontal, 16)

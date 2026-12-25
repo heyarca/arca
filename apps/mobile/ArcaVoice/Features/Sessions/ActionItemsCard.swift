@@ -6,6 +6,8 @@ import ArcaVoiceKit
 struct ActionItemsCard: View {
     let note: SessionNote
     let session: RecordingSession
+    /// Colours the surrounding page already gave these people.
+    var colors: [String: Color] = [:]
 
     @Environment(\.modelContext) private var modelContext
     @State private var editing: EditingDraft?
@@ -207,17 +209,7 @@ struct ActionItemsCard: View {
 
 
     private func saveEditedItem(_ draft: EditingDraft) {
-        guard let raw = note.actionItemsJSON, items.contains(draft.original),
-              let next = try? MeetingActionSync.edit(raw, expected: draft.original, change: { item in
-                  item["text"] = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                  let name = normalized(draft.assigneeName)
-                  if name != draft.original.assigneeName { item["assigneeName"] = name as Any? ?? NSNull() }
-                  let chosen = draft.hasDue ? MeetingNotes.ActionItem.civilDay(draft.due) : nil
-                  let before = draft.original.resolvedDue.map { MeetingNotes.ActionItem.civilDay($0) }
-                  if chosen != before || draft.clearTextDeadline {
-                      MeetingActionSync.setDeadline(&item, day: chosen)
-                  }
-              }) else {
+        guard let raw = note.actionItemsJSON, items.contains(draft.original), let next = try? draft.applied(to: raw) else {
             editing = nil
             editConflict = true
             return
@@ -319,6 +311,7 @@ struct ActionItemsCard: View {
     }
 
     private func color(for name: String) -> Color {
+        if let color = colors[name] { return color }
         let scalars = name.unicodeScalars.reduce(0) { $0 + Int($1.value) }
         return ArcaTheme.speakerColors[abs(scalars) % ArcaTheme.speakerColors.count]
     }
@@ -339,7 +332,8 @@ private struct ActionItemGroup: Identifiable {
     var id: String { "\(name)-\(kind)" }
 }
 
-private struct EditingDraft: Identifiable {
+/// One to-do of a meeting while it is being changed, on the card and on the reading page.
+struct EditingDraft: Identifiable {
     let id = UUID()
     let original: MeetingNotes.ActionItem
     var text: String
@@ -355,9 +349,22 @@ private struct EditingDraft: Identifiable {
         self.due = item.resolvedDue ?? Date.now
         self.assigneeName = item.assigneeName ?? ""
     }
+
+    /// The stored items with this change in them. Fields this version doesn't know stay.
+    func applied(to raw: Data) throws -> Data {
+        try MeetingActionSync.edit(raw, expected: original) { item in
+            item["text"] = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let typed = assigneeName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = typed.isEmpty ? nil : typed
+            if name != original.assigneeName { item["assigneeName"] = name as Any? ?? NSNull() }
+            let chosen = hasDue ? MeetingNotes.ActionItem.civilDay(due) : nil
+            let before = original.resolvedDue.map { MeetingNotes.ActionItem.civilDay($0) }
+            if chosen != before || clearTextDeadline { MeetingActionSync.setDeadline(&item, day: chosen) }
+        }
+    }
 }
 
-private struct ActionItemEditor: View {
+struct ActionItemEditor: View {
     @State var draft: EditingDraft
     let onCancel: () -> Void
     let onSave: (EditingDraft) -> Void

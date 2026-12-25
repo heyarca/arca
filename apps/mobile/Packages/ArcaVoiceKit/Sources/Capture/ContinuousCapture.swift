@@ -246,9 +246,9 @@ public actor ContinuousCapture: CaptureSession {
         while !Task.isCancelled, !stopped, current == nil {
             do {
                 try await startPart()
+                // Not "capturing" yet: the part says so when its sound arrives.
                 if current != nil {
                     CaptureTrace.log("continuous: reattached after \(attempt) failed attempt(s)")
-                    healthContinuation.yield(.capturing)
                 }
                 return
             } catch {

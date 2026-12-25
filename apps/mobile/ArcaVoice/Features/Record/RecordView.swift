@@ -5,7 +5,6 @@ import UIKit
 
 /// Live capture, transcript and rough notes. Volatile text settles when finalized.
 struct RecordView: View {
-    @State private var idlePulse = false
     @State private var participantPrep = AppServices.shared.participantPrep
     @AppStorage("transcribeLocale") private var transcriptionLocale = "auto"
     @AppStorage("detectedSpeechLocale") private var detectedSpeechLocale = ""
@@ -13,6 +12,7 @@ struct RecordView: View {
     @FocusState private var notesFocused: Bool
     @Environment(RecordingCoordinator.self) private var coordinator
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
     @AppStorage("ownerName") private var ownerName = "Me"
     var onClose: (() -> Void)? = nil
     var onSaved: (RecordingSession) -> Void = { _ in }
@@ -20,27 +20,15 @@ struct RecordView: View {
     var body: some View {
         @Bindable var coordinator = coordinator
 
-        Group {
-            if let onClose {
-                recorderContent
-                    .toolbar(.hidden, for: .navigationBar)
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        ArcaFloatingHeader {
-                            ArcaHeaderRoundButton(symbol: "chevron.left", label: L("뒤로", "Back"), action: onClose)
-                        } center: {
-                            recorderTitle
-                        } trailing: { EmptyView() }
-                        .padding(.horizontal, 16).padding(.bottom, 4)
-                        .background(ArcaTheme.bg)
-                    }
-            } else {
-                // A pushed recorder uses the navigation stack's Back control and edge swipe.
-                recorderContent
-                    .toolbar(.visible, for: .navigationBar)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .principal) { recorderTitle } }
+        recorderContent
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationBarBackButtonHidden()
+            .safeAreaInset(edge: .top, spacing: 0) {
+                ArcaReadingHeader {
+                    if let onClose { onClose() } else { dismiss() }
+                } center: { recorderTitle } trailing: { EmptyView() }
+                .background(ArcaTheme.bg)
             }
-        }
         // Keep the same quiet backdrop across recording states.
         .background {
             ArcaBackground()
@@ -69,39 +57,34 @@ struct RecordView: View {
     }
 
     private var recorderTitle: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             if coordinator.phase != .idle {
-                Circle().fill(isAudioFlowing ? ArcaTheme.ember : Color.orange)
-                    .frame(width: 8, height: 8)
+                Circle().fill(isAudioFlowing ? ArcaTheme.rec : ArcaTheme.mute).frame(width: 7, height: 7)
                     .accessibilityLabel(isAudioFlowing ? L("녹음 중", "Recording") : L("일시정지", "Paused"))
             }
             Text(coordinator.phase == .idle ? L("새 녹음", "New Recording") : L("녹음 중", "Recording"))
-                .arcaTypography(size: 17, lineHeight: 22, weight: .medium, tracking: -0.17)
+                .arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
                 .lineLimit(1).minimumScaleFactor(0.7)
         }
-        .padding(.horizontal, 16).frame(height: 42)
-        .arcaGlass(radius: 21)
-        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }
 
+    /// Where the character waits is where it listens on the next page.
     private var idleView: some View {
-        VStack(spacing: 22) {
-            Spacer()
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            ArcaListeningCharacter(size: 84, level: 0)
+            Text(L("녹음할 준비가 됐어요", "Ready to record"))
+                .arcaText(.title2).padding(.top, 20)
+            Text(L("끝내면 요약, 정한 것, 할 일을 정리해 둘게요.", "When you stop, you get the summary, decisions and to-dos."))
+                .arcaTypography(size: 15, lineHeight: 23).foregroundStyle(ArcaTheme.mute)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 260).padding(.top, 6)
+            Spacer(minLength: 0)
+            Spacer(minLength: 0)
             recordButton
-            VStack(spacing: 6) {
-                Text(L("녹음할 준비가 됐어요", "Ready to record"))
-                    .arcaText(.title1)
-                Text(L("Arca를 누르면 바로 들어요. 녹음을 멈추면 요약, 결정, 할 일을 정리해요.",
-                       "Tap Arca to start listening. When you stop, you get the summary, decisions and to-dos."))
-                    .arcaText(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 380)
-            }
-
-            Spacer()
         }
-        .padding()
+        .frame(maxWidth: ArcaReading.width)
+        .padding(.horizontal, ArcaReading.margin).padding(.vertical, 8)
     }
 
     @ViewBuilder private var recordingView: some View {
@@ -148,7 +131,13 @@ struct RecordView: View {
                         .arcaText(.caption).foregroundStyle(ArcaTheme.mute)
                 }
             }
-            if coordinator.displaySegments.isEmpty {
+            if let notice = coordinator.captionNotice {
+                Label(notice, systemImage: "captions.bubble")
+                    .arcaText(.caption)
+                    .foregroundStyle(ArcaTheme.mute)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if coordinator.displaySegments.isEmpty && coordinator.captionNotice == nil {
                 Text(L("말씀하시면 여기에 받아 적어요", "Your words will appear here as you speak"))
                     .arcaText(.body)
                     .foregroundStyle(ArcaTheme.mute)
@@ -265,28 +254,10 @@ struct RecordView: View {
                     languageHints: TranscriptionPrefs.languageHints)
             }
         } label: {
-            ZStack {
-                // Breathing ring, then ARCA itself — the companion is the button.
-                Circle()
-                    .strokeBorder(ArcaSkins.current.mid.opacity(0.35), lineWidth: 2)
-                    .frame(width: 196, height: 196)
-                    .scaleEffect(idlePulse ? 1.06 : 0.96)
-                    .opacity(idlePulse ? 0.25 : 0.7)
-                Circle()
-                    .fill(ArcaSkins.current.mid.opacity(0.10))
-                    .frame(width: 176, height: 176)
-                ArcaPet(size: 176, mood: .idle)
-                Label(L("녹음하기", "Record"), systemImage: "waveform")
-                    .font(.system(.caption, design: .rounded, weight: .bold))
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(ArcaSkins.current.mid, in: Capsule())
-                    .foregroundStyle(.black)
-                    .offset(y: 92)
-            }
-            .frame(width: 200, height: 220)
-            .onAppear {
-                withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) { idlePulse = true }
-            }
+            Text(L("녹음하기", "Record")).arcaTypography(size: 16, lineHeight: 22, weight: .semibold, tracking: -0.16)
+                .foregroundStyle(ArcaTheme.primaryGlyph)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(ArcaTheme.primaryButton, in: Capsule())
         }
         .buttonStyle(.arcaPress)
     }

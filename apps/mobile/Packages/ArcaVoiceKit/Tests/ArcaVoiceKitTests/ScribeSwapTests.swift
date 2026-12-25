@@ -9,7 +9,7 @@ import Foundation
 @Suite struct ScribeSwapTests {
     @Test func scribeFieldsSendEngineAndKeytermsButNoLanguage() {
         let fields = OpenAIDiarizedTranscriber.formFields(
-            model: "scribe_v2", language: nil, prompt: nil, engine: "scribe",
+            model: OpenAIDiarizedTranscriber.scribeModel, language: nil, prompt: nil, engine: "scribe",
             keyterms: ["ARCA", "TestFlight"], audioSeconds: 300)
         #expect(fields.map(\.0) == ["model", "engine", "audioSeconds", "keyterms", "keyterms"])
         #expect(fields.first { $0.0 == "engine" }?.1 == "scribe")
@@ -31,6 +31,20 @@ import Foundation
         let transcript = try OpenAIDiarizedTranscriber.decodeTranscript(from: Data(json.utf8), channel: .microphone)
         #expect(transcript.segments.map(\.speakerLabel) == ["speaker_0", "speaker_1"])
         #expect(transcript.segments[1].text == "来週から始めましょう。")
+    }
+
+    /// Two people in one line are told apart by when each word was said.
+    @Test func whenEachWordWasSaidIsKept() throws {
+        let direct = #"{"language_code":"kor","words":[{"text":"좋아요","start":1,"end":1.5,"type":"word","speaker_id":"speaker_0"},{"text":" ","start":1.5,"end":1.6,"type":"spacing"},{"text":"네.","start":1.6,"end":2,"type":"word","speaker_id":"speaker_0"},{"text":" ","type":"spacing"},{"text":"来","start":3,"end":3.2,"type":"word","speaker_id":"speaker_1"},{"text":"週","start":3.2,"end":3.4,"type":"word","speaker_id":"speaker_1"}]}"#
+        let segments = try OpenAIDiarizedTranscriber.decodeTranscript(from: Data(direct.utf8), channel: .microphone).segments
+        #expect(segments.map(\.text) == ["좋아요 네.", "来週"])
+        #expect(segments[0].words == [SpokenWord(text: "좋아요", start: 1, end: 1.5), SpokenWord(text: "네.", start: 1.6, end: 2)])
+        #expect(segments[1].words == [SpokenWord(text: "来週", start: 3, end: 3.4)])
+
+        let cloud = #"{"segments":[{"text":"좋아요 네.","start":1,"end":2,"speaker":"speaker_0","words":[{"text":"좋아요","start":1,"end":1.5},{"text":"네.","start":1.6,"end":2}]},{"text":"옛 서버","start":3,"end":4}]}"#
+        let answered = try OpenAIDiarizedTranscriber.decodeTranscript(from: Data(cloud.utf8), channel: .microphone).segments
+        #expect(answered[0].words == segments[0].words)
+        #expect(answered[1].words.isEmpty)
     }
 
     @Test func voicesSurviveTheMergeAndKeepGroupingApart() {
@@ -60,16 +74,6 @@ import Foundation
         #expect(CorrectionGuard.accepts(original: "스타트업 유튜브 채널", corrected: "스타트업 YouTube 채널"))
     }
 
-    @Test func correctionFailureKeepsTheTranscript() async throws {
-        let base = StubTranscriber(segments: ["유튜브 영상", "노션 정리"])
-        let failing = CorrectingTranscriber(base: base, corrector: StubCorrector(result: .failure))
-        #expect(try await failing.transcribe(fileURL: URL(fileURLWithPath: "/x"), channel: .microphone,
-                                             hints: TranscriptHints()).segments.map(\.text) == ["유튜브 영상", "노션 정리"])
-        let working = CorrectingTranscriber(base: base, corrector: StubCorrector(result: .rewrite))
-        #expect(try await working.transcribe(fileURL: URL(fileURLWithPath: "/x"), channel: .microphone,
-                                             hints: TranscriptHints()).segments.map(\.text) == ["YouTube 영상", "Notion 정리"])
-    }
-
     @Test func emptyScribeResultIsFinalWhenFallbackOnEmptyIsOff() async throws {
         let chain = FallbackTranscriber(primary: StubTranscriber(segments: []),
                                         fallback: StubTranscriber(segments: ["감사합니다"]),
@@ -78,11 +82,21 @@ import Foundation
                                            hints: TranscriptHints()).segments.isEmpty)
     }
 
-    @Test func correctorParsesToolReplyAndAppliesGuardPerSegment() throws {
-        let reply = #"{"content":[{"type":"tool_use","name":"corrected_segments","input":{"segments":[{"id":0,"text":"YouTube 영상"},{"id":1,"text":"오후 5시"}]}}]}"#
-        let decoded = try ClaudeTranscriptCorrector.decode(Data(reply.utf8))
+    @Test func correctorReadsOnlyFinishedAnswers() throws {
+        func reply(_ stop: String) -> Data {
+            Data(#"{"content":[{"type":"text","text":"{\"segments\":[{\"id\":0,\"text\":\"YouTube 영상\"},{\"id\":1,\"text\":\"오후 5시\"}]}"}],"stop_reason":"\#(stop)"}"#.utf8)
+        }
+        let decoded = try ClaudeTranscriptCorrector.decode(reply("end_turn"))
         #expect(decoded == [0: "YouTube 영상", 1: "오후 5시"])
         #expect(!CorrectionGuard.accepts(original: "오후 4시", corrected: decoded[1]!))
+        #expect(throws: ClaudeSummarizerError.self) { try ClaudeTranscriptCorrector.decode(reply("max_tokens")) }
+    }
+
+    @Test func batchesAreAboutTheSameLength() {
+        #expect(ClaudeTranscriptCorrector.batches(0).isEmpty)
+        #expect(ClaudeTranscriptCorrector.batches(80) == [0..<80])
+        #expect(ClaudeTranscriptCorrector.batches(110) == [0..<55, 55..<110])
+        #expect(ClaudeTranscriptCorrector.batches(161).map(\.count) == [53, 54, 54])
     }
 }
 
@@ -92,21 +106,5 @@ private struct StubTranscriber: FinalTranscriber {
         Transcript(channel: channel, segments: segments.enumerated().map {
             .init(text: $0.element, start: Double($0.offset), end: Double($0.offset) + 1)
         })
-    }
-}
-
-private struct StubCorrector: TranscriptCorrector {
-    enum Result { case failure, rewrite }
-    struct Boom: Error {}
-    let result: Result
-    func correct(_ transcript: Transcript, hints: TranscriptHints) async throws -> Transcript {
-        guard result == .rewrite else { throw Boom() }
-        var out = transcript
-        for i in out.segments.indices {
-            out.segments[i].text = out.segments[i].text
-                .replacingOccurrences(of: "유튜브", with: "YouTube")
-                .replacingOccurrences(of: "노션", with: "Notion")
-        }
-        return out
     }
 }

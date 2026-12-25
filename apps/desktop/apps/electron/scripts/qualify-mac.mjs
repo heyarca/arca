@@ -23,6 +23,7 @@ const nativeResources = {
   "notch/arca-notch": [],
   "screen-snapshot": [],
   "speaker-diarizer/arca-speaker-diarizer": [],
+  "speech-transcriber/arca-speech-transcriber": [],
   "talk-voice": [],
   "whisper/talk-decoder": [],
   "whisper/whisper-cli": [],
@@ -153,6 +154,13 @@ export async function inspectRelease({ zip, dmg, commit, team }, { execute = nat
     }
     await record("notch-art", async () => {
       requireValue((await stat(join(resources, "notch/arca-character-body.png"))).size > 0, "Missing notch art");
+    });
+    // Without these the helper reports every Mac as unsupported, and Arca quietly stays on Whisper.
+    await record("speech-shaders", async () => {
+      for (const name of ["Kernels", "Alignment"]) {
+        const shader = await stat(join(resources, `speech-transcriber/cohere-metal_CohereMetal.bundle/${name}.metal`));
+        requireValue(shader.size > 0 && shader.mode & 0o004, `Missing or unreadable speech shader: ${name}`);
+      }
     });
     evidence.pass = Object.values(evidence.checks).every(({ status }) => status === "passed");
     return evidence;

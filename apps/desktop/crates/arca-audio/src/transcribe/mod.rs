@@ -7,8 +7,11 @@
 
 mod client;
 mod consent;
+mod dtln;
+mod echo;
 mod error;
 mod job;
+mod loudspeaker;
 mod multipart;
 mod queue;
 mod run;
@@ -22,7 +25,7 @@ pub use client::{
 };
 pub use consent::{CONSENT_SCOPE, CloudConsent, TranscriptionPolicy};
 pub use error::TranscribeError;
-pub use job::RecordingPcm;
+pub use job::{DecoderAudio, RecordingPcm};
 pub use queue::PendingQueue;
 pub use run::transcribe_recording;
 pub use wav::encode_wav;

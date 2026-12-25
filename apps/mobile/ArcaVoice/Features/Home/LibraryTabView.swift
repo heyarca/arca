@@ -4,21 +4,30 @@ import SwiftData
 import ArcaVoiceKit
 
 struct LibraryTabView: View {
+    /// On a phone: one recording or note is open instead of the list.
+    @Binding var isReading: Bool
     @State private var services = AppServices.shared
     @State private var selectedSession: RecordingSession?
     @State private var showRecorder = false
     @AppStorage("memoryPane") private var pane: MemoryPane = .meetings
+    @AppStorage(RecordingPage.settingKey) private var usesNotetaker = true
     @State private var openNote: String?
     @State private var notes = NoteCenter.shared
     @State private var searchText = ""
     @State private var isSearching = false
+    @State private var titleIsGone = false
     @FocusState private var searchFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var inbox = SharedInboxProcessor()
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
 
     private var coordinator: RecordingCoordinator { services.coordinator }
+
+    private var coversList: Bool {
+        horizontalSizeClass != .regular && (showRecorder || selectedSession != nil || openNote != nil)
+    }
 
     var body: some View {
         Group {
@@ -35,7 +44,7 @@ struct LibraryTabView: View {
                         }
                         .id(openNote)
                     } else if let selectedSession {
-                        SessionDetailView(session: selectedSession, onClose: { self.selectedSession = nil })
+                        RecordingPage(session: selectedSession, onClose: { self.selectedSession = nil })
                             .id(selectedSession.persistentModelID)
                     } else {
                         VStack(spacing: 12) {
@@ -62,7 +71,8 @@ struct LibraryTabView: View {
                     libraryList
                         .navigationDestination(isPresented: $showRecorder) { recorder }
                         .navigationDestination(item: $selectedSession) { session in
-                            SessionDetailView(session: session)
+                            // One that takes another's place starts afresh, with its own notes.
+                            RecordingPage(session: session).id(session.persistentModelID)
                         }
                         .navigationDestination(item: $openNote) { id in
                             NoteEditorScreen(id: id)
@@ -71,6 +81,7 @@ struct LibraryTabView: View {
             }
         }
         .environment(coordinator)
+        .onChange(of: coversList, initial: true) { _, covers in isReading = covers }
         #if DEBUG
         .task {
             let preview = UserDefaults.standard.string(forKey: "arcaLibraryPreview")
@@ -90,6 +101,16 @@ struct LibraryTabView: View {
                 do { selectedSession = try LibraryCraftPreviews.seedTranscriptSeek(in: modelContext) }
                 catch { print("Library transcript seek fixture failed: \(error)") }
             #endif
+            #if targetEnvironment(simulator)
+            case "notetaker":
+                do { selectedSession = try NotetakerPreviews.seed(in: modelContext) }
+                catch { print("Notetaker fixture failed: \(error)") }
+            case "notetaker-live":
+                coordinator.prepareInertRecordingPreview()
+                coordinator.roughNotes = NotetakerPreviews.memo
+            case "recording-row":
+                coordinator.prepareInertRecordingPreview(of: LibraryCraftPreviews.seed(in: modelContext).directoryName)
+            #endif
             case "notes": selectedSession = LibraryCraftPreviews.seed(in: modelContext)
             case "recording": coordinator.prepareInertRecordingPreview()
             case "recording-meeting":
@@ -107,6 +128,16 @@ struct LibraryTabView: View {
                 if UserDefaults.standard.string(forKey: "arcaLibraryPreview") != "draft-list" {
                     selectedSession = session
                 }
+            #if targetEnvironment(simulator)
+            case "backlog" where SidebarFixtureMode.isActive:
+                let session = LibraryCraftPreviews.seed(in: modelContext)
+                do {
+                    try LibraryCraftPreviews.addAudio(to: session, deleted: false)
+                    session.segments = []
+                    session.qualityPassPending = true
+                    try modelContext.save()
+                } catch { print("Library backlog fixture failed: \(error)") }
+            #endif
             case "audio", "deleted", "recoverable":
                 let session = LibraryCraftPreviews.seed(in: modelContext)
                 do {
@@ -183,31 +214,39 @@ struct LibraryTabView: View {
             get: { selectedSession },
             set: { selectedSession = $0; showRecorder = false; openNote = nil }), pane: $pane,
             searchText: searchText, isSearching: isSearching,
-            openNote: { id in selectedSession = nil; showRecorder = false; openNote = id })
+            openNote: { id in selectedSession = nil; showRecorder = false; openNote = id },
+            onTitlePassed: { passed in withAnimation(reduceMotion ? nil : .smooth(duration: 0.2)) { titleIsGone = passed } })
             .analyticsScreen("홈")
             .safeAreaInset(edge: .top, spacing: 0) {
-                VStack(spacing: 8) {
-                    ArcaFloatingHeader {
-                        ArcaHeaderRoundButton(symbol: "magnifyingglass", label: pane == .notes ? L("메모 검색", "Search notes") : L("녹음 검색", "Search recordings")) {
-                            isSearching.toggle()
-                            if !isSearching { searchText = ""; searchFocused = false }
-                        }
-                    } center: {
-                        ArcaHeaderTitlePill(title: L("메모리", "Memory"))
-                    } trailing: {
-                        if pane == .notes {
-                            ArcaHeaderRoundButton(symbol: "square.and.pencil", label: L("새 메모", "New note")) {
-                                notes.newNote()
+                VStack(spacing: 4) {
+                    ZStack {
+                        Text(L("메모리", "Memory")).arcaTypography(size: 15, lineHeight: 20, weight: .semibold, tracking: -0.15)
+                            .opacity(titleIsGone || isSearching ? 1 : 0)
+                            .accessibilityHidden(true)
+                        HStack(spacing: 4) {
+                            ArcaPlainIconButton(symbol: "magnifyingglass", label: pane == .notes ? L("메모 검색", "Search notes") : L("녹음 검색", "Search recordings")) {
+                                isSearching.toggle()
+                                if !isSearching { searchText = ""; searchFocused = false }
                             }
-                            .keyboardShortcut("n", modifiers: .command)
-                        } else {
-                            ArcaHeaderRoundButton(symbol: "mic", label: L("새 녹음", "New Recording")) {
-                                selectedSession = nil
-                                showRecorder = true
+                            Spacer(minLength: 0)
+                            if pane == .notes {
+                                ArcaPlainIconButton(symbol: "square.and.pencil", label: L("새 메모", "New note")) { notes.newNote() }
+                                    .keyboardShortcut("n", modifiers: .command)
+                            } else {
+                                ArcaPrimaryRoundButton(symbol: "mic", label: L("새 녹음", "New Recording")) {
+                                    selectedSession = nil
+                                    showRecorder = true
+                                }
+                                .frame(width: 44, height: 44)
+                                .keyboardShortcut("n", modifiers: .command)
                             }
-                            .keyboardShortcut("n", modifiers: .command)
                         }
+                        // The icons themselves, not their tap areas, line up with the text below.
+                        .padding(.leading, -12).padding(.trailing, pane == .notes ? -12 : -4)
                     }
+                    .foregroundStyle(ArcaTheme.ink)
+                    .frame(minHeight: 44)
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                     if isSearching {
                         HStack(spacing: 8) {
                             Image(systemName: "magnifyingglass").foregroundStyle(ArcaTheme.mute)
@@ -240,12 +279,16 @@ struct LibraryTabView: View {
                     }
                     #endif
                 }
-                .padding(.horizontal, 16).padding(.bottom, 4)
+                .frame(maxWidth: ArcaReading.width)
+                .padding(.horizontal, ArcaReading.margin).padding(.bottom, 4)
+                .frame(maxWidth: .infinity)
                 .background(ArcaTheme.bg.ignoresSafeArea(edges: .top))
                 .overlay(alignment: .bottom) {
-                    // Rows slide under a soft edge instead of a hard cut.
+                    // Rows slide under a soft edge instead of a hard cut. The
+                    // page's own title stands right below, so not before it has gone.
                     LinearGradient(colors: [ArcaTheme.bg, ArcaTheme.bg.opacity(0)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 40).offset(y: 40)
+                        .frame(height: 12).offset(y: 12)
+                        .opacity(titleIsGone || isSearching ? 1 : 0)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -267,10 +310,16 @@ struct LibraryTabView: View {
     }
     #endif
 
-    private var recorder: some View {
-        RecordView(onClose: horizontalSizeClass == .regular ? { showRecorder = false } : nil) { saved in
+    @ViewBuilder private var recorder: some View {
+        let close = horizontalSizeClass == .regular ? { showRecorder = false } : nil
+        let open: (RecordingSession) -> Void = { saved in
             showRecorder = false
             selectedSession = saved
+        }
+        if usesNotetaker, coordinator.phase != .idle {
+            NotetakerLivePage(onClose: close, onSaved: open)
+        } else {
+            RecordView(onClose: close, onSaved: open)
         }
     }
 
@@ -291,26 +340,17 @@ private struct SharedOfferBanner: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "sparkles")
-                .font(.title3)
-                .foregroundStyle(.green)
-            Text(label)
-                .font(.subheadline.weight(.medium))
-                .lineLimit(2)
-            Spacer()
-            if isWorking {
-                ProgressView()
-            } else {
-                Button(L("나중에 할게요", "Later"), action: onDismiss)
-                    .buttonStyle(.bordered)
-                Button(L("정리하기", "Organize"), action: onGenerate)
-                    .buttonStyle(.borderedProminent)
+        ArcaOutlinedNotice {
+            Text(label).arcaTypography(size: 15, lineHeight: 22).foregroundStyle(ArcaTheme.dim)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                ArcaWordButton(title: isWorking ? L("정리하는 중", "Organizing") : L("정리하기", "Organize"),
+                               prominent: true, action: onGenerate)
+                if !isWorking { ArcaWordButton(title: L("나중에", "Later"), action: onDismiss) }
             }
+            .disabled(isWorking)
         }
-        .padding(14)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .shadow(radius: 10, y: 3)
+        .background(ArcaTheme.bg, in: RoundedRectangle(cornerRadius: ArcaRadius.md, style: .continuous))
     }
 }
 #endif

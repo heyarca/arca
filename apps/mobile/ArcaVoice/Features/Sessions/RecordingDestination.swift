@@ -15,7 +15,7 @@ struct RecordingDestination<Unavailable: View>: View {
     var body: some View {
         Group {
             if let recording = recordings.first {
-                SessionDetailView(session: recording)
+                RecordingPage(session: recording)
                     .id(recording.persistentModelID)
             } else {
                 unavailable()

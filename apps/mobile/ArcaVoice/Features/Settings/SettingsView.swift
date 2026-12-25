@@ -35,6 +35,7 @@ struct SettingsView: View {
     @AppStorage("dayTrackerIntervalMin") private var dayTrackerIntervalMin = 5
     @AppStorage("dayTrackerDigestHour") private var dayTrackerDigestHour = 21
     @AppStorage(ArcaLang.defaultsKey) private var appLanguage = "system"
+    @AppStorage(RecordingPage.settingKey) private var usesNotetaker = true
     @AppStorage(DocumentVault.defaultsKey) private var documentVaultPath = ""
     @State private var emailRecipient = ""
     @State private var obsidianVaultPath = ""
@@ -47,7 +48,6 @@ struct SettingsView: View {
     @State private var openAIKey = ""
     @State private var elevenLabsKey = ""
     @State private var anthropicKey = ""
-    @State private var transcriptionEngine = EngineFactory.transcriptionEngine
     @State private var saved = false
 
     var body: some View {
@@ -80,52 +80,6 @@ struct SettingsView: View {
                    "A new account is stored separately. Your current data and keys stay as they are."))
         }
     }
-
-    /// macOS permissions, with a way to actually grant them.
-    ///
-    /// The failure this fixes: the Screen Recording and Accessibility panes make
-    /// you click `+`, then find the app in a file picker that opens somewhere
-    /// unhelpful. Everyone gets stuck there. So ARCA opens the exact pane and
-    /// floats its own icon over it to drag straight into the list.
-    /// Which engine finishes a recording — the single biggest lever on cost.
-    ///
-    /// Transcription dwarfs everything else on the bill: summaries run to a few
-    /// cents a meeting, while an hour of two-channel audio is two billable hours
-    /// every single time. The device can do that part for nothing, so the free
-    /// engine is the default and paying is a deliberate choice for diarization.
-    private var transcriptionEngineSection: some View {
-        Section {
-            Picker(L("받아쓰기 엔진", "Transcription engine"), selection: $transcriptionEngine) {
-                ForEach(TranscriptionEngine.allCases) { engine in
-                    Text(engine.title).tag(engine)
-                }
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-            .onChange(of: transcriptionEngine) { _, engine in
-                EngineFactory.transcriptionEngine = engine
-            }
-
-            Text(transcriptionEngine.detail)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if transcriptionEngine == .cloudDiarized, !EngineFactory.hasFinalPassKey {
-                Label(L("인터넷에 연결되면 이 엔진이 자동으로 켜져요.",
-                        "This engine turns on by itself once you're online."),
-                      systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(ArcaTheme.o1)
-            }
-        } header: {
-            Text(L("받아쓰기", "Transcription"))
-        } footer: {
-            Text(L("녹음하는 동안에는 기기에서 무료로 받아써요. 인터넷이 없어도 돼요. 여기서는 녹음이 끝난 뒤 다듬는 방식을 골라요.",
-                   "While recording, Arca transcribes on this device for free, even offline. Here you pick how it finishes after the recording ends."))
-        }
-    }
-
 
     /// Connectors, inline.
     ///
@@ -411,7 +365,7 @@ struct SettingsView: View {
                        "Keys are saved only in this device's Keychain. On the Mac, keys in ~/.arca/voice-keys.json load automatically on first launch. The ElevenLabs key powers meeting transcription (Scribe), the OpenAI key is the backup transcriber, and the Anthropic key powers meeting summaries and notes."))
             }
 
-            transcriptionEngineSection
+            CohereModelSection(engine: EngineFactory.transcriptionEngine)
 
             VoiceEnrollmentSection()
 
@@ -480,6 +434,11 @@ struct SettingsView: View {
                 Label(L("AI 계정", "AI account"), systemImage: "sparkles")
             }
             NavigationLink {
+                NoteEnginePage()
+            } label: {
+                Label(L("회의록 엔진", "Note engine"), systemImage: "waveform")
+            }
+            NavigationLink {
                 ConnectorsView().background(ArcaTheme.bg.ignoresSafeArea()).arcaLegacyDark()
             } label: {
                 Label(L("연결된 앱", "Connected apps"), systemImage: "app.connected.to.app.below.fill")
@@ -499,6 +458,9 @@ struct SettingsView: View {
                 PrivateMeetingPairingView()
             } label: {
                 Label(L("비공개 회의 사본", "Private meeting copies"), systemImage: "iphone.and.arrow.forward")
+            }
+            Toggle(isOn: $usesNotetaker) {
+                Label(L("새 노트 화면", "New notes page"), systemImage: "text.book.closed")
             }
         }
         Section {

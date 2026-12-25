@@ -64,9 +64,9 @@ export default function MetricsPage() {
       <h1 style={{ fontSize: 24, fontWeight: 800 }}>ARCA 트랙션 <span style={{ color: "var(--ter)", fontWeight: 600 }}>live</span></h1>
       <div style={{ display: "flex", gap: 8, margin: "12px 0" }}>
         <input value={token} onChange={(e) => setToken(e.target.value)} placeholder="invite code" style={{ flex: 1, padding: 10, borderRadius: 12, border: "1px solid var(--line)" }} />
-        <button onClick={load} style={{ padding: "10px 16px", borderRadius: 12, background: "var(--accent)", color: "#fff", border: 0, fontWeight: 700 }}>새로고침</button>
+        <button onClick={load} style={{ padding: "10px 16px", borderRadius: 12, background: "var(--accent)", color: "var(--ink)", border: 0, fontWeight: 700 }}>새로고침</button>
       </div>
-      {err && <p style={{ color: "var(--accent)" }}>오류 {err}</p>}
+      {err && <p style={{ color: "var(--accent-text)" }}>오류 {err}</p>}
       {data && (
         <>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(5,1fr)", gap: 12 }}>

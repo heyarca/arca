@@ -13,7 +13,7 @@ it("picks one palette color per project id, the same every time and spread acros
   expect(AUTO_PALETTE).toContain(iconColor("arca-app"));
   const used = new Set(Array.from({ length: 40 }, (_, i) => iconColor(`project-${i}`)));
   expect(used.size).toBeGreaterThanOrEqual(6);
-  expect(AUTO_PALETTE).not.toContain("#e8572a");
+  expect(AUTO_PALETTE).not.toContain("#ff6000");
 });
 
 it("makes a monogram from initials, one word's first letters, or one Hangul syllable", () => {

@@ -248,6 +248,7 @@ export function electronDesktopData(options: ElectronDesktopOptions): DesktopDat
       save: (on) => daemon().json("POST", "/v3/chat/captain/settings", { worktreeWhenBusy: on }),
     },
     readChatThread: (id) => daemon().json("GET", threadPath(id)),
+    readSavedChatThread: (id) => daemon().json("GET", threadPath(id) + "/saved"),
     createChatThread: (selection) => daemon().json("POST", base, selection ?? {}),
     listChatProviders,
     providerAction: (id, action, input = {}) => daemon().json("POST", "/v3/chat/providers/" + encodeURIComponent(id) + "/" + action, input),

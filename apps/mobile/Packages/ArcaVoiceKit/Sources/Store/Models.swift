@@ -45,10 +45,16 @@ public final class RecordingSession {
     public var participantsJSON: Data?
     /// Set at local capture creation, never by a replica import. Nil only for migrated rows.
     public var locallyAuthoredForSharing: Bool?
+    /// Set when "on this device" was the choice as the recording began. Saved
+    /// in the same transaction as the audio references. Never sent on SessionWire.
+    public var onDeviceTranscriptionRaw: String?
     /// Authenticated library host that recorded this replica. Local metadata only.
     public var meetingLibraryOriginHost: String?
     /// Last local mutation — relay merge is last-writer-wins.
     public var updatedAt: Date = Date.now
+    /// The names the notes have followed since the recording was loaded, for
+    /// `notesChanged(since:)`. Not stored.
+    @Transient var notesRenames: [(old: String, new: String)] = []
 
     @Relationship(deleteRule: .cascade) public var audioAssets: [AudioAsset]
     @Relationship(deleteRule: .cascade) public var segments: [StoredSegment]

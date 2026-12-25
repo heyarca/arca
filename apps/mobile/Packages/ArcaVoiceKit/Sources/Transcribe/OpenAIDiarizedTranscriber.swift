@@ -1,8 +1,9 @@
 import AVFoundation
 import Foundation
+import Synchronization
 import ArcaVoiceCore
 
-/// Final-pass transcriber: ElevenLabs Scribe v2 through ARCA Cloud, or OpenAI
+/// Final-pass transcriber: ElevenLabs Scribe through ARCA Cloud, or OpenAI
 /// whisper-1 (the type name predates both and is kept for source compatibility).
 ///
 /// `.scribe` is the default cloud engine (bench/asr/RESULTS-v2.md: CER 10.6%
@@ -56,6 +57,23 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
     /// How many chunk uploads may be in flight at once. Bounded so peak memory
     /// and socket count don't grow with the length of the meeting.
     public static let maxConcurrentUploads = 3
+    /// v3 makes fewer mistakes than v2 in a talk held in one language: 1.3
+    /// against 1.7 % of the letters in two hours of made Korean, the same in
+    /// read Korean. In sentences that mix Korean and English it is worse, 5.5
+    /// against 2.3 %: it writes English words in Hangul. ARCA Cloud picks its
+    /// own (`ELEVENLABS_STT_MODEL`).
+    static let scribeModel = "scribe_v3"
+    /// Listens again where v3 wasn't sure. In noisy rooms it hears more: 21.1
+    /// against 25.0 % of the words wrong in 11 English meetings.
+    static let secondScribeModel = "scribe_v2"
+    /// v3 says how sure it is of every word. A part is hard to hear when it
+    /// wasn't sure of this share: 46 of 52 five-minute parts of noisy or
+    /// crowded talk, and 1 of 10 of quiet talk (25 December 2026).
+    static let hardToHear = 0.07
+    /// The probability of a word under which v3 wasn't sure, as a logarithm.
+    static let unsureWord = -0.05
+    /// The same for the spelling pass. ARCA Cloud takes 30 questions a minute.
+    static let maxConcurrentCorrections = 6
     /// Last-resort language when the caller passes no hint. Whisper drifts into
     /// hallucinated English on Korean audio when it has to guess.
     public static let fallbackLanguage = "ko"
@@ -67,7 +85,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
     static let retryDelays: [Duration] = [.seconds(2), .seconds(6), .seconds(15), .seconds(30)]
 
     private let apiKey: String
-    private let model: String
+    private var model: String
     private let endpoint: URL
     let auth: Auth
     let backend: Backend
@@ -77,6 +95,15 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
     /// Runs over one chunk whose whisper result was a repetition loop (see
     /// `isRepetitionLoop`). Without it that chunk fails the whole pass.
     private let loopFallback: (any FinalTranscriber)?
+    /// Fixes the spelling of every chunk; nil leaves the words as they came.
+    private let corrector: (any TranscriptCorrector)?
+    /// Whether to listen again where it was hard to hear. Only worth paying for
+    /// when a `WordChecker` compares the two.
+    private let listensTwice: Bool
+    private let log: (@Sendable (String) -> Void)?
+    /// Once ARCA Cloud has said that the month's minutes are used up, chunks
+    /// from the cache still count; any other gets that answer without an upload.
+    let minutes: CloudMinutes
 
     public init(
         apiKey: String,
@@ -87,10 +114,14 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         urlSession: URLSession = .shared,
         loopFallback: (any FinalTranscriber)? = nil,
         cacheAccountId: String? = nil,
-        uploadResultCache: UploadResultCache = .shared
+        uploadResultCache: UploadResultCache = .shared,
+        minutes: CloudMinutes = CloudMinutes(),
+        corrector: (any TranscriptCorrector)? = nil,
+        listensTwice: Bool = false,
+        log: (@Sendable (String) -> Void)? = nil
     ) {
         self.apiKey = apiKey
-        self.model = backend == .scribe ? "scribe_v2" : model
+        self.model = backend == .scribe ? Self.scribeModel : model
         self.endpoint = endpoint
         self.auth = auth
         self.backend = backend
@@ -98,6 +129,11 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         self.loopFallback = loopFallback
         self.cacheAccountId = cacheAccountId
         self.uploadResultCache = uploadResultCache
+        self.minutes = minutes
+        self.corrector = corrector
+        // ARCA Cloud picks its own model and doesn't say how sure it was.
+        self.listensTwice = listensTwice && backend == .scribe && auth == .elevenLabsKey
+        self.log = log
     }
 
     public func transcribe(fileURL: URL, channel: CaptureChannel, hints: TranscriptHints) async throws -> Transcript {
@@ -117,83 +153,211 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
+        // What was written down while the recording was still running.
+        let heard = backend == .scribe
+            ? HeardParts.load(from: fileURL.deletingLastPathComponent(), channel: channel,
+                              fitting: SpeechChunker.duration(of: fileURL))
+            : HeardParts()
         let chunks: [SpeechChunker.Chunk]
         do {
-            chunks = try SpeechChunker.export(fileURL, into: tempDir)
+            chunks = try SpeechChunker.export(fileURL, into: tempDir, from: heard.seconds, index: heard.parts.count)
         } catch {
             throw OpenAITranscriptionError.chunking(error.localizedDescription)
         }
 
-        let scribe = backend == .scribe
-        let language = scribe ? nil : Self.resolvedLanguage(hints)
-        let prompt = scribe ? nil : Self.promptHint(hints)
-        let keyterms = scribe ? Self.keyterms(hints) : []
-        var pieces: [(chunk: SpeechChunker.Chunk, transcript: Transcript)] = []
-        TranscriptionProgress.report(file: fileURL, done: 0, total: chunks.count)
-        for batchStart in stride(from: 0, to: chunks.count, by: Self.maxConcurrentUploads) {
-            let batch = chunks[batchStart..<min(batchStart + Self.maxConcurrentUploads, chunks.count)]
-            let done = try await withThrowingTaskGroup(of: (SpeechChunker.Chunk, Transcript).self) { group in
-                for chunk in batch {
+        // The words of each chunk, and whether somebody has checked them. All
+        // of it at once: each chunk is corrected as soon as the words before it
+        // are there, not when the last one is.
+        var words = [Transcript?](repeating: nil, count: chunks.count)
+        var corrected = [[Transcript.Segment]?](repeating: nil, count: chunks.count)
+        var second = [SecondHearing?](repeating: nil, count: chunks.count)
+        try await withThrowingTaskGroup(of: Step.self) { group in
+            var next = 0, uploading = 0, correcting = 0
+            var asked = Set<Int>()
+            TranscriptionProgress.report(file: fileURL, done: heard.parts.count, total: heard.parts.count + chunks.count)
+            while true {
+                while uploading < Self.maxConcurrentUploads, next < chunks.count {
+                    let index = next
+                    next += 1
+                    uploading += 1
+                    group.addTask { .words(index, try await transcribe(chunks[index], channel: channel, hints: hints)) }
+                }
+                for index in chunks.indices where corrector != nil && correcting < Self.maxConcurrentCorrections {
+                    guard !asked.contains(index), let mine = words[index], !mine.segments.isEmpty,
+                          let first = heard.parts.isEmpty ? words[0]?.segments : heard.segments,
+                          let before = index == 0 ? heard.segments : words[index - 1]?.segments else { continue }
+                    asked.insert(index)
+                    correcting += 1
+                    let context = CorrectionContext(first: first, before: before)
                     group.addTask {
-                        var transcript: Transcript
-                        do {
-                            transcript = try await withTransientRetry(delays: Self.retryDelays) {
-                                try await transcribeSingle(fileURL: chunk.url, channel: channel,
-                                                           language: language,
-                                                           prompt: prompt, keyterms: keyterms,
-                                                           seconds: chunk.duration,
-                                                           fingerprint: chunk.fingerprint)
-                            }
-                        } catch OpenAITranscriptionError.repetitionLoop where loopFallback != nil {
-                            // Only this chunk goes to the next engine; its
-                            // times are chunk-file times like whisper's.
-                            return (chunk, try await loopFallback!.transcribe(
-                                fileURL: chunk.url, channel: channel, hints: hints))
-                        }
-                        // The gap pass exists to recover what a Korean-pinned
-                        // whisper drops; Scribe never pins a language.
-                        if !scribe {
-                            transcript.segments = await fillGaps(in: transcript.segments, chunk: chunk,
-                                                                 channel: channel)
-                        }
-                        return (chunk, transcript)
+                        .corrected(index, try await correct(mine.segments, context: context, hints: hints))
                     }
                 }
-                var collected: [(SpeechChunker.Chunk, Transcript)] = []
-                for try await piece in group {
-                    collected.append(piece)
-                    TranscriptionProgress.report(file: fileURL, done: batchStart + collected.count,
-                                                 total: chunks.count)
+                guard let step = try await group.next() else { return }
+                switch step {
+                case .words(let index, let transcript):
+                    uploading -= 1
+                    words[index] = transcript
+                    if isHardToHear(transcript) {
+                        group.addTask {
+                            .heardAgain(index, try await hearAgain(chunks[index], channel: channel, hints: hints))
+                        }
+                    }
+                    TranscriptionProgress.report(file: fileURL,
+                                                 done: heard.parts.count + words.count { $0 != nil },
+                                                 total: heard.parts.count + chunks.count)
+                case .corrected(let index, let segments):
+                    correcting -= 1
+                    corrected[index] = segments
+                case .heardAgain(let index, let hearing):
+                    second[index] = hearing
                 }
-                return collected
             }
-            pieces.append(contentsOf: done.sorted { $0.0.index < $1.0.index }.map { ($0.0, $0.1) })
         }
 
-        var segments: [Transcript.Segment] = []
-        for piece in pieces {
-            for segment in piece.transcript.segments {
-                let start = SpeechChunker.recordingTime(segment.start, in: piece.chunk)
-                segments.append(Transcript.Segment(
-                    text: segment.text,
-                    start: start,
-                    end: max(start, SpeechChunker.recordingTime(segment.end, in: piece.chunk)),
-                    confidence: segment.confidence,
-                    speakerLabel: segment.speakerLabel.map { "\(piece.chunk.index + 1)/\($0)" }))
-            }
-        }
-        let outputLanguage = pieces.first { !($0.transcript.languageCode ?? "").isEmpty }?.transcript.languageCode
         // Logged once per channel with the whole duration, not per chunk —
         // billing follows the audio, so counting chunks would inflate it.
+        logAudio(channel, seconds: chunks.reduce(0) { $0 + $1.duration })
+        let languages = heard.parts.map(\.languageCode) + words.map { $0?.languageCode }
+        return Transcript(channel: channel,
+                          segments: heard.segments + chunks.indices.flatMap { corrected[$0] ?? words[$0]?.segments ?? [] },
+                          languageCode: languages.compactMap { $0 }.first { !$0.isEmpty },
+                          secondHearings: heard.parts.compactMap(\.second) + second.compactMap { $0 })
+    }
+
+    private enum Step: Sendable {
+        case words(Int, Transcript)
+        case corrected(Int, [Transcript.Segment])
+        case heardAgain(Int, SecondHearing?)
+    }
+
+    // MARK: - Listening again
+
+    /// Only the microphone: a call's other side arrives clean, and nobody
+    /// compares it.
+    private func isHardToHear(_ transcript: Transcript) -> Bool {
+        listensTwice && transcript.channel == .microphone && !transcript.segments.isEmpty && (transcript.doubt ?? 0) >= Self.hardToHear
+    }
+
+    /// The same chunk in the words of the older model. The transcript is there
+    /// without it, so a failure is only written down.
+    private func hearAgain(_ chunk: SpeechChunker.Chunk, channel: CaptureChannel,
+                           hints: TranscriptHints) async throws -> SecondHearing? {
+        var older = self
+        older.model = Self.secondScribeModel
+        do {
+            let transcript = try await older.transcribe(chunk, channel: channel, hints: hints, retries: [.seconds(2), .seconds(6)])
+            older.logAudio(channel, seconds: chunk.duration)
+            guard !transcript.segments.isEmpty else { return nil }
+            return SecondHearing(start: SpeechChunker.recordingTime(SpeechChunker.leadIn, in: chunk),
+                                 end: SpeechChunker.recordingTime(SpeechChunker.leadIn + chunk.duration, in: chunk),
+                                 segments: transcript.segments)
+        } catch {
+            try Task.checkCancellation()
+            log?("second hearing: failed, \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// The next finished part of a recording that is still running, transcribed
+    /// and corrected. Nil while there isn't enough audio for one.
+    /// - Parameter sources: the recording's files in order.
+    func next(in sources: [URL], channel: CaptureChannel, hints: TranscriptHints,
+              after heard: HeardParts) async throws -> HeardParts.Part? {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arca-chunks-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let chunk: SpeechChunker.Chunk
+        do {
+            guard let next = try SpeechChunker.next(in: sources, from: heard.seconds, index: heard.parts.count,
+                                                    into: folder) else { return nil }
+            chunk = next
+        } catch {
+            throw OpenAITranscriptionError.chunking(error.localizedDescription)
+        }
+        var part = HeardParts.Part(duration: chunk.duration, segments: [])
+        // Exact zeros, from a dead or virtual input. There is nothing to send.
+        guard chunk.windowRMS.contains(where: { $0 > 0 }) else { return part }
+        let transcript = try await transcribe(chunk, channel: channel, hints: hints)
+        logAudio(channel, seconds: chunk.duration)
+        part.languageCode = transcript.languageCode
+        part.segments = transcript.segments
+        async let second = isHardToHear(transcript) ? hearAgain(chunk, channel: channel, hints: hints) : nil
+        if corrector != nil, !part.segments.isEmpty {
+            let context = CorrectionContext(first: heard.parts.isEmpty ? part.segments : heard.segments,
+                                            before: heard.segments)
+            part.segments = try await correct(part.segments, context: context, hints: hints)
+        }
+        part.second = try await second
+        return part
+    }
+
+    /// Correction is polish, never a reason to lose the words: a chunk that
+    /// can't be corrected stays as it was heard.
+    private func correct(_ segments: [Transcript.Segment], context: CorrectionContext,
+                         hints: TranscriptHints) async throws -> [Transcript.Segment] {
+        guard let corrector else { return segments }
+        do {
+            let corrected = try await corrector.correct(segments, context: context, hints: hints)
+            guard corrected.count == segments.count else {
+                log?("correct: \(corrected.count) segments back for \(segments.count), keeping original")
+                return segments
+            }
+            return corrected
+        } catch {
+            try Task.checkCancellation()
+            log?("correct: failed — \(error.localizedDescription), keeping original")
+            return segments
+        }
+    }
+
+    /// One chunk's words, in recording time.
+    private func transcribe(_ chunk: SpeechChunker.Chunk, channel: CaptureChannel, hints: TranscriptHints,
+                            retries: [Duration] = Self.retryDelays) async throws -> Transcript {
+        let scribe = backend == .scribe
+        var transcript: Transcript
+        do {
+            transcript = try await withTransientRetry(delays: retries) {
+                try await transcribeSingle(fileURL: chunk.url, channel: channel,
+                                           language: scribe ? nil : Self.resolvedLanguage(hints),
+                                           prompt: scribe ? nil : Self.promptHint(hints),
+                                           keyterms: scribe ? Self.keyterms(hints) : [],
+                                           seconds: chunk.duration, fingerprint: chunk.fingerprint)
+            }
+            // The gap pass exists to recover what a Korean-pinned whisper
+            // drops; Scribe never pins a language.
+            if !scribe {
+                transcript.segments = await fillGaps(in: transcript.segments, chunk: chunk, channel: channel)
+            }
+        } catch OpenAITranscriptionError.repetitionLoop where loopFallback != nil {
+            // Only this chunk goes to the next engine; its times are
+            // chunk-file times like whisper's.
+            transcript = try await loopFallback!.transcribe(fileURL: chunk.url, channel: channel, hints: hints)
+        }
+        transcript.segments = transcript.segments.map { segment in
+            let start = SpeechChunker.recordingTime(segment.start, in: chunk)
+            return Transcript.Segment(
+                text: segment.text, start: start,
+                end: max(start, SpeechChunker.recordingTime(segment.end, in: chunk)),
+                confidence: segment.confidence,
+                speakerLabel: segment.speakerLabel.map { "\(chunk.index + 1)/\($0)" },
+                words: segment.words.map {
+                    let start = SpeechChunker.recordingTime($0.start, in: chunk)
+                    return SpokenWord(text: $0.text, start: start,
+                                      end: max(start, SpeechChunker.recordingTime($0.end, in: chunk)))
+                })
+        }
+        return transcript
+    }
+
+    private func logAudio(_ channel: CaptureChannel, seconds: TimeInterval) {
         let provider = switch auth {
         case .arcaCloud: "arca-cloud"
         case .elevenLabsKey: "elevenlabs"
         case .openAIKey: "openai"
         }
-        AIUsageLog.appendAudio(provider: provider, model: model,
-                               source: "transcribe-\(channel.rawValue)",
-                               seconds: chunks.reduce(0) { $0 + $1.duration })
-        return Transcript(channel: channel, segments: segments, languageCode: outputLanguage)
+        AIUsageLog.appendAudio(provider: provider, model: model, source: "transcribe-\(channel.rawValue)", seconds: seconds)
     }
 
     /// Re-transcribes, with no language hint, the stretches of `chunk` where
@@ -268,7 +432,9 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         guard let encoded = try? encoder.encode(identity) else { return nil }
-        return UploadResultCache.Key(accountId: cacheAccountId, requestIdentity: encoded)
+        return UploadResultCache.Key(
+            accountId: cacheAccountId, requestIdentity: encoded,
+            recording: TranscriptionProgress.recording?.deletingLastPathComponent().lastPathComponent)
     }
 
     func requestFields(language: String?, prompt: String?, keyterms: [String],
@@ -291,6 +457,10 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
             }
             uploadResultCache.remove(cacheKey)
         }
+        if minutes.areUsedUp {
+            throw OpenAITranscriptionError.api(status: 402, message: "This month's minutes are used up.")
+        }
+        let asked = Date.now
         let boundary = "arca-\(UUID().uuidString)"
 
         var request = URLRequest(url: endpoint)
@@ -333,11 +503,18 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
             throw OpenAITranscriptionError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw OpenAITranscriptionError.api(status: http.statusCode, message: Self.apiErrorMessage(from: data))
+            let error = OpenAITranscriptionError.api(status: http.statusCode, message: Self.apiErrorMessage(from: data))
+            if auth == .arcaCloud, error.isMonthlyLimit {
+                minutes.ranOut()
+                TranscriptionProgress.answered(.monthlyLimit(asked: asked))
+            }
+            throw error
         }
 
         let transcript = try Self.decodeTranscript(from: data, channel: channel, rejectLoops: backend == .whisper)
         if let cacheKey { uploadResultCache.store(data, for: cacheKey) }
+        // Not for a gap's clip, which has no fingerprint and isn't kept.
+        if fingerprint != nil { TranscriptionProgress.answered(.words) }
         return transcript
     }
 
@@ -521,6 +698,8 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
             var start: Double?
             var end: Double?
             var speaker: String?
+            /// When each word was said; not every server says it.
+            var words: [Word]?
         }
         /// ElevenLabs' own shape, when Scribe is called directly.
         struct Word: Decodable {
@@ -529,6 +708,8 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
             var end: Double?
             var type: String?
             var speaker_id: String?
+            /// How sure the model is of the word: 0 is certain.
+            var logprob: Double?
         }
         var task: String?
         var language: String?
@@ -557,12 +738,21 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
                 start: seg.start ?? 0,
                 end: seg.end ?? seg.start ?? 0,
                 confidence: nil,
-                speakerLabel: seg.speaker
+                speakerLabel: seg.speaker,
+                words: spokenWords(seg.words ?? [])
             )
         }
         if rejectLoops, isRepetitionLoop(segments) { throw OpenAITranscriptionError.repetitionLoop }
         return Transcript(channel: channel, segments: dropHallucinatedRepeats(segments),
-                          languageCode: decoded.language ?? decoded.language_code)
+                          languageCode: decoded.language ?? decoded.language_code,
+                          doubt: doubt(decoded.words ?? []))
+    }
+
+    /// The share of the words the model wasn't sure of.
+    static func doubt(_ words: [DiarizedResponse.Word]) -> Double? {
+        let sure = words.filter { $0.type == nil || $0.type == "word" }.compactMap(\.logprob)
+        guard !sure.isEmpty else { return nil }
+        return Double(sure.count { $0 < unsureWord }) / Double(sure.count)
     }
 
     /// Scribe's word list → segments, as `lib/transcription/scribe-segments.ts`
@@ -570,9 +760,14 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
     /// 0.8 s, or a sentence end, so one line never spans two voices.
     static func scribeSegments(_ words: [DiarizedResponse.Word]) -> [Transcript.Segment] {
         var segments: [Transcript.Segment] = []
+        /// The words of each segment as they came, spaces among them.
+        var parts: [[DiarizedResponse.Word]] = []
         for word in words {
             guard word.type == nil || word.type == "word" else {
-                if word.type == "spacing", !segments.isEmpty { segments[segments.count - 1].text += word.text }
+                if word.type == "spacing", !segments.isEmpty {
+                    segments[segments.count - 1].text += word.text
+                    parts[parts.count - 1].append(word)
+                }
                 continue
             }
             let speaker = word.speaker_id ?? "speaker_0"
@@ -582,15 +777,40 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
                !".?!。？！".contains(last.text.trimmingCharacters(in: .whitespaces).last ?? " ") {
                 segments[segments.count - 1].text += word.text
                 segments[segments.count - 1].end = end
+                parts[parts.count - 1].append(word)
             } else {
                 segments.append(Transcript.Segment(text: word.text, start: start, end: end, speakerLabel: speaker))
+                parts.append([word])
             }
         }
-        return segments.compactMap { segment in
+        return zip(segments, parts).compactMap { segment, words in
             var trimmed = segment
             trimmed.text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            trimmed.words = spokenWords(words)
             return trimmed.text.isEmpty ? nil : trimmed
         }
+    }
+
+    /// The words between two spaces are one: Scribe hands out Japanese and
+    /// Chinese in smaller pieces than the text is written in.
+    private static func spokenWords(_ words: [DiarizedResponse.Word]) -> [SpokenWord] {
+        var spoken: [SpokenWord] = []
+        var goesOn = false
+        for word in words {
+            guard word.type == nil || word.type == "word", let start = word.start, let end = word.end else {
+                goesOn = false
+                continue
+            }
+            // A server that leaves the spaces out sends whole words.
+            if goesOn, word.type == "word" {
+                spoken[spoken.count - 1].text += word.text
+                spoken[spoken.count - 1].end = max(end, spoken[spoken.count - 1].end)
+            } else {
+                spoken.append(SpokenWord(text: word.text, start: start, end: max(start, end)))
+            }
+            goesOn = true
+        }
+        return spoken
     }
 
     // MARK: - Hallucination filtering
@@ -734,6 +954,11 @@ public enum OpenAITranscriptionError: Error, CustomStringConvertible, LocalizedE
 
     public var errorDescription: String? { description }
 
+    /// ARCA Cloud's "this month's minutes are used up".
+    public var isMonthlyLimit: Bool {
+        if case .api(status: 402, _) = self { true } else { false }
+    }
+
     public var isTransient: Bool {
         switch self {
         case .transport(let error): return isTransientTransportError(error)
@@ -741,6 +966,17 @@ public enum OpenAITranscriptionError: Error, CustomStringConvertible, LocalizedE
         case .invalidResponse, .decoding, .chunking, .repetitionLoop: return false
         }
     }
+}
+
+/// Whether ARCA Cloud has minutes left this month. The engines of a pass share
+/// one, so whisper doesn't send the same audio to hear what Scribe was just told.
+public final class CloudMinutes: Sendable {
+    private let usedUp: Mutex<Bool>
+
+    public init(usedUp: Bool = false) { self.usedUp = Mutex(usedUp) }
+
+    var areUsedUp: Bool { usedUp.withLock { $0 } }
+    func ranOut() { usedUp.withLock { $0 = true } }
 }
 
 private extension Data {
@@ -758,19 +994,28 @@ extension OpenAIDiarizedTranscriber {
     /// to Korean translated English speech into Korean and looped one
     /// sentence ~180 times (session 302, 2026-11-01). Whisper, on the user's
     /// key else the invite, is only the fallback, and a looped whisper chunk
-    /// goes to `loopFallback`.
+    /// goes to `loopFallback`. `minutesUsedUp` is about ARCA Cloud only: a key
+    /// of the user's own goes on working.
     public static func cloudEngines(openAIKey: String?, elevenLabsKey: String?, inviteToken: String?,
                                     arcaCloudURL: URL, loopFallback: (any FinalTranscriber)? = nil,
-                                    cacheAccountId: String? = nil)
+                                    cacheAccountId: String? = nil, minutesUsedUp: Bool = false,
+                                    corrector: (any TranscriptCorrector)? = nil, listensTwice: Bool = false,
+                                    urlSession: URLSession = .shared,
+                                    log: (@Sendable (String) -> Void)? = nil)
         -> (scribe: OpenAIDiarizedTranscriber?, whisper: OpenAIDiarizedTranscriber?) {
         func present(_ value: String?) -> String? { value?.isEmpty == false ? value : nil }
+        let minutes = CloudMinutes(usedUp: minutesUsedUp)
         let scribe: OpenAIDiarizedTranscriber?
         if let key = present(elevenLabsKey) {
             scribe = OpenAIDiarizedTranscriber(apiKey: key, endpoint: elevenLabsURL, auth: .elevenLabsKey,
-                                               backend: .scribe, cacheAccountId: cacheAccountId)
+                                               backend: .scribe, urlSession: urlSession,
+                                               cacheAccountId: cacheAccountId, corrector: corrector,
+                                               listensTwice: listensTwice, log: log)
         } else if let invite = present(inviteToken) {
             scribe = OpenAIDiarizedTranscriber(apiKey: invite, endpoint: arcaCloudURL, auth: .arcaCloud,
-                                               backend: .scribe, cacheAccountId: cacheAccountId)
+                                               backend: .scribe, urlSession: urlSession,
+                                               cacheAccountId: cacheAccountId, minutes: minutes,
+                                               corrector: corrector, log: log)
         } else {
             scribe = nil
         }
@@ -779,7 +1024,8 @@ extension OpenAIDiarizedTranscriber {
             whisper = OpenAIDiarizedTranscriber(apiKey: key, loopFallback: loopFallback, cacheAccountId: cacheAccountId)
         } else if let invite = present(inviteToken) {
             whisper = OpenAIDiarizedTranscriber(apiKey: invite, endpoint: arcaCloudURL, auth: .arcaCloud,
-                                                loopFallback: loopFallback, cacheAccountId: cacheAccountId)
+                                                loopFallback: loopFallback, cacheAccountId: cacheAccountId,
+                                                minutes: minutes)
         } else {
             whisper = nil
         }

@@ -11,6 +11,8 @@ struct HomeView: View {
     @Binding var selection: RecordingSession?
     @Binding var pane: MemoryPane
     var openNote: (String) -> Void = { _ in }
+    /// The page's title has scrolled under the header, or is back.
+    var onTitlePassed: (Bool) -> Void = { _ in }
 
     let searchText: String
     let isSearching: Bool
@@ -18,12 +20,14 @@ struct HomeView: View {
     @State private var warningRevision = 0
 
     init(selection: Binding<RecordingSession?>, pane: Binding<MemoryPane> = .constant(.meetings),
-         searchText: String, isSearching: Bool, openNote: @escaping (String) -> Void = { _ in }) {
+         searchText: String, isSearching: Bool, openNote: @escaping (String) -> Void = { _ in },
+         onTitlePassed: @escaping (Bool) -> Void = { _ in }) {
         _selection = selection
         _pane = pane
         self.searchText = searchText
         self.isSearching = isSearching
         self.openNote = openNote
+        self.onTitlePassed = onTitlePassed
     }
     @State private var services = AppServices.shared
     @State private var vitals = VitalsEngine.shared
@@ -153,23 +157,24 @@ struct HomeView: View {
 
     private var libraryScroll: some View {
         ScrollView {
-            VStack(spacing: 18) {
+            VStack(alignment: .leading, spacing: 0) {
                 if !isSearching {
-                    ArcaSegmented(selection: $pane, options: [
+                    Text(L("메모리", "Memory")).arcaText(.title1)
+                        .foregroundStyle(ArcaTheme.ink)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, 4).padding(.bottom, 8)
+                    ArcaTextTabs(selection: $pane, options: [
                         (.meetings, L("녹음", "Recordings")), (.notes, L("메모", "Notes")), (.wiki, L("위키", "Wiki"))
                     ])
                 }
                 if pane == .notes {
                     NotesPane(searchText: isSearching ? searchText : "", open: openNote)
                 } else if isSearching || pane == .meetings {
-                    VStack(alignment: .leading, spacing: 0) {
-                        LibraryRecordingWarnings(revision: warningRevision).equatable()
-                        SessionListView(selection: $selection, embedded: true, searchText: searchText, isSearching: isSearching,
-                                        pageSize: visibleRecordingCount, loadMore: { visibleRecordingCount += 50 })
-                            .padding(.top, isSearching ? 0 : -8)
-                    }
+                    LibraryRecordingWarnings(revision: warningRevision).equatable()
+                    SessionListView(selection: $selection, embedded: true, searchText: searchText, isSearching: isSearching,
+                                    pageSize: visibleRecordingCount, loadMore: { visibleRecordingCount += 50 })
                 } else {
-                    MemoryWikiPane()
+                    MemoryWikiPane().padding(.top, 18)
                 }
                 #if DEBUG && targetEnvironment(simulator)
                 if UserDefaults.standard.bool(forKey: "arcaWikiPreview") {
@@ -177,12 +182,14 @@ struct HomeView: View {
                 }
                 #endif
             }
-            .frame(maxWidth: 408)
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
+            .frame(maxWidth: ArcaReading.width, alignment: .leading)
+            .padding(.horizontal, ArcaReading.margin)
             // Room to scroll the last row clear of the floating tab bar.
             .padding(.bottom, 72)
             .frame(maxWidth: .infinity)
+        }
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 34 } action: { _, passed in
+            onTitlePassed(passed)
         }
     }
 
@@ -238,7 +245,7 @@ struct HomeView: View {
                         }
                     }
                     .navigationDestination(item: $openedDaySession) { session in
-                        SessionDetailView(session: session)
+                        RecordingPage(session: session)
                     }
             }
         }
@@ -429,7 +436,7 @@ struct HomeView: View {
         case .day:
             DayLogView { session in openedDaySession = session }
         case .wiki:
-            UserWikiScreen()
+            UserWikiScreen().padding(.horizontal, ArcaReading.margin)
         case .skills:
             SkillsView()
         case .shop:

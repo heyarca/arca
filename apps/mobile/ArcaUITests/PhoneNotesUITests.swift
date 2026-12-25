@@ -81,6 +81,8 @@ final class PhoneNotesUITests: XCTestCase {
         XCTAssertTrue(restored, "relaunch restores Memory → 메모")
         sleep(1)
         shot("6-relaunch-restores-memory-\(scheme)")
+        // The next test opens Memory where this one leaves it.
+        app.buttons["녹음"].tap()
         app.terminate()
     }
 

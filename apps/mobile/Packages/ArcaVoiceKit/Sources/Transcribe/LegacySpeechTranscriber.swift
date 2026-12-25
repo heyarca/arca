@@ -160,6 +160,7 @@ public struct LegacyFileTranscriber: FinalTranscriber {
             guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: framesPerWindow) else { break }
             try file.read(into: buffer, frameCount: framesPerWindow)
             guard buffer.frameLength > 0 else { break }
+            TranscriptionProgress.alive()
             let chunkURL = tempDir.appendingPathComponent("chunk-\(index).caf")
             let writer = try AVAudioFile(forWriting: chunkURL, settings: format.settings,
                                          commonFormat: format.commonFormat, interleaved: format.isInterleaved)

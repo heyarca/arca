@@ -12,9 +12,11 @@
   --mute: #5f636c;
   --faint: #5f636c;
   --link: #2a5fc4;
-  --userBubble: #ec9478;
+  --userBubble: #fa995e;
   --userInk: #101113;
-  --accent: #e8572a;
+  --accent: #ff6000;
+  /* The accent as small text: #ff6000 is only 3:1 on white. */
+  --accentText: var(--o1);
   --onAccent: #101113;
   --onAccentFilter: brightness(0);
   --agent: var(--accent);
@@ -25,8 +27,8 @@
   --primaryGlyph: var(--onAccent);
   --placeholder: var(--mute);
   --o1: #b8400c;
-  --ember: #e8590c;
-  --emberDeep: #e8590c;
+  --ember: #ff6000;
+  --emberDeep: #ff6000;
   --rec: #ff4a1c;
   --progressTrack: #dadce2;
   --paper: #fdfaf6;
@@ -88,7 +90,7 @@
     --control: #131414;
     --tabBar: #141415;
     --o1: #ff914e;
-    --ember: #ff7a2e;
+    --ember: #ff6000;
     --emberDeep: #ff6000;
     --progressTrack: #3c3e45;
   }
@@ -110,7 +112,7 @@
     --control: #131414;
     --tabBar: #141415;
     --o1: #ff914e;
-    --ember: #ff7a2e;
+    --ember: #ff6000;
     --emberDeep: #ff6000;
     --progressTrack: #3c3e45;
 }

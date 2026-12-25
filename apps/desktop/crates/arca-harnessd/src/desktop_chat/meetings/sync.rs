@@ -910,6 +910,7 @@ mod tests {
             who: "Alex".into(),
             what: "Review minutes".into(),
             beneficiary: None,
+            due_segment: None,
             due: None,
             segment: 0,
             receipt: None,
@@ -982,7 +983,7 @@ mod tests {
             Some("Pacific/Kiritimati")
         );
         assert_eq!(s.brain().list_promises(None).unwrap().len(), 2);
-        let Json(output) = recording_tools::text(State(s.clone()), Path(original.id))
+        let Json(output) = recording_tools::text(State(s.clone()), Path(original.id), None)
             .await
             .unwrap();
         assert!(output["notes"]["promises"][0]["due"].is_null());

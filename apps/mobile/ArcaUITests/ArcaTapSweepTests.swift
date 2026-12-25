@@ -33,6 +33,7 @@ final class ArcaTapSweepTests: XCTestCase {
 
         tap(app.buttons["tab-library"])
         tap(app.staticTexts["Fictional synced audio meeting"])
+        tap(app.buttons["Transcript"])
         let play = app.buttons["Play"]
         XCTAssertTrue(play.waitForExistence(timeout: 8))
         XCTAssertFalse(play.isEnabled)
@@ -57,6 +58,7 @@ final class ArcaTapSweepTests: XCTestCase {
 
         tap(app.buttons["tab-library"])
         tap(app.staticTexts["Fictional incomplete audio meeting"])
+        tap(app.buttons["Transcript"])
         let play = app.buttons["Play"]
         XCTAssertTrue(play.waitForExistence(timeout: 8))
 
@@ -301,7 +303,7 @@ final class ArcaLibrarySearchUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No matching recordings"].exists)
     }
 
-    func testWarningChangesAfterSelectingCloudEngineInProfile() {
+    func testWarningChangesAfterSelectingTheBestEngineInSettings() {
         let app = warningFixture("engine")
         defer {
             app.terminate()
@@ -320,18 +322,22 @@ final class ArcaLibrarySearchUITests: XCTestCase {
         app.buttons["tab-chat"].tap()
         app.buttons["Conversations"].tap()
         app.buttons["drawer-settings"].tap()
-        let voice = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Your voice")).firstMatch
-        for _ in 0..<6 where !voice.isHittable { app.swipeUp() }
-        XCTAssertTrue(voice.isHittable)
-        voice.tap()
-        let picker = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Transcription engine")).firstMatch
-        XCTAssertTrue(picker.waitForExistence(timeout: 5))
-        picker.tap()
-        let cloud = app.buttons["Cloud (more accurate)"]
-        XCTAssertTrue(cloud.waitForExistence(timeout: 5))
-        cloud.tap()
-        let selectedCloud = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Cloud (more accurate)")).firstMatch
-        XCTAssertTrue(selectedCloud.exists)
+        let engine = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Note engine")).firstMatch
+        for _ in 0..<6 where !engine.isHittable { app.swipeUp() }
+        XCTAssertTrue(engine.isHittable)
+        engine.tap()
+        let best = app.buttons["note-engine-cloudDiarized"]
+        XCTAssertTrue(best.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["note-engine-localFree"].isSelected)
+        best.tap()
+        XCTAssertTrue(best.isSelected)
+        XCTAssertFalse(app.buttons["note-engine-localFree"].isSelected)
+        // Settings lies over the tabs.
+        app.navigationBars.buttons.firstMatch.tap()
+        let close = app.buttons["Close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
 
         app.buttons["tab-library"].tap()
         XCTAssertTrue(app.buttons["Rebuild all"].waitForExistence(timeout: 5))

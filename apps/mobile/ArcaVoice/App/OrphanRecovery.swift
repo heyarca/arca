@@ -54,6 +54,8 @@ enum OrphanRecovery {
                 // leaving it in `.recording` would show a live-looking row
                 // forever.
                 record.state = .failed
+                // The files it was going to write. They would pass for audio.
+                record.audioAssets.removeAll()
                 record.processingError = "저장 전에 앱이 꺼져서 이 녹음의 오디오가 남지 않았어요."
                 record.touch()
                 changed = true
@@ -85,6 +87,11 @@ enum OrphanRecovery {
                 source: files.contains(where: { $0.channel == .systemAudio }) ? .macMeeting : .voiceMemo,
                 directoryName: name,
                 createdAt: created)
+            // The choice made for it is beside the audio. Without one it was
+            // made under the current setting, which can't have changed while
+            // the app was gone.
+            record.onDeviceTranscriptionRaw = (CohereSelection.saved(in: SessionPaths.directory(for: name))
+                ?? EngineFactory.chosenLocalModel)?.rawValue
             attachAssets(files, to: record)
             record.state = .ready
             record.qualityPassPending = true
@@ -123,7 +130,9 @@ enum OrphanRecovery {
         let duration: TimeInterval
     }
 
-    /// Channel files big enough to be worth transcribing, one per channel.
+    /// Channel files with something in them, one per channel. A file that was
+    /// opened and never written to stays on disk, but it isn't a recording:
+    /// listing those as "복구된 녹음" is what jammed the line.
     /// Filenames come from `ChannelWriter`, which names each file after its
     /// channel: `.caf` while recording, `.m4a` once compacted. When both exist
     /// the CAF wins — it is only deleted after its m4a is safely recorded, so
@@ -137,7 +146,7 @@ enum OrphanRecovery {
             let ext = url.pathExtension.lowercased()
             guard ext == "m4a" || ext == AudioFinalizer.recordingExtension else { continue }
             let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            guard size >= minimumUsefulBytes else { continue }
+            guard size >= minimumUsefulBytes, !AudioFinalizer.isEmpty(url) else { continue }
             let channel = CaptureChannel(rawValue: url.deletingPathExtension().lastPathComponent) ?? .mixed
             if let existing = byChannel[channel], AudioFinalizer.isRecordingFile(existing) { continue }
             byChannel[channel] = url
