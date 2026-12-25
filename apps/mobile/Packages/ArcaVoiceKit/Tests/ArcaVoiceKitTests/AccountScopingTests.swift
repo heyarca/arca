@@ -24,6 +24,13 @@ import Testing
         #expect(KeychainStore.keychainAccount(for: .composio, accountId: "team1234") == "team1234.composio")
     }
 
+    /// A key that is missing here never reaches the phone, and nothing says so.
+    @Test func bundledKeysCoverEveryKeyExceptTheOneMadeOnTheDevice() {
+        #expect(Set(ArcaConfig.bundledKeyNames.values) == Set(ApiKeyKind.allCases).subtracting([.arcaDevice]))
+        #expect(ArcaConfig.bundledKeyNames["elevenLabs"] == .elevenLabs)
+        #expect(ArcaConfig.bundledKeyNames["githubToken"] == .github)
+    }
+
     @Test func accountDefaultsMapDefaultToLegacyKeyAndOthersToNamespacedKey() throws {
         let defaults = try temporaryDefaults()
 
