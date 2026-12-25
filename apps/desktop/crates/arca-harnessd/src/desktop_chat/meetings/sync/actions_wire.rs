@@ -33,7 +33,15 @@ fn identity(item: &Value) -> Value {
     json!([item["text"], item["assigneeName"], item["evidence"]])
 }
 
-fn native_id(m: &Meeting, p: &Promise, item: &Value) -> Uuid {
+/// The id under which the phone knows one of this Mac's own items.
+pub(in super::super) fn native_id(m: &Meeting, index: usize) -> Option<Uuid> {
+    id(project(m).get(index)?)
+}
+
+fn item_id(m: &Meeting, p: &Promise, item: &Value) -> Uuid {
+    if let Some(id) = p.action_id {
+        return id;
+    }
     match &p.receipt {
         Some(receipt) => Uuid::new_v5(&m.id, format!("brain-action:{receipt}").as_bytes()),
         None => Uuid::new_v5(
@@ -69,7 +77,7 @@ pub(super) fn project(m: &Meeting) -> Vec<Value> {
         .map(|p| {
             let mut item = json!({"text":p.what,"assigneeName":p.who,
             "evidence":m.segments.get(p.segment).map(|s|vec![s.start_ms as f64 / 1000.0])});
-            item["id"] = json!(native_id(m, p, &item));
+            item["id"] = json!(item_id(m, p, &item));
             if let Some(due) = p.due.as_deref() {
                 if notes::date_ok(due) {
                     set_day(&mut item, Some(due));
@@ -455,6 +463,7 @@ pub(super) fn effective(m: &Meeting, items: Vec<Value>) -> Vec<Promise> {
                     .and_then(|key| links.get(&key))
                     .map(|link| link.receipt.clone()),
                 beneficiary: original.and_then(|p| p.beneficiary.clone()),
+                action_id: None,
             })
         })
         .collect()

@@ -1,6 +1,8 @@
 export type MeetingPhase = "queued" | "downloading" | "transcribing" | "transcriptReady" | "writing" | "saving" | "complete" | "failed";
 export interface MeetingRow { people?: string[]; projects?: string[]; id: string; createdAt: number; phase: MeetingPhase; title: string | null; tldr: string | null; durationMs?: number; provider: string | null; model: string | null }
-export interface Commitment { receipt?: string | null; who: string; what: string; due: string | null; segment: number; beneficiary: string | null; unclearWhose?: boolean; ownerConfirmed?: boolean }
+export interface Commitment { receipt?: string | null; who: string; what: string; due: string | null; segment: number; beneficiary: string | null; unclearWhose?: boolean; ownerConfirmed?: boolean;
+  /** Who it is owed to by the ledger; null while nobody knows. */
+  to?: { id: string; name: string; me: boolean } | null }
 export interface LocalMeeting extends Pick<MeetingRow, "id" | "createdAt" | "phase" | "provider" | "model"> {
   deviceOnly?: boolean;
   participants?: { name: string; email: string | null; source: "calendar" | "transcript" | "legacy"; personId: string | null; confirmed?: boolean }[];
@@ -34,7 +36,11 @@ export type NoteProposal = {
   changes: { section: "summary" | "decision" | "topic"; index: number; before: string; after: string }[];
 };
 export type PersonRef = { name: string; email?: string | null };
-export type LocalDetail = { ownership?: OwnershipReceipt[]; meeting: LocalMeeting; localOnly?: boolean; downloaded: number; total: number; diagram?: DiagramSpec | null; diagramStale?: boolean; diagramNeedsDraw?: boolean; drawing?: boolean; snapshots?: MeetingSnapshot[]; speakers?: MeetingSpeakers | null; actionRevision?: string; noteModel?: MeetingModel | null; canResummarize?: boolean; canCorrectNotes?: boolean; noteCorrectionUndoable?: boolean; promiseStates?: Record<string, PromiseStateHead> };
+/** One numbered voice worth naming, while nobody else in the meeting is known. */
+export type VoiceQuestion = { speakerId: string; number: number | null; segment: number; quote: string; candidates: string[] };
+export type VoiceAnswer = { revision: string; speakerId: string } & ({ answer: "me" | "unknown" } | { answer: "named"; name: string });
+export type PromiseSide = { to: "me" | "nobody" } | { to: "person"; personId: string } | { to: "named"; personName: string };
+export type LocalDetail = { voiceQuestion?: VoiceQuestion | null; ownership?: OwnershipReceipt[]; meeting: LocalMeeting; localOnly?: boolean; downloaded: number; total: number; diagram?: DiagramSpec | null; diagramStale?: boolean; diagramNeedsDraw?: boolean; drawing?: boolean; snapshots?: MeetingSnapshot[]; speakers?: MeetingSpeakers | null; actionRevision?: string; noteModel?: MeetingModel | null; canResummarize?: boolean; canCorrectNotes?: boolean; noteCorrectionUndoable?: boolean; promiseStates?: Record<string, PromiseStateHead> };
 export type OwnershipReceipt = { id: string; promiseId: string; action: string; reason: string;
   /** The line it was heard in, when the recording kept it. */
   segment?: number; quote?: string };
@@ -134,6 +140,8 @@ export interface LocalMeetings {
   library?(query?: string): Promise<MeetingRow[]>;
   detail(id: string): Promise<LocalDetail>;
   answerOwnership?(id: string, input: OwnershipAnswer): Promise<boolean>;
+  answerVoice?(id: string, input: VoiceAnswer): Promise<boolean>;
+  choosePromiseSide?(id: string, input: { receipt: string; editId: string; /** Whoever the page showed, or null. */ expected: string | null } & PromiseSide): Promise<boolean>;
   /** Null if no local recording is playable. Independent of transcript and note status. */
   getAudio?(id: string, signal?: AbortSignal): Promise<LocalMeetingAudio | null>;
   /** Side-effect-free note and transcript read for the row context menu. */

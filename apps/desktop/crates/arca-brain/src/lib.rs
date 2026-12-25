@@ -90,5 +90,5 @@ pub use model::{
     TEMPERATURE_MIN_SAMPLES, TEMPERATURE_WINDOW_DAYS, WriteOutcome, rrf_fuse,
 };
 pub use notes::{NOTE_MAX_BYTES, Note, note_search_text, note_title};
-pub use reviews::ReviewCandidate;
+pub use reviews::{PromiseSides, ReviewCandidate};
 pub use store::{BrainStore, ChangeSubscription};

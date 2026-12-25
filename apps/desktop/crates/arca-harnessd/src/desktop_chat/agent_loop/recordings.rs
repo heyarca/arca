@@ -176,9 +176,15 @@ fn read(path: &Path, id: &str) -> Option<Arc<Recording>> {
     }
     let v: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     let mut recording = Recording::parse(id, &v)?;
+    // Being invited is not having met.
     #[cfg(target_os = "macos")]
-    if edited.is_some() {
-        let names = super::super::meetings::confirmed_names(&v, &speakers);
+    {
+        let names = edited.map(|_| super::super::meetings::confirmed_names(&v, &speakers));
+        let (there, names) = super::super::meetings::attended(&v, names.unwrap_or_default());
+        let mut there = there.into_iter();
+        recording
+            .participants
+            .retain(|_| there.next() != Some(false));
         recording
             .participants
             .extend(names.into_iter().map(|name| (None, name)));

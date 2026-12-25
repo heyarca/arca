@@ -37,6 +37,50 @@ pub(super) struct Participant {
     /// The owner corrected this row; imported evidence keeps its own source.
     #[serde(default)]
     pub(super) confirmed: bool,
+    /// Invited, and the transcript shows them taking part.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    heard: bool,
+}
+
+impl Participant {
+    /// There in the meeting. An invitation or an old list of names does not say so.
+    pub(super) fn attended(&self) -> bool {
+        self.confirmed || self.heard || matches!(self.source, Source::Transcript | Source::Typed)
+    }
+}
+
+/// Which rows of a saved meeting were there, and which of the names given to voices belong to none
+/// of them. "서연" who spoke is the invited "이서연". A name that fits several rows is nobody's.
+pub(in crate::desktop_chat) fn attended(
+    meeting: &Value,
+    mut named: Vec<String>,
+) -> (Vec<bool>, Vec<String>) {
+    let rows = meeting["participants"].as_array().into_iter().flatten();
+    let rows: Vec<_> = rows.map(|row| Participant::deserialize(row).ok()).collect();
+    let names: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            row.as_ref()
+                .map_or_else(String::new, |row| normalized(&row.name))
+        })
+        .collect();
+    let mut there: Vec<_> = rows
+        .iter()
+        .map(|row| row.as_ref().is_none_or(Participant::attended))
+        .collect();
+    named.retain(|name| {
+        let name = normalized(name);
+        let mut same: Vec<_> = (0..names.len()).filter(|&i| names[i] == name).collect();
+        if same.is_empty() {
+            let part = |i: &usize| notes::identity::same_person(&names[*i], &name);
+            same = (0..names.len()).filter(part).collect();
+        }
+        if let [only] = same.as_slice() {
+            there[*only] = true;
+        }
+        same.is_empty()
+    });
+    (there, named)
 }
 
 #[derive(Deserialize)]
@@ -218,6 +262,7 @@ fn merge(list: &mut Vec<Participant>, name: &str, email: Option<&str>, source: S
         return;
     }
     let key = normalized(name);
+    let shared = list.iter().filter(|p| normalized(&p.name) == key).count() > 1;
     let found = list.iter_mut().find(|p| match (email, p.email.as_deref()) {
         (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
         (Some(_), None) if p.confirmed => false,
@@ -229,6 +274,8 @@ fn merge(list: &mut Vec<Participant>, name: &str, email: Option<&str>, source: S
         }
     });
     if let Some(p) = found {
+        // Two guests with one name: the transcript does not say which of them came.
+        p.heard |= source == Source::Transcript && p.source == Source::Calendar && !shared;
         if p.email.is_none() && !p.confirmed && email.is_some() {
             p.email = email.map(str::to_owned);
             p.email_origin = Some(source);
@@ -243,6 +290,7 @@ fn merge(list: &mut Vec<Participant>, name: &str, email: Option<&str>, source: S
             roster_id: None,
             email_origin: email.map(|_| source),
             confirmed: false,
+            heard: false,
         });
     }
 }
@@ -319,6 +367,16 @@ pub(super) struct UserOverrides {
 }
 
 impl Identity {
+    /// Another name is another person, unless it has the same address or completes the name.
+    fn replaced_by(&self, to: &Self) -> bool {
+        let same_address = self
+            .email
+            .as_deref()
+            .zip(to.email.as_deref())
+            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+        let (old, new) = (normalized(&self.name), normalized(&to.name));
+        !same_address && !notes::identity::same_person(&old, &new)
+    }
     fn of(row: &Participant) -> Self {
         Self {
             name: row.name.clone(),
@@ -534,6 +592,7 @@ pub(super) fn apply_replica(
             person_id: None,
             email_origin: Some(email_origin),
             confirmed: value["confirmed"].as_bool().unwrap_or(false),
+            heard: false,
         };
         let id = row_id(m.id, &row);
         if !ids.insert(id) {
@@ -541,9 +600,10 @@ pub(super) fn apply_replica(
         }
         row.roster_id = Some(id);
         if let Some(old) = old_rows.iter().find(|old| row_id(m.id, old) == id) {
-            row.person_id = old.person_id.clone();
+            row.heard = old.heard;
             let from = Identity::of(old);
             let to = Identity::of(&row);
+            row.person_id = old.person_id.clone().filter(|_| !from.replaced_by(&to));
             row.confirmed |= old.confirmed || from != to;
             if local_author && from != to {
                 remember_edit(&mut overrides, &from, to, row.email_origin);
@@ -636,8 +696,12 @@ fn fold(list: &mut Vec<Participant>) {
                 && kept_row.email.as_deref().map(str::to_lowercase)
                     == row.email.as_deref().map(str::to_lowercase)
         }) {
-            Some(same) if same.person_id.is_none() => same.person_id = row.person_id,
-            Some(_) => {}
+            Some(same) => {
+                same.heard |= row.heard;
+                if same.person_id.is_none() {
+                    same.person_id = row.person_id;
+                }
+            }
             None => kept.push(row),
         }
     }
@@ -770,6 +834,9 @@ async fn roster(
         };
         remember_edit(&mut overrides, &captured, to.clone(), email_origin);
         row.roster_id = Some(row_id(id, row));
+        if captured.replaced_by(&to) {
+            row.person_id = None;
+        }
         row.name = to.name;
         row.email = to.email;
         row.email_origin = email_origin;
@@ -777,6 +844,7 @@ async fn roster(
         fold(list);
     }
     save_overrides(&s, id, &overrides)?;
+    counterparts::settle(&s, &mut m)?;
     s.save(&m)?;
     Ok(Json(m.participants.unwrap_or_default()))
 }
@@ -837,6 +905,7 @@ mod tests {
             roster_id: None,
             email_origin: None,
             confirmed: false,
+            heard: false,
         }
     }
 
@@ -849,6 +918,7 @@ mod tests {
             roster_id: None,
             email_origin: None,
             confirmed: false,
+            heard: false,
         }
     }
 
@@ -1074,6 +1144,7 @@ mod tests {
             roster_id: None,
             email_origin: None,
             confirmed: false,
+            heard: false,
         }]);
         s.save(&m).unwrap();
         let _ = remove(
@@ -1095,6 +1166,7 @@ mod tests {
             roster_id: None,
             email_origin: None,
             confirmed: false,
+            heard: false,
         }]);
         let overrides = load_overrides(&s, m.id).unwrap();
         apply_user_overrides(&mut regenerated, &overrides);

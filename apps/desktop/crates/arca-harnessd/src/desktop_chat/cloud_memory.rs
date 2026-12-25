@@ -182,13 +182,11 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<(Records, BTreeSe
     let seq = db.current_seq()?;
     let signals = Signals::read(m, &names, &rows);
     let mut known = HashSet::new();
-    let mut hidden = HashSet::new();
     for r in &rows {
         let Some(ids) = signals.attended.get(&r.id) else {
             continue;
         };
         if r.device_only {
-            hidden.extend(ids.iter().cloned());
             continue;
         }
         known.extend(ids.iter().cloned());
@@ -357,8 +355,8 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<(Records, BTreeSe
         }
         let episodes = db.entity_episodes(&e.id, -1)?;
         let mut seen = e.id == m.owner || known.contains(&e.id) || episodes.iter().any(allowed);
-        let mut sourced = hidden.contains(&e.id) || !episodes.is_empty();
         let mut waits = episodes.iter().any(lost);
+        let mut sourced = !episodes.is_empty();
         let mut aliases = BTreeSet::new();
         for a in db.list_aliases(&e.id)? {
             if a.valid_to.is_some() {
@@ -376,8 +374,11 @@ pub(super) fn project(state: &Path, b: &BriefingApp) -> Result<(Records, BTreeSe
                 aliases.insert(name);
             }
         }
-        if sourced && !seen {
-            if waits {
+        // A page alone does not say where its name came from. It can be all that is left of a
+        // recording that stays on this Mac.
+        if !seen {
+            // Only a recording that cannot be read right now may still know them.
+            if waits || !sourced && !unread.is_empty() {
                 kept.insert(format!("person:{}", e.id));
             }
             continue;

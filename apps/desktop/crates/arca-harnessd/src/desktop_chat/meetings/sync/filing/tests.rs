@@ -647,3 +647,246 @@ async fn a_second_voice_reopens_only_automatic_phone_ownership() {
         s.chat.memory.owner
     );
 }
+
+fn promisor(s: &MeetingsApp, action: &str) -> String {
+    let rows = s.brain().list_promises(None).unwrap();
+    let p = rows.iter().find(|p| p.action == action).unwrap();
+    s.brain().get_entity(&p.promisor_id).unwrap().display_name
+}
+
+fn name_line(s: &MeetingsApp, id: Uuid, line: usize, name: &str) {
+    let m = s.get(id).unwrap();
+    let view = json!(speakers::detail(s, &m).unwrap());
+    let voice = view["turns"][line]["id"].as_str().unwrap().to_owned();
+    let revision = view["revision"].as_str().unwrap();
+    speakers::name_voice(s, id, revision, voice, Some(name)).unwrap();
+}
+
+/// Recorded on this Mac: Hana came, and the second voice promised something that waits for a name.
+fn recorded_here(s: &MeetingsApp) -> Meeting {
+    assert!(s.brain().list_promises(None).unwrap().is_empty());
+    recorded_here_again(s)
+}
+
+fn recorded_here_again(s: &MeetingsApp) -> Meeting {
+    let mut m = crate::desktop_chat::meetings::tests::fixture(s);
+    m.phase = Phase::Complete;
+    m.segments.push(Segment {
+        start_ms: 5000,
+        end_ms: 8000,
+        channel: None,
+        text: "I will book the room.".into(),
+    });
+    let hana = json!({"name":"Hana","email":"hana@example.com","source":"calendar",
+        "personId":null,"heard":true});
+    m.participants = serde_json::from_value(json!([hana])).unwrap();
+    let p = &mut m.notes.as_mut().unwrap().promises[0];
+    (p.who, p.what, p.segment) = ("Speaker 2".into(), "Book the room".into(), 1);
+    (p.beneficiary, p.due) = (None, None);
+    speakers::set_voices(s, &m, &[1, 2]);
+    notes::persist(s, &mut m).unwrap();
+    s.save(&m).unwrap();
+    m
+}
+
+async fn on_the_phone(s: &MeetingsApp, m: &Meeting) -> Value {
+    let rows = request(s, json!({"op":"list"})).await["rows"].clone();
+    let uid = m.id.to_string().to_uppercase();
+    let row = rows.as_array().unwrap().iter().find(|r| r["uid"] == uid);
+    get(s, row.unwrap()).await
+}
+
+#[tokio::test]
+async fn an_item_the_phone_removed_or_gave_away_is_not_filed_later() {
+    let (s, _dir) = mac().await;
+    let m = recorded_here(&s);
+    let wire = on_the_phone(&s, &m).await;
+    put(&s, &with(wire, &[])).await;
+    name_line(&s, m.id, 1, "Noah");
+    assert!(s.brain().list_promises(None).unwrap().is_empty());
+
+    let m = recorded_here(&s);
+    let wire = on_the_phone(&s, &m).await;
+    let mut given = sent(&wire);
+    given[0]["assigneeName"] = json!("Dora");
+    put(&s, &with(wire, &given)).await;
+    name_line(&s, m.id, 1, "Noah");
+    assert!(s.brain().list_promises(None).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_participant_replaced_on_the_phone_is_another_person() {
+    let (s, _dir) = mac().await;
+    let m = recorded_here(&s);
+    name_line(&s, m.id, 0, "박민성");
+    name_line(&s, m.id, 1, "박민성");
+    let to = |s: &MeetingsApp| {
+        let m = s.get(m.id).unwrap();
+        let row = &m.participants.as_ref().unwrap()[0];
+        (row.name.clone(), row.person_id.is_some())
+    };
+    assert_eq!(to(&s), ("Hana".into(), true));
+    let mut wire = on_the_phone(&s, &m).await;
+    wire["participants"][0]["name"] = json!("Sora");
+    wire["participants"][0]["email"] = json!("sora@example.com");
+    put(&s, &wire).await;
+    assert_eq!(to(&s), ("Sora".into(), false));
+}
+
+#[tokio::test]
+async fn a_promise_follows_its_words_when_the_transcript_is_written_anew() {
+    let (s, _dir) = mac().await;
+    let m = recorded_here(&s);
+    name_line(&s, m.id, 1, "Noah");
+    let mut wire = on_the_phone(&s, &m).await;
+    let line = |text: &str, start: f64| {
+        json!({"text":text,"start":start,"end":start + 0.9,
+        "channelRaw":"mixed","isFinal":true})
+    };
+    let segments = [
+        line("Hello there.", 0.0),
+        line("Morning.", 1.0),
+        line("I will book the room.", 5.2),
+    ];
+    wire["segments"] = json!(segments);
+    put(&s, &wire).await;
+    let cited = |s: &MeetingsApp| s.get(m.id).unwrap().notes.unwrap().promises[0].segment;
+    assert_eq!(cited(&s), 2);
+    // Its words are gone: it points nowhere, and no other line decides whose it is.
+    let mut wire = on_the_phone(&s, &m).await;
+    wire["segments"] = json!([
+        line("Hello there.", 0.0),
+        line("Good morning.", 1.0),
+        line("Bye.", 5.2)
+    ]);
+    put(&s, &wire).await;
+    assert!(cited(&s) > 2);
+    name_line(&s, m.id, 0, "Dora");
+    assert_ne!(promisor(&s, "Book the room"), "Dora");
+}
+
+fn parties(s: &MeetingsApp, action: &str) -> (String, String) {
+    let rows = s.brain().list_promises(None).unwrap();
+    let p = rows.iter().find(|p| p.action == action).unwrap();
+    let name = |id: &str| s.brain().get_entity(id).unwrap().display_name;
+    (name(&p.promisor_id), name(&p.beneficiary_id))
+}
+
+#[tokio::test]
+async fn names_never_move_a_promise_of_a_phone_recording_and_the_owner_can_choose() {
+    let (s, _dir) = mac().await;
+    let wire = recording(0, &items());
+    let shown = put(&s, &wire).await;
+    let id = Uuid::parse_str(wire["uid"].as_str().unwrap()).unwrap();
+    let before = parties(&s, "견적서 보내기");
+    name_line(&s, id, 0, "지수");
+    name_line(&s, id, 1, "Dora");
+    assert_eq!(parties(&s, "견적서 보내기"), before);
+    assert_eq!(counterparts::question(&s, &s.get(id).unwrap()), Value::Null);
+    let rows = s.brain().list_promises(None).unwrap();
+    let receipt = &rows
+        .iter()
+        .find(|p| p.action == "견적서 보내기")
+        .unwrap()
+        .id;
+    let to =
+        json!({"receipt":receipt,"editId":"a","expected":null,"to":"named","personName":"김대표"});
+    let to = Json(serde_json::from_value(to).unwrap());
+    let _ = counterparts::choose(State(s.clone()), Path(id), None, to)
+        .await
+        .unwrap();
+    put(&s, &shown).await;
+    assert_eq!(parties(&s, "견적서 보내기"), (before.0, "김대표".into()));
+}
+
+#[tokio::test]
+async fn a_name_from_the_phone_takes_a_guess_back_and_decides_nothing() {
+    let (s, _dir) = mac().await;
+    let m = recorded_here(&s);
+    name_line(&s, m.id, 0, "박민성");
+    name_line(&s, m.id, 1, "Hana");
+    assert_eq!(parties(&s, "Book the room"), ("Hana".into(), "Me".into()));
+    // Coming back as it was sent is not a new name.
+    let mut wire = on_the_phone(&s, &m).await;
+    wire["title"] = json!("Another title");
+    put(&s, &wire).await;
+    assert_eq!(parties(&s, "Book the room"), ("Hana".into(), "Me".into()));
+    let mut wire = on_the_phone(&s, &m).await;
+    wire["segments"][1]["speakerName"] = json!("Dora");
+    put(&s, &wire).await;
+    assert_eq!(parties(&s, "Book the room").0, "Unassigned");
+    let open = s.brain().list_open_reviews(Some(ownership::KIND)).unwrap();
+    assert_eq!(open.len(), 1);
+    // Said again here, it counts.
+    name_line(&s, m.id, 1, "Hana");
+    assert_eq!(parties(&s, "Book the room"), ("Hana".into(), "Me".into()));
+}
+
+#[tokio::test]
+async fn an_item_is_filed_as_the_phone_shows_it_now() {
+    let (s, _dir) = mac().await;
+    let m = recorded_here(&s);
+    let wire = on_the_phone(&s, &m).await;
+    let mut edited = sent(&wire);
+    edited[0]["text"] = json!("Book the big room");
+    edited[0]["dueDay"] = json!("2027-03-21");
+    put(&s, &with(wire, &edited)).await;
+    name_line(&s, m.id, 1, "Noah");
+    let rows = s.brain().list_promises(None).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].due_local_date.as_deref(), Some("2027-03-21"));
+    assert_eq!(parties(&s, "Book the big room").0, "Noah");
+    let shown = sent(&on_the_phone(&s, &m).await);
+    assert_eq!((shown.len(), &shown[0]["id"]), (1, &edited[0]["id"]));
+
+    // Given to somebody with a longer name, or to two people.
+    for (who, voice) in [("Noah Kim", "Noah"), ("박민성, 지수", "박민성")] {
+        let m = recorded_here_again(&s);
+        let wire = on_the_phone(&s, &m).await;
+        let mut given = sent(&wire);
+        given[0]["assigneeName"] = json!(who);
+        put(&s, &with(wire, &given)).await;
+        name_line(&s, m.id, 1, voice);
+        assert_eq!(s.brain().list_promises(None).unwrap().len(), 1, "{who}");
+    }
+
+    // Given to the other numbered voice: the line it cites is no longer its owner's.
+    let m = recorded_here_again(&s);
+    let wire = on_the_phone(&s, &m).await;
+    let mut moved = sent(&wire);
+    moved[0]["assigneeName"] = json!("Speaker 1");
+    put(&s, &with(wire, &moved)).await;
+    name_line(&s, m.id, 1, "Noah");
+    assert_eq!(s.brain().list_promises(None).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_citation_survives_new_times_and_never_moves_to_a_twin() {
+    let (s, _dir) = mac().await;
+    let m = recorded_here(&s);
+    let mut wire = on_the_phone(&s, &m).await;
+    let id = sent(&wire)[0]["id"].clone();
+    wire["segments"][1]["start"] = json!(5.2);
+    let shown = put(&s, &wire).await;
+    assert_eq!(sent(&shown)[0]["id"], id);
+    // A line with another time has no voice until the voices are told apart again.
+    name_line(&s, m.id, 1, "Noah");
+    assert!(s.brain().list_promises(None).unwrap().is_empty());
+    speakers::set_voices(&s, &s.get(m.id).unwrap(), &[1, 2]);
+    name_line(&s, m.id, 1, "Noah");
+    assert_eq!(parties(&s, "Book the room").0, "Noah");
+
+    let mut m = recorded_here_again(&s);
+    let twin = Segment {
+        start_ms: 9000,
+        end_ms: 9900,
+        ..m.segments[1].clone()
+    };
+    m.segments.push(twin);
+    speakers::set_voices(&s, &m, &[1, 2, 1]);
+    s.save(&m).unwrap();
+    let mut wire = on_the_phone(&s, &m).await;
+    wire["segments"][1]["text"] = json!("I look at the room.");
+    put(&s, &wire).await;
+    assert!(s.get(m.id).unwrap().notes.unwrap().promises[0].segment > 2);
+}

@@ -2,7 +2,7 @@ use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 
-mod actions_wire;
+pub(super) mod actions_wire;
 pub(super) mod filing;
 
 const CHUNK: usize = 96 * 1024;
@@ -294,6 +294,52 @@ fn migrate_legacy_topics(m: &Meeting, wire: &mut Value) {
     }
 }
 
+/// A citation is a place in the transcript. When that is written anew it follows its words, or
+/// points nowhere. The phone keeps knowing the item by the same id.
+fn follow_citations(m: &mut Meeting, old: &[Segment], ids: &[Option<Uuid>]) {
+    const NOWHERE: usize = u32::MAX as usize;
+    let segments = &m.segments;
+    let places = |lines: &[Segment], text: &str| -> Vec<usize> {
+        (0..lines.len())
+            .filter(|&i| lines[i].text == text)
+            .collect()
+    };
+    let follow = |at: usize| {
+        let Some(line) = old.get(at) else { return at };
+        let (before, after) = (places(old, &line.text), places(segments, &line.text));
+        // Said twice and now once: nobody knows which one is left.
+        let which = before.iter().position(|i| *i == at);
+        let same = which.filter(|_| before.len() == after.len());
+        same.map_or(NOWHERE, |which| after[which])
+    };
+    for p in m.notes.iter_mut().flat_map(|n| &mut n.promises) {
+        p.segment = follow(p.segment);
+        p.due_segment = p.due_segment.map(follow).filter(|at| *at != NOWHERE);
+    }
+    let now: Vec<_> = (0..ids.len())
+        .map(|i| actions_wire::native_id(m, i))
+        .collect();
+    let promises = m.notes.iter_mut().flat_map(|n| &mut n.promises);
+    for (p, (id, now)) in promises.zip(ids.iter().zip(now)) {
+        if *id != now {
+            p.action_id = *id;
+        }
+    }
+}
+
+/// The to-dos as both devices show them.
+pub(super) fn items(m: &Meeting) -> Vec<Value> {
+    document_actions(m)
+}
+
+/// One of this Mac's own items among them, unless the phone removed it.
+pub(super) fn item<'a>(items: &'a [Value], m: &Meeting, index: usize) -> Option<&'a Value> {
+    let id = actions_wire::native_id(m, index);
+    items
+        .iter()
+        .find(|item| id.is_some() && actions_wire::id(item) == id)
+}
+
 fn document_actions(m: &Meeting) -> Vec<Value> {
     let original = actions_wire::project(m);
     let Some(replica) = &m.relay else {
@@ -506,6 +552,11 @@ fn apply(
     let changed = |k: &str| fresh || prev.get(k) != wire.get(k);
     let speaker_edits = if changed("segments") {
         let labels = speakers::apply_wire_labels(s, &m, &wire, &prev)?;
+        let promises = m.notes.as_ref().map_or(0, |n| n.promises.len());
+        let ids: Vec<_> = (0..promises)
+            .map(|i| actions_wire::native_id(&m, i))
+            .collect();
+        let old = std::mem::take(&mut m.segments);
         m.segments = r
             .segments
             .into_iter()
@@ -516,6 +567,7 @@ fn apply(
                 channel: Some(s.channel),
             })
             .collect();
+        follow_citations(&mut m, &old, &ids);
         labels
     } else {
         None
@@ -589,6 +641,10 @@ fn apply(
         replica.projection = projection;
     }
     filing::file(s, &mut m)?;
+    // The phone may have changed who was there, or what a voice is called.
+    if locally_authored(&m) {
+        counterparts::settle(s, &mut m)?;
+    }
     fs::create_dir_all(s.folder(id))?;
     s.save(&m)?;
     Ok(m)
@@ -914,6 +970,7 @@ mod tests {
             due: None,
             segment: 0,
             receipt: None,
+            action_id: None,
         });
         notes::persist(&s, &mut original).unwrap();
         s.save(&original).unwrap();

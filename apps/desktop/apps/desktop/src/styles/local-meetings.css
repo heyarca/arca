@@ -253,4 +253,7 @@ article.meeting-document {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   margin: -4px 0 8px; padding: 0; border: 0; border-radius: 0; background: none; color: var(--mute); text-align: left; overflow-wrap: anywhere;
 }
+.ownership-question .voice-question { border-top: 0; padding-top: 0; }
+.voice-question .ownership-said { margin-top: 0; }
+.promise-to-people { display: flex; flex-wrap: wrap; gap: 6px; }
 .ownership-question .ownership-said:hover { background: none; color: var(--ink); text-decoration: underline; }

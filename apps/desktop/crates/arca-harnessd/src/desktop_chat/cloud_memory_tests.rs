@@ -247,12 +247,24 @@ async fn only_accepted_edits_rename_merge_and_delete_survive_a_lost_reply_or_che
 #[tokio::test]
 async fn restart_between_batches_and_another_account_starts_off() {
     let (dir, c, f) = fixture().await;
+    let store = &c.briefing.memory.store;
+    let named = promise(
+        &c.briefing.memory,
+        None,
+        "Call everybody",
+        None,
+        chat("Chat"),
+    );
     for i in 0..205 {
         let name = format!("Contact {i}");
-        c.briefing
-            .memory
-            .store
-            .create_entity(&brain::commit("contact", &name), EntityKind::Person, &name)
+        let commit = |kind: &str| brain::commit(kind, &name);
+        let person = store
+            .create_entity(&commit("contact"), EntityKind::Person, &name)
+            .unwrap()
+            .value;
+        let role = arca_brain::EventRole::Mentioned;
+        store
+            .link_event_entity(&commit("link"), &named.source_event_id, &person.id, role)
             .unwrap();
     }
     f.lock().unwrap().lose_batch = Some(2);
@@ -406,8 +418,13 @@ async fn a_recording_that_cannot_be_read_right_now_is_not_a_deleted_one() {
     std::fs::create_dir_all(&folder).unwrap();
     let from = json!({"meetingId":id});
     let p = promise(&c.briefing.memory, Some("Mira"), "Send agenda", None, from);
+    // Known from the list of who came, and from nothing else.
+    let commit = brain::commit("came", "Otto");
+    let store = &c.briefing.memory.store;
+    let otto = store.create_entity(&commit, EntityKind::Person, "Otto");
+    let otto = otto.unwrap().value.id;
     let saved = json!({"createdAt":1_000,"phase":"complete","notes":{"title":"Harbor","tldr":"x"},
-        "participants":[{"name":"Mira","personId":p.promisor_id}],"segments":[]});
+        "participants":[{"name":"Mira","personId":p.promisor_id},{"name":"Otto","personId":otto}],"segments":[]});
     let file = folder.join("meeting.json");
     save(&file, &saved).unwrap();
     start(&c).await;
@@ -415,6 +432,7 @@ async fn a_recording_that_cannot_be_read_right_now_is_not_a_deleted_one() {
         format!("promise:{}", p.id),
         format!("encounter:{id}"),
         format!("person:{}", p.promisor_id),
+        format!("person:{otto}"),
     ];
     let deleted = || {
         let f = f.lock().unwrap();
@@ -423,15 +441,15 @@ async fn a_recording_that_cannot_be_read_right_now_is_not_a_deleted_one() {
     std::fs::write(&file, "{").unwrap();
     let other = promise(&c.briefing.memory, None, "Buy milk", None, chat("Home"));
     c.tick().await.unwrap();
-    assert_eq!(deleted(), [false; 3]);
+    assert_eq!(deleted(), [false; 4]);
     let key = format!("promise:{}", other.id);
     assert!(f.lock().unwrap().rows[&key]["body"].is_object());
     save(&file, &saved).unwrap();
     c.tick().await.unwrap();
-    assert_eq!(deleted(), [false; 3]);
+    assert_eq!(deleted(), [false; 4]);
     std::fs::remove_dir_all(&folder).unwrap();
     c.tick().await.unwrap();
-    assert_eq!(deleted(), [true; 3]);
+    assert_eq!(deleted(), [true; 4]);
 }
 
 #[tokio::test]
@@ -526,6 +544,14 @@ async fn device_only_retracts_single_source_records_and_no_request_contains_raw_
             proof(&second.source_event_id),
         )
         .unwrap();
+    // All that is left of somebody named in a recording that stays here, once they were taken
+    // off it again.
+    let left = m
+        .store
+        .create_entity(&brain::commit("left", "Sora"), EntityKind::Person, "Sora")
+        .unwrap()
+        .value
+        .id;
     // Said in a chat: it does not rest on the recording, whatever that one is called.
     let cross = promise(m, None, "Discuss Quiet harbor", None, chat("Chat"));
     let addressed = [
@@ -560,6 +586,7 @@ async fn device_only_retracts_single_source_records_and_no_request_contains_raw_
     save_meeting(true);
     c.tick().await.unwrap();
     let f = f.lock().unwrap();
+    assert!(!f.rows.contains_key(&format!("person:{left}")));
     for k in &keys {
         assert_eq!(f.rows[k]["deleted"], true, "{k}");
     }

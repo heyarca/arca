@@ -15,6 +15,7 @@ mod actions;
 mod auto_yes;
 mod capture;
 mod corrections;
+mod counterparts;
 mod device;
 mod diagram;
 mod draft;
@@ -28,6 +29,7 @@ mod notes;
 mod ownership;
 mod participants;
 use participants::Participant;
+pub(super) use participants::attended;
 mod promises;
 mod recording_tools;
 mod retention;
@@ -130,6 +132,9 @@ struct Promise {
     segment: usize,
     #[serde(default)]
     receipt: Option<String>,
+    /// The id the phone knows it by, where the receipt came later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    action_id: Option<Uuid>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Notes {
@@ -709,6 +714,8 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             "/v3/meetings/{id}/promises/due",
             post(promises::edit_due).layer(DefaultBodyLimit::max(1024)),
         )
+        .route("/v3/meetings/{id}/promises/to", post(counterparts::choose))
+        .route("/v3/meetings/{id}/voice", post(counterparts::answer_voice))
         .route("/v3/meetings/{id}/speakers/rename", post(speakers::rename))
         .route(
             "/v3/meetings/{id}/speakers/turn",
@@ -1013,6 +1020,9 @@ async fn detail(
     let mut detail = json!({"meeting":meeting,"localOnly":m.is_swift_import(),"downloaded":downloaded,"total":total,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":heads});
     if m.notes.is_some() {
         detail["ownership"] = ownership::project(&s, &heads, &mut detail["meeting"]);
+        if phone.is_none() {
+            detail["voiceQuestion"] = counterparts::question(&s, &m);
+        }
     }
     if phone.is_none() && !m.is_swift_import() && m.notes.is_some() {
         detail["summaryLength"] = json!(notes::length(&s));
@@ -1358,6 +1368,7 @@ mod tests {
                     due: Some("2026-12-04".into()),
                     segment: 0,
                     receipt: None,
+                    action_id: None,
                 }],
             }),
             transcription_ms: 10,
@@ -2580,6 +2591,7 @@ mod tests {
             due: None,
             segment: 1,
             receipt: None,
+            action_id: None,
         });
         s.save(&m).unwrap();
         notes::persist(&s, &mut m).unwrap();
@@ -2635,5 +2647,7 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod counterparts_tests;
 #[cfg(test)]
 mod ownership_tests;

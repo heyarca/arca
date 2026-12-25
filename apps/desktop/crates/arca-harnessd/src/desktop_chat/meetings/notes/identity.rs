@@ -129,7 +129,7 @@ fn conflicting_intro(line: &str, owner: &str) -> bool {
 
 /// People are asked for by a part of the name they introduced themselves with:
 /// "지훈" for "박지훈", "Daniel" for "Daniel Choi".
-fn same_person(a: &str, b: &str) -> bool {
+pub(in super::super) fn same_person(a: &str, b: &str) -> bool {
     let part = |full: &str, short: &str| {
         let hangul = full.chars().all(|c| ('가'..='힣').contains(&c));
         (hangul && full.chars().count() == 3 && short.chars().count() == 2 && full.ends_with(short))

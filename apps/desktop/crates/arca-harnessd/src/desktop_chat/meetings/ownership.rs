@@ -44,7 +44,7 @@ pub(super) async fn answer(
 ) -> super::Result<Json<bool>> {
     super::actions::local_only(phone)?;
     let _guard = s.worker.lock().await;
-    let m = s.get(id)?;
+    let mut m = s.get(id)?;
     if m.id != id {
         return Err(super::Failure("wrong recording"));
     }
@@ -134,6 +134,10 @@ pub(super) async fn answer(
     brain
         .answer_promise_reviews(&command, &ids, person_id.as_deref(), nobody.as_deref())
         .map_err(notes::brain_error)?;
+    // Knowing who owes it can also tell who it is owed to.
+    if super::counterparts::settle(&s, &mut m)? {
+        s.save(&m)?;
+    }
     Ok(Json(true))
 }
 
@@ -212,6 +216,7 @@ pub(super) fn project(
     let answers = Answers::read(s, heads);
     let reviews = s.brain().list_open_reviews(Some(KIND)).unwrap_or_default();
     let mut questions = vec![];
+    let said = meeting["segments"].as_array().map_or(0, Vec::len) as u64;
     for action in meeting["notes"]["promises"]
         .as_array_mut()
         .into_iter()
@@ -224,13 +229,26 @@ pub(super) fn project(
         let whose = answers.whose(&id);
         action["unclearWhose"] = json!(matches!(whose, Whose::Unclear));
         action["ownerConfirmed"] = json!(matches!(whose, Whose::Mine));
+        let to = heads
+            .get(&id)
+            .and_then(|head| person_page(s, &head.beneficiary));
+        action["to"] = json!(to.map(|page| {
+            let me = page.id == s.chat.memory.owner;
+            json!({"id": page.id, "name": page.display_name, "me": me})
+        }));
         if let Some(r) = reviews.iter().find(|r| r.target_id == id)
             && let Some(head) = heads.get(&id)
             && matches!(head.status.as_str(), "open" | "snoozed")
         {
             let question =
                 json!({"id":r.id,"promiseId":id,"reason":r.reason,"action":action["what"]});
-            questions.push((question, head.span.clone()));
+            let gone = action["segment"].as_u64().is_some_and(|at| at >= said);
+            let span = if gone {
+                SourceSpan::Record
+            } else {
+                head.span.clone()
+            };
+            questions.push((question, span));
         }
     }
     let lines = meeting["segments"].as_array();
@@ -247,6 +265,12 @@ pub(super) fn project(
         question
     });
     questions.collect()
+}
+
+/// The person behind one side of a promise. Nobody has a page of another kind.
+pub(super) fn person_page(s: &Meetings, id: &str) -> Option<arca_brain::Entity> {
+    let page = s.brain().get_entity(id).ok()?;
+    (page.kind == EntityKind::Person).then_some(page)
 }
 
 pub(super) fn names(s: &Meetings) -> Vec<String> {
