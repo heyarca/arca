@@ -640,6 +640,7 @@ enum FinalPassRunner {
             // transcript IS those live segments, promoted because nothing
             // could transcribe the audio. Rewriting them from themselves
             // would only relabel them as final, which they are not.
+            if let wordCheck = output.wordCheck { DebugTrace.log("words: \(wordCheck)") }
             if let attributionError = output.attributionError {
                 DebugTrace.log("speakers: \(attributionError) (named from the conversation: \(output.speakersAttributed))")
             }

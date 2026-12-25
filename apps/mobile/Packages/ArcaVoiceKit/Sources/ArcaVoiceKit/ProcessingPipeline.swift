@@ -45,6 +45,8 @@ public struct ProcessingPipeline: Sendable {
         public let droppedChannelCopies: Int
         /// Voices the microphone was split into; 0 when it was not split.
         public let micVoices: Int
+        /// What came of the parts that were hard to hear. Nil when there were none.
+        public let wordCheck: String?
         /// The cloud refused because this month's minutes are used up. Asking
         /// again uploads the audio again for the same answer.
         public let monthlyLimitReached: Bool
@@ -59,6 +61,7 @@ public struct ProcessingPipeline: Sendable {
                     attributionError: String? = nil,
                     droppedChannelCopies: Int = 0,
                     micVoices: Int = 0,
+                    wordCheck: String? = nil,
                     monthlyLimitReached: Bool = false) {
             self.transcript = transcript
             self.notes = notes
@@ -70,6 +73,7 @@ public struct ProcessingPipeline: Sendable {
             self.attributionError = attributionError
             self.droppedChannelCopies = droppedChannelCopies
             self.micVoices = micVoices
+            self.wordCheck = wordCheck
             self.monthlyLimitReached = monthlyLimitReached
         }
     }
@@ -85,7 +89,7 @@ public struct ProcessingPipeline: Sendable {
     /// One channel's result, so the merge step can tell a silent channel from a
     /// broken one instead of collapsing both into an empty array.
     private enum ChannelOutcome: Sendable {
-        case turns(CaptureChannel, [SpeakerTurn])
+        case turns(CaptureChannel, [SpeakerTurn], [SecondHearing])
         case noAudio(CaptureChannel)
         case failed(String, monthlyLimit: Bool)
     }
@@ -94,18 +98,23 @@ public struct ProcessingPipeline: Sendable {
     private let summarizer: (any Summarizer)?
     private let speakerAttributor: (any SpeakerAttributor)?
     private let speakerPass: MeetingSpeakerPass?
+    private let wordChecker: (any WordChecker)?
 
     /// - Parameter speakerPass: drops lines both channels heard, splits the
     ///   microphone by voice and reads the conversation for lines the sound got
     ///   wrong. `speakerAttributor` works from the conversation alone, for
     ///   recordings where no two voices were found.
+    /// - Parameter wordChecker: compares the microphone's transcript with what a
+    ///   second engine heard where the first one wasn't sure.
     public init(finalTranscriber: any FinalTranscriber, summarizer: (any Summarizer)?,
                 speakerAttributor: (any SpeakerAttributor)? = nil,
-                speakerPass: MeetingSpeakerPass? = nil) {
+                speakerPass: MeetingSpeakerPass? = nil,
+                wordChecker: (any WordChecker)? = nil) {
         self.finalTranscriber = finalTranscriber
         self.summarizer = summarizer
         self.speakerAttributor = speakerAttributor
         self.speakerPass = speakerPass
+        self.wordChecker = wordChecker
     }
 
     /// - Parameter speakerParticipants: Explicit attribution candidates when
@@ -156,7 +165,7 @@ public struct ProcessingPipeline: Sendable {
                             try await transcriber.transcribe(fileURL: url, channel: channel, hints: hints)
                         }
                         return .turns(channel, Self.turns(from: transcript, channel: channel,
-                                                          grouped: groupSegments))
+                                                          grouped: groupSegments), transcript.secondHearings)
                     } catch {
                         return .failed(error.localizedDescription,
                                        monthlyLimit: (error as? OpenAITranscriptionError)?.isMonthlyLimit == true)
@@ -173,13 +182,16 @@ public struct ProcessingPipeline: Sendable {
         // swallowed a genuine mic failure behind a dead-quiet system tap.
         var channelTurns: [CaptureChannel: [SpeakerTurn]] = [:]
         var channelErrors: [String] = []
+        var hearings: [SecondHearing] = []
         var monthlyLimitReached = false
         var transcribedChannels = 0
         for outcome in outcomes {
             switch outcome {
-            case .turns(let channel, let turns):
+            case .turns(let channel, let turns, let second):
                 transcribedChannels += 1
                 channelTurns[channel] = turns
+                // A call's other side arrives clean. The room is what's hard.
+                if channel == .microphone { hearings = second }
             case .noAudio:
                 break
             case .failed(let message, let monthlyLimit):
@@ -284,6 +296,15 @@ public struct ProcessingPipeline: Sendable {
             merged.turns = Self.grouped(merged.turns)
         }
 
+        // Last, because the voices are found by the times of the first words.
+        var wordCheck: String?
+        if source == .finalPass, let wordChecker, !hearings.isEmpty {
+            wordCheck = await check(&merged, against: hearings, with: wordChecker,
+                                    terms: Array(Set((speakerParticipants ?? []) + hints.vocabulary + hints.keyterms)).sorted(),
+                                    mayAdd: droppedCopies == 0)
+            try Task.checkCancellation()
+        }
+
         // A summary that fails must not take the transcript down with it: the
         // words are what was paid for and what the user came for. It used to
         // throw from here, the finished cloud transcript was dropped, and the
@@ -308,8 +329,31 @@ public struct ProcessingPipeline: Sendable {
                       channelErrors: channelErrors, transcriptSource: source,
                       speakersAttributed: attributed, summaryError: summaryError,
                       attributionError: attributionError,
-                      droppedChannelCopies: droppedCopies, micVoices: micVoices,
+                      droppedChannelCopies: droppedCopies, micVoices: micVoices, wordCheck: wordCheck,
                       monthlyLimitReached: monthlyLimitReached)
+    }
+
+    /// Corrects the microphone's words. Without an answer they stay as they are.
+    /// - Returns: what came of it, for the trace log.
+    private func check(_ transcript: inout AttributedTranscript, against hearings: [SecondHearing],
+                       with checker: any WordChecker, terms: [String], mayAdd: Bool) async -> String {
+        let mic = transcript.turns.filter { $0.channel == .microphone }
+        let minutes = Int((hearings.reduce(0) { $0 + $1.end - $1.start } / 60).rounded())
+        // The notes wait for it. The slowest of 160 practice stretches took 50
+        // seconds, and an hour that is hard to hear has thirty.
+        let limit = 90 * (1 + minutes / 30)
+        do {
+            let check = try await withDeadline(seconds: limit) {
+                try await checker.check(mic, against: hearings, terms: terms, mayAdd: mayAdd)
+            }
+            guard !check.turns.isEmpty else { return "\(minutes) min heard twice, no usable answer" }
+            transcript.turns = Self.grouped((transcript.turns.filter { $0.channel != .microphone } + check.turns)
+                .enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }.map(\.element))
+            return "\(minutes) min heard twice, \(check.changed) lines changed, \(check.added) added, \(check.dropped) dropped"
+                + (check.failures.first.map { ", \(check.failures.count) stretches failed: \($0)" } ?? "")
+        } catch {
+            return "\(minutes) min heard twice, not compared: \(error)"
+        }
     }
 
     /// Like `TranscriptMerger.merge`, for channels already split by voice:

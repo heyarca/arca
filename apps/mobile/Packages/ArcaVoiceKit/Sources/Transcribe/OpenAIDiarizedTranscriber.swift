@@ -63,6 +63,15 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
     /// against 2.3 %: it writes English words in Hangul. ARCA Cloud picks its
     /// own (`ELEVENLABS_STT_MODEL`).
     static let scribeModel = "scribe_v3"
+    /// Listens again where v3 wasn't sure. In noisy rooms it hears more: 21.1
+    /// against 25.0 % of the words wrong in 11 English meetings.
+    static let secondScribeModel = "scribe_v2"
+    /// v3 says how sure it is of every word. A part is hard to hear when it
+    /// wasn't sure of this share: 46 of 52 five-minute parts of noisy or
+    /// crowded talk, and 1 of 10 of quiet talk (25 December 2026).
+    static let hardToHear = 0.07
+    /// The probability of a word under which v3 wasn't sure, as a logarithm.
+    static let unsureWord = -0.05
     /// The same for the spelling pass. ARCA Cloud takes 30 questions a minute.
     static let maxConcurrentCorrections = 6
     /// Last-resort language when the caller passes no hint. Whisper drifts into
@@ -76,7 +85,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
     static let retryDelays: [Duration] = [.seconds(2), .seconds(6), .seconds(15), .seconds(30)]
 
     private let apiKey: String
-    private let model: String
+    private var model: String
     private let endpoint: URL
     let auth: Auth
     let backend: Backend
@@ -88,6 +97,9 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
     private let loopFallback: (any FinalTranscriber)?
     /// Fixes the spelling of every chunk; nil leaves the words as they came.
     private let corrector: (any TranscriptCorrector)?
+    /// Whether to listen again where it was hard to hear. Only worth paying for
+    /// when a `WordChecker` compares the two.
+    private let listensTwice: Bool
     private let log: (@Sendable (String) -> Void)?
     /// Once ARCA Cloud has said that the month's minutes are used up, chunks
     /// from the cache still count; any other gets that answer without an upload.
@@ -105,6 +117,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         uploadResultCache: UploadResultCache = .shared,
         minutes: CloudMinutes = CloudMinutes(),
         corrector: (any TranscriptCorrector)? = nil,
+        listensTwice: Bool = false,
         log: (@Sendable (String) -> Void)? = nil
     ) {
         self.apiKey = apiKey
@@ -118,6 +131,8 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         self.uploadResultCache = uploadResultCache
         self.minutes = minutes
         self.corrector = corrector
+        // ARCA Cloud picks its own model and doesn't say how sure it was.
+        self.listensTwice = listensTwice && backend == .scribe && auth == .elevenLabsKey
         self.log = log
     }
 
@@ -155,6 +170,7 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         // are there, not when the last one is.
         var words = [Transcript?](repeating: nil, count: chunks.count)
         var corrected = [[Transcript.Segment]?](repeating: nil, count: chunks.count)
+        var second = [SecondHearing?](repeating: nil, count: chunks.count)
         try await withThrowingTaskGroup(of: Step.self) { group in
             var next = 0, uploading = 0, correcting = 0
             var asked = Set<Int>()
@@ -182,12 +198,19 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
                 case .words(let index, let transcript):
                     uploading -= 1
                     words[index] = transcript
+                    if isHardToHear(transcript) {
+                        group.addTask {
+                            .heardAgain(index, try await hearAgain(chunks[index], channel: channel, hints: hints))
+                        }
+                    }
                     TranscriptionProgress.report(file: fileURL,
                                                  done: heard.parts.count + words.count { $0 != nil },
                                                  total: heard.parts.count + chunks.count)
                 case .corrected(let index, let segments):
                     correcting -= 1
                     corrected[index] = segments
+                case .heardAgain(let index, let hearing):
+                    second[index] = hearing
                 }
             }
         }
@@ -198,12 +221,42 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         let languages = heard.parts.map(\.languageCode) + words.map { $0?.languageCode }
         return Transcript(channel: channel,
                           segments: heard.segments + chunks.indices.flatMap { corrected[$0] ?? words[$0]?.segments ?? [] },
-                          languageCode: languages.compactMap { $0 }.first { !$0.isEmpty })
+                          languageCode: languages.compactMap { $0 }.first { !$0.isEmpty },
+                          secondHearings: heard.parts.compactMap(\.second) + second.compactMap { $0 })
     }
 
     private enum Step: Sendable {
         case words(Int, Transcript)
         case corrected(Int, [Transcript.Segment])
+        case heardAgain(Int, SecondHearing?)
+    }
+
+    // MARK: - Listening again
+
+    /// Only the microphone: a call's other side arrives clean, and nobody
+    /// compares it.
+    private func isHardToHear(_ transcript: Transcript) -> Bool {
+        listensTwice && transcript.channel == .microphone && !transcript.segments.isEmpty && (transcript.doubt ?? 0) >= Self.hardToHear
+    }
+
+    /// The same chunk in the words of the older model. The transcript is there
+    /// without it, so a failure is only written down.
+    private func hearAgain(_ chunk: SpeechChunker.Chunk, channel: CaptureChannel,
+                           hints: TranscriptHints) async throws -> SecondHearing? {
+        var older = self
+        older.model = Self.secondScribeModel
+        do {
+            let transcript = try await older.transcribe(chunk, channel: channel, hints: hints, retries: [.seconds(2), .seconds(6)])
+            older.logAudio(channel, seconds: chunk.duration)
+            guard !transcript.segments.isEmpty else { return nil }
+            return SecondHearing(start: SpeechChunker.recordingTime(SpeechChunker.leadIn, in: chunk),
+                                 end: SpeechChunker.recordingTime(SpeechChunker.leadIn + chunk.duration, in: chunk),
+                                 segments: transcript.segments)
+        } catch {
+            try Task.checkCancellation()
+            log?("second hearing: failed, \(error.localizedDescription)")
+            return nil
+        }
     }
 
     /// The next finished part of a recording that is still running, transcribed
@@ -230,11 +283,13 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         logAudio(channel, seconds: chunk.duration)
         part.languageCode = transcript.languageCode
         part.segments = transcript.segments
+        async let second = isHardToHear(transcript) ? hearAgain(chunk, channel: channel, hints: hints) : nil
         if corrector != nil, !part.segments.isEmpty {
             let context = CorrectionContext(first: heard.parts.isEmpty ? part.segments : heard.segments,
                                             before: heard.segments)
             part.segments = try await correct(part.segments, context: context, hints: hints)
         }
+        part.second = try await second
         return part
     }
 
@@ -258,12 +313,12 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
     }
 
     /// One chunk's words, in recording time.
-    private func transcribe(_ chunk: SpeechChunker.Chunk, channel: CaptureChannel,
-                            hints: TranscriptHints) async throws -> Transcript {
+    private func transcribe(_ chunk: SpeechChunker.Chunk, channel: CaptureChannel, hints: TranscriptHints,
+                            retries: [Duration] = Self.retryDelays) async throws -> Transcript {
         let scribe = backend == .scribe
         var transcript: Transcript
         do {
-            transcript = try await withTransientRetry(delays: Self.retryDelays) {
+            transcript = try await withTransientRetry(delays: retries) {
                 try await transcribeSingle(fileURL: chunk.url, channel: channel,
                                            language: scribe ? nil : Self.resolvedLanguage(hints),
                                            prompt: scribe ? nil : Self.promptHint(hints),
@@ -653,6 +708,8 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
             var end: Double?
             var type: String?
             var speaker_id: String?
+            /// How sure the model is of the word: 0 is certain.
+            var logprob: Double?
         }
         var task: String?
         var language: String?
@@ -687,7 +744,15 @@ public struct OpenAIDiarizedTranscriber: FinalTranscriber {
         }
         if rejectLoops, isRepetitionLoop(segments) { throw OpenAITranscriptionError.repetitionLoop }
         return Transcript(channel: channel, segments: dropHallucinatedRepeats(segments),
-                          languageCode: decoded.language ?? decoded.language_code)
+                          languageCode: decoded.language ?? decoded.language_code,
+                          doubt: doubt(decoded.words ?? []))
+    }
+
+    /// The share of the words the model wasn't sure of.
+    static func doubt(_ words: [DiarizedResponse.Word]) -> Double? {
+        let sure = words.filter { $0.type == nil || $0.type == "word" }.compactMap(\.logprob)
+        guard !sure.isEmpty else { return nil }
+        return Double(sure.count { $0 < unsureWord }) / Double(sure.count)
     }
 
     /// Scribe's word list → segments, as `lib/transcription/scribe-segments.ts`
@@ -934,7 +999,8 @@ extension OpenAIDiarizedTranscriber {
     public static func cloudEngines(openAIKey: String?, elevenLabsKey: String?, inviteToken: String?,
                                     arcaCloudURL: URL, loopFallback: (any FinalTranscriber)? = nil,
                                     cacheAccountId: String? = nil, minutesUsedUp: Bool = false,
-                                    corrector: (any TranscriptCorrector)? = nil, urlSession: URLSession = .shared,
+                                    corrector: (any TranscriptCorrector)? = nil, listensTwice: Bool = false,
+                                    urlSession: URLSession = .shared,
                                     log: (@Sendable (String) -> Void)? = nil)
         -> (scribe: OpenAIDiarizedTranscriber?, whisper: OpenAIDiarizedTranscriber?) {
         func present(_ value: String?) -> String? { value?.isEmpty == false ? value : nil }
@@ -943,7 +1009,8 @@ extension OpenAIDiarizedTranscriber {
         if let key = present(elevenLabsKey) {
             scribe = OpenAIDiarizedTranscriber(apiKey: key, endpoint: elevenLabsURL, auth: .elevenLabsKey,
                                                backend: .scribe, urlSession: urlSession,
-                                               cacheAccountId: cacheAccountId, corrector: corrector, log: log)
+                                               cacheAccountId: cacheAccountId, corrector: corrector,
+                                               listensTwice: listensTwice, log: log)
         } else if let invite = present(inviteToken) {
             scribe = OpenAIDiarizedTranscriber(apiKey: invite, endpoint: arcaCloudURL, auth: .arcaCloud,
                                                backend: .scribe, urlSession: urlSession,

@@ -53,11 +53,33 @@ public struct Transcript: Sendable {
     public var channel: CaptureChannel
     public var segments: [Segment]
     public var languageCode: String?
+    /// How many of its words the engine itself wasn't sure of, 0 to 1. Nil when
+    /// it doesn't say.
+    public var doubt: Double?
+    /// The stretches that were hard to hear, as another engine heard them.
+    public var secondHearings: [SecondHearing]
 
-    public init(channel: CaptureChannel, segments: [Segment], languageCode: String? = nil) {
+    public init(channel: CaptureChannel, segments: [Segment], languageCode: String? = nil,
+                doubt: Double? = nil, secondHearings: [SecondHearing] = []) {
         self.channel = channel
         self.segments = segments
         self.languageCode = languageCode
+        self.doubt = doubt
+        self.secondHearings = secondHearings
+    }
+}
+
+/// One stretch of a recording in the words of a second engine.
+public struct SecondHearing: Sendable, Codable, Equatable {
+    public var start: TimeInterval
+    public var end: TimeInterval
+    /// In recording time.
+    public var segments: [Transcript.Segment]
+
+    public init(start: TimeInterval, end: TimeInterval, segments: [Transcript.Segment]) {
+        self.start = start
+        self.end = end
+        self.segments = segments
     }
 }
 

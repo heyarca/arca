@@ -25,7 +25,7 @@ enum TranscriptionEngine: String, CaseIterable, Identifiable, Sendable {
     /// One line for a list.
     var summary: String {
         switch self {
-        case .cloudDiarized: return L("가장 정확해요 · 1시간 녹음에 약 $1", "Most accurate · about $1 for an hour of recording")
+        case .cloudDiarized: return L("가장 정확해요 · 1시간 녹음에 약 $1, 시끄러우면 약 $2", "Most accurate · about $1 for an hour of recording, $2 if it's noisy")
         case .localFree: return L("이 iPhone 안에서만 · 0원", "Only on this iPhone · $0")
         }
     }
@@ -33,8 +33,8 @@ enum TranscriptionEngine: String, CaseIterable, Identifiable, Sendable {
     var detail: String {
         switch self {
         case .cloudDiarized:
-            return L("녹음하는 동안 소리를 나눠서 클라우드로 보내 받아 적어요. 누가 말했는지 확인하고 회의록을 쓰는 건 Claude가 해요. 내 키를 넣었으면 요금은 그 키로 나가요.",
-                     "While you record, the audio goes to the cloud in parts to be transcribed. Claude checks who said what and writes the notes. With your own keys, the cost is billed to them.")
+            return L("녹음하는 동안 소리를 나눠서 클라우드로 보내 받아 적어요. 알아듣기 어려운 부분은 한 번 더 들어요. 누가 말했는지 확인하고 회의록을 쓰는 건 Claude가 해요. 내 키를 넣었으면 요금은 그 키로 나가요.",
+                     "While you record, the audio goes to the cloud in parts to be transcribed. Parts that are hard to hear are transcribed twice. Claude checks who said what and writes the notes. With your own keys, the cost is billed to them.")
         case .localFree:
             return L("받아쓰기, 화자 구분, 회의록을 모두 이 iPhone이 해요. 인터넷이 없어도 되고 소리도 밖으로 나가지 않아요. 녹음이 끝나면 회의록이 나올 때까지 Arca를 열어 두세요. 닫으면 멈췄다가 다시 열 때 이어서 해요.",
                      "This iPhone makes the transcript, the speakers and the notes. It works offline, and no audio leaves it. After a recording, keep Arca open until the notes are there. If you close it, it stops and goes on when you open it again.")
@@ -135,7 +135,7 @@ enum EngineFactory {
             loopFallback: loopFallback,
             cacheAccountId: cacheAccountId,
             minutesUsedUp: CloudMonthlyLimit().isReached(),
-            corrector: corrector, urlSession: urlSession,
+            corrector: corrector, listensTwice: wordChecker(for: .cloudDiarized) != nil, urlSession: urlSession,
             log: { DebugTrace.log($0) })
     }
 
@@ -144,6 +144,14 @@ enum EngineFactory {
     static func speakerReader(for engine: TranscriptionEngine) -> (any SpeakerReader)? {
         guard engine == .cloudDiarized, let key = ArcaCloud.anthropicKey, !key.isEmpty else { return nil }
         return ClaudeSpeakerReader(apiKey: key)
+    }
+
+    /// Settles the words of the parts that were hard to hear. Without it, and
+    /// with the correction switched off, nothing is listened to twice.
+    static func wordChecker(for engine: TranscriptionEngine) -> (any WordChecker)? {
+        guard engine == .cloudDiarized, transcriptCorrectionEnabled,
+              let key = ArcaCloud.anthropicKey, !key.isEmpty else { return nil }
+        return ClaudeWordChecker(apiKey: key)
     }
 
     /// Works out who said what from the conversation alone, for a recording in
@@ -344,7 +352,8 @@ enum EngineFactory {
         return ProcessingPipeline(finalTranscriber: finalTranscriber,
                                   summarizer: writesNotes ? summarizer(for: engine) : nil,
                                   speakerAttributor: speakerAttributor(for: engine),
-                                  speakerPass: speakerPass(for: engine))
+                                  speakerPass: speakerPass(for: engine),
+                                  wordChecker: wordChecker(for: engine))
     }
 
     /// Cross-channel dedup plus on-device voice separation of the microphone,

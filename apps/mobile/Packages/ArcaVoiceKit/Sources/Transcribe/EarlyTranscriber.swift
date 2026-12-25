@@ -12,6 +12,8 @@ public struct HeardParts: Codable, Equatable, Sendable {
         /// In recording time, with the voices named as in every other part.
         public var segments: [Transcript.Segment]
         public var languageCode: String?
+        /// What the second engine heard, if this part was hard to hear.
+        public var second: SecondHearing?
     }
 
     public var parts: [Part] = []
