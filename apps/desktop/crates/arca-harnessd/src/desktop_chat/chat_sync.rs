@@ -260,12 +260,12 @@ pub(super) fn sidebar(state: &FsPath) -> Result<Vec<Value>> {
 }
 
 pub(super) fn has_engine_thread(state: &FsPath, id: &str) -> Result<bool> {
-    let path = state.join("engine/userdata/statev2.sqlite");
-    if !path.try_exists()? {
+    let Some(db) = saved::open(state)? else {
+        return Ok(false);
+    };
+    if !saved::has_table(&db, "orchestration_v2_projection_threads")? {
         return Ok(false);
     }
-    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(sql)?;
     db.query_row(
         "SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id=?1)",
         [id],
