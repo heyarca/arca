@@ -14,7 +14,7 @@ export function PhoneOffer({ signIn }: { signIn: ReturnType<typeof useSignIn> })
   const waiting = status === "starting" || status === "waiting" || status === "saving";
   return <div className="phone-offer" role="group" aria-label={t("phoneOfferTitle")}>
     <span>{t(waiting ? "phoneOfferWaiting" : "phoneOfferTitle")}</span>
-    {!waiting && <button type="button" className="button-pill" onClick={() => void signIn.start()}>{t("phoneOfferLink")}</button>}
+    {!waiting && <button type="button" className="text-button" onClick={() => void signIn.start()}>{t("phoneOfferLink")}</button>}
     <button type="button" className="icon-button subtle" aria-label={t("phoneOfferLater")} title={t("phoneOfferLater")}
       onClick={() => { setHidden(true); try { localStorage.setItem(DISMISSED, "1"); } catch { /* this session only */ } }}><Icon name="close" /></button>
   </div>;

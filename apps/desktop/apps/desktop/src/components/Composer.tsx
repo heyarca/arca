@@ -12,7 +12,7 @@ import { SeasonalEdge } from "./SeasonalEdge";
 /** Pasted text this long becomes a file (T3 folds long pastes the same way). */
 export const FOLD_PASTE_CHARS = 32 * 1024;
 
-export function Composer({ onSend, history, onStash, onToggleMode, initialDraft = "", disabled = false, followUp = false, clearOnSubmit = false, voiceDraft, leading, trailing, stop, attachments = [], onAttach, onRemoveAttachment, menu, onDraftChange, onDetachedDraft }: {
+export function Composer({ onSend, history, onStash, onToggleMode, initialDraft = "", disabled = false, followUp = false, clearOnSubmit = false, leading, trailing, stop, attachments = [], onAttach, onRemoveAttachment, menu, onDraftChange, onDetachedDraft }: {
   onSend: (text: string, queue?: boolean) => void | boolean | Promise<void | boolean>;
   /** Earlier prompts of this chat, oldest first; ↑ and ↓ step through them when the caret is at the edge. */
   history?: string[];
@@ -26,7 +26,6 @@ export function Composer({ onSend, history, onStash, onToggleMode, initialDraft 
   followUp?: boolean;
   clearOnSubmit?: boolean;
   disabled?: boolean;
-  voiceDraft?: string;
   /** Controls in the lower toolbar, before and after the flexible spacer. */
   leading?: ReactNode;
   trailing?: ReactNode;
@@ -41,7 +40,6 @@ export function Composer({ onSend, history, onStash, onToggleMode, initialDraft 
 }) {
   const { t } = useLanguage();
   const editor = useRef<HTMLTextAreaElement>(null);
-  const voiceEditor = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
   const editRevision = useRef(0);
   const commitFrame = useRef<number | null>(null);
@@ -89,8 +87,7 @@ export function Composer({ onSend, history, onStash, onToggleMode, initialDraft 
 
   useEffect(() => {
     if (editor.current) grow(editor.current);
-    if (voiceEditor.current) grow(voiceEditor.current);
-  }, [initialDraft, voiceDraft]);
+  }, [initialDraft]);
 
   function write(field: HTMLTextAreaElement, value: string, cursor: number) {
     editRevision.current++;
@@ -280,8 +277,7 @@ export function Composer({ onSend, history, onStash, onToggleMode, initialDraft 
       {open && <ComposerMenuList id={listId} items={suggestions.items} active={current} status={suggestions.status} truncated={suggestions.truncated}
         onHover={setActive} onPick={pick} />}
       <div className="composer-writing-row">
-        {voiceDraft !== undefined && <textarea ref={voiceEditor} aria-label={t("talkToArca")} value={voiceDraft} readOnly rows={1} placeholder={t("talkToArca")} />}
-        <textarea hidden={voiceDraft !== undefined} style={voiceDraft === undefined ? undefined : { display: "none" }}
+        <textarea
         ref={editor}
         aria-label={t("talkToArca")}
         placeholder={t("talkToArca")}
@@ -325,7 +321,7 @@ export function Composer({ onSend, history, onStash, onToggleMode, initialDraft 
         <div className="composer-tools-left">{leading}</div>
         <div className="composer-tools-right">{trailing}
           {stop && <button type="button" className="composer-stop-task" onClick={stop} title={t("chatStopTask")} aria-label={t("chatStopTask")}><Icon name="stop" /></button>}
-          {(!stop || followUp) && <button type="button" className="button primary send-button" disabled={disabled || voiceDraft !== undefined || !canSend} onClick={() => send()} title={followUp ? t("queueShortcut") : t("send")}>
+          {(!stop || followUp) && <button type="button" className="button primary send-button" disabled={disabled || !canSend} onClick={() => send()} title={followUp ? t("queueShortcut") : t("send")}>
             <Icon name="arrow" /><span className="visually-hidden">{t("send")}</span>
           </button>}
         </div>

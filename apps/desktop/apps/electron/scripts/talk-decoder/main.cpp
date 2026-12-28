@@ -1,5 +1,6 @@
 // Private stdin/stdout pipes from the desktop daemon. Each request is a byte
 // count followed by mono 16 kHz PCM16. EOF releases the Metal/model context.
+// Usage: talk-decoder MODEL [LANGUAGE]. Without a language each request detects its own.
 #include "whisper.h"
 #include "json.hpp"
 #include <cstdint>
@@ -11,14 +12,16 @@
 #include <vector>
 
 int main(int argc, char **argv) {
-    if (argc != 2) return 1;
+    if (argc < 2 || argc > 3) return 1;
+    const char *language = argc == 3 ? argv[2] : "auto";
+    if (argc == 3 && whisper_lang_id(language) < 0) return 1;
     // ggml otherwise wakes a Metal residency thread every 5 ms between requests.
     setenv("GGML_METAL_NO_RESIDENCY", "1", 1);
     std::unique_ptr<whisper_context, decltype(&whisper_free)> ctx(
         whisper_init_from_file_with_params(argv[1], whisper_context_default_params()), whisper_free);
     if (!ctx) return 1;
     auto params = whisper_full_default_params(WHISPER_SAMPLING_BEAM_SEARCH);
-    params.language = "auto";
+    params.language = language;
     params.no_context = true;
     params.print_progress = params.print_realtime = params.print_timestamps = false;
     params.n_threads = 2;

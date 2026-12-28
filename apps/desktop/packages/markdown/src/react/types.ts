@@ -25,7 +25,7 @@ export interface RenderHooks {
   readonly lang?: string;
   readonly onCopyCode?: (payload: string) => void | Promise<void>;
   readonly onOpenLink?: (url: string, kind: ExternalMarkdownLink["kind"]) => void | Promise<void>;
-  /** Opens a Markdown file link (and a backticked `.md` path). Without it those stay plain text. */
+  /** Opens a Markdown file link (and a backticked `.md` path); in a chat, a link to any file by its full path too. Without it those stay plain text. */
   readonly onOpenFile?: (path: string) => void;
   /** Resolves an image destination to a loadable URL; null or absent keeps the alt text. */
   readonly resolveImage?: (src: string) => string | null;

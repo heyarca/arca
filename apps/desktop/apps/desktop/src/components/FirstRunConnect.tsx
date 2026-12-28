@@ -66,7 +66,7 @@ export type AiStatus = {
   login: ProviderLogin;
 };
 
-/** Whether this Mac has an AI that can chat. Polls only while it has none, and only while visible. */
+/** Whether this Mac has an AI that can chat. Polls only until it has one, and only while visible. */
 export function useAiStatus(data: DesktopData): AiStatus {
   const [providers, setProviders] = useState<ChatProvider[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -76,6 +76,8 @@ export function useAiStatus(data: DesktopData): AiStatus {
     try { setProviders(await list(background ? { background } : undefined)); setFailed(false); } catch { setFailed(true); }
   }, [list]);
   const anyReady = providers?.some(canChat) ?? false;
+  // Signed in, but the engine has not said yet whether that is a subscription.
+  const settled = anyReady && !providers?.some(p => canChat(p) && p.state === "checking");
   // A read that fails right after launch is the engine still starting, not "no AI": stay quiet and
   // keep retrying (below) until the engine has had PATIENCE_MS to answer.
   const [grace, setGrace] = useState(true);
@@ -85,9 +87,9 @@ export function useAiStatus(data: DesktopData): AiStatus {
     const again = () => void read();
     window.addEventListener("focus", again);
     window.addEventListener("arca:providers-changed", again);
-    const stop = anyReady ? undefined : pollWhileVisible(() => void read(true), LIST_MS, false);
+    const stop = settled ? undefined : pollWhileVisible(() => void read(true), LIST_MS, false);
     return () => { stop?.(); window.removeEventListener("focus", again); window.removeEventListener("arca:providers-changed", again); };
-  }, [read, anyReady]);
+  }, [read, settled]);
   const probing = useRef(false);
   const recheck = useCallback(async (id?: string) => {
     if (probing.current) return;

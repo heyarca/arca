@@ -41,6 +41,19 @@ describe("a usage-billed route is allowed per owner", () => {
     await waitFor(() => expect(again.seen.at(-1)).toMatchObject(allowed));
   });
 
+  it("never tells the next owner's daemon what the owner before them picked", async () => {
+    rememberMeteredChoice("t1", allowed, "org:first");
+    const told: string[] = [];
+    const data = fixtureData({ listChatProviders: async () => [metered] });
+    const picker = (owner: string) => <LanguageProvider><ModelPicker owner={owner} data={data} threadId="t1" open={false}
+      onOpenChange={() => {}} onPicked={(pick) => told.push(`${owner} ${pick.model}`)} /></LanguageProvider>;
+    const { rerender } = render(picker("org:first"));
+    await waitFor(() => expect(told).toEqual(["org:first codex-m"]));
+    rerender(picker("org:second"));
+    await screen.findByRole("button", { name: `${labels.modelPicker}: ${labels.modelPickerNone}` });
+    expect(told).toEqual(["org:first codex-m"]);
+  });
+
   it("asks again when a saved permission names no owner", async () => {
     localStorage.setItem(KEY, JSON.stringify(allowed));
     const { seen, row } = await open("org:first");

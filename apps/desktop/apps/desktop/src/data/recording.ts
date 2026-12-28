@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { commands, events } from "../bindings";
-import type { RecordingError, RecordingStatus } from "../bindings";
+import type { RecordingError as HostRecordingError, RecordingStatus } from "../bindings";
 import type { StringKey } from "../strings/catalog";
 import type { RecordingTranscription } from "./localMeetings";
 
-export type { RecordingError, RecordingStatus };
+export type { RecordingStatus };
+/** The local capture service also says when there is no microphone and when another app holds it. */
+export type RecordingError = HostRecordingError | { kind: "microphoneMissing" } | { kind: "microphoneBusy" };
 export type RecordingPhase = RecordingStatus["phase"];
 /** One recognized live line; the wire fields of the capture service's projection. */
 export interface LiveLine { channel: string; startMs: number; endMs: number; text: string; }
@@ -18,8 +20,10 @@ export interface LiveTranscript {
 }
 /** Capture status with the source and live-text fields the local capture service reports. */
 export type LiveRecordingStatus = RecordingStatus & {
-  /** False is the recorder's microphone-only fallback; present only while a recording is active. */
-  systemAudio?: boolean;
+  /** False while only the microphone is recorded; system audio can still join. Absent before the microphone is heard. */
+  systemAudio?: boolean | null;
+  /** True after ten seconds of nothing but digital silence from the microphone. The recording goes on. */
+  microphoneSilent?: boolean;
   /** The live projection, or null before the first live round and after the recording ends. */
   live?: LiveTranscript | null;
 };
@@ -56,6 +60,8 @@ export function recordingIssue(error: unknown): StringKey | null {
     case "notLinked": return "recordErrorNotLinked";
     case "alreadyRecording": return "recordErrorAlreadyRecording";
     case "microphoneDenied": return "recordErrorMicrophoneDenied";
+    case "microphoneMissing": return "recordErrorMicrophoneMissing";
+    case "microphoneBusy": return "recordErrorMicrophoneBusy";
     case "systemAudioUnavailable": return "recordErrorSystemAudio";
     case "noRecording": return "recordErrorNoRecording";
     case "nothingToRecover": return "recordErrorNothingToRecover";
@@ -64,9 +70,13 @@ export function recordingIssue(error: unknown): StringKey | null {
   }
 }
 
+/** Why nothing records. Outdated as soon as something does, for example from the notch. */
+const NOT_STARTED: ReadonlySet<StringKey> = new Set<StringKey>(["recordErrorMicrophoneDenied", "recordErrorMicrophoneMissing",
+  "recordErrorMicrophoneBusy", "recordErrorStartFailed"]);
+
 /** True when the live projection and reported sources are identical, so a poll can be dropped. */
 function sameLive(previous: LiveRecordingStatus, next: LiveRecordingStatus): boolean {
-  return previous.systemAudio === next.systemAudio
+  return previous.systemAudio === next.systemAudio && previous.microphoneSilent === next.microphoneSilent
     && JSON.stringify(previous.live ?? null) === JSON.stringify(next.live ?? null);
 }
 
@@ -90,6 +100,7 @@ export function useRecording(data: RecordingData = recordingData, ownerGeneratio
       if (ownerGeneration !== undefined && payload.generation !== ownerGeneration) return false;
       if (payload.generation < generation.current) return false;
       generation.current = payload.generation;
+      if (current && payload.phase === "recording") setIssue(why => why !== null && NOT_STARTED.has(why) ? null : why);
       if (current) setState(previous =>
         previous.phase === payload.phase && previous.elapsedMs === payload.elapsedMs &&
         previous.sessionId === payload.sessionId && previous.recoverable === payload.recoverable &&
@@ -139,7 +150,14 @@ export function useRecording(data: RecordingData = recordingData, ownerGeneratio
 
   return {
     state: visible, issue, busy, isCurrent,
-    start: (transcription?: RecordingTranscription) => run(() => transcription ? data.start(true, transcription) : data.start(true)),
+    /** True when something records afterwards, so not when the start was taken back. */
+    start: async (transcription?: RecordingTranscription): Promise<boolean> => {
+      let phase: RecordingPhase = "idle";
+      const done = await run(async () => {
+        ({ phase } = await (transcription ? data.start(true, transcription) : data.start(true)));
+      });
+      return done && phase as RecordingPhase !== "idle";
+    },
     pause: async () => { await run(data.pause); },
     resume: async () => { await run(data.resume); },
     stop: async () => { await run(data.stop); },

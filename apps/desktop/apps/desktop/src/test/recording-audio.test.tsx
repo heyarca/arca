@@ -80,6 +80,7 @@ it("drops old media on selection and distinguishes missing bytes from a decoder 
   const view = mount(async (id) => id === "failed" ? audioSource : null);
   const media = await decoded();
   fireEvent.click(screen.getByRole("button", { name: /Missing audio/ }));
+  fireEvent.click(await screen.findByRole("tab", { name: labels.transcript }));
   expect(await screen.findByText(labels.meetingAudioMissing)).toBeTruthy();
   expect(media.pause).toHaveBeenCalledOnce();
   expect(media.hasAttribute("src")).toBe(false);
@@ -99,6 +100,7 @@ it("aborts a stale descriptor read and never attaches its response to the next m
   await screen.findByRole("heading", { name: "Failed notes" });
   const signal = read.mock.calls[0]?.[1];
   fireEvent.click(screen.getByRole("button", { name: /Missing audio/ }));
+  fireEvent.click(await screen.findByRole("tab", { name: labels.transcript }));
   expect(await screen.findByText(labels.meetingAudioMissing)).toBeTruthy();
   expect(signal?.aborted).toBe(true);
   await act(async () => { resolveLate(audioSource); });

@@ -1,17 +1,18 @@
 .chat-question {
-  width: min(100%, 36rem); box-sizing: border-box; margin: 14px auto; padding: 18px;
-  border: 1px solid var(--line2); border-radius: var(--radius-md); background: var(--surface2);
+  width: min(100%, 680px); box-sizing: border-box; margin: 14px auto; padding: 14px 16px;
+  border: 1px solid var(--line2); border-radius: var(--radius-md);
   color: var(--ink); font: 500 14px/1.45 var(--font); overflow-wrap: anywhere;
 }
 .chat-question fieldset { min-width: 0; margin: 0 0 14px; padding: 0; border: 0; }
-.chat-question legend { margin-bottom: 10px; padding: 0; font-size: 17px; font-weight: 650; }
+.chat-question legend { margin-bottom: 8px; padding: 0; font: 600 15px/20px var(--font); }
 .chat-question legend small, .question-choice small, .question-custom span {
   display: block; color: var(--mute); font-size: 12px; font-weight: 500;
 }
 .chat-question legend small { margin-bottom: 3px; }
-.question-choice { display: flex; align-items: baseline; gap: 9px; padding: 9px; border-radius: 8px; cursor: pointer; }
+.question-choice { display: flex; align-items: flex-start; gap: 10px; margin-inline: -8px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
+.question-choice input { margin: 2px 0 0; }
 .question-choice:has(:checked), .question-choice:hover { background: var(--surface); }
 .question-custom { display: grid; gap: 4px; margin: 8px 0 0; }
 .question-custom input { padding: 8px; color: var(--ink); background: var(--control); border: 1px solid var(--line2); border-radius: 7px; font: inherit; }
-.chat-question button { border: 0; border-radius: 7px; padding: 7px 14px; background: var(--primaryButton); color: var(--primaryGlyph); font: inherit; }
-.chat-question button:disabled { opacity: .5; }
+.chat-question button { border: 0; border-radius: 999px; padding: 7px 14px; background: var(--primaryButton); color: var(--primaryGlyph); font: inherit; }
+.chat-question button:disabled { opacity: 1; color: var(--mute); background: var(--surface3); }

@@ -36,7 +36,7 @@ describe("the notch helper", () => {
     control.setMain("b".repeat(64));
     control.setMain(null);
     control.setTalk("listening");
-    control.recordFailed();
+    control.recordAnswered("microphoneBusy");
     control.setAskMeetings(false);
     const seen = () => readFileSync(join(dir, "seen.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
     await until(() => seen().length === 9);
@@ -48,7 +48,7 @@ describe("the notch helper", () => {
     expect(main).toEqual({ type: "main", id: "b".repeat(64) });
     expect(noMain).toEqual({ type: "main", id: null });
     expect(talk).toEqual({ type: "talk", phase: "listening" });
-    expect(failed).toEqual({ type: "record-failed" });
+    expect(failed).toEqual({ type: "record-answered", refusal: "microphoneBusy" });
     expect(ask).toEqual({ type: "ask-meetings", value: false });
     await control.stop(2000);
     expect(control.child.exitCode).toBe(0);
@@ -116,8 +116,8 @@ describe("the notch helper", () => {
   it("starts and stops a recording on the daemon with the bearer, today's date and zone", async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const fetcher = (async (url: string, init: RequestInit) => { calls.push({ url, init }); return new Response("{}", { status: url.endsWith("/stop") ? 400 : 200 }); }) as unknown as typeof fetch;
-    expect(await notchRecord({ port: 4321 }, bearer, "start", fetcher)).toBe(true);
-    expect(await notchRecord({ port: 4321 }, bearer, "stop", fetcher)).toBe(false);
+    expect(await notchRecord({ port: 4321 }, bearer, "start", undefined, fetcher)).toBeNull();
+    expect(await notchRecord({ port: 4321 }, bearer, "stop", undefined, fetcher)).toBe("operationFailed");
     expect(calls.map((call) => call.url)).toEqual(["http://127.0.0.1:4321/v3/meetings/capture/start", "http://127.0.0.1:4321/v3/meetings/capture/stop"]);
     expect(calls[0]!.init.method).toBe("POST");
     expect((calls[0]!.init.headers as Record<string, string>).authorization).toBe(`Bearer ${bearer}`);
@@ -125,7 +125,22 @@ describe("the notch helper", () => {
     expect(body.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(typeof body.timezone).toBe("string");
     const offline = (async () => { throw new Error("ECONNREFUSED"); }) as unknown as typeof fetch;
-    expect(await notchRecord({ port: 4321 }, bearer, "start", offline)).toBe(false);
+    expect(await notchRecord({ port: 4321 }, bearer, "start", undefined, offline)).toBe("startFailed");
+  });
+
+  it("says why the daemon refused, and hangs up on a start that is cancelled", async () => {
+    const refusing = (message: string) => (async () => Response.json({ code: "unavailable", message }, { status: 503 })) as unknown as typeof fetch;
+    const start = (fetcher: typeof fetch, cancel?: AbortSignal) => notchRecord({ port: 4321 }, bearer, "start", cancel, fetcher);
+    expect(await start(refusing("no microphone is available"))).toBe("microphoneMissing");
+    expect(await start(refusing("the microphone is in use by another app"))).toBe("microphoneBusy");
+    expect(await start(refusing("microphone access is denied"))).toBe("microphoneDenied");
+    expect(await start(refusing("a recording is already active"))).toBe("alreadyRecording");
+    const cancel = new AbortController();
+    const waiting = start(((_url: string, init: RequestInit) => new Promise((_, reject) => {
+      init.signal!.addEventListener("abort", () => reject(init.signal!.reason));
+    })) as unknown as typeof fetch, cancel.signal);
+    cancel.abort();
+    expect(await waiting).toBe("cancelled");
   });
 
   it("is on by default and remembers being turned off", () => {

@@ -50,6 +50,7 @@ url = "2.5"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = "=4.2.0"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSLocale", "NSString"] }
 security-framework = "3.7"
 
 [dev-dependencies]

@@ -39,13 +39,13 @@ fn rows(db: &Connection, query: &str, params: impl rusqlite::Params) -> Result<V
 
 pub(super) async fn list(s: &Service) -> Result<Vec<Value>> {
     let state = s.state.clone();
-    let hidden = s.memory.memory_thread();
+    let hidden = s.hidden();
     tokio::task::spawn_blocking(move || {
         match std::fs::read(state.join("thread-list.json")) {
             Ok(bytes) => {
                 let mut rows: Vec<Value> = serde_json::from_slice(&bytes)
                     .map_err(|_| Failure("invalid thread list cache"))?;
-                rows.retain(|row| row["id"].as_str() != hidden.as_deref());
+                rows.retain(|row| !hidden.iter().any(|id| row["id"] == id.as_str()));
                 return Ok(rows);
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -65,9 +65,9 @@ pub(super) async fn list(s: &Service) -> Result<Vec<Value>> {
         let threads = rows(
             &snapshot,
             "SELECT payload_json FROM orchestration_v2_projection_threads
-             WHERE deleted_at IS NULL AND archived_at IS NULL AND thread_id IS NOT ?1
+             WHERE deleted_at IS NULL AND archived_at IS NULL
              ORDER BY updated_at DESC, thread_id",
-            [hidden.as_deref()],
+            [],
         )?;
         let projects = if has_table(&snapshot, "projection_projects")? {
             rows(
@@ -79,10 +79,7 @@ pub(super) async fn list(s: &Service) -> Result<Vec<Value>> {
         } else {
             Vec::new()
         };
-        shell_rows(
-            &json!({"threads": threads, "projects": projects}),
-            hidden.as_deref(),
-        )
+        shell_rows(&json!({"threads": threads, "projects": projects}), &hidden)
     })
     .await
     .map_err(|_| SAVED_READ)?
@@ -109,6 +106,7 @@ pub(super) async fn detail(State(s): State<App>, Path(id): Path<String>) -> Resu
         }
         let mut view = transcript(&s.state, &id)?;
         merge_phone_messages(&mut view, phone)?;
+        agent_loop::show_main(&s, &id, &mut view);
         Ok(Json(view))
     })
     .await

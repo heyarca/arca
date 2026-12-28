@@ -5,7 +5,7 @@
 //! index, and the note joins the sorting queue. Sorting reads the note on the toolless
 //! subscription path (`turns::toolless`, like asks and memory extraction) and records what it
 //! found against one bookkeeping event: links to People and Projects pages that already exist,
-//! and to-dos on the owner's ledger (Actions). The person's text is never changed, and undo
+//! and to-dos on the owner's ledger. The person's text is never changed, and undo
 //! revokes that event and withdraws the to-dos nobody has touched yet.
 //!
 //! The queue only starts a model call while no chat run is in flight. The engine shares

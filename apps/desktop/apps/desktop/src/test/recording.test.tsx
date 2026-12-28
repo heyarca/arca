@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { RecordControl } from "../components/RecordControl";
+import { useRecording } from "../data/recording";
 import type { LiveRecordingStatus, RecordingStatus } from "../data/recording";
 import { catalogs } from "../strings/catalog";
 
@@ -179,4 +180,59 @@ it("keeps the recover action for every session without remounting", async () => 
   // The second recovery finishes and the action goes away.
   await act(async () => emit({ ...idle, recoverable: false }));
   expect(screen.queryByRole("button", { name: labels.recordRecover })).toBeNull();
+});
+
+it.each([
+  ["microphoneMissing", labels.recordErrorMicrophoneMissing],
+  ["microphoneBusy", labels.recordErrorMicrophoneBusy],
+  ["startFailed", labels.recordErrorStartFailed],
+])("explains %s in its own words, and forgets it once something records", async (kind, message) => {
+  mocks.start.mockRejectedValueOnce({ kind });
+  render(<RecordControl />);
+  fireEvent.click(await screen.findByRole("button", { name: labels.record }));
+  expect((await screen.findByRole("alert")).textContent).toBe(message);
+  // The notch, for example, got it to work in the meantime. It does not come back when that recording ends.
+  await act(async () => emit(recording()));
+  expect(screen.queryByRole("alert")).toBeNull();
+  await act(async () => emit(idle));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("lets the person take back a start that has no answer yet", async () => {
+  let answer!: (result: { status: "ok"; data: RecordingStatus }) => void;
+  mocks.start.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+  mocks.stop.mockResolvedValueOnce({ status: "ok", data: null });
+  const finished = vi.fn<(records: boolean) => void>();
+  const { result } = renderHook(() => useRecording());
+  const view = render(<RecordControl variant="sidebar" controller={result.current} />);
+  await act(async () => {});
+  act(() => { void result.current.start().then(finished); });
+  await act(async () => emit({ ...idle, phase: "starting" }));
+  expect(result.current.busy).toBe(true);
+  view.rerender(<RecordControl variant="sidebar" controller={result.current} />);
+  expect(screen.getByText(labels.recordBadgeStarting)).toBeTruthy();
+  const cancel = screen.getByRole("button", { name: labels.recordCancel }) as HTMLButtonElement;
+  expect(cancel.disabled).toBe(false);
+  await act(async () => { fireEvent.click(cancel); });
+  expect(mocks.stop).toHaveBeenCalledOnce();
+  await act(async () => { emit(idle); answer({ status: "ok", data: idle }); });
+  view.rerender(<RecordControl variant="sidebar" controller={result.current} />);
+  expect(finished).toHaveBeenCalledWith(false);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("button", { name: labels.record })).toBeTruthy();
+});
+
+it.each(["panel", "sidebar"] as const)("says that the microphone has no sound before it says that it is alone (%s)", async (variant) => {
+  render(<RecordControl variant={variant} />);
+  await screen.findByRole("button", { name: labels.record });
+  const hints = () => screen.queryAllByRole("status").map((hint) => hint.textContent);
+  await act(async () => emit({ ...recording(), systemAudio: true, microphoneSilent: true }));
+  expect(hints()).toEqual([labels.recordMicrophoneSilent]);
+  await act(async () => emit({ ...recording(), systemAudio: false, microphoneSilent: true }));
+  expect(hints()).toEqual([labels.recordMicrophoneSilent, labels.recordErrorSystemAudio]);
+  // The first sound takes it back, also when nothing else in the status changed.
+  await act(async () => emit({ ...recording(), systemAudio: false, microphoneSilent: false }));
+  expect(hints()).toEqual([labels.recordErrorSystemAudio]);
+  await act(async () => emit(idle));
+  expect(hints()).toEqual([]);
 });

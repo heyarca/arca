@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicI64, Ordering};
 
 /// Hours a due slot may run late before the local day is abandoned without work.
-pub(super) const CATCH_UP_HOURS: i64 = 4;
+pub(in crate::desktop_chat) const CATCH_UP_HOURS: i64 = 4;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ScheduleError;
@@ -157,6 +157,19 @@ pub(crate) fn iso(now_ms: i64) -> String {
     Timestamp::from_millisecond(now_ms)
         .map(|t| t.to_string())
         .unwrap_or_else(|_| String::new())
+}
+
+/// The time as the engine writes its own, always with three decimals.
+pub(crate) fn iso_ms(ms: i64) -> String {
+    const PRINTER: jiff::fmt::temporal::DateTimePrinter =
+        jiff::fmt::temporal::DateTimePrinter::new().precision(Some(3));
+    Timestamp::from_millisecond(ms)
+        .map(|t| PRINTER.timestamp_to_string(&t))
+        .unwrap_or_default()
+}
+
+pub(crate) fn parse_iso(text: &str) -> Option<i64> {
+    text.parse::<Timestamp>().ok().map(|t| t.as_millisecond())
 }
 
 /// Parse the stored due snapshot of a promise back to an instant.
@@ -305,6 +318,17 @@ mod tests {
         assert!(due_ms + 3 * 3_600_000 < window);
         assert!(window <= window);
         assert!(window + 60_000 > window);
+    }
+
+    #[test]
+    fn message_times_look_like_the_engines_and_read_back() {
+        assert_eq!(iso_ms(1_772_971_200_100), "2026-03-08T12:00:00.100Z");
+        assert_eq!(iso_ms(1_772_971_200_000), "2026-03-08T12:00:00.000Z");
+        assert_eq!(
+            parse_iso("2026-03-08T12:00:00.100Z"),
+            Some(1_772_971_200_100)
+        );
+        assert_eq!(parse_iso("yesterday"), None);
     }
 
     #[test]

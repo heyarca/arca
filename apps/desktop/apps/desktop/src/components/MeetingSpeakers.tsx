@@ -19,13 +19,9 @@ export function SpeakerLabel({ speaker, channel, onEdit }: {
 }) {
   const { t } = useLanguage();
   const name = speakerLabel(speaker, channel, t);
-  const speakerColor = [...(speaker?.id.startsWith("voice:") ? speaker.id : name)].reduce((sum, character) => sum + (character.codePointAt(0) ?? 0), 0) % 8;
-  return <>
-    <span className="swiftLib-avatar" data-speaker={speakerColor} aria-hidden="true">{[...name][0]?.toUpperCase()}</span>
-    {onEdit ? <button type="button" className="swiftLib-segmentName meeting-speaker-name" aria-haspopup="dialog"
-      aria-label={t("meetingSpeakerEdit").replace("{name}", name)} onClick={onEdit}>{name}</button>
-      : <span className="swiftLib-segmentName">{name}</span>}
-  </>;
+  return onEdit ? <button type="button" className="swiftLib-segmentName meeting-speaker-name" aria-haspopup="dialog"
+    aria-label={t("meetingSpeakerEdit").replace("{name}", name)} onClick={onEdit}>{name}</button>
+    : <span className="swiftLib-segmentName">{name}</span>;
 }
 
 type Editor = { speaker: MeetingSpeaker; revision: string };
@@ -74,12 +70,11 @@ export function useSpeakerControls(api: LocalMeetings, id: string, view: Meeting
     canEdit: !!view?.editable && !!api.renameSpeaker && !splitting,
     edit,
     header: view?.turns.length ? <>
-      <div className="meeting-speaker-header">
-        <span>{count === 0 ? t("transcript") : t(count === 1 ? "libraryUiSpeakerCountOne" : "libraryUiSpeakerCount").replace("{count}", String(count))}</span>
-        {redo && <button type="button" className="meeting-speaker-redo" disabled={redo.disabled}
+      {(count > 0 || (redo && !missing)) && <div className="meeting-speaker-header">
+        {count > 0 && <span>{t(count === 1 ? "libraryUiSpeakerCountOne" : "libraryUiSpeakerCount").replace("{count}", String(count))}</span>}
+        {redo && !missing && <button type="button" className="meeting-speaker-redo" disabled={redo.disabled}
           onClick={redo.onSelect}>{redo.label}</button>}
-      </div>
-      {api.resplitSpeakers && missing && <p className="meeting-speaker-feedback">{t(missing)}</p>}
+      </div>}
       {notice && <p className="meeting-speaker-feedback" role={notice.error ? "alert" : "status"}>
         {t(notice.key).replace("{count}", String(notice.count ?? ""))}
       </p>}
@@ -112,7 +107,7 @@ function SpeakerDialog({ editor, onClose, save }: { editor: Editor; onClose: () 
       setBusy(false);
     }
   }
-  return <dialog ref={modal} className="meeting-speaker-dialog" aria-label={t("meetingSpeakerEditTitle")} onClose={onClose}
+  return <dialog ref={modal} className="dialog dialog-form" aria-label={t("meetingSpeakerEditTitle")} onClose={onClose}
     onCancel={(event) => { if (busy) event.preventDefault(); }}>
     <form onSubmit={(event) => { event.preventDefault(); if (!busy && name.trim()) void submit(name.trim()); }}>
       <h3>{t("meetingSpeakerEditTitle")}</h3>
@@ -121,10 +116,10 @@ function SpeakerDialog({ editor, onClose, save }: { editor: Editor; onClose: () 
           onChange={(event) => setName(event.currentTarget.value)} disabled={busy} />
       </label>
       {failed && <p role="alert">{t("meetingSpeakerSaveFailed")}</p>}
-      <div className="meeting-speaker-dialog-actions">
-        {editor.speaker.edited && <button type="button" disabled={busy} onClick={() => void submit("")}>{t("meetingSpeakerReset")}</button>}
-        <button type="button" disabled={busy} onClick={() => modal.current?.close()}>{t("cancel")}</button>
-        <button type="submit" className="meeting-speaker-save" disabled={busy || !name.trim()}>{t("meetingSpeakerSave")}</button>
+      <div className="dialog-actions">
+        {editor.speaker.edited && <button type="button" className="button" disabled={busy} onClick={() => void submit("")}>{t("meetingSpeakerReset")}</button>}
+        <button type="button" className="button" disabled={busy} onClick={() => modal.current?.close()}>{t("cancel")}</button>
+        <button type="submit" className="button primary" disabled={busy || !name.trim()}>{t("meetingSpeakerSave")}</button>
       </div>
     </form>
   </dialog>;

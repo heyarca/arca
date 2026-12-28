@@ -25,7 +25,7 @@ pub(super) fn encode_for_relay(items: &[Value]) -> Value {
     encode(&clean)
 }
 
-fn id(item: &Value) -> Option<Uuid> {
+pub(super) fn id(item: &Value) -> Option<Uuid> {
     Uuid::parse_str(item["id"].as_str()?).ok()
 }
 
@@ -178,13 +178,41 @@ pub(super) fn reconcile_projection(
     remote
 }
 
-pub(super) type Links = BTreeMap<Uuid, String>;
+/// The ledger promise behind an item. `filed` items belong to the phone, native ones to the
+/// notes this Mac wrote.
+pub(super) struct Link {
+    pub(super) receipt: String,
+    filed: bool,
+}
+pub(super) type Links = BTreeMap<Uuid, Link>;
 
 pub(super) fn links(m: &Meeting) -> Links {
-    native_promises(m)
-        .into_iter()
-        .filter_map(|(id, p)| Some((id, p.receipt.clone()?)))
-        .collect()
+    let native = native_promises(m).into_iter().filter_map(|(id, p)| {
+        let receipt = p.receipt.clone()?;
+        Some((
+            id,
+            Link {
+                receipt,
+                filed: false,
+            },
+        ))
+    });
+    let filed = m.relay.iter().filter_map(|r| r.filed.as_ref()).flatten();
+    let filed = filed.map(|(id, item)| {
+        let receipt = item.receipt.clone();
+        (
+            *id,
+            Link {
+                receipt,
+                filed: true,
+            },
+        )
+    });
+    native.chain(filed).collect()
+}
+
+fn closed(head: &promises::PromiseHead) -> bool {
+    !matches!(head.status.as_str(), "open" | "snoozed")
 }
 
 pub(super) fn with_heads(items: &[Value], links: &Links, heads: &promises::Heads) -> Vec<Value> {
@@ -192,9 +220,12 @@ pub(super) fn with_heads(items: &[Value], links: &Links, heads: &promises::Heads
         .iter()
         .cloned()
         .map(|mut item| {
-            if let Some(head) = id(&item)
+            if let Some((link, head)) = id(&item)
                 .and_then(|key| links.get(&key))
-                .and_then(|receipt| heads.get(receipt))
+                .and_then(|link| Some((link, heads.get(&link.receipt)?)))
+                // The phone merges field by field. Its item comes back as it sent it, unless
+                // the deadline really changed here.
+                && !(link.filed && (closed(head) || says_the_same(&item, head)))
             {
                 if let Some(at) = head.due_at.filter(|_| head.due_local_date.is_none()) {
                     clear_deadline(&mut item);
@@ -212,14 +243,38 @@ pub(super) fn with_heads(items: &[Value], links: &Links, heads: &promises::Heads
         .collect()
 }
 
+fn says_the_same(item: &Value, head: &promises::PromiseHead) -> bool {
+    let day = head.due_local_date.as_deref();
+    match deadline(item) {
+        Some(Deadline::Day(own)) => day == Some(own),
+        Some(Deadline::LegacyInstant(at)) => day.is_none() && head.due_at == Some(instant(at)),
+        Some(Deadline::Clear) => day.is_none() && head.due_at.is_none(),
+        None => !head.had_deadline,
+    }
+}
+
+/// Swift's nested legacy `Date` counts seconds from Jan 1, 2001.
+pub(super) fn instant(at: f64) -> i64 {
+    ((at + 978_307_200.0) * 1000.0).round() as i64
+}
+
+/// Where a date without a time ends. A recording from the phone names no time zone.
+pub(super) fn timezone(m: &Meeting) -> String {
+    if m.choice.timezone.is_empty() {
+        super::super::super::brain::local_timezone()
+    } else {
+        m.choice.timezone.clone()
+    }
+}
+
 #[derive(PartialEq)]
-enum Deadline<'a> {
+pub(super) enum Deadline<'a> {
     Day(&'a str),
     LegacyInstant(f64),
     Clear,
 }
 
-fn deadline(item: &Value) -> Option<Deadline<'_>> {
+pub(super) fn deadline(item: &Value) -> Option<Deadline<'_>> {
     item["dueDay"]
         .as_str()
         .filter(|day| notes::date_ok(day))
@@ -283,7 +338,10 @@ pub(super) fn accept(
             let next = deadline(item);
             let previous = deadline(before);
             if let Some(next) = next.filter(|next| Some(next) != previous.as_ref()) {
-                if let Some(receipt) = links.get(&key) {
+                let link = links
+                    .get(&key)
+                    .filter(|link| !(link.filed && heads.get(&link.receipt).is_none_or(closed)));
+                if let Some(Link { receipt, filed }) = link {
                     let head = heads.get(receipt).ok_or(Failure(CONFLICT))?;
                     let due = match next {
                         Deadline::Day(day) => Some(DueSpec::LocalDate {
@@ -293,12 +351,10 @@ pub(super) fn accept(
                                 .as_deref()
                                 .filter(|_| head.due_local_date.is_some())
                                 .or(Some(m.choice.timezone.as_str()).filter(|s| !s.is_empty()))
-                                .unwrap_or("UTC")
-                                .into(),
+                                .map(str::to_owned)
+                                .unwrap_or_else(|| if *filed { timezone(m) } else { "UTC".into() }),
                         }),
-                        Deadline::LegacyInstant(at) => {
-                            Some(DueSpec::At(((at + 978_307_200.0) * 1000.0).round() as i64))
-                        }
+                        Deadline::LegacyInstant(at) => Some(DueSpec::At(instant(at))),
                         Deadline::Clear => None,
                     };
                     let content =
@@ -328,10 +384,9 @@ pub(super) fn accept(
             }
         }
     }
-    if links
-        .keys()
-        .any(|key| current.iter().any(|item| id(item) == Some(*key)) && !seen.contains(key))
-    {
+    if links.iter().any(|(key, link)| {
+        !link.filed && current.iter().any(|item| id(item) == Some(*key)) && !seen.contains(key)
+    }) {
         return Err(Failure(CONFLICT));
     }
     if !edits.is_empty() {
@@ -352,8 +407,19 @@ pub(super) fn accept(
     Ok(encode(&items))
 }
 
+/// The segment an item was said in. The phone cites whole seconds.
+pub(super) fn cited(m: &Meeting, item: &Value) -> Option<usize> {
+    let at = (item["evidence"].get(0)?.as_f64()? * 1000.0).round() as i64;
+    let segments = m.segments.iter().enumerate();
+    segments
+        .filter(|(_, seg)| seg.start_ms - 1500 <= at && at <= seg.end_ms + 1500)
+        .min_by_key(|(_, seg)| (seg.start_ms - at).abs())
+        .map(|(index, _)| index)
+}
+
 pub(super) fn effective(m: &Meeting, items: Vec<Value>) -> Vec<Promise> {
     let native = native_promises(m);
+    let links = links(m);
     items
         .into_iter()
         .filter_map(|item| {
@@ -375,19 +441,16 @@ pub(super) fn effective(m: &Meeting, items: Vec<Value>) -> Vec<Promise> {
             };
             let segment = original
                 .map(|p| p.segment)
-                .or_else(|| {
-                    let at = item["evidence"].get(0)?.as_f64()?;
-                    m.segments
-                        .iter()
-                        .position(|s| s.start_ms == (at * 1000.0).round() as i64)
-                })
+                .or_else(|| cited(m, &item))
                 .unwrap_or_default();
             Some(Promise {
                 who,
                 what,
                 due,
                 segment,
-                receipt: original.and_then(|p| p.receipt.clone()),
+                receipt: id(&item)
+                    .and_then(|key| links.get(&key))
+                    .map(|link| link.receipt.clone()),
                 beneficiary: original.and_then(|p| p.beneficiary.clone()),
             })
         })

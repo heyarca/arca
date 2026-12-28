@@ -1,11 +1,11 @@
 // Chat color supplies the shared primary-action accent and a softened user bubble.
 // Character color and semantic recording/status colors remain independent. The default id
-// keeps the tokens.css values: Arca deep orange and bubbleFor(#e8572a) = #ec9478.
+// keeps the tokens.css values: the Arca key color and bubbleFor(#ff6000) = #fa995e.
 
 export interface ChatSwatch { readonly id: string; readonly hex: string }
 
-/** The Arca deep orange: the character's own color, the welcome halo and the default accent. */
-export const ARCA_HEX = "#e8572a";
+/** The Arca key color: the welcome halo and the default accent. */
+export const ARCA_HEX = "#ff6000";
 export const DEFAULT_COLOR_ID = "arca";
 export const COLOR_STORAGE_KEY = "arcaChatColor";
 
@@ -98,6 +98,23 @@ export function bubbleFor(hex: string) {
   return { bg, fg: inkFor(bg) };
 }
 
+// The hardest surfaces small accent text sits on: --surface3 in light and in dark.
+const LIGHT_SURFACE = "#e8e9ed";
+const DARK_SURFACE = "#353536";
+
+/** The swatch as small text: same hue, moved just far enough to read at 4.5:1 on each appearance. */
+export function accentTextFor(hex: string) {
+  const [h, s, l] = toHsl(parse(hex));
+  const reach = (surface: string, step: number) => {
+    let text = hex;
+    for (let i = 1; contrast(text, surface) < 4.5 && i <= 100; i += 1) {
+      text = toHex(fromHsl([h, s, Math.min(1, Math.max(0, l + i * step))]));
+    }
+    return text;
+  };
+  return { light: reach(LIGHT_SURFACE, -0.01), dark: reach(DARK_SURFACE, 0.01) };
+}
+
 export function swatchById(id: string | null | undefined) {
   return SWATCHES.find((swatch) => swatch.id === id) ?? SWATCHES[0]!;
 }
@@ -106,7 +123,7 @@ export function swatchById(id: string | null | undefined) {
 export function applyChatColor(id: string | null | undefined, root: HTMLElement = document.documentElement) {
   const swatch = swatchById(id);
   if (swatch.id === DEFAULT_COLOR_ID) {
-    for (const name of ["--userBubble", "--userInk", "--accent", "--onAccent", "--onAccentFilter"]) root.style.removeProperty(name);
+    for (const name of ["--userBubble", "--userInk", "--accent", "--accentText", "--onAccent", "--onAccentFilter"]) root.style.removeProperty(name);
     delete root.dataset.chatColor;
     delete root.dataset.chatInk;
     return;
@@ -116,6 +133,9 @@ export function applyChatColor(id: string | null | undefined, root: HTMLElement 
   root.style.setProperty("--userInk", fg);
   const onAccent = inkFor(swatch.hex);
   root.style.setProperty("--accent", swatch.hex);
+  const text = accentTextFor(swatch.hex);
+  // tokens.css sets color-scheme per appearance, so light-dark() follows it.
+  root.style.setProperty("--accentText", `light-dark(${text.light}, ${text.dark})`);
   root.style.setProperty("--onAccent", onAccent);
   root.style.setProperty("--onAccentFilter", onAccent === LIGHT_INK ? "brightness(0) invert(1)" : "brightness(0)");
   root.dataset.chatColor = swatch.id;

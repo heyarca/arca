@@ -379,7 +379,12 @@ pub(super) async fn folder_busy(s: &App, project: &str) -> bool {
 /// `GET /v3/chat/map`: running, blocked and recently active threads, and the pairs that collide.
 pub(super) async fn map(State(s): State<App>) -> Result<Json<Value>> {
     let mut value = compute(&s).await?;
-    value["captain"] = super::captain::runs_view(&s);
+    // The model each kind of work would run on now, so a split card can name it.
+    let catalog = s.idle.catalog().unwrap_or_default();
+    value["models"] = super::agent_loop::models::view(&catalog, super::agent_loop::main_model(&s));
+    value["captain"] = tokio::task::spawn_blocking(move || super::captain::runs_view(&s))
+        .await
+        .map_err(|_| Failure("could not read the thread map"))?;
     Ok(Json(value))
 }
 

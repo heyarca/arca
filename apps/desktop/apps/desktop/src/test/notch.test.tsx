@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import type { NotchData, SystemData } from "../data/admin";
@@ -11,7 +11,7 @@ import type { TalkServices } from "../components/talk/session";
 vi.mock("../components/talk/microphone", () => ({ microphone: vi.fn(async () => async () => {}) }));
 
 // Arca in the notch, from the window's side: the Settings switch, files dropped on the notch landing
-// in a new chat, and a meeting row opening that recording.
+// in the main chat, and a meeting row opening that recording.
 const en = catalogs.en;
 
 function notchBridge() {
@@ -52,14 +52,32 @@ describe("Arca in the notch", () => {
     expect(notch.setEnabled).toHaveBeenCalledWith(false);
   });
 
-  it("puts files dropped on the notch into a new chat", async () => {
-    const { system, listeners } = notchBridge();
-    render(<App data={fixtureData({ system, attachmentUrl: (id, file) => `http://daemon.test/${id}/${file}` })} />);
-    await waitFor(() => expect(listeners.attach).toBeTypeOf("function"));
-    listeners.attach!([{ name: "shot.png", bytes: new Uint8Array([1, 2, 3]) }, { name: "notes.pdf", bytes: new Uint8Array([4]) }]);
+  const at = "2026-12-04T09:00:00Z";
+  const thread = (id: string, title: string) => ({ id, title, createdAt: at, updatedAt: at,
+    messages: [{ id: `${id}-m`, role: "assistant" as const, markdown: `Body of ${title}`, createdAt: at }] });
+  const dropped = [{ name: "shot.png", bytes: new Uint8Array([1, 2, 3]) }, { name: "notes.pdf", bytes: new Uint8Array([4]) }];
+  const expectDropped = async () => {
     const strip = within(await screen.findByRole("list", { name: en.attachments }));
     expect(strip.getByRole("img").getAttribute("alt")).toBe("shot.png");
     expect(strip.getByText("notes.pdf")).toBeTruthy();
+  };
+
+  it("puts files dropped on the notch into the main chat's composer, from any place", async () => {
+    const { system, listeners } = notchBridge();
+    render(<App data={fixtureData({ system, attachmentUrl: (id, file) => `http://daemon.test/${id}/${file}`,
+      listChatThreads: async () => [thread("side", "Weekend plan"), thread("main", "Main control")] })} />);
+    await screen.findByRole("button", { name: "Weekend plan" });
+    await act(async () => listeners.attach!(dropped));
+    expect(await screen.findByText("Body of Main control")).toBeTruthy();
+    await expectDropped();
+  });
+
+  it("puts them into the composer that starts the main chat before there is one", async () => {
+    const { system, listeners } = notchBridge();
+    render(<App data={fixtureData({ system, attachmentUrl: (id, file) => `http://daemon.test/${id}/${file}` })} />);
+    await waitFor(() => expect(listeners.attach).toBeTypeOf("function"));
+    await act(async () => listeners.attach!(dropped));
+    await expectDropped();
   });
 
   it("opens a meeting clicked in the notch", async () => {
@@ -104,11 +122,12 @@ describe("Arca in the notch", () => {
     expect(notch.setTalkPhase).toHaveBeenLastCalledWith("error");
   });
 
-  it("opens Actions for a to-do clicked in the notch", async () => {
+  it("opens the agent's main chat for a to-do clicked in the notch, from any place", async () => {
     const { system, listeners } = notchBridge();
-    render(<App data={fixtureData({ system })} />);
-    await waitFor(() => expect(listeners.actions).toBeTypeOf("function"));
-    listeners.actions!();
-    expect(await screen.findByRole("heading", { name: en.todosTitle })).toBeTruthy();
+    render(<App data={fixtureData({ system, listChatThreads: async () => [thread("side", "Weekend plan"), thread("main", "Main control")] })} />);
+    await screen.findByRole("button", { name: "Weekend plan" });
+    fireEvent.click(screen.getByRole("button", { name: en.notetaker }));
+    await act(async () => listeners.actions!());
+    expect(await screen.findByText("Body of Main control")).toBeTruthy();
   });
 });

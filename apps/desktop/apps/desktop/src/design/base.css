@@ -7,10 +7,10 @@ button, select { cursor: pointer; }
 button:disabled { cursor: default; opacity: .54; }
 :root { --focus-ring: color-mix(in srgb, var(--accent) 62%, transparent); }
 :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
-/* Text fields never get the box outline: they show a soft accent halo, or their shell does. */
+/* Text fields never get the box outline: they show a soft accent halo, and the message box a darker edge. */
 textarea:focus-visible, select:focus-visible, input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]):focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus-ring); }
 .composer textarea:focus-visible { box-shadow: none; }
-.composer:focus-within { border-color: var(--focus-ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent), var(--panel-shadow); }
+.composer:focus-within { border-color: color-mix(in srgb, var(--ink) 30%, transparent); }
 ::selection { color: var(--userInk); background: var(--userBubble); }
 h1, h2, h3, h4, p, dl, dd { margin: 0; overflow-wrap: anywhere; }
 h1 { font: var(--type-title1); letter-spacing: -.024em; }
@@ -72,20 +72,45 @@ a { color: var(--link); }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-sm);
-  min-height: 36px;
-  padding: var(--space-sm) var(--space-md);
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 14px;
   border: solid 1px var(--line2);
-  border-radius: var(--radius-sm);
-  background: var(--surface2);
-  font: var(--type-caption);
-  font-weight: 600;
+  border-radius: 999px;
+  background: transparent;
+  font: 500 14px/20px var(--font);
+  letter-spacing: -.1px;
   text-align: center;
 }
 .button:hover:not(:disabled) { background: var(--surface); }
 .button.primary { border-color: transparent; color: var(--primaryGlyph); background: var(--primaryButton); }
+.button.danger { color: var(--o1); }
+/* It cannot be pressed yet, or not again. */
+.button:disabled { opacity: 1; border-color: transparent; background: var(--surface3); color: var(--mute); }
 .button.primary:hover:not(:disabled) { background: var(--primaryButton); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primaryGlyph) 24%, transparent); }
 .actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
+.dialog { color: var(--ink); background: var(--surface2); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 12px 32px rgb(0 0 0 / 12%); outline: none; font: 400 14px/20px var(--font); }
+.dialog::backdrop { background: rgb(0 0 0 / 20%); }
+:root[data-appearance="dark"] .dialog { box-shadow: 0 1px 2px rgb(0 0 0 / 20%), 0 12px 32px rgb(0 0 0 / 40%); }
+:root[data-appearance="dark"] .dialog::backdrop { background: rgb(0 0 0 / 50%); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-appearance="light"]) .dialog { box-shadow: 0 1px 2px rgb(0 0 0 / 20%), 0 12px 32px rgb(0 0 0 / 40%); }
+  :root:not([data-appearance="light"]) .dialog::backdrop { background: rgb(0 0 0 / 50%); }
+}
+.dialog :is(h2, h3) { font: 600 16px/20px var(--font); letter-spacing: -.16px; }
+.dialog [role="alert"] { color: var(--o1); }
+.dialog-form { width: min(400px, calc(100vw - 32px)); padding: 18px; }
+.dialog-form > form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.dialog-form p { color: var(--mute); font: 400 13px/18px var(--font); }
+:is(.dialog-form, .agent-sessions-search) label:not(:has([type="checkbox"])) { display: grid; gap: 4px; color: var(--dim); font: 500 13px/18px var(--font); }
+:is(.dialog-form, .agent-sessions-search) :is(input:not([type="checkbox"]), textarea) { width: 100%; min-width: 0; min-height: 36px; padding: 0 12px; border: 1px solid var(--line2); border-radius: 10px; background: transparent; color: var(--ink); font: 400 14px/20px var(--font); }
+.dialog-form textarea { padding-block: 8px; resize: vertical; }
+/* A select stands among the fields, so it has their edge. */
+.dialog-form .select-trigger { border-color: var(--line2); box-shadow: none; }
+.dialog-close { position: absolute; top: 12px; right: 12px; border-radius: 8px; color: var(--mute); }
+.dialog-close:hover { background: var(--surface); color: var(--ink); }
+.dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.dialog-actions > .danger:first-child { margin-inline-end: auto; }
 .card {
   display: grid;
   align-content: start;
@@ -132,11 +157,6 @@ a { color: var(--link); }
   font-size: 1.25rem;
 }
 
-@media (max-width: 1052px) {
-  .shell { grid-template-columns: 76px minmax(0, 1fr); }
-  .brand, .nav-button { justify-content: center; padding-inline: 0; }
-  .brand span, .nav-button > span:not(.nav-glyph) { display: none; }
-}
 @media (max-width: 410px) {
   .shell { grid-template-columns: 56px minmax(0, 1fr); }
   .sidebar { padding-inline: var(--space-xs); }

@@ -16,8 +16,6 @@ export interface TalkServices {
 }
 export interface TalkView {
   phase(value: TalkPhase): void;
-  level(value: number): void;
-  draft(value: string): void;
   error(reason: "voice" | "mic" | "provider" | "timeout"): void;
   send(text: string, delta: (text: string) => void): Promise<boolean>;
   interrupt(): void;
@@ -94,7 +92,6 @@ export class TalkSession {
     this.disposeSpeaking();
     void this.api.stopVoice().catch(() => {});
     this.buffer = [];
-    this.view.draft("");
   }
 
   fail(reason: "voice" | "mic" | "provider" | "timeout") {
@@ -105,7 +102,6 @@ export class TalkSession {
 
   frame = (frame: MicFrame) => {
     if (this.lifetime.signal.aborted) return;
-    this.view.level(frame.level);
     const event = this.vad.push(frame);
     if (event.start) {
       this.turn++;
@@ -121,7 +117,6 @@ export class TalkSession {
       this.committed = "";
       this.buffer = [];
       this.samples = 0;
-      this.view.draft("");
       this.view.phase("listening");
     }
     if (!this.receiving) return;
@@ -160,7 +155,6 @@ export class TalkSession {
       if (!current()) return;
       const text = [this.committed, result.text.trim()].filter(Boolean).join(" ");
       if (result.language) this.language = result.language;
-      this.view.draft(text);
       if (kind === "partial") this.partial = { revision, ...result };
       if (kind === "segment") { this.committed = text; this.partial = null; }
       if (kind === "final") {
@@ -201,7 +195,6 @@ export class TalkSession {
     await this.microphonePlayback?.(false).catch(() => {});
     if (!current()) return;
     this.pendingReply = false;
-    this.view.draft("");
     this.view.phase("listening");
     void this.readNotices();
   }

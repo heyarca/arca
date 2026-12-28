@@ -65,6 +65,7 @@ const ready = setInterval(() => {
   const address = document.querySelector<HTMLInputElement>(".meeting-gateway-setting input[type=url]");
   if (!address || address.disabled) return;
   clearInterval(ready);
+  address.closest("details")!.open = true;
   if (scene === "failed") {
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
     set.call(address, "http://studio.local:8787");

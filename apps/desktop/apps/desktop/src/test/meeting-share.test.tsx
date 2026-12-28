@@ -96,7 +96,7 @@ it("approves without sending when automatic send is off, and the settings save t
   prefs.settings = vi.fn().mockResolvedValue(settings);
   prefs.setSettings = vi.fn().mockImplementation(async (next) => next);
   render(<SharePreferences api={prefs} />);
-  const toggle = await screen.findByRole<HTMLInputElement>("checkbox", { name: labels.meetingShareAuto });
+  const toggle = await screen.findByRole<HTMLInputElement>("switch", { name: labels.meetingShareAuto });
   expect(toggle.checked).toBe(true);
   pickOption(labels.meetingShareDefault, labels.meetingShareJustMe);
   await vi.waitFor(() => expect(prefs.setSettings).toHaveBeenCalledWith({ ...settings, recipients: "me" }));

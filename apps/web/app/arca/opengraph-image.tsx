@@ -16,7 +16,7 @@ export default function Image() {
           alignItems: "center",
           justifyContent: "center",
           background:
-            "radial-gradient(circle at 80% 10%, rgba(220,80,0,0.35), transparent 40%), radial-gradient(circle at 15% 90%, rgba(255,122,26,0.25), transparent 45%), #050302",
+            "radial-gradient(circle at 80% 10%, rgba(220,80,0,0.35), transparent 40%), radial-gradient(circle at 15% 90%, rgba(255,96,0,0.25), transparent 45%), #050302",
           color: "#ffedd7",
           fontFamily: "sans-serif",
         }}
@@ -63,7 +63,7 @@ export default function Image() {
             fontSize: 76,
             fontWeight: 700,
             letterSpacing: -2,
-            color: "#ff7a1a",
+            color: "#ff6000",
           }}
         >
           So you don&apos;t have to.

@@ -1,6 +1,6 @@
 @font-face { font-family: Satoshi; src: url(fonts/Satoshi-500.woff2) format("woff2"); font-weight: 500; font-display: swap; }
 @font-face { font-family: Pretendard; src: url(fonts/Pretendard-Medium.otf) format("opentype"); font-weight: 500; font-display: swap; }
-:root { color-scheme: light dark; --paper: #fff; --ink: #191816; --muted: #615e59; --line: #dedbd6; --accent: #e8572a; }
+:root { color-scheme: light dark; --paper: #fff; --ink: #191816; --muted: #615e59; --line: #dedbd6; --accent: #ff6000; }
 @media (prefers-color-scheme: dark) {
   :root { --paper: #181715; --ink: #faf8f5; --muted: #c1bdb7; --line: #45413d; }
 }

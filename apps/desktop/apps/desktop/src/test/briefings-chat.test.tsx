@@ -8,6 +8,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { catalogs } from "../strings/catalog";
+import { dateAndTime } from "../strings/format";
 import { fixtureData } from "./fixtures";
 
 const labels = catalogs.en;
@@ -54,6 +55,8 @@ function briefingApp() {
   const view = render(<App data={data} />);
   return { view, data, sendChatMessage, openMarkdownLink, readChatThread, listChatThreads,
     openBriefings: async () => {
+      fireEvent.click(await screen.findByRole("button", { name: labels.history }));
+      fireEvent.click(within(await screen.findByRole("region", { name: labels.sectionSettled })).getByRole("button", { name: new RegExp(labels.sectionSettled) }));
       fireEvent.click(await screen.findByRole("button", { name: "Briefings" }));
       const article = await screen.findByRole("article");
       expect(article.textContent).toContain("Morning brief:");
@@ -67,12 +70,12 @@ function briefingApp() {
 }
 
 describe("briefings conversation", () => {
-  it("opens the reserved thread from the sidebar and renders it read-only", async () => {
+  it("opens the reserved thread from History and renders it read-only", async () => {
     const app = briefingApp();
     await app.openBriefings();
-    // No composer, send, terminal, reactions or git surfaces in the reserved thread.
+    // No composer, send, tools or git surfaces in the reserved thread.
     expect(screen.queryByRole("textbox", { name: labels.talkToArca })).toBeNull();
-    expect(screen.queryByRole("button", { name: labels.terminalToggle })).toBeNull();
+    expect(screen.queryByRole("button", { name: labels.attachMenu })).toBeNull();
     expect(screen.queryByRole("button", { name: labels.send })).toBeNull();
     expect(screen.queryByRole("button", { name: labels.chatStop })).toBeNull();
     expect(document.querySelector(".git-card")).toBeNull();
@@ -85,7 +88,7 @@ describe("briefings conversation", () => {
     const details = screen.getByRole("region", { name: labels.briefingSources });
     expect(within(details).getByText("Submissions close at 9 a.m. KST.")).toBeTruthy();
     expect(within(details).getByText("I will ship the demo by Friday.")).toBeTruthy();
-    expect(details.textContent).toMatch(/2026/);
+    expect(details.textContent).toContain(labels.briefingSourceFetched.replace("{time}", dateAndTime(DAY, "en")));
     // Exactly one link: the verified web snapshot, through the external-link guard.
     // The local promise keeps its quoted evidence with no fabricated link.
     const links = within(details).getAllByRole("button").filter((button) => button.textContent === "https://example.invalid/rules");
