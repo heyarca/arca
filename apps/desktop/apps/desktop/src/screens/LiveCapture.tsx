@@ -5,6 +5,7 @@ import type { LiveLine, LiveRecordingStatus, RecordingController } from "../data
 import type { Translate } from "../strings/catalog";
 import { transcriptTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
+import { LiveMeetingPeople, useLiveEvent } from "../components/LiveMeetingPeople";
 import { MeetingDraftEditor, type DraftFlush } from "../components/MeetingDraft";
 import { recordingBadges, RecordingHints } from "../components/RecordControl";
 import "../styles/live-capture.css";
@@ -54,6 +55,7 @@ export function LiveCaptureStage({ api, recording, control }: {
 }) {
   const { t, lang } = useLanguage();
   const live = recording.live ?? null;
+  const { event, rename, connect } = useLiveEvent(api.liveEvent, recording.sessionId ?? null);
   const [stopping, setStopping] = useState(false);
   const busy = (control?.busy ?? false) || stopping || recording.phase === "stopping";
   const flushDraft = useRef<DraftFlush>({ current: null });
@@ -71,12 +73,13 @@ export function LiveCaptureStage({ api, recording, control }: {
   return (
     <article className="swiftLib-noteInner meeting-document meeting-live-stage">
       <header className="swiftLib-noteHeading">
-        <h2 className="swiftLib-noteTitle">{t("libraryUiRecordingNow")}</h2>
+        <h2 className="swiftLib-noteTitle">{event?.title || t("libraryUiRecordingNow")}</h2>
         <p className="swiftLib-noteDate">
           {t(recordingBadges[recording.phase])}{t("actionsUi.separator")}
           <span role="timer" aria-label={t("recordElapsed")}>{transcriptTime(recording.elapsedMs / 1000, lang)}</span>
         </p>
       </header>
+      <LiveMeetingPeople event={event} onRename={rename} onConnect={connect} />
       <RecordingHints recording={recording} className="meeting-live-warning" />
       {control && (
         <div className="record-control meeting-live-controls" role="group" aria-label={t("recordingControls")}>
