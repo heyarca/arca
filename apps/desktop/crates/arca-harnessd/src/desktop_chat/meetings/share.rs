@@ -929,14 +929,16 @@ fn attendees(
 /// The calendar event this recording belongs to, for the notes prompt: its title and who was
 /// invited, so the notes can name people instead of "an advisor". The event the share card would
 /// pre-select, or else the one the recording screen showed, so a meeting that ends early keeps the
-/// names it was recorded under. Recipients are never chosen here.
+/// names it was recorded under. An event that began only after the recording ended lends nothing.
+/// Recipients are never chosen here.
 pub(super) async fn invited(s: &Meetings, m: &Meeting) -> Option<Value> {
     let window = m.recording_window?;
     let (start, end) = (window.started_at_ms, window.ended_at_ms);
     let until = end.max(start + super::live_event::NEAR);
     let items = s.share.fresh(s).await.calendar(start, until).await;
     let (matched, _) = matching_events(&items, start, end);
-    let event = matched.or_else(|| super::live_event::pick(&items, start))?;
+    let shown = || super::live_event::pick(&items, start).filter(|event| event.at < end);
+    let event = matched.or_else(shown)?;
     let invited = super::live_event::with_known_names(s, &event.participants);
     Some(
         json!({"title": event.body, "invited": invited, "recorder":event.reference.get("recorder")}),
@@ -2256,6 +2258,28 @@ mod tests {
         );
         let read = state(State(s), Path(m.id)).await.unwrap().0;
         assert_eq!(read["recipients"], json!(["owner@example.com"]));
+    }
+
+    #[tokio::test]
+    async fn a_recording_that_ends_before_the_next_meeting_does_not_take_its_guests() {
+        let start = 1_800_000_000_000;
+        let next = start + 8 * 60_000;
+        let temp = tempdir().unwrap();
+        let s = service_with(
+            temp.path(),
+            Share::new(Arc::new(Fake {
+                events: vec![event(next, next + 3_600_000, &["guest@example.com"])],
+                ..Default::default()
+            })),
+        );
+        let mut m = fixture(&s);
+        for (minutes, lent) in [(3, false), (20, true)] {
+            m.recording_window = Some(arca_audio::RecordingWindow {
+                started_at_ms: start,
+                ended_at_ms: start + minutes * 60_000,
+            });
+            assert_eq!(invited(&s, &m).await.is_some(), lent, "{minutes} minutes");
+        }
     }
 
     #[tokio::test]
