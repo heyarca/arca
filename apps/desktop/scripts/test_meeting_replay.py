@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import meeting_replay as replay
 
@@ -34,17 +34,21 @@ class Tests(unittest.TestCase):
         with TemporaryDirectory() as tmp, patch("time.sleep"):
             wav = Path(tmp) / "sample.wav"
             wav.write_bytes(b"fixture")
-            responses = iter([mid, pending, silent])
-            self.assertEqual(replay.transcribe(lambda *args: next(responses), wav, 1), silent)
+            request = Mock(side_effect=[mid, pending, silent])
+            self.assertEqual(replay.transcribe(request, wav, 1), silent)
+            path, body, mime = request.call_args_list[0].args
+            self.assertTrue(path.startswith("import?") and "transcription=local" in path.split("&"))
+            self.assertEqual((body, mime), (b"fixture", "audio/wav"))
+            self.assertEqual(request.call_args_list[1:], [call(mid), call(mid)])
             with self.assertRaises(ValueError):
                 replay.validate(unavailable, mid)
 
     def test_environment_cannot_pass_account_or_network_configuration(self):
         with patch.dict(os.environ, {"HTTPS_PROXY": "test", "ARCA_HARNESSD_CONFIG": "test",
-                                     "CLOUD_API_KEY": "test"}):
+                                     "CLOUD_API_KEY": "test", "PATH": "/inherited", "LANG": "test"}):
             env = replay.environment(Path("/isolated"))
-        self.assertEqual(env["HOME"], env["TMPDIR"])
-        self.assertTrue(set(env) <= {"HOME", "PATH", "TMPDIR", "LANG"})
+        self.assertEqual(env, dict(PATH="/usr/bin:/bin:/usr/sbin:/sbin", HOME="/isolated",
+                                   TMPDIR="/isolated", LANG="en_US.UTF-8"))
 
     def test_results_do_not_overwrite_files_or_follow_existing_links(self):
         with TemporaryDirectory() as directory:
