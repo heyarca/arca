@@ -422,30 +422,31 @@ impl Transcriber<'_> {
             && let Ok(raw) = track.audio.decoder_audio(start, *count, false).await
         {
             let samples = &raw.samples;
-            if language::levels(samples)
+            if !language::levels(samples)
                 .iter()
                 .any(|level| *level >= language::AUDIBLE)
             {
-                fs::write(
-                    chunk.audio,
-                    encode_wav(samples).map_err(|_| Failure("could not convert PCM"))?,
-                )?;
-                let (s, approval) = (self.s, self.approval);
-                match speech.recognize(s, m.id, approval, chunk).await {
-                    Ok(Some(mut rows)) if !rows.is_empty() => {
-                        scribe::record(s, approval, "completed");
-                        scribe::Processing::ElevenLabs.record(m, s)?;
-                        align_speech(&mut rows, samples, chunk.offset);
-                        return Ok(rows);
-                    }
-                    Ok(None) => {
-                        scribe::record(s, approval, "skipped");
-                        self.client = None;
-                    }
-                    Ok(Some(_)) | Err(_) => {
-                        scribe::record(s, approval, "failed");
-                        scribe::Processing::ElevenLabs.record(m, s)?;
-                    }
+                return Ok(vec![]);
+            }
+            fs::write(
+                chunk.audio,
+                encode_wav(samples).map_err(|_| Failure("could not convert PCM"))?,
+            )?;
+            let (s, approval) = (self.s, self.approval);
+            match speech.recognize(s, m.id, approval, chunk).await {
+                Ok(Some(mut rows)) if !rows.is_empty() => {
+                    scribe::record(s, approval, "completed");
+                    scribe::Processing::ElevenLabs.record(m, s)?;
+                    align_speech(&mut rows, samples, chunk.offset);
+                    return Ok(rows);
+                }
+                Ok(None) => {
+                    scribe::record(s, approval, "skipped");
+                    self.client = None;
+                }
+                Ok(Some(_)) | Err(_) => {
+                    scribe::record(s, approval, "failed");
+                    scribe::Processing::ElevenLabs.record(m, s)?;
                 }
             }
         }
@@ -458,7 +459,8 @@ impl Transcriber<'_> {
         let len = chunk_length(&audio.samples, true, start + *count < track.audio.samples());
         *count = len as u64;
         audio.samples.truncate(len);
-        if audio.samples.iter().all(|&v| v == 0) {
+        let levels = language::levels(&audio.samples);
+        if !levels.iter().any(|level| *level >= language::AUDIBLE) {
             return Ok(vec![]);
         }
         scribe::Processing::Local.record(m, self.s)?;
@@ -469,7 +471,7 @@ impl Transcriber<'_> {
                 self.local.insert(local)
             }
         };
-        transcribe_chunk(self.s, local, chunk, audio).await
+        transcribe_chunk(self.s, local, chunk, audio, &levels).await
     }
 
     /// Settles the language once, so every part of the recording is heard the same way.
@@ -601,6 +603,10 @@ fn split_introductions(rows: &mut Vec<Segment>, samples: &[i16], offset: i64) {
 /// track was silent for most of it. Trim quiet edges before interleaving
 /// tracks. Only drop digital silence, never a very quiet recording.
 pub(super) fn align_speech(segments: &mut Vec<Segment>, samples: &[i16], offset: i64) {
+    align(segments, samples, offset, false);
+}
+
+fn align(segments: &mut Vec<Segment>, samples: &[i16], offset: i64, recorded: bool) {
     let length = samples.len() as i64 / 16;
     let pcm = |a: i64, b: i64| &samples[a as usize * 16..b as usize * 16];
     let relative = |time: i64| (time - offset).clamp(0, length);
@@ -626,17 +632,30 @@ pub(super) fn align_speech(segments: &mut Vec<Segment>, samples: &[i16], offset:
             i += 1;
         }
         let next = bounds.get(i).copied().flatten().map_or(length, |b| b.0);
-        if last >= next || !pcm(last, next).iter().any(|&v| v != 0) {
+        if last >= next {
+            continue;
+        }
+        let mut start = last;
+        if recorded && pcm((last - 10).max(0), last).iter().any(|&v| v != 0) {
+            // A turn can end inside a sound. Recover from a separate stretch
+            // of audio, after the first silent frame, without reusing its tail.
+            let tail = pcm(last, next);
+            let claimed = tail
+                .chunks(FRAME)
+                .take_while(|frame| frame.iter().any(|&v| v != 0))
+                .count();
+            start = (last + (claimed * FRAME / 16) as i64).min(next);
+        }
+        if !pcm(start, next).iter().any(|&v| v != 0) {
             continue;
         }
         let mut cuts = Vec::new();
         if i - from > 1 {
-            gaps(pcm(last, next), 0, |a, b| {
-                cuts.push(last + ((a + b) / 32) as i64);
+            gaps(pcm(start, next), 0, |a, b| {
+                cuts.push(start + ((a + b) / 32) as i64);
             });
         }
         if cuts.len() == i - from - 1 {
-            let mut start = last;
             for (bound, end) in bounds[from..i]
                 .iter_mut()
                 .zip(cuts.into_iter().chain([next]))
@@ -647,7 +666,7 @@ pub(super) fn align_speech(segments: &mut Vec<Segment>, samples: &[i16], offset:
         } else {
             // The signal cannot justify separate timestamps. Keep distinct
             // words on the one observed span, without fabricating a split.
-            bounds[from] = Some((last, next));
+            bounds[from] = Some((start, next));
             let rows = &mut segments[from..i];
             let mut text = String::new();
             for (n, row) in rows.iter().enumerate() {
@@ -937,6 +956,7 @@ async fn transcribe_chunk(
     local: &Local,
     chunk: &Chunk<'_>,
     capture: DecoderAudio,
+    levels: &[f32],
 ) -> Result<Vec<Segment>> {
     let compact = chunk.channel.is_some();
     let mic = chunk.channel == Some("mic");
@@ -959,14 +979,7 @@ async fn transcribe_chunk(
     .map_err(|_| Failure("audio preparation failed"))??;
     // Imported WAVs have no capture clock to realign. Check their original
     // levels so a decoder line over silence stays out of the transcript.
-    let levels = if compact {
-        Vec::new()
-    } else {
-        language::levels(&samples)
-    };
-    if !compact && !levels.iter().any(|level| *level >= language::AUDIBLE) {
-        return Ok(vec![]);
-    }
+    let decoder_levels = if compact { &[] } else { levels };
     fs::write(chunk.audio, wav)?;
     // Retry the on-device decoder. The cloud attempt above may already have
     // been billed even if it did not return usable words.
@@ -974,14 +987,23 @@ async fn transcribe_chunk(
         Ok(result) => result,
         Err(_) => recognize(s, local, chunk.audio).await?,
     };
-    let mut rows = collapse_repeated_segments(spoken_segments(result, chunk, &levels));
+    let mut rows = collapse_repeated_segments(spoken_segments(result, chunk, decoder_levels));
     if let Some(track) = sparse {
         track.restore(&mut rows, chunk.offset);
     }
     split_introductions(&mut rows, &samples, chunk.offset);
-    align_speech(&mut rows, &samples, chunk.offset);
+    align(&mut rows, &samples, chunk.offset, compact);
     if mic {
         trim_mic_edges(&mut rows, &samples, chunk.offset, &capture.playback_rms);
+    }
+    if compact {
+        rows.retain(|row| {
+            language::audible(
+                levels,
+                row.start_ms - chunk.offset,
+                row.end_ms - chunk.offset,
+            )
+        });
     }
     Ok(rows)
 }
@@ -1982,6 +2004,24 @@ cp "$here/reply.json" "$out.json"
         }
     }
     impl Bench {
+        fn captured(&self, channel: &str, stretches: &[(usize, i16)]) -> Meeting {
+            let mut m = super::super::tests::fixture(&self.s);
+            (m.notes, m.segments, m.phase) = (None, vec![], Phase::Queued);
+            let sessions = OwnerSessions::open(&self.s.chat.state, "desktop").unwrap();
+            let capture = sessions.create(&m.id.to_string()).unwrap();
+            let mut caf = super::super::live::tests::caf_header();
+            for &(seconds, level) in stretches {
+                for _ in 0..seconds * 8_000 {
+                    caf.extend_from_slice(&level.to_le_bytes());
+                    caf.extend_from_slice(&(-level).to_le_bytes());
+                }
+            }
+            fs::write(capture.path().join(channel), caf).unwrap();
+            fs::write(capture.path().join("finished"), b"arca-audio-v1\n").unwrap();
+            self.s.save(&m).unwrap();
+            m
+        }
+
         /// An imported recording: seconds of sound (true) and of silence (false).
         fn recording(&self, stretches: &[(usize, bool)]) -> Meeting {
             let mut m = super::super::tests::fixture(&self.s);
@@ -2169,5 +2209,84 @@ cp "$here/reply.json" "$out.json"
         let error = b.transcribe(&mut silent).await.unwrap_err();
         assert_eq!(error.0, "no speech recognized");
         assert_eq!(b.calls().len(), 2);
+    }
+
+    const RECORDED_CAPTIONS: &str = r#"{"transcription":[
+        {"offsets":{"from":0,"to":1800},"text":" 안녕하세요"},
+        {"offsets":{"from":2500,"to":29980},"text":" Thank you."}]}"#;
+
+    #[tokio::test]
+    async fn recorded_silence_below_the_audible_floor_drops_the_caption() {
+        let b = bench();
+        fs::write(b.whisper.join("reply.json"), RECORDED_CAPTIONS).unwrap();
+        let mut m = b.captured("microphone.caf", &[(2, 3000), (28, 10)]);
+        b.transcribe(&mut m).await.unwrap();
+        let said: Vec<_> = m.segments.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(said, ["안녕하세요"]);
+        assert_eq!(m.segments[0].channel.as_deref(), Some("mic"));
+    }
+
+    #[tokio::test]
+    async fn recorded_silence_cannot_reuse_the_previous_turns_tail() {
+        let b = bench();
+        fs::write(b.whisper.join("reply.json"), RECORDED_CAPTIONS).unwrap();
+        let mut m = b.captured("systemAudio.caf", &[(2, 3000), (28, 0)]);
+        b.transcribe(&mut m).await.unwrap();
+        let said: Vec<_> = m.segments.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(said, ["안녕하세요"]);
+        assert_eq!(m.segments[0].channel.as_deref(), Some("system"));
+    }
+
+    #[tokio::test]
+    async fn recorded_silence_never_calls_the_engine() {
+        let b = bench();
+        let mut m = b.captured("microphone.caf", &[(30, 10)]);
+        assert!(b.transcribe(&mut m).await.is_err());
+        assert!(b.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn recorded_silence_skipped_by_the_cloud_does_not_fall_back() {
+        let b = bench();
+        let mut m = b.captured("systemAudio.caf", &[(30, 10)]);
+        *b.s.scribe_test_key.lock().unwrap() = Some("synthetic-key".into());
+        let scope = scribe::scopes(&b.s).await.remove(0);
+        let client = Scribe::new("http://127.0.0.1:1/speech".into()).unwrap();
+        let result = transcribe_with(
+            &b.s,
+            &mut m,
+            &scribe::Approval::Once(scope.id),
+            Some(client),
+        )
+        .await;
+        assert!(b.calls().is_empty());
+        assert!(m.transcription.is_none());
+        assert_eq!(result.unwrap_err().0, "no speech recognized");
+    }
+
+    #[tokio::test]
+    async fn recorded_silence_recovers_a_turn_from_separate_unclaimed_speech() {
+        let b = bench();
+        fs::write(
+            b.whisper.join("reply.json"),
+            r#"{"transcription":[
+                {"offsets":{"from":0,"to":1800},"text":" 안녕하세요"},
+                {"offsets":{"from":3300,"to":3700},"text":" 금요일까지 보내 주세요"}]}"#,
+        )
+        .unwrap();
+        let mut m = b.captured("systemAudio.caf", &[(2, 3000), (2, 0), (1, 3000), (1, 0)]);
+        b.transcribe(&mut m).await.unwrap();
+        let said: Vec<_> = m
+            .segments
+            .iter()
+            .map(|s| (s.start_ms, s.end_ms, s.text.as_str()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                (0, 1800, "안녕하세요"),
+                (3900, 5100, "금요일까지 보내 주세요")
+            ]
+        );
     }
 }
