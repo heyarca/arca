@@ -144,7 +144,7 @@ export function RecordingAudioBar({ playback }: { playback: Playback }) {
       onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
       onEnded={(event) => { event.currentTarget.currentTime = 0; setSeconds(0); setPlaying(false); }}
       onError={(event) => playback.fail(event.currentTarget)} />}
-    {ready ? <div className="recording-audio-bar swiftLib-glass" role="group" aria-label={t("meetingAudioPlayer")}>
+    {ready ? <div className="recording-audio-bar" role="group" aria-label={t("meetingAudioPlayer")}>
       <button type="button" className="recording-audio-toggle" aria-label={t(playing ? "meetingAudioPause" : "meetingAudioPlay")}
         onClick={() => {
           const audio = element.current;

@@ -2179,7 +2179,7 @@ mod tests {
             &s.dir.join("preferences.json"),
             &Preferences {
                 disabled: true,
-                audio_retention_days: 0,
+                ..Default::default()
             },
         )
         .unwrap();

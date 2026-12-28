@@ -77,7 +77,7 @@ must observe those macOS behavior cases on the normal signed launch.
 
 | ID | Surface | What must pass |
 | --- | --- | --- |
-| CAPTURE | Microphone, system audio, notch | Deny microphone and system audio separately. Neither failure may show a false recording. With microphone-only access, Library and notch agree and no system track appears. Grant each access deliberately, then exercise input-device change, sleep/wake, helper exit and relaunch. Use a synthetic capture spanning midnight and a failed retry followed by recovery. Verify timing, active state, and playback without network egress. |
+| CAPTURE | Microphone, system audio, notch | Deny microphone and system audio separately. Neither failure may show a false recording. With microphone-only access, the Notetaker and notch agree and no system track appears. Grant each access deliberately, then exercise input-device change, sleep/wake, helper exit and relaunch. Use a synthetic capture spanning midnight and a failed retry followed by recovery. Verify timing, active state, and playback without network egress. |
 | SCREEN | Screen Ask | Clean install starts off. Opening Settings, toggling the shortcut on, and checking access do not request permission. Test shortcut conflict and retry. With denied permission the shortcut captures nothing. Record whether a first-use grant is possible via the current System Settings instructions and note any required relaunch. Grant, then recheck and capture on each of two displays with a non-sensitive test pattern; verify the display under the cursor is used. Repeat with the Arca window closed and after revocation. Confirm exactly one removable draft attachment and no upload before Send. Do not send a real message. If the first-use grant route is blocked, record a failure rather than treating the smoke test as consent to add a prompt. |
 | EVENTKIT | Calendar writes | On the tested signed build, explicitly invoke access from the review flow. Denial and cancellation write nothing. With an isolated local calendar and affirmative confirmation, save only one synthetic entry. Use a fixture or test harness to lose the reply after saving, then reopen and reconcile; confirm one entry and no blind retry. Check the all-day date with a non-Gregorian system calendar. No fixture for reply loss means this case remains blocked. |
 | ALERTS | Notifications | Verify generic notification delivery while unfocused, silent or muted behavior, focused suppression, and safe click routing. Change the fixture account or delete the meeting before clicking and verify it cannot open stale data. Include a recorded failure and retry success. The alert must not contain meeting names, notes, transcripts or attendee details. |
@@ -117,7 +117,7 @@ and unexpected requests or resets as failures until resolved.
 4. Follow the [Swift Mac handoff instructions](../../mobile/docs/mac-handoff.md)
    with a synthetic legacy account. On the installed apps, pause that account's
    relay, export, and confirm the recording migration once. Verify the original
-   and migrated recordings appear together in the Library. Check search, note
+   and migrated recordings appear together in the Notetaker. Check search, note
    editing, audio, exclusions, missing files, profile isolation, and preservation
    of edits on reimport. Save the recovery archive from Electron and restore it
    into a fresh offline Swift store. Then reopen the original Swift account,
@@ -129,7 +129,7 @@ and unexpected requests or resets as failures until resolved.
    paired sync still pass, and keep the Swift Mac download recoverable.
 5. Before retirement, require evidence for signed artifacts, the matrix,
    updater and both rollback rehearsals on the exact candidate. Include the
-   approved performance ceilings, VoiceOver in Chat, Library and Record,
+   approved performance ceilings, VoiceOver in the Notetaker, Agent and Record,
    licensing notices, and a full week of daily use with sign-off by the product
    owner and Minsung, as specified in the [historic cutover criteria](../../../docs/rust-rewrite/porting-plan.md#p6-cutover-and-retirement-of-the-swift-macos-target).
    The older plan names Tauri; only Electron results count. Keep Swift available

@@ -1,10 +1,14 @@
 import { createContext, useContext, useEffect } from "react";
 import type { Translate } from "../strings/catalog";
 import { rank } from "./composerMenu";
+import { PLACES } from "./places";
+import type { Place } from "./places";
 
 /** One row of the ⌘K palette. Every entry calls a handler the app already has. */
 export type PaletteCommand = {
   id: string; label: string; shortcut?: string; run: () => void;
+  /** Other words that find it: the Wiki used to be called Memory. */
+  terms?: string[];
   /** Checked each time the palette renders, for commands whose target can disappear (the diff button). */
   enabled?: () => boolean;
 };
@@ -38,26 +42,30 @@ export const neighbourThread = (ids: string[], selectedId: string | null, step: 
 };
 
 // How the list reads top to bottom; anything not named sorts last.
-const ORDER = ["new-chat", "go-chat", "go-memory", "go-insights", "go-connect", "go-world", "settings",
+const ORDER = ["new-chat", "go-notetaker", "go-wiki", "go-agent", "settings",
   "thread-previous", "thread-next", "search-chats", "terminal", "terminal-new", "diff"];
 const orderOf = (id: string) => { const at = ORDER.indexOf(id); return at < 0 ? ORDER.length : at; };
 
-const PLACES = ["chat", "memory", "insights", "connect", "world"] as const;
-export type PalettePlace = typeof PLACES[number] | "library" | "actions";
+/** What a "go to" command opens: a place, or the Notetaker on its Wiki side. */
+export type Destination = Place | "wiki";
+const DESTINATIONS: Destination[] = PLACES.flatMap((place): Destination[] => place === "notetaker" ? [place, "wiki"] : [place]);
 
-/** The commands that live in the app shell: new chat, the five tabs, settings, neighbouring threads. */
+/** The commands that live in the app shell: new chat, the places, settings, neighbouring threads. */
 export function shellCommands(input: {
-  t: Translate; place: PalettePlace; selectedId: string | null; threadIds: string[];
-  newChat: () => void; goTo: (place: typeof PLACES[number]) => void; openSettings: () => void; openThread: (id: string) => void;
+  t: Translate; selectedId: string | null; threadIds: string[];
+  /** What is on view, which needs no command. Null in a side chat: the agent's own conversation is elsewhere. */
+  here: Destination | null;
+  newChat: () => void; goTo: (to: Destination) => void; openSettings: () => void; openThread: (id: string) => void;
 }): PaletteCommand[] {
   const { t, threadIds } = input;
   const previous = neighbourThread(threadIds, input.selectedId, -1);
   const next = neighbourThread(threadIds, input.selectedId, 1);
-  const here = input.place === "library" ? "memory" : input.place;
   return [
     { id: "new-chat", label: t("newChat"), shortcut: t("newChatShortcut"), run: input.newChat },
-    ...PLACES.filter((place) => place !== here).map((place): PaletteCommand =>
-      ({ id: `go-${place}`, label: t("cpOpenPlace").replace("{place}", t(place)), run: () => input.goTo(place) })),
+    ...DESTINATIONS.filter((to) => to !== input.here).map((to): PaletteCommand => ({
+      id: `go-${to}`, label: t("cpOpenPlace").replace("{place}", t(to === "wiki" ? "libraryUiWiki" : to)), run: () => input.goTo(to),
+      ...(to === "wiki" ? { terms: [t("memory")] } : {}),
+    })),
     { id: "settings", label: t("cpOpenSettings"), shortcut: "⌘,", run: input.openSettings },
     ...(previous ? [{ id: "thread-previous", label: t("cpPreviousChat"), shortcut: "⇧⌘[", run: () => input.openThread(previous) }] : []),
     ...(next ? [{ id: "thread-next", label: t("cpNextChat"), shortcut: "⇧⌘]", run: () => input.openThread(next) }] : []),
@@ -112,7 +120,7 @@ export function filterPalette(commands: PaletteCommand[], threads: PaletteThread
   const ordered = commands.filter((command) => command.enabled?.() ?? true)
     .map((command, index) => ({ command, index })).sort((a, b) => orderOf(a.command.id) - orderOf(b.command.id) || a.index - b.index).map(({ command }) => command);
   return {
-    commands: rank(ordered, needle, (command) => [command.label]),
+    commands: rank(ordered, needle, (command) => [command.label, ...(command.terms ?? [])]),
     threads: actionsOnly ? [] : rank(threads, needle, (thread) => [thread.label, thread.detail ?? ""]).slice(0, needle ? MAX_MATCHES : RECENT),
   };
 }

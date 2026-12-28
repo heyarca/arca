@@ -36,7 +36,7 @@ it("stops speech on onset, ignores the interrupted stream and sends the next tur
     stopVoice: vi.fn(async () => { terminal.splice(0).forEach(done => done()); }),
     onSpeaking: (fn: () => void) => { playing = fn; return vi.fn(); },
   };
-  const view: TalkView = { level: vi.fn(), phase: vi.fn(), draft: vi.fn(), error: vi.fn(), interrupt: vi.fn(),
+  const view: TalkView = { phase: vi.fn(), error: vi.fn(), interrupt: vi.fn(),
     send: vi.fn((_text, delta) => { replies.push(delta); return new Promise<boolean>(ok => finishes.push(ok)); }) };
   const session = new TalkSession(api, view);
   function voice() { for (let i = 0; i < 6; i++) session.frame(frame(0.1)); }
@@ -66,7 +66,7 @@ it("reuses a completed partial when only silence followed it", async () => {
   const send = vi.fn(async () => true);
   const session = new TalkSession(
     { recognize, prepare: vi.fn(), speak: vi.fn(), stopVoice: async () => {}, onSpeaking: () => () => {} },
-    { send, phase: vi.fn(), level: vi.fn(), draft: vi.fn(), interrupt: vi.fn(), error: vi.fn() },
+    { send, phase: vi.fn(), interrupt: vi.fn(), error: vi.fn() },
   );
   for (let i = 0; i < 25; i++) session.frame(frame(0.12));
   await vi.waitFor(() => expect(recognize).toHaveBeenCalledOnce());
@@ -81,7 +81,7 @@ it("recognizes during the 480 ms endpoint window and commits once", async () => 
   const send = vi.fn(async () => true);
   const session = new TalkSession(
     { recognize, prepare: vi.fn(), speak: vi.fn(), stopVoice: async () => {}, onSpeaking: () => () => {} },
-    { send, phase: vi.fn(), level: vi.fn(), draft: vi.fn(), interrupt: vi.fn(), error: vi.fn() },
+    { send, phase: vi.fn(), interrupt: vi.fn(), error: vi.fn() },
   );
   for (let i = 0; i < 12; i++) session.frame(frame(0.12));
   for (let i = 0; i < 2; i++) session.frame(frame(0));

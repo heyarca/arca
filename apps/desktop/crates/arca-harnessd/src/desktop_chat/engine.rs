@@ -37,7 +37,7 @@ impl EngineChild {
         self.closing.store(true, Ordering::Release);
     }
 
-    fn is_closing(&self) -> bool {
+    pub fn is_closing(&self) -> bool {
         self.closing.load(Ordering::Acquire)
     }
 

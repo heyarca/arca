@@ -5,7 +5,7 @@ import { useLanguage } from "../strings/language";
 import { Icon } from "./Icon";
 import type { IconName } from "./Icon";
 
-const KIND: Record<ChatActivity["type"], { label: StringKey; icon: IconName }> = {
+export const KIND: Record<ChatActivity["type"], { label: StringKey; icon: IconName }> = {
   command_execution: { label: "workCommand", icon: "terminal" },
   file_change: { label: "workFileChange", icon: "edit" },
   file_search: { label: "workFileSearch", icon: "search" },

@@ -1,6 +1,6 @@
 # People in a running recording
 
-Library → Recording now, rendered in Chromium from `e2e/live-meeting-people.tsx` with a synthetic event, guests and transcript. No daemon, account, calendar or microphone was used.
+Notetaker → Recording now, rendered in Chromium from `e2e/live-meeting-people.tsx` with a synthetic event, guests and transcript. No daemon, account, calendar or microphone was used.
 
 | Capture | What it shows |
 | --- | --- |

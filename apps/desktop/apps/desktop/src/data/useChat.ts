@@ -2,8 +2,9 @@ import { pollWhileVisible } from "./visiblePolling";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatActivity, ChatMessage, ChatProject, ChatSelection, ChatThread, ChatUpload, DesktopData, ProjectChange, QueueAction, ThreadAction } from "./contract";
 import { dropFiles } from "./sidebarDrafts";
-import { setSidebarPrefs } from "./sidebarPrefs";
+import { mainThreadId, setSidebarPrefs } from "./sidebarPrefs";
 import { findProjectLogo } from "./threadCards";
+import { titledMainThread } from "./threadSections";
 import { hasUnseenCompletion, hasUnseenFailure } from "./threadStatus";
 
 export type ChatThreadList = ChatThread[] | "error" | null;
@@ -23,7 +24,8 @@ export type PendingReply = {
 /// The Chat screen's thread state: the history list, the open thread's stored
 /// messages, and one turn in flight. A turn streams keyed replies or legacy
 /// text deltas. On failure, the saved user message stays in the thread.
-export function useChat(data: DesktopData) {
+/// `showing`: the chat screen is the one on view. The open thread is only read, and marked seen, while it is.
+export function useChat(data: DesktopData, showing = true) {
   const [threads, setThreads] = useState<ChatThreadList>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatThreadMessages>(null);
@@ -69,20 +71,39 @@ export function useChat(data: DesktopData) {
   }, []);
   useEffect(() => { selectedRef.current = selectedId; }, [selectedId]);
 
+  // The daemon keeps which chat is the main one. This window used to, so it hands its choice over
+  // once and keeps a copy of the answer. A failed try is repeated with the next poll.
+  const claimed = useRef(false);
+  const claimMain = useCallback(async (rows: ChatThread[]) => {
+    if (claimed.current) return;
+    claimed.current = true;
+    const former = mainThreadId() ?? titledMainThread(rows)?.id ?? null;
+    try {
+      const main = data.claimMainChat ? (await data.claimMainChat(former)).threadId : former;
+      if (main !== mainThreadId()) setSidebarPrefs({ mainThread: main });
+    } catch { claimed.current = false; }
+  }, [data]);
+
   const loadThreads = useCallback(async () => {
     try {
       const value = await data.listChatThreads();
+      void claimMain(value);
       // The list is polled: an unchanged answer leaves the sidebar alone.
       if (mounted.current) setThreads((current) => Array.isArray(current) && JSON.stringify(current) === JSON.stringify(value) ? current : value);
     } catch {
       // A failed poll keeps the list the person is looking at.
       if (mounted.current) setThreads((current) => Array.isArray(current) ? current : "error");
     }
-  }, [data]);
+  }, [data, claimMain]);
 
   useEffect(() => { void loadThreads(); }, [loadThreads]);
-  // The sidebar follows the engine: status, unread and the order change while a run works elsewhere.
-  useEffect(() => pollWhileVisible(() => { void loadThreads(); }, LIST_POLL_MS, false), [loadThreads]);
+  // The daemon can also start the main chat itself, when it has something to say first.
+  const main = Array.isArray(threads) ? threads.find((row) => row.isMain && !row.archived)?.id : undefined;
+  useEffect(() => { if (main && main !== mainThreadId()) setSidebarPrefs({ mainThread: main }); }, [main]);
+  /// The project ids asked about so far; null until the list has been read once.
+  const projectsRead = useRef<Set<string> | null>(null);
+  /// The list has to be read (again). The poll below repeats it until that worked, also while the engine is still starting.
+  const projectsDue = useRef(true);
   const projectRequest = useRef<{ controller: AbortController; done: Promise<void> } | null>(null);
   const loadProjects = useCallback(() => {
     if (!data.listProjects) return Promise.resolve();
@@ -91,11 +112,16 @@ export function useChat(data: DesktopData) {
     const signal = controller.signal;
     const deadline = setTimeout(() => controller.abort(), 8000);
     const list = data.listProjects;
+    let read = false;
     const done = (async () => {
       for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
+        // Whatever makes the list due from here on may not be in this answer.
+        projectsDue.current = false;
         try {
           const value = await list(signal);
           if (!signal.aborted) {
+            read = true;
+            projectsRead.current = new Set([...(projectsRead.current ?? []), ...value.map((project) => project.id)]);
             setProjects(value);
             setTarget((current) => current.workspace === "worktree" &&
               !value.some((project) => project.id === current.projectId && project.canWorktree)
@@ -113,7 +139,9 @@ export function useChat(data: DesktopData) {
       }
     })().finally(() => {
       clearTimeout(deadline);
-      if (projectRequest.current?.controller === controller) projectRequest.current = null;
+      if (projectRequest.current?.controller !== controller) return;
+      projectRequest.current = null;
+      if (!read) projectsDue.current = true;
     });
     projectRequest.current = { controller, done };
     return done;
@@ -122,6 +150,22 @@ export function useChat(data: DesktopData) {
     void loadProjects();
     return () => { projectRequest.current?.controller.abort(); projectRequest.current = null; };
   }, [loadProjects]);
+  // The sidebar follows the engine: status, unread and the order change while a run works elsewhere.
+  useEffect(() => pollWhileVisible(() => {
+    void loadThreads();
+    if (projectsDue.current) void loadProjects();
+  }, LIST_POLL_MS, false), [loadThreads, loadProjects]);
+  // A project added elsewhere (the phone, another window, an agent) shows up with the first chat in it.
+  useEffect(() => {
+    const known = projectsRead.current;
+    if (!known || !Array.isArray(threads)) return;
+    const fresh = threads.flatMap(({ projectId }) => projectId && !known.has(projectId) ? [projectId] : []);
+    if (!fresh.length) return;
+    // Asked once: a chat without a project belongs to one the list never names.
+    for (const id of fresh) known.add(id);
+    projectsDue.current = true;
+    void loadProjects();
+  }, [threads, loadProjects]);
   const addProject = useCallback(async () => {
     const added = await data.addProject?.();
     if (!added) return null;
@@ -173,6 +217,8 @@ export function useChat(data: DesktopData) {
     setThreads(null);
     projectRequest.current?.controller.abort();
     projectRequest.current = null;
+    projectsRead.current = null;
+    projectsDue.current = true;
     setProjects([]);
     setTarget({ projectId: null, workspace: "folder", baseRef: null });
     void loadProjects();
@@ -186,9 +232,12 @@ export function useChat(data: DesktopData) {
     await loadThreads();
   }, [data, loadThreads]);
 
+  /// The empty composer on view starts the main chat: the ref for the message that goes out, the state for what shows.
   const startingMain = useRef(false);
+  const [starting, setStarting] = useState(false);
+  const startsMain = useCallback((on: boolean) => { startingMain.current = on; setStarting(on); }, []);
   const openThread = useCallback(async (id: string) => {
-    startingMain.current = false;
+    startsMain(false);
     void visit(id, true);
     viewGeneration.current++;
     dispatchReady.current = null;
@@ -207,10 +256,10 @@ export function useChat(data: DesktopData) {
     } catch {
       if (mounted.current && selectedRef.current === id) setMessages("error");
     }
-  }, [data, visit]);
+  }, [data, visit, startsMain]);
 
   const newChat = useCallback(() => {
-    startingMain.current = false;
+    startsMain(false);
     viewGeneration.current++;
     dispatchReady.current = null;
     setFollowUpError(false);
@@ -222,7 +271,7 @@ export function useChat(data: DesktopData) {
     setDetail(null);
     setPending(null);
     sendingRef.current = false;
-  }, []);
+  }, [startsMain]);
 
   const loadArchived = useCallback(async () => {
     if (!data.listArchivedChatThreads) return;
@@ -261,7 +310,7 @@ export function useChat(data: DesktopData) {
 
   const send = useCallback(async (text: string, selection?: ChatSelection, onDelta?: (delta: string) => void,
     options?: {
-      onAccepted?: () => void; onDispatched?: () => void; onCompleted?: (reply: string) => void;
+      onAccepted?: () => void;
       /** The id the server stores the message under; the same id on a retry never posts it twice. */
       messageId?: string;
       /** Where it was typed, fixed at submit: this thread, else a new chat in this project and workspace. */
@@ -343,11 +392,12 @@ export function useChat(data: DesktopData) {
       let open = fixed ? fixed.threadId : selectedRef.current;
       if (!open) {
         const where = fixed ?? targetRef.current;
-        const created = await data.createChatThread({ title: trimmed || uploads[0]!.name, ...selection, projectId: where.projectId ?? undefined, workspace: where.workspace, ...(where.workspace === "worktree" && where.baseRef ? { baseRef: where.baseRef } : {}),
+        // The first message of "Main chat" makes the thread that stays the main chat.
+        const asMain = startingMain.current;
+        const created = await data.createChatThread({ title: trimmed || uploads[0]!.name, ...selection, ...(asMain ? { main: true } : {}), projectId: where.projectId ?? undefined, workspace: where.workspace, ...(where.workspace === "worktree" && where.baseRef ? { baseRef: where.baseRef } : {}),
           ...(where.workspace === "worktree" && "worktreePath" in where && where.worktreePath ? { worktreePath: where.worktreePath } : {}) });
         options?.onCreated?.(created.id);
-        // The first message of "Main chat" makes the thread that stays the main chat.
-        if (startingMain.current) { startingMain.current = false; setSidebarPrefs({ mainThread: created.id }); }
+        if (asMain) { startsMain(false); setSidebarPrefs({ mainThread: created.id }); }
         if (!currentView()) { void loadThreads(); return false; }
         creating = false;
         open = created.id;
@@ -362,13 +412,13 @@ export function useChat(data: DesktopData) {
       if (currentView()) {
         setMessages((existing) => upsert(Array.isArray(existing) ? existing : [], outgoingMessage(messageId, trimmed, uploads)));
       }
-      const onReply = selection?.talkTurn || onDelta ? undefined : (message: ChatMessage) => {
+      const onReply = onDelta ? undefined : (message: ChatMessage) => {
         save();
         if (currentView() && message.markdown) {
           setPending((current) => current ? { ...current, replies: upsert(current.replies, message) } : current);
         }
       };
-      const result = await data.sendChatMessage(threadId, trimmed, (delta) => {
+      await data.sendChatMessage(threadId, trimmed, (delta) => {
         // A streamed reply proves the server took the user turn even if its dispatch
         // callback was delayed. The composer must not wait for the model to finish.
         save();
@@ -381,9 +431,8 @@ export function useChat(data: DesktopData) {
         if (currentView()) {
           setPending((current) => current ? { ...current, activity: upsert(current.activity, row) } : current);
         }
-      }, () => { save(); if (currentView()) options?.onDispatched?.(); }, messageId, uploads.length ? uploads : undefined, onReply);
+      }, save, messageId, uploads.length ? uploads : undefined, onReply);
       save();
-      if (currentView()) options?.onCompleted?.(result.markdown);
       // The stored thread is the truth once the reply is persisted.
       if (currentView() && selectedRef.current === threadId) {
         await refresh(threadId);
@@ -416,18 +465,24 @@ export function useChat(data: DesktopData) {
         sendingRef.current = false;
       }
     }
-  }, [data, loadThreads, loadProjects, refresh, wasStored]);
+  }, [data, loadThreads, loadProjects, refresh, wasStored, startsMain]);
 
-  // A run that finishes in the thread being read is seen: mark it visited once per result.
+  // A run that finishes in the thread being read is seen, at once or when the person comes back to the
+  // window: mark it visited once per result.
   const seenResult = useRef("");
   useEffect(() => {
     const open = selectedId && Array.isArray(threads) ? threads.find((row) => row.id === selectedId) : undefined;
-    if (!open || !(hasUnseenCompletion(open) || hasUnseenFailure(open)) || !document.hasFocus()) return;
+    if (!showing || !open || !(hasUnseenCompletion(open) || hasUnseenFailure(open))) return;
     const key = `${open.id}:${open.latestRun?.completedAt}`;
-    if (seenResult.current === key) return;
-    seenResult.current = key;
-    void visit(open.id, false);
-  }, [threads, selectedId, visit]);
+    const see = () => {
+      if (!document.hasFocus() || seenResult.current === key) return;
+      seenResult.current = key;
+      void visit(open.id, false);
+    };
+    see();
+    window.addEventListener("focus", see);
+    return () => window.removeEventListener("focus", see);
+  }, [threads, selectedId, visit, showing]);
 
   // Chat-event pipe: a committed message (a question, or a published briefing)
   // refreshes the open thread's stored messages in place and the thread list,
@@ -487,6 +542,10 @@ export function useChat(data: DesktopData) {
     reloadThreads,
     viewGeneration: viewGeneration.current,
     selectedId,
+    /** The empty composer on view starts the main chat. */
+    startingMain: starting && !selectedId,
+    /** The main chat Arca just started itself, while the empty one was on view here. */
+    startedMain: starting && !selectedId && !pending ? main : undefined,
     openThread,
     newChat,
     messages,
@@ -513,15 +572,20 @@ export function useChat(data: DesktopData) {
     removeProject: data.editProject ? (id: string) => changeProject(id, () => data.editProject!(id, { remove: true }), true) : undefined,
     moveProject: data.moveProject ? (id: string) => changeProject(id, () => data.moveProject!(id)) : undefined,
     revealProject: data.revealProject,
+    /** "Copy as text" and "Share as text…" in a chat's menu: the whole chat, then the clipboard or the Mac's share menu. */
+    readThread: data.readChatThread, copyText: data.copyMarkdownCode, shareText: data.shareText,
     /** A logo image found in the project folder (favicon, app icon, logo), as a loadable URL; null when there is none. */
     projectLogo: data.listFiles && data.markdownImageUrl ? (project: ChatProject) => projectLogo(data, project) : undefined,
     target,
     /** "Main chat" before there is one: a plain new chat whose first message becomes the main chat. */
     startMain: () => {
-      newChat();
-      targetRef.current = { projectId: null, workspace: "folder", baseRef: null };
-      setTarget(targetRef.current);
-      startingMain.current = true;
+      // A blank plain chat already on view becomes it as it is, with what is being typed or sent.
+      if (selectedRef.current || targetRef.current.projectId) {
+        newChat();
+        targetRef.current = { projectId: null, workspace: "folder", baseRef: null };
+        setTarget(targetRef.current);
+      }
+      startsMain(true);
     },
     /// Opens a new chat in this project (null: Scratch).
     newChatIn: (projectId: string | null) => {
@@ -568,7 +632,7 @@ function projectLogo(data: DesktopData, project: ChatProject) {
 }
 
 // Turn states used by arca-harnessd desktop_chat::turns::in_progress.
-export function isChatTurnInProgress(thread: ChatThread | null) {
+function isChatTurnInProgress(thread: ChatThread | null) {
   return ["preparing", "queued", "starting", "running", "waiting"].includes(thread?.status ?? "");
 }
 

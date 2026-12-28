@@ -149,7 +149,7 @@ struct WikiIndexView: View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
             Text(String(format: "%02d", chapter.number))
                 .font(.system(size: 13, weight: .semibold)).monospacedDigit()
-                .foregroundStyle(ArcaTheme.ember)
+                .foregroundStyle(ArcaTheme.o1)
                 .frame(width: 24, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
                 MarkdownInlineText(chapter.title, allowsLinks: false).arcaText(.headline).foregroundStyle(ArcaTheme.ink)
@@ -392,7 +392,7 @@ struct TodayDigestCard: View {
                         Text(L("오늘 회의록 보기", "See today's notes"))
                         Image(systemName: "chevron.right")
                     }
-                    .arcaText(.caption).foregroundStyle(ArcaTheme.ember)
+                    .arcaText(.caption).foregroundStyle(ArcaTheme.o1)
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)

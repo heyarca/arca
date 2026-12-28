@@ -1,6 +1,6 @@
-// Regression tests for the briefing chat-event pipe and the briefing data
-// routes the UI consumes. The briefing event uses the reserved thread id and a
-// stable message id; ordinary events keep the 64-hex rule.
+// Regression tests for the chat-event pipe and the settings routes for Arca
+// writing first. A message Arca starts names the main chat and its own stable
+// id; ordinary events keep the 64-hex rule.
 
 import { describe, expect, it, vi } from "vitest";
 import { BRIEFING_THREAD_ID, chatAlertCoordinator, readChatSignal } from "./chatAlerts";
@@ -27,19 +27,24 @@ describe("readChatSignal", () => {
     expect(readChatSignal(`chat-event {"kind":"overdue","thread":"short","id":"ask-1"}`)).toBeNull();
   });
 
+  it("reads a message Arca started, in a chat of the app or an imported one", () => {
+    expect(readChatSignal(`chat-event {"kind":"arca","thread":"${hex}","id":"message-1","notify":true}`))
+      .toEqual({ kind: "arca", thread: hex, id: "message-1", notify: true });
+    expect(readChatSignal(`chat-event {"kind":"arca","thread":"${hex}","id":"message-1","notify":false}`)?.notify).toBe(false);
+    expect(readChatSignal(`chat-event {"kind":"arca","thread":"import:claudeAgent:0e8c-1","id":"message-1"}`)?.kind).toBe("arca");
+    for (const thread of ["short", BRIEFING_THREAD_ID, "import:claudeAgent:../x"])
+      expect(readChatSignal(`chat-event {"kind":"arca","thread":"${thread}","id":"message-1"}`)).toBeNull();
+  });
+
   it("accepts the briefing event only with the reserved thread id", () => {
-    expect(readChatSignal(`chat-event {"kind":"briefing","thread":"${BRIEFING_THREAD_ID}","id":"brief-1"}`))
-      .toEqual({ kind: "briefing", thread: BRIEFING_THREAD_ID, id: "brief-1" });
-    expect(readChatSignal(`chat-event {"kind":"briefing","thread":"${hex}","id":"brief-1"}`)).toBeNull();
-    expect(readChatSignal(`chat-event {"kind":"briefing","thread":"briefings","id":"brief-1"}`)).toBeNull();
+    expect(readChatSignal(`chat-event {"kind":"briefing","thread":"${BRIEFING_THREAD_ID}","id":"cleared-1","notify":false}`))
+      .toEqual({ kind: "briefing", thread: BRIEFING_THREAD_ID, id: "cleared-1", notify: false });
+    expect(readChatSignal(`chat-event {"kind":"briefing","thread":"${hex}","id":"cleared-1"}`)).toBeNull();
     expect(readChatSignal(`chat-event {"kind":"finished","thread":"${BRIEFING_THREAD_ID}","id":"run-1"}`)).toBeNull();
   });
 
-  it("accepts the notify flag on briefing events only, as a boolean", () => {
-    expect(readChatSignal(`chat-event {"kind":"briefing","thread":"${BRIEFING_THREAD_ID}","id":"brief-2","notify":false}`))
-      .toEqual({ kind: "briefing", thread: BRIEFING_THREAD_ID, id: "brief-2", notify: false });
-    expect(readChatSignal(`chat-event {"kind":"briefing","thread":"${BRIEFING_THREAD_ID}","id":"brief-2","notify":true}`)?.notify).toBe(true);
-    expect(readChatSignal(`chat-event {"kind":"briefing","thread":"${BRIEFING_THREAD_ID}","id":"brief-2","notify":"yes"}`)).toBeNull();
+  it("accepts the notify flag on Arca's own events only, as a boolean", () => {
+    expect(readChatSignal(`chat-event {"kind":"arca","thread":"${hex}","id":"message-2","notify":"yes"}`)).toBeNull();
     // Ordinary events never carry it.
     expect(readChatSignal(`chat-event {"kind":"finished","thread":"${hex}","id":"run-1","notify":false}`)).toBeNull();
   });
@@ -58,8 +63,8 @@ describe("readChatSignal", () => {
 
   it("rejects malformed payloads and oversized ids", () => {
     expect(readChatSignal("listening 9323")).toBeNull();
-    expect(readChatSignal(`chat-event {"kind":"briefing","thread":"${BRIEFING_THREAD_ID}"}`)).toBeNull();
-    expect(readChatSignal(`chat-event {"kind":"briefing","thread":"${BRIEFING_THREAD_ID}","id":"${"x".repeat(257)}"}`)).toBeNull();
+    expect(readChatSignal(`chat-event {"kind":"arca","thread":"${hex}"}`)).toBeNull();
+    expect(readChatSignal(`chat-event {"kind":"arca","thread":"${hex}","id":"${"x".repeat(257)}"}`)).toBeNull();
   });
 });
 
@@ -81,47 +86,48 @@ function host(overrides: Partial<Host> = {}) {
 }
 
 describe("chatAlertCoordinator", () => {
-  const signal = (id: string) => ({ kind: "briefing" as const, thread: BRIEFING_THREAD_ID, id });
+  const signal = (id: string, notify = true) => ({ kind: "arca" as const, thread: hex, id, notify });
 
-  it("refreshes the reserved thread and alerts once per stable message id", () => {
+  it("alerts once per message Arca started, and a click opens the main chat", () => {
     const { h, calls } = host();
     const alerts = chatAlertCoordinator(h);
-    alerts.receive(signal("brief-1"));
-    // A daemon restart may repeat the event for the committed message; the
-    // stable id is the dedupe key, so the alert never doubles.
-    alerts.receive(signal("brief-1"));
-    expect(calls.refresh).toEqual([BRIEFING_THREAD_ID, BRIEFING_THREAD_ID]);
-    expect(calls.show).toEqual(["briefing"]);
-    expect(calls.open).toEqual([BRIEFING_THREAD_ID]);
+    alerts.receive(signal("message-1"));
+    // The stable id is the dedupe key, so a repeated event never alerts twice.
+    alerts.receive(signal("message-1"));
+    expect(calls.refresh).toEqual([hex, hex]);
+    expect(calls.show).toEqual(["arca"]);
+    expect(calls.open).toEqual([hex]);
     expect(calls.badge).toEqual([1]);
   });
 
   it("keeps the global notification gate and the focused-window rule", () => {
     const muted = host({ enabled: () => false });
-    chatAlertCoordinator(muted.h).receive(signal("brief-2"));
+    chatAlertCoordinator(muted.h).receive(signal("message-2"));
     expect(muted.calls.show).toEqual([]);
     expect(muted.calls.badge).toEqual([]);
-    expect(muted.calls.refresh).toEqual([BRIEFING_THREAD_ID]);
+    expect(muted.calls.refresh).toEqual([hex]);
 
     const focused = host({ focused: () => true });
-    chatAlertCoordinator(focused.h).receive(signal("brief-3"));
+    chatAlertCoordinator(focused.h).receive(signal("message-3"));
     expect(focused.calls.show).toEqual([]);
-    expect(focused.calls.refresh).toEqual([BRIEFING_THREAD_ID]);
+    expect(focused.calls.refresh).toEqual([hex]);
   });
 
-  it("refreshes but stays silent on a muted briefing event (notify:false)", () => {
+  it("shows a message of the quiet hours without an alert, also when it is repeated", () => {
     const { h, calls } = host();
     const alerts = chatAlertCoordinator(h);
-    alerts.receive({ kind: "briefing", thread: BRIEFING_THREAD_ID, id: "brief-5", notify: false });
-    // The view still updates (list/detail/messages refresh), nothing alerts.
-    expect(calls.refresh).toEqual([BRIEFING_THREAD_ID]);
+    alerts.receive(signal("message-4", false));
+    alerts.receive(signal("message-4"));
+    expect(calls.refresh).toEqual([hex, hex]);
     expect(calls.show).toEqual([]);
     expect(calls.badge).toEqual([]);
-    // A replay of the same committed message stays silent whatever the flag.
-    alerts.receive({ kind: "briefing", thread: BRIEFING_THREAD_ID, id: "brief-5" });
+  });
+
+  it("only refreshes the old Briefings chat", () => {
+    const { h, calls } = host();
+    chatAlertCoordinator(h).receive({ kind: "briefing", thread: BRIEFING_THREAD_ID, id: "cleared-1" });
+    expect(calls.refresh).toEqual([BRIEFING_THREAD_ID]);
     expect(calls.show).toEqual([]);
-    expect(calls.open).toEqual([]);
-    expect(calls.refresh).toEqual([BRIEFING_THREAD_ID, BRIEFING_THREAD_ID]);
   });
 
   it("hands failed and approval alerts to the shell as their own kinds", () => {
@@ -131,13 +137,6 @@ describe("chatAlertCoordinator", () => {
     alerts.receive({ kind: "approval", thread: hex, id: "req-9" });
     expect(calls.show).toEqual(["failed", "approval"]);
     expect(calls.refresh).toEqual([hex, hex]);
-  });
-
-  it("hands the briefing kind to the shell so it picks the fixed briefing copy", () => {
-    const { h, calls } = host();
-    chatAlertCoordinator(h).receive(signal("brief-4"));
-    expect(calls.show).toEqual(["briefing"]);
-    expect(calls.open).toEqual([BRIEFING_THREAD_ID]);
   });
 
   it("alerts a finished meeting and opens the Library item, not a chat thread", () => {
@@ -180,14 +179,17 @@ describe("chatAlertCoordinator", () => {
 const state: BriefingState = {
   revision: 3,
   settings: {
-    enabled: false, consentToModelProcessing: false, language: "en", timezone: "UTC",
+    enabled: true, language: null, timezone: "",
     morningTime: "08:00", quietStart: "22:00", quietEnd: "07:00",
     deadlineNudges: true, notifications: true, interests: "", displayName: "",
     weather: null, sources: [],
   },
+  zone: "UTC",
   nextScheduledAt: null,
-  recentRuns: [],
+  silent: null,
+  recent: [],
   settingsAudit: [],
+  oldMessages: 0,
 };
 
 describe("briefing routes over the daemon client", () => {

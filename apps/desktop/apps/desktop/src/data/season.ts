@@ -11,7 +11,7 @@ export type SeasonalPrefs = { on: boolean; choice: SeasonChoice };
 
 export const SEASONS: readonly Season[] = ["spring", "summer", "autumn", "winter"];
 export const SEASONAL_KEY = "arcaSeasonal";
-export const DEFAULT_SEASONAL: SeasonalPrefs = { on: true, choice: "auto" };
+export const DEFAULT_SEASONAL: SeasonalPrefs = { on: false, choice: "auto" };
 /** The most particles any season draws at once. */
 export const MAX_PARTICLES = 20;
 
@@ -46,12 +46,12 @@ export function resolveSeason(prefs: SeasonalPrefs, date: Date, hemisphere: Hemi
   return prefs.choice === "auto" ? seasonFor(date, hemisphere) : prefs.choice;
 }
 
-/** A stored value read back safely: anything unknown falls back to the default (on, automatic). */
+/** A stored value read back safely: anything unknown falls back to the default (off, automatic). */
 export function readSeasonal(raw: string | null): SeasonalPrefs {
   let value: Record<string, unknown> = {};
   try { const parsed: unknown = JSON.parse(raw ?? "null"); if (parsed && typeof parsed === "object") value = parsed as Record<string, unknown>; } catch { /* defaults */ }
   const choice = value.choice;
-  return { on: value.on !== false, choice: choice === "spring" || choice === "summer" || choice === "autumn" || choice === "winter" ? choice : "auto" };
+  return { on: value.on === true, choice: choice === "spring" || choice === "summer" || choice === "autumn" || choice === "winter" ? choice : "auto" };
 }
 
 // One external store, so the Settings switch and every composer on screen change together.

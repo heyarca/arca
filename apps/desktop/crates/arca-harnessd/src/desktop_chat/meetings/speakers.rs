@@ -873,7 +873,7 @@ fn assign(
 mod tests {
     use super::*;
     use arca_audio::{
-        PcmPacket, Recording, SourceEvent,
+        Recording,
         fake::{FixtureSource, ManualClock},
     };
     use tempfile::tempdir;
@@ -1126,31 +1126,35 @@ mod tests {
         let folder = tempdir().unwrap();
         let sessions = OwnerSessions::open(folder.path(), "desktop").unwrap();
         let owner = sessions.create(&Uuid::new_v4().to_string()).unwrap();
-        let packet = |len, value| {
-            SourceEvent::Pcm(PcmPacket {
-                sample_rate: 16000,
-                channels: 1,
-                samples: vec![value; len],
-            })
+        // Written as capture lays it out. A part without microphone audio, like the second, is in
+        // recordings from before system audio had to wait for the microphone.
+        let track = |part: &str, name: &str, frames: usize, value: i16| {
+            let part = owner.path().join(part);
+            fs::create_dir_all(&part).unwrap();
+            let mut caf = [&b"caff\0\x01\0\0desc"[..], &32u64.to_be_bytes()].concat();
+            caf.extend(16000f64.to_be_bytes());
+            caf.extend(b"lpcm");
+            caf.extend([2u32, 2, 1, 1, 16].iter().flat_map(|v| v.to_be_bytes()));
+            caf.extend(b"data");
+            caf.extend(u64::MAX.to_be_bytes());
+            caf.extend(0u32.to_be_bytes());
+            caf.extend(vec![value; frames].iter().flat_map(|v| v.to_le_bytes()));
+            fs::write(part.join(name), caf).unwrap();
         };
-        let mic = FixtureSource::new([vec![packet(16, 0.5)], vec![], vec![packet(16, -0.5)]]);
-        let system = FixtureSource::new([
-            vec![packet(47, 0.25)],
-            vec![packet(48, 0.25)],
-            vec![packet(16, 0.25)],
-        ]);
+        for (part, mic, value, system) in [
+            ("", 16, 16384, 47),
+            ("part-1", 0, 0, 48),
+            ("part-2", 16, -16384, 16),
+        ] {
+            track(part, "microphone.caf", mic, value);
+            track(part, "systemAudio.caf", system, 8192);
+        }
         let mut recording = Recording::new(
-            Box::new(mic),
-            Some(Box::new(system)),
+            Box::new(FixtureSource::new([])),
+            None,
             Box::new(ManualClock::default()),
         );
-        recording.start(&owner).unwrap();
-        for _ in 0..2 {
-            recording.poll().unwrap();
-            recording.pause().unwrap();
-            recording.resume().unwrap();
-        }
-        recording.poll().unwrap();
+        recording.recover(&owner).unwrap();
         let artifacts = recording.stop().unwrap();
         let audio = prepare(
             folder.path(),

@@ -19,6 +19,12 @@ pub struct Snapshot {
     pub phase: Phase,
     /// Written PCM across all parts, without time spent waiting for devices or frames.
     pub elapsed: Duration,
+    /// Whether system audio is arriving. False means the microphone is all there is, which the person
+    /// is told, so a pause keeps the last answer. False once the recording is over.
+    pub system_audio: bool,
+    /// The microphone has delivered nothing but exact zeros for ten seconds, as a muted headset or
+    /// a closed MacBook does. The recording goes on. False while no microphone is open.
+    pub microphone_silent: bool,
 }
 
 #[derive(Clone, Copy, Debug)]

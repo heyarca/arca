@@ -43,7 +43,7 @@ private struct TalkView: View {
                 .shadow(color: .black.opacity(0.28), radius: 10, y: 6)
             Text(model.copy.talkPhase(model.phase))
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(model.phase == .error ? Color(red: 0.91, green: 0.34, blue: 0.16) : Color(white: 0.93))
+                .foregroundStyle(model.phase == .error ? Color(red: 1, green: 0.376, blue: 0) : Color(white: 0.93))
                 .padding(.horizontal, 10)
                 .frame(height: 24)
                 .background(Capsule().fill(.black))

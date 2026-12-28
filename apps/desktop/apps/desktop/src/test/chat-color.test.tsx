@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ChatColorSection } from "../components/ChatColorSection";
 import { AppearanceProvider } from "../design/appearance";
-import { applyChatColor, bubbleFor, contrast, SWATCHES, swatchById } from "../design/chatColor";
+import { accentTextFor, applyChatColor, bubbleFor, contrast, SWATCHES, swatchById } from "../design/chatColor";
 import { LanguageProvider } from "../strings/language";
 
 const root = document.documentElement;
@@ -24,6 +24,14 @@ describe("chat color", () => {
     for (const swatch of SWATCHES) {
       const { bg, fg } = bubbleFor(swatch.hex);
       expect(contrast(bg, fg), swatch.id).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("keeps small accent text at 4.5:1 or better on both appearances for every swatch", () => {
+    for (const swatch of SWATCHES) {
+      const { light, dark } = accentTextFor(swatch.hex);
+      for (const surface of ["#ffffff", "#f1f2f5", "#e8e9ed"]) expect(contrast(light, surface), `${swatch.id} light`).toBeGreaterThanOrEqual(4.5);
+      for (const surface of ["#101113", "#25272d", "#353536"]) expect(contrast(dark, surface), `${swatch.id} dark`).toBeGreaterThanOrEqual(4.5);
     }
   });
 

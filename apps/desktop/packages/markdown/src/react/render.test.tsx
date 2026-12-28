@@ -230,4 +230,19 @@ describe("host hooks for the Markdown file viewer", () => {
     expect(view.container.querySelector("img")?.getAttribute("src")).toBe("arca-file://./diagram.png");
     expect(view.container.querySelector("[data-hl]")?.textContent).toBe("const a = 1;");
   });
+
+  it("opens any file a chat links to by its full path, and in a document only documents", async () => {
+    const { parse } = await import("../core/index.js");
+    const { render: draw } = await import("./render.js");
+    const { render: mount, screen, fireEvent, cleanup } = await import("@testing-library/react");
+    const doc = parse("[table](/work/요금제.csv), [line](/src/app.ts:12:4), [spaced](</a b/c.csv>) and [plan](/work/plan.md)", { profile: "arca" });
+    const opened: string[] = [];
+    const hooks = { labels, onOpenFile: (path: string) => { opened.push(path); } };
+    mount(draw(doc, "chat", hooks));
+    for (const name of ["table", "line", "spaced", "plan"]) fireEvent.click(screen.getByText(name));
+    expect(opened).toEqual(["/work/요금제.csv", "/src/app.ts#L12", "/a b/c.csv", "/work/plan.md"]);
+    cleanup();
+    mount(draw(doc, "wiki", hooks));
+    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(["plan"]);
+  });
 });

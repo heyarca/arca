@@ -1,11 +1,10 @@
-// What a thread card shows beyond the engine's fields: a project's automatic icon (its own logo file
-// or a monogram), the short status pill, a compact age and the diff totals. Pure functions, except the
-// logo lookup, which reads the project folder through the daemon's file listing.
+// What the sidebar shows beyond the engine's fields: a project's automatic icon (its own logo file or
+// a monogram), a compact age and the diff totals. Pure functions, except the logo lookup, which reads the
+// project folder through the daemon's file listing.
 import type { ChatThread, FileEntry } from "./contract";
-import type { ThreadStatus } from "./threadStatus";
 
 /** Monogram colors for projects without an icon: warm and muted, all readable under white text, none the Arca accent. */
-export const AUTO_PALETTE = ["#b9652f", "#2f8a68", "#3a6fb8", "#7457c0", "#b4486b", "#3d8a99", "#8a6a2f", "#56658a", "#a2502f", "#4c8a3c"] as const;
+export const AUTO_PALETTE = ["#b9652f", "#3a6fb8", "#7457c0", "#b4486b", "#3d8a99", "#8a6a2f", "#56658a", "#a2502f"] as const;
 
 /** FNV-1a: the same project id always picks the same color. */
 export function iconColor(projectId: string) {
@@ -61,11 +60,6 @@ export async function findProjectLogo(list: (dir: string) => Promise<{ entries: 
   }
   return null;
 }
-
-/** The card's short status: what the right column says instead of the time. */
-export type Pill = "waiting" | "working" | "starting" | "failed" | "plan" | "done";
-const PILL: Record<ThreadStatus, Pill> = { approval: "waiting", input: "waiting", working: "working", connecting: "starting", failed: "failed", plan: "plan", completed: "done" };
-export const pillFor = (status: ThreadStatus | null): Pill | null => status ? PILL[status] : null;
 
 /** A compact age: "now", "7m", "5h", "3d", "2w" (Korean: 방금, 7분, 5시간, 3일, 2주). */
 export function shortAgo(from: number, now: number, lang: string) {

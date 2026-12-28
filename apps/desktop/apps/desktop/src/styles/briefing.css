@@ -1,5 +1,4 @@
-/* Briefing surfaces: provenance under a delivered brief, the read-only
-   reserved conversation, and the Briefings settings form rows. */
+/* The sources under a message of the old Briefings chat, and the settings for Arca writing first. */
 
 .briefing-aside {
   display: grid;
@@ -70,22 +69,22 @@
   width: 150px;
   min-height: 36px;
   padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: var(--surface2);
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  background: transparent;
   color: var(--ink);
   font: 400 14px/18px var(--font);
 }
 .briefing-field input.briefing-zone { width: 210px; font-family: ui-monospace, monospace; }
 .briefing-weather-search { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; font: 400 15px/20px var(--font); }
-.briefing-weather-search .search-field { --search-field-bg: var(--control); flex: 0 1 210px; }
+.briefing-weather-search .search-field { flex: 0 1 210px; }
 .briefing-save-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
 }
-.briefing-save-row .button { min-height: 38px; }
+.briefing-silent { color: var(--ink); }
 .briefing-results {
   display: grid;
   gap: 6px;
@@ -124,9 +123,9 @@
 .briefing-confirm {
   display: grid;
   gap: 10px;
-  padding: 14px;
-  border-radius: var(--radius-lg);
-  background: var(--surface2);
+  padding: 14px 16px;
+  border: 1px solid var(--line2);
+  border-radius: var(--radius-md);
 }
 .briefing-confirm p { margin: 0; font: 400 14px/20px var(--font); }
 .briefing-confirm > div { display: flex; gap: 10px; }

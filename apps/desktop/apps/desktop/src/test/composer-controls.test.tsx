@@ -5,7 +5,7 @@ import { modelLabel } from "../components/ModelPicker";
 import type { ChatProvider, ChatThread, DesktopData } from "../data/contract";
 import { catalogs } from "../strings/catalog";
 import { LanguageProvider } from "../strings/language";
-import { fixtureData } from "./fixtures";
+import { fixtureData, startOnAgent } from "./fixtures";
 import { newChatInProject } from "./sidebar";
 
 const labels = catalogs.en;
@@ -41,6 +41,8 @@ function selectText(text: string) {
   selection.addRange(range);
   fireEvent.mouseUp(document);
 }
+
+beforeEach(startOnAgent);
 
 describe("composer controls", () => {
   it("shows an honest empty state when no providers are signed in", async () => {
@@ -89,25 +91,27 @@ describe("composer controls", () => {
     expect(speed.getByRole("radio", { name: catalogs.ko.modelSpeedFast })).toBeTruthy();
   });
 
-  it("keeps the model's full name accessible, distinguishes billing, and separates Record from Talk", async () => {
-    const data = withProviders({ talk: {
-      prepare: async () => {}, recognize: async () => ({ text: "", language: "en" }),
-      speak: async () => {}, stopVoice: async () => {}, onSpeaking: () => () => {},
-    } });
-    render(<App data={data} />);
+  it("keeps the model's full name accessible and says how a turn is paid for unless it is a subscription", async () => {
+    render(<App data={withProviders()} />);
     const model = await screen.findByRole("button", { name: new RegExp(`^${labels.modelPicker}: Fable 5.2 Medium · Claude · ${labels.modelBillingUnknown}$`) });
     expect(model.getAttribute("title")).toContain("Fable 5.2 Medium");
     expect(screen.getByText(labels.modelBillingUnknownShort)).toBeTruthy();
-    const composer = within(screen.getByRole("textbox", { name: labels.talkToArca }).closest(".composer") as HTMLElement);
-    const record = composer.getByRole("button", { name: labels.composerRecord });
-    const talk = composer.getByRole("button", { name: labels.talkStart });
-    expect(record.querySelector("svg path")?.getAttribute("d")).not.toBe(talk.querySelector("svg path")?.getAttribute("d"));
-    // Icon-only: the label lives in aria-label and the tooltip, not as visible text.
-    expect(record.textContent).toBe("");
-    expect(record.getAttribute("title")).toBe(labels.composerRecord);
-    expect(talk.getAttribute("title")).toContain(labels.talkStart);
-    expect(talk.querySelector(".visually-hidden")?.textContent).toBe(labels.talkStart);
-    expect(talk.querySelector("svg")).not.toBeNull();
+  });
+
+  it("is for writing only: nothing in it listens, on a Mac with voice either", async () => {
+    const openChat = vi.fn(async () => ({ id: "voice" }));
+    render(<App data={withProviders({ talk: {
+      openChat, closeChat: async () => {}, prepare: async () => {}, recognize: async () => ({ text: "", language: "en" }),
+      speak: async () => {}, stopVoice: async () => {}, onSpeaking: () => () => {},
+    } })} />);
+    const model = await screen.findByRole("button", { name: new RegExp(`^${labels.modelPicker}: Fable`) });
+    const composer = model.closest(".composer") as HTMLElement;
+    // Recording starts from the sidebar, and Talk from the notch.
+    expect(within(composer).getAllByRole("button")).toEqual([
+      within(composer).getByRole("button", { name: labels.attachMenu }), model, within(composer).getByRole("button", { name: labels.send }),
+    ]);
+    fireEvent.keyDown(window, { key: " ", code: "Space", altKey: true });
+    expect(openChat).not.toHaveBeenCalled();
   });
 
   it("keeps terminal's pressed state in the plus menu and keyboard shortcut", async () => {
@@ -227,7 +231,7 @@ describe("chat motion and work", () => {
 });
 
 describe("projects", () => {
-  it("adds a folder from Projects +, starts the next chat in it, and offers a worktree", async () => {
+  it("adds a folder from the projects menu, starts the next chat in it, and offers a worktree", async () => {
     const projects: { id: string; title: string; workspaceRoot: string }[] = [];
     const created: unknown[] = [];
     const data = { ...fixtureData({
@@ -238,8 +242,8 @@ describe("projects", () => {
       addProject: async () => { const p = { id: "proj", title: "demo-repo", workspaceRoot: "/Users/me/demo-repo", canWorktree: true }; projects.push(p); return p; },
     } as DesktopData;
     render(<App data={data} />);
-    fireEvent.click(await screen.findByRole("button", { name: labels.addProject }));
-    expect(await screen.findByRole("button", { name: "demo-repo" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: labels.projects }));
+    fireEvent.click(screen.getByRole("menuitem", { name: labels.addProject }));
     fireEvent.click(await screen.findByRole("radio", { name: labels.runInWorktree }));
     fireEvent.input(screen.getByRole("textbox", { name: labels.talkToArca }), { target: { value: "run the tests" } });
     fireEvent.click(screen.getByRole("button", { name: labels.send }));
@@ -268,7 +272,7 @@ describe("projects", () => {
     expect(field.disabled).toBe(false);
   });
 
-  it.each(["timeout", "unmount"])("aborts a single project fetch on %s", async (reason) => {
+  it.each(["timeout", "unmount"])("ends a project fetch that hangs on %s, and asks again only while the app is open", async (reason) => {
     vi.useFakeTimers();
     const signals: AbortSignal[] = [];
     const { unmount } = render(<App data={fixtureData({
@@ -278,12 +282,78 @@ describe("projects", () => {
         signal.addEventListener("abort", () => reject(new Error("cancelled")));
       }),
     })} />);
-    await act(async () => {});
-    expect(signals).toHaveLength(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(signals.map((signal) => signal.aborted)).toEqual([false]);
     if (reason === "unmount") unmount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+    expect(signals.map((signal) => signal.aborted)).toEqual(reason === "unmount" ? [true] : [true, false]);
+  });
+
+  it("asks again about a project added elsewhere when reading the list failed", async () => {
+    vi.useFakeTimers();
+    const rows: ChatThread[] = [];
+    let down = false;
+    const listProjects = vi.fn(async () => { if (down) throw new Error("engine starting"); return rows.length ? [{ id: "b", title: "Beta", workspaceRoot: "/b" }] : []; });
+    render(<App data={fixtureData({ listChatThreads: async () => structuredClone(rows), listProjects })} />);
     await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
-    expect(signals[0]?.aborted).toBe(true);
-    expect(signals).toHaveLength(1);
+    down = true;
+    rows.push({ ...threads[0]!, id: "phone", title: "From the phone", projectId: "b" });
+    // The poll that finds the chat, and every try of the look it starts.
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3500); });
+    expect(listProjects.mock.calls.length).toBeGreaterThanOrEqual(4);
+    down = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    fireEvent.click(screen.getByRole("button", { name: labels.projects }));
+    expect(screen.getByRole("menuitem", { name: "Beta" })).toBeTruthy();
+    const calls = listProjects.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(listProjects).toHaveBeenCalledTimes(calls);
+  });
+
+  it("asks again about a project added elsewhere while an earlier request was under way", async () => {
+    vi.useFakeTimers();
+    const rows: ChatThread[] = [];
+    const projects = [{ id: "a", title: "Alpha", workspaceRoot: "/a" }];
+    let answer = () => {};
+    const listProjects = vi.fn(async () => {
+      const read = [...projects];
+      if (rows.length === 1) await new Promise<void>((resolve) => { answer = resolve; });
+      return read;
+    });
+    render(<App data={fixtureData({ listChatThreads: async () => structuredClone(rows), listProjects })} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    // The poll finds a chat of no project, so the list is read. The answer takes a while.
+    rows.push({ ...threads[0]!, projectId: "scratch" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(listProjects).toHaveBeenCalledTimes(2);
+    projects.push({ id: "b", title: "Beta", workspaceRoot: "/b" });
+    rows.push({ ...threads[0]!, id: "phone", title: "From the phone", projectId: "b" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(listProjects).toHaveBeenCalledTimes(2);
+    answer();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    fireEvent.click(screen.getByRole("button", { name: labels.projects }));
+    expect(screen.getByRole("menuitem", { name: "Beta" })).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(listProjects).toHaveBeenCalledTimes(3);
+  });
+
+  it("learns a project added elsewhere with the first chat in it, and asks only once about a chat without one", async () => {
+    vi.useFakeTimers();
+    const rows: ChatThread[] = [{ ...threads[0]!, projectId: "scratch" }];
+    const projects = [{ id: "a", title: "Alpha", workspaceRoot: "/a" }];
+    const listProjects = vi.fn(async () => [...projects]);
+    render(<App data={fixtureData({ listChatThreads: async () => structuredClone(rows), listProjects })} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    // The first read, and one for the project the list never names.
+    expect(listProjects).toHaveBeenCalledTimes(2);
+    projects.push({ id: "b", title: "Beta", workspaceRoot: "/b" });
+    rows.push({ ...threads[0]!, id: "phone", title: "From the phone", projectId: "b" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+    expect(listProjects).toHaveBeenCalledTimes(3);
+    fireEvent.click(screen.getByRole("button", { name: labels.projects }));
+    expect(screen.getByRole("menuitem", { name: "Beta" })).toBeTruthy();
   });
 
   it("shows changed files with counts, the diff on demand, and editor actions", async () => {

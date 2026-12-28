@@ -95,8 +95,31 @@ final class StatusTests: XCTestCase {
         XCTAssertNil(snapshot(threads: [], capture: idle, notes: nil, share: nil, now: now).capture)
         let asking = rows(#"[{"id":"q","pendingRuntimeRequest":{"kind":"command_approval"}}]"#)
         XCTAssertEqual(snapshot(threads: asking, capture: capture, notes: nil, share: nil, now: now).mood, .needsYou)
+        // The whole recording counts, from the click until it is saved. Only its clock stands still.
+        for (phase, waiting) in [("starting", false), ("paused", true), ("recovering", true), ("stopping", false)] {
+            let other = try! JSONDecoder().decode(Capture.self, from: Data(#"{"phase":"\#(phase)","elapsedMs":0,"sessionId":"x","recoverable":false,"systemAudio":null}"#.utf8))
+            XCTAssertEqual(snapshot(threads: [], capture: other, notes: nil, share: nil, now: now).capture, other)
+            XCTAssertEqual(other.waiting, waiting)
+            XCTAssertEqual(other.starting, phase == "starting")
+        }
+        XCTAssertTrue(Capture.requested.starting && Capture.requested.active)
         let micOnly = try! JSONDecoder().decode(Capture.self, from: Data(#"{"phase":"recording","elapsedMs":65000,"sessionId":"x","recoverable":false,"systemAudio":false}"#.utf8))
         XCTAssertEqual(micOnly.systemAudio, false)
+    }
+
+    func testAMicrophoneWithoutSoundIsSaidBeforeAMissingOtherSide() throws {
+        func hints(_ sources: String) throws -> [CaptureHint] {
+            let json = #"{"phase":"recording","elapsedMs":65000,"sessionId":"x","recoverable":false\#(sources)}"#
+            let capture = try JSONDecoder().decode(Capture.self, from: Data(json.utf8))
+            return try XCTUnwrap(snapshot(threads: [], capture: capture, notes: nil, share: nil, now: now).capture).hints
+        }
+        XCTAssertEqual(try hints(#","systemAudio":false,"microphoneSilent":true"#), [.microphoneSilent, .microphoneOnly])
+        XCTAssertEqual(try hints(#","systemAudio":true,"microphoneSilent":true"#), [.microphoneSilent])
+        XCTAssertEqual(try hints(#","systemAudio":false,"microphoneSilent":false"#), [.microphoneOnly])
+        XCTAssertEqual(try hints(#","systemAudio":true,"microphoneSilent":false"#), [])
+        // A daemon that does not say, and a start that is only just asked for.
+        XCTAssertEqual(try hints(""), [])
+        XCTAssertEqual(Capture.requested.hints, [])
     }
 
     func testNotesWaitForApprovalOnlyUntilApproved() throws {

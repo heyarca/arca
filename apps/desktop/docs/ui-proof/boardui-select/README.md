@@ -10,7 +10,6 @@ Before and after, rendered in Chromium at 2x (1280×820) from `e2e/select-proof.
 | `appearance` | Settings → Appearance & language: Appearance |
 | `recording` | Settings → Recording & notes: Meeting notes model |
 | `calendar` | The calendar event form: Calendar |
-| `todo` | The to-do quick add: Due date |
 
 Files are named `<scene>-<closed|pressed>-<light|dark>-<en|ko>.png`.
 
