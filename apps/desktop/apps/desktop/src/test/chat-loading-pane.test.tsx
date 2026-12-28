@@ -89,3 +89,20 @@ it("keeps a listed active turn busy until the live thread loads", async () => {
   await act(async () => { finish({ ...thread, status: "completed" }); });
   expect(screen.queryByRole("button", { name: labels.chatStopTask })).toBeNull();
 });
+
+it("recovers a running conversation by itself after its first live read failed", async () => {
+  let reads = 0;
+  const data = fixtureData({
+    listChatThreads: async () => [{ ...thread, status: "running", messages: [] }],
+    readSavedChatThread: async () => thread,
+    readChatThread: async () => {
+      if (++reads === 1) throw new Error("startup timed out");
+      return { ...thread, status: "completed", messages: [{ ...thread.messages[0]!, markdown: "Live body" }] };
+    },
+  });
+  render(<LanguageProvider><Chat data={data} /></LanguageProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Loading target" }));
+  expect(await screen.findByRole("button", { name: labels.tryAgain })).toBeTruthy();
+  expect(await screen.findByText("Live body", {}, { timeout: 3000 })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: labels.tryAgain })).toBeNull();
+});

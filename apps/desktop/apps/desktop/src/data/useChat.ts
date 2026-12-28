@@ -538,7 +538,7 @@ export function useChat(data: DesktopData, showing = true) {
   const running = isChatTurnInProgress(detail ?? listed ?? null);
   const hasPending = pending !== null;
   useEffect(() => {
-    if (!selectedId || opening || (!following && (!running || hasPending))) return;
+    if (!selectedId || opening?.status === "loading" || (!following && (!running || hasPending))) return;
     let reading = false;
     const generation = viewGeneration.current;
     const tick = async () => {
