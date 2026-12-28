@@ -74,7 +74,7 @@ pub static SKILLS: LazyLock<Vec<Skill>> = LazyLock::new(|| {
             blurb_ko: "녹음을 받아쓰고 요약, 결정, 할 일로 정리해요.".into(),
             blurb_en: "Transcribes recordings into a summary, decisions and to-dos.".into(),
             symbol: "waveform".into(),
-            tint: 0xff7a1a,
+            tint: 0xff6000,
             event: Some(SkillEvent::MeetingSummarized),
             requirement: Requirement::Anthropic,
             try_prompt_ko: None,

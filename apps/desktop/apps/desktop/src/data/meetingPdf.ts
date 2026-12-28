@@ -29,12 +29,12 @@ pre { white-space: pre-wrap; font-size: 9pt; background: #f6f4f2; padding: 6pt; 
 .diagram { margin: 6pt 0 10pt; padding: 8pt; border: 1px solid #ebe4dd; border-radius: 8pt; break-inside: avoid; }
 .diagram svg { display: block; max-width: 100%; height: auto; margin: 0 auto; font: 500 10pt/1 "Satoshi", "Pretendard", -apple-system, sans-serif; }
 .meeting-diagram-node rect { fill: #fff; stroke: #cfc8c1; }
-.meeting-diagram-node[data-accent] rect { stroke: #e8572a; stroke-width: 1.5; }
+.meeting-diagram-node[data-accent] rect { stroke: #ff6000; stroke-width: 1.5; }
 .meeting-diagram-node text { fill: #17151a; }
 .meeting-diagram-edge path { fill: none; stroke: #8b8590; stroke-width: 1.2; }
 .meeting-diagram-edge text { fill: #46414c; font-size: 8.5pt; paint-order: stroke; stroke: #fff; stroke-width: 4px; }
 .meeting-diagram-arrowhead { fill: #8b8590; }
-.meeting-diagram-dot { fill: #e8572a; }
+.meeting-diagram-dot { fill: #ff6000; }
 .meeting-diagram-group { fill: #46414c; }
 .promise small { color: #6b6570; }
 footer { margin-top: 18pt; color: #a29ca6; font-size: 8.5pt; }

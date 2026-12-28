@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { chatAsText } from "../data/chatText";
 import type { ChatThread, ThreadAction } from "../data/contract";
 import type { useChat } from "../data/useChat";
 import { canSnooze, hasUnseenCompletion, hasUnseenFailure, isSettled, isSnoozed, snoozePresets } from "../data/threadStatus";
@@ -57,7 +58,7 @@ const localInput = (date: Date) => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
 
-/** `stay`: the item opens a submenu, so the menu does not close. */
+/** `stay`: the item opens a submenu or closes the menu itself once it is done. */
 type Item = { key: StringKey; run: () => void; stay?: boolean } | "divider";
 
 export function ThreadMenu({ chat, menu, rowState }: { chat: Chat; menu: Menu; rowState: RowState }) {
@@ -66,6 +67,7 @@ export function ThreadMenu({ chat, menu, rowState }: { chat: Chat; menu: Menu; r
   const { ref, onKeyDown } = useMenu(rowState.setMenu);
   const [mode, setMode] = useState<"main" | "snooze">("main");
   const [custom, setCustom] = useState(() => localInput(new Date(Date.now() + 3_600_000)));
+  const [handover, setHandover] = useState<"busy" | "threadTextFailed" | "clipboardUnavailable" | "recordingToolsShareFailed" | null>(null);
   const thread = (Array.isArray(chat.threads) ? chat.threads : []).find(({ id }) => id === menu.id)
     ?? (Array.isArray(chat.archived) ? chat.archived : []).find(({ id }) => id === menu.id);
   if (!thread) return null;
@@ -75,6 +77,12 @@ export function ThreadMenu({ chat, menu, rowState }: { chat: Chat; menu: Menu; r
   const settled = isSettled(thread);
   const snoozed = isSnoozed(thread);
   const act = (action: ThreadAction, undo?: { label: UndoLabel; inverse: ThreadAction }) => rowState.act(thread, action, undo);
+  // The list holds no messages, so the chat is read first; the menu closes once the text is handed over.
+  const asText = (to: (text: string) => Promise<void>, refused: "clipboardUnavailable" | "recordingToolsShareFailed") => () => {
+    if (handover === "busy") return;
+    setHandover("busy");
+    void chat.readThread(thread.id).then((full) => to(chatAsText(full, t)).then(close, () => setHandover(refused)), () => setHandover("threadTextFailed"));
+  };
   const runId = thread.latestRun?.id;
   const items: Item[] = thread.archived
     ? [{ key: "threadUnarchive", run: () => act({ action: "unarchive" }) }]
@@ -97,6 +105,8 @@ export function ThreadMenu({ chat, menu, rowState }: { chat: Chat; menu: Menu; r
         : { key: "threadAutoSettleNever", run: () => act({ action: "auto_settle", enabled: false }) },
       "divider",
       { key: "threadRegenerateTitle", run: () => act({ action: "regenerate_title" }) },
+      { key: "threadCopyText", run: asText(chat.copyText, "clipboardUnavailable"), stay: true },
+      ...(chat.shareText ? [{ key: "threadShareText" as const, run: asText(chat.shareText, "recordingToolsShareFailed"), stay: true }] : []),
       { key: "threadCopyId", run: () => clip(thread.id) },
       ...(thread.branch ? [{ key: "threadCopyBranch" as const, run: () => clip(thread.branch!) }] : []),
       ...(folder ? [{ key: "threadCopyPath" as const, run: () => clip(folder) }] : []),
@@ -127,14 +137,15 @@ export function ThreadMenu({ chat, menu, rowState }: { chat: Chat; menu: Menu; r
   return <div ref={ref} className="thread-menu" role="menu" aria-label={label} onKeyDown={onKeyDown} style={style}>
     {items.map((item, i) => item === "divider" ? <hr key={i} role="separator" />
       : <button key={item.key} type="button" role="menuitem" onClick={item.stay ? item.run : pick(item.run)}>{t(item.key)}</button>)}
+    {handover && handover !== "busy" && <p role="alert">{t(handover)}</p>}
     <button type="button" role="menuitem" data-danger="true" onClick={pick(() => rowState.setConfirming(thread.id))}>{t("threadDelete")}</button>
   </div>;
 }
 
-/** A project's menu (T3's project row menu): rename, pin, icon, change folder, show in Finder, filter, take off the list. */
-export function ProjectMenu({ chat, menu, close, onRename, onRemove, onIcon, onFilter }: {
+/** A project's menu (T3's project row menu): rename, pin, icon, change folder, show in Finder, take off the list. */
+export function ProjectMenu({ chat, menu, close, onRename, onRemove, onIcon }: {
   chat: Chat; menu: Menu; close: (menu: Menu | null) => void; onRename: (id: string) => void; onRemove: (id: string) => void;
-  onIcon: (id: string) => void; onFilter: (id: string) => void;
+  onIcon: (id: string) => void;
 }) {
   const { t } = useLanguage();
   const { ref, onKeyDown } = useMenu(close);
@@ -147,7 +158,6 @@ export function ProjectMenu({ chat, menu, close, onRename, onRemove, onIcon, onF
     chat.updateProject && { key: "projectIconChange" as const, run: () => onIcon(id) },
     chat.moveProject && { key: "projectMove" as const, run: () => void chat.moveProject!(id) },
     chat.revealProject && { key: "projectReveal" as const, run: () => void chat.revealProject!(id).catch(() => undefined) },
-    { key: "projectFilterOnly" as const, run: () => onFilter(id) },
   ].filter((item): item is NonNullable<typeof item> => Boolean(item));
   return <div ref={ref} className="thread-menu" role="menu" aria-label={t("projectActions").replace("{project}", project.title)} onKeyDown={onKeyDown}
     style={{ top: menu.y, left: Math.min(menu.x, window.innerWidth - 220) }}>

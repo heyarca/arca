@@ -175,5 +175,5 @@ it("names the account row after Google sign-in", async () => {
   render(<App data={fixtureData({ signInState: async () => named })} />);
   const chip = await screen.findByRole("button", { name: labels.account });
   await waitFor(() => expect(within(chip).getByText("Synthetic Person")).toBeTruthy());
-  expect(within(chip).getByText(identity.email)).toBeTruthy();
+  expect(chip.title).toBe(identity.email);
 });

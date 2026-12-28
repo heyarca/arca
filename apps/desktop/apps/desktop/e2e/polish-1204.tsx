@@ -1,6 +1,6 @@
 // Visual proof for the 12/04 polish pass: a long markdown table in an assistant message, a run in
-// flight (one "Working" row, no ghost "Sending…" avatar), the winter edge on the composer, and the
-// "Other threads" card. Params: running, character=<id>, lang=en|ko. Needs the vitest stub alias
+// flight (one "Working" row, no ghost "Sending…" avatar), and the winter edge on the composer when it is
+// turned on. Params: running, character=<id>, lang=en|ko. Needs the vitest stub alias
 // (e2e/polish-1204.vite.config.ts) because the fixtures import vitest.
 import { createRoot } from "react-dom/client";
 import { App } from "../src/App";
@@ -38,7 +38,6 @@ const messages: ChatThread["messages"] = [
 const thread: ChatThread = { id: "polish", title: "Move projects", createdAt: at, updatedAt: at, status: params.has("running") ? "running" : "idle", messages };
 const other: ChatThread = { id: "other", title: "Help me plan today. Ask me what's on my plate first, then give me a short plan.", createdAt: at, updatedAt: at, status: "idle", messages: [] };
 const data = fixtureData({
-  talk: { prepare: async () => {}, recognize: async () => ({ text: "", language: "en" }), speak: async () => {}, stopVoice: async () => {}, onSpeaking: () => () => {} },
   listChatThreads: async () => [{ ...thread, messages: [] }, { ...other }], readChatThread: async () => thread,
   stopChatRun: async () => {}, sendFollowUp: async () => {},
 });

@@ -22,7 +22,7 @@ struct ContextView: View {
     @State private var isAnsweringDirect = false
     @State private var analysisLogged = false
 
-    private static let ember = Color(red: 1.0, green: 0.478, blue: 0.102)
+    private static let ember = ArcaTheme.ember
 
     var body: some View {
         VStack(spacing: 0) {

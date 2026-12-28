@@ -1,8 +1,8 @@
-//! Quick-add to-dos for the Actions screen. A to-do is a promise the owner owes, so it lives on
+//! To-dos the owner types. A to-do is a promise the owner owes, so it lives on
 //! the same ledger as promises from meetings and shows up in `GET /v3/memory` `promises[]`.
 //! The ledger needs two different parties, so the beneficiary is Arca (the keeper of the list),
 //! which the memory index already hides from the people pages. A to-do's source event is a
-//! `user`-channel event, which is how the screen tells it apart from a meeting promise.
+//! `user`-channel event, which is how it is told apart from a meeting promise.
 use super::brain::{Memory, brain_err, commit, hash, local_timezone, now_ms};
 use super::*;
 use arca_brain::{
@@ -101,7 +101,7 @@ pub(super) fn state_action(
     }
 }
 
-/// The source event of a to-do typed in Actions: a `user`-channel event on
+/// The source event of a to-do the owner typed: a `user`-channel event on
 /// the "todo" segment recorded by this desktop. Note sorting writes its
 /// to-dos on the "ask-note-sort" segment, chat turns land on the "t3"
 /// channel, and meetings on theirs, so those promises never match.
@@ -110,7 +110,7 @@ pub(super) fn is_todo_event(e: &Event) -> bool {
 }
 
 impl Memory {
-    /// True when the promise is a to-do the owner typed in Actions: the owner
+    /// True when the promise is a to-do the owner typed: the owner
     /// owes the keeper of the list and cites the quick-add event. Only these
     /// can be discarded or reopened.
     fn is_manual_todo(&self, p: &Promise) -> bool {
@@ -640,7 +640,7 @@ mod tests {
     }
 
     /// The owner owing the keeper with the wrong source shape (a promise
-    /// that looks like a to-do but was not typed in Actions).
+    /// that looks like a to-do but was not typed).
     fn lookalike_promise(
         m: &Memory,
         channel: EventChannel,

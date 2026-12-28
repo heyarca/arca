@@ -37,7 +37,7 @@ describe("thread management", () => {
     return { manageChatThread, deleteChatThread, searchChatThreads };
   }
   const titles = (list: Awaited<ReturnType<typeof sidebar>>) =>
-    list.getAllByRole("button").filter((b) => b.classList.contains("thread-row") && !b.classList.contains("thread-main-start")).map((b) => b.getAttribute("aria-label"));
+    list.getAllByRole("button").filter((b) => b.classList.contains("thread-row")).map((b) => b.getAttribute("aria-label"));
 
   it("renames by double-click, pins to the top and reorders ⌘1", async () => {
     const { manageChatThread } = setup();
@@ -52,7 +52,7 @@ describe("thread management", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: labels.threadPin }));
     await waitFor(() => expect(manageChatThread).toHaveBeenCalledWith("c", { action: "pin" }));
     await waitFor(() => expect(titles(list)[0]).toBe("Design review"));
-    expect(list.getByRole("button", { name: "Design review" }).querySelector(".card-head .icon")).toBeTruthy();
+    expect(list.getByRole("button", { name: "Design review" }).querySelector(".thread-title-line .icon")).toBeTruthy();
     fireEvent.keyDown(window, { key: "1", metaKey: true });
     expect(await screen.findByText("Body of Design review")).toBeTruthy();
     fireEvent.contextMenu(list.getByRole("button", { name: "Design review" }));

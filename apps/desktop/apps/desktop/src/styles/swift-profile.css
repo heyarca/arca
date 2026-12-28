@@ -1,136 +1,20 @@
-/*
- * Shared settings surfaces (from the Swift MacSettingsComponents port): the
- * account card, surface sections, capsule pickers and buttons. Layout of the
- * sheet itself lives in settings-sheet.css.
- */
+/* Settings pages: sections set apart by space and a hairline, their rows, and the account. The layout of
+   the sheet itself is in settings-sheet.css. */
+.swift-profile { flex: 1; min-height: 0; background: var(--bg); color: var(--ink); }
 
-.swift-profile {
-  flex: 1;
-  min-height: 0;
-  background: var(--bg);
-  color: var(--ink);
-}
+.swift-profile-section, .swift-profile .card { display: grid; gap: 12px; align-content: start; justify-items: stretch; min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.settings-pane > :is(section, .settings-row) + :is(section, .settings-row) { padding-top: 22px; border-top: 1px solid var(--line); }
+.swift-profile-section-header, .swift-profile .card-heading h2 { margin: 0; font: 600 15px/20px var(--font); letter-spacing: -.15px; }
 
-.swift-profile-avatar {
-  display: grid;
-  place-items: center;
-  width: 58px;
-  height: 58px;
-  border-radius: 50%;
-  background: linear-gradient(180deg, #8e96a8, #565d6e);
-  color: #fff;
-  font-size: 21.75px;
-  font-weight: 600;
-  line-height: 1;
-  user-select: none;
-  box-shadow: 0 0 0 1.5px rgb(255 255 255 / 90%), 0 3px 10px rgb(0 0 0 / 12%);
-}
+/* A label on the left, its choice on the right. */
+.swift-profile-picker { display: flex; align-items: center; justify-content: space-between; gap: 12px; font: 400 15px/20px var(--font); letter-spacing: -.15px; }
+.swift-profile-picker .select-trigger { min-width: 150px; }
 
-/* Cards: ArcaInfoCard surface, radius 26. */
-.swift-profile-card {
-  display: grid;
-  align-content: start;
-  justify-items: stretch;
-  gap: 12px;
-  min-width: 0;
-  padding: 21px 18px 18px;
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  color: var(--ink);
-}
-.swift-profile-card-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  font: 600 16px/20px var(--font);
-  letter-spacing: -.16px;
-}
-.swift-profile-card-title .icon { width: 16px; height: 16px; }
+.account-card { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.account-card-avatar { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border-radius: 50%; background: var(--surface3); color: var(--dim); font: 600 17px/1 var(--font); }
+.account-card-text { display: grid; gap: 1px; min-width: 0; color: var(--mute); font: 400 13px/18px var(--font); overflow-wrap: anywhere; }
+.account-card-text strong { color: var(--ink); font: 600 16px/20px var(--font); letter-spacing: -.16px; }
 
-/* Inset identity block (My card) on surface2. */
-.swift-profile-inset {
-  display: grid;
-  gap: 12px;
-  padding: 14px;
-  border-radius: 20px;
-  background: var(--surface2);
-  border: 1px solid color-mix(in srgb, var(--ink) 5%, transparent);
-}
-.swift-profile-inset-identity {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-.swift-profile-avatar--card { flex: none; width: 48px; height: 48px; font-size: 18px; }
-.swift-profile-inset-stack { display: grid; gap: 2px; min-width: 0; }
-.swift-profile-inset-name { font: 600 16px/20px var(--font); letter-spacing: -.16px; min-width: 0; overflow-wrap: anywhere; }
-.swift-profile-inset-detail { color: var(--dim); font: 400 13px/16px var(--font); min-width: 0; overflow-wrap: anywhere; }
-
-.swift-profile-section {
-  display: grid;
-  gap: 12px;
-  align-content: start;
-  padding: 18px;
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-}
-.swift-profile-section-header {
-  margin: 0;
-  font: 600 16px/20px var(--font);
-  letter-spacing: -.16px;
-}
-
-/* macSettingsPicker: label above a menu button (the shared Select). */
-.swift-profile-picker {
-  display: grid;
-  gap: 8px;
-  font: 400 15px/20px var(--font);
-  letter-spacing: -.15px;
-}
-
-/* RelayAttach keeps its shared .card markup; shape it like a section. */
-.swift-profile .card {
-  gap: 12px;
-  padding: 21px 18px 18px;
-  border: 0;
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-}
-.swift-profile .card-heading h2 {
-  font: 600 16px/20px var(--font);
-  letter-spacing: -.16px;
-}
-
-/* MacSettingsButtonStyle: capsule surface2, minHeight 44, medium 15/20. */
-.swift-profile .button {
-  min-height: 44px;
-  border-radius: 22px;
-  font: 500 15px/20px var(--font);
-  letter-spacing: -.15px;
-}
-
-/* The account profile editor: one labeled field per line, in the picker's voice. */
-.profile-editor { gap: 10px; }
-.profile-editor-field {
-  display: grid;
-  gap: 6px;
-  font: 400 15px/20px var(--font);
-  letter-spacing: -.15px;
-}
-.profile-editor-field input {
-  min-height: 44px;
-  padding: 0 14px;
-  border: 1px solid var(--line);
-  border-radius: 22px;
-  background: var(--surface2);
-  color: var(--ink);
-  font: 500 15px/20px var(--font);
-  letter-spacing: -.15px;
-}
-.profile-editor-field input:focus-visible {
-  outline: 2px solid var(--accent, var(--ink));
-  outline-offset: 1px;
-}
-.profile-editor .actions { display: flex; gap: 8px; }
+.profile-editor { display: grid; gap: 10px; }
+.profile-editor-field { display: grid; gap: 4px; color: var(--dim); font: 500 13px/18px var(--font); }
+.profile-editor-field input { min-height: 36px; padding: 0 12px; border: 1px solid var(--line2); border-radius: 10px; background: transparent; color: var(--ink); font: 400 15px/20px var(--font); }

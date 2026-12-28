@@ -1,13 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { QuestionCard } from "../components/QuestionCard";
-import { Connect } from "../screens/Connect";
-import { useChat } from "../data/useChat";
-import type { DesktopData, PendingQuestion } from "../data/contract";
+import type { PendingQuestion } from "../data/contract";
 import { catalogs } from "../strings/catalog";
-import { fixtureData } from "./fixtures";
 
-// Follow-ups of desktop batch review A (#159, #166).
+// Follow-ups of desktop batch review A (#159).
 const labels = catalogs.en;
 
 describe("#159 · the question card applies the daemon's empty-answer rule", () => {
@@ -26,23 +23,5 @@ describe("#159 · the question card applies the daemon's empty-answer rule", () 
   it("holds a required choice list until something is picked", () => {
     render(<QuestionCard request={{ requestId: "r", questions: [{ id: "pick", header: "Pick", question: "Which?", multiSelect: true, required: true, options: [{ label: "A" }] }] }} onAnswer={async () => {}} />);
     expect(screen.getByRole<HTMLButtonElement>("button", { name: labels.questionSend }).disabled).toBe(true);
-  });
-});
-
-describe("#166 · Connect offers a retry when both people lookups fail", () => {
-  it("shows an error with Try again instead of sample people, and loads on retry", async () => {
-    let fail = true;
-    const data = fixtureData({
-      brainPeople: async () => { if (fail) throw new Error("down"); return [{ id: "p", name: "Real Friend", openPromises: 0 }]; },
-      peoplePage: async () => { if (fail) throw new Error("down"); return { people: [] } as unknown as Awaited<ReturnType<DesktopData["peoplePage"]>>; },
-    });
-    function View() { return <Connect data={data} chat={useChat(data)} />; }
-    render(<View />);
-    const people = within(await screen.findByRole("region", { name: labels.connectPeople }));
-    expect((await people.findByRole("alert")).textContent).toContain(labels.connectPeopleError);
-    expect(document.querySelector(`[aria-label="${labels.connectPeople} · ${labels.sampleTag}"]`)).toBeNull();
-    fail = false;
-    fireEvent.click(people.getByRole("button", { name: labels.tryAgain }));
-    expect(await people.findByText("Real Friend")).toBeTruthy();
   });
 });

@@ -38,7 +38,7 @@ final class BrainEngine {
             case .project: return 0x4C8DFF
             case .fact: return 0x3DC26F
             case .insight: return 0x9B7BFF
-            case .session: return 0xFF7A1A
+            case .session: return 0xFF6000
             }
         }
     }

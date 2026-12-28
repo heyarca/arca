@@ -1,18 +1,13 @@
 import { createContext } from "react";
 import type { Commitment } from "./localMeetings";
-import type { HarnessData } from "./harness";
 import type { CalendarDraftRequest } from "./calendarEvents";
 import { isMeetingOwner } from "./meetingOwner";
-
-export type MeetingRunTarget =
-  | { kind: "draft"; text: string; promiseKey: string }
-  | { kind: "run"; runId: string };
 
 export const MeetingHandoffContext = createContext<{
   owner: string;
   ownerName: string | null;
-  harness: HarnessData;
-  open: (target: MeetingRunTarget) => void;
+  /** Puts the task in the main chat's composer. Nothing is sent. */
+  draft: (text: string) => void;
   /** Opens the reviewed calendar draft for a promise; present where the daemon serves calendar writes. */
   openCalendar?: (request: CalendarDraftRequest) => void;
 } | null>(null);
@@ -34,9 +29,4 @@ export function canHandOff(promise: Commitment, ownerName: string | null) {
 // A calendar follow-up is personal: the owner's own promises, whatever the work is.
 export function canCalendar(promise: Commitment, ownerName: string | null) {
   return isOwners(promise, ownerName);
-}
-
-// The daemon keys older, unreceipted commitments by meeting ID and ordinal.
-export function meetingPromiseKey(owner: string, id: string, index: number, receipt?: string | null) {
-  return "arca:meeting-run:" + JSON.stringify([owner, id, receipt || index]);
 }

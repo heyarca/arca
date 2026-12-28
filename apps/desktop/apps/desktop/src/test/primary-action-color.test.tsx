@@ -11,7 +11,7 @@ import { LanguageProvider } from "../strings/language";
 import { readFileSync } from "node:fs";
 
 const sourceStyles = ["../design/tokens.css", "../design/base.css", "../styles/swift-shell.css",
-  "../styles/swift-chat.css", "../styles/chat-motion.css", "../styles/thread-list.css", "../styles/first-run.css", "../styles/talk.css", "../styles/quest-panel.css"]
+  "../styles/swift-chat.css", "../styles/chat-motion.css", "../styles/thread-list.css"]
   .map((path) => readFileSync(new URL(path, import.meta.url), "utf8")).join("\n");
 
 const root = document.documentElement;
@@ -44,8 +44,6 @@ function renderControls() {
     <RecordControl variant="sidebar" controller={controller("recording")} />
     <Composer initialDraft="Synthetic draft" onSend={() => {}} />
     <button type="button" className="changed-action git-primary">Commit changes</button>
-    <div className="phone-offer"><button type="button" className="button-pill">Link iPhone</button></div>
-    <button type="button" className="composer-talk" data-live="true">Stop talking</button>
     <div className="thread-confirm"><button type="button" className="button danger">Delete chat</button></div>
   </AppearanceProvider></LanguageProvider>);
 }
@@ -68,18 +66,6 @@ describe("primary action chat color", () => {
     expect(root.style.getPropertyValue("--onAccentFilter")).toBe("");
   });
 
-  it.each(["light", "dark"])("pairs the Quest count with readable cream and black ink in %s appearance", (appearance) => {
-    root.dataset.appearance = appearance;
-    render(<span className="quest-count">1</span>);
-    const count = screen.getByText("1");
-    for (const id of ["cream", "black"]) {
-      applyChatColor(id);
-      expect(getComputedStyle(count).background).toBe("var(--agent)");
-      expect(getComputedStyle(count).color).toBe("var(--onAccent)");
-      expect(contrast(token("--accent"), token("--onAccent"))).toBeGreaterThanOrEqual(4.5);
-    }
-  });
-
   it.each(["light", "dark"])("updates Record and primary actions live and restores them in %s appearance", (appearance) => {
     localStorage.setItem("arcaAppearance", appearance);
     localStorage.setItem(CHARACTER_STORAGE_KEY, "pine");
@@ -87,12 +73,10 @@ describe("primary action chat color", () => {
     const record = screen.getByRole("button", { name: "Record" });
     const send = screen.getByRole("button", { name: "Send" });
     const commit = screen.getByRole("button", { name: "Commit changes" });
-    const phone = screen.getByRole("button", { name: "Link iPhone" });
-    const talk = screen.getByRole("button", { name: "Stop talking" });
-    const semanticTokens = ["--rec", "--recording", "--o1", "--ember", "--live"].map(token);
+    const semanticTokens = ["--rec", "--recording", "--o1", "--ember"].map(token);
 
     // jsdom preserves var() references, so check the control rules and root values separately.
-    for (const action of [record, send, commit, phone, talk]) {
+    for (const action of [record, send, commit]) {
       expect(getComputedStyle(action).background).toBe("var(--primaryButton)");
       expect(getComputedStyle(action).color).toBe("var(--primaryGlyph)");
     }
@@ -112,7 +96,7 @@ describe("primary action chat color", () => {
       expect(getComputedStyle(microphone).filter).toBe("var(--onAccentFilter)");
       expect(root.dataset.appearance).toBe(appearance);
       expect(document.querySelector(".color-preview .arca-pet")?.getAttribute("data-character")).toBe("pine");
-      expect(["--rec", "--recording", "--o1", "--ember", "--live"].map(token)).toEqual(semanticTokens);
+      expect(["--rec", "--recording", "--o1", "--ember"].map(token)).toEqual(semanticTokens);
       expect(getComputedStyle(document.querySelector(".recording-dot")!).background).toBe("var(--rec)");
       expect(getComputedStyle(screen.getByRole("button", { name: "Delete chat" })).background).toBe("var(--rec)");
       view.unmount();

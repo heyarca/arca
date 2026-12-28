@@ -67,9 +67,11 @@ function Markdown({ document, variant, hooks }: {
       case "emphasis": return <em>{inlines(node.children)}</em>;
       case "strong": return <strong>{inlines(node.children)}</strong>;
       case "strike": return <del>{inlines(node.children)}</del>;
-      case "link": return (
-        <MarkdownLink target={node.target} open={onOpenLink} openFile={onOpenFile}>{inlines(node.children)}</MarkdownLink>
-      );
+      case "link": {
+        // Agents link to the files they made or changed. A document only links to other documents.
+        const opens = variant === "chat" || node.target.kind !== "file" || markdownFilePath(node.target.path);
+        return <MarkdownLink target={node.target} open={onOpenLink} openFile={opens ? onOpenFile : undefined}>{inlines(node.children)}</MarkdownLink>;
+      }
     }
   }
 

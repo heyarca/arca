@@ -58,7 +58,7 @@ struct CopyButton: View {
                 }
             }
             .font(compact ? .caption : .callout.weight(.semibold))
-            .foregroundStyle(wasEmpty ? Color.orange : (justCopied ? Color.green : ArcaTheme.ember))
+            .foregroundStyle(wasEmpty ? Color.orange : (justCopied ? Color.green : ArcaTheme.o1))
             .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(.arcaPress)

@@ -2,4 +2,3 @@
 .scribe-options input[type="radio"] { flex: none; width: 16px; height: 16px; margin: 2px 0; accent-color: var(--agent); }
 .scribe-options p, .scribe-options small { display: block; margin: 0; color: var(--dim); font: 400 13px/18px var(--font); }
 .scribe-options label small { margin-top: 3px; }
-.scribe-options [role="alert"] { color: var(--rec); }

@@ -1,4 +1,4 @@
-use super::routing::{OutputRoute, device_uid, property, status};
+use super::routing::{OutputRoute, another_app_plays, device_uid, property, status};
 use super::{LOST, PacketQueue, PacketWriter, ROUTE_CHECK_INTERVAL};
 use crate::{AudioSource, CaptureGate, PcmPacket, SourceEvent, SystemAudioSource};
 use block2::RcBlock;
@@ -13,12 +13,13 @@ use std::io;
 use std::mem::size_of;
 use std::ptr::{self, NonNull};
 use std::slice;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub struct CoreAudioSystemAudio {
     running: Option<(Tap, OutputRoute, Instant)>,
     queue: Option<PacketQueue>,
+    silence: Silence,
 }
 
 impl AudioSource for CoreAudioSystemAudio {
@@ -31,6 +32,8 @@ impl AudioSource for CoreAudioSystemAudio {
         let (queue, writer) = PacketQueue::new(gate);
         self.running = Some((Tap::prepare(&anchor, writer)?, route, Instant::now()));
         self.queue = Some(queue);
+        // A pause is not silence.
+        self.silence.playing_since = None;
         Ok(())
     }
 
@@ -52,8 +55,15 @@ impl AudioSource for CoreAudioSystemAudio {
             if !OutputRoute::read().is_ok_and(|current| current == *route) {
                 return Ok(Some(SourceEvent::DeviceChanged));
             }
+            if !self.silence.heard {
+                self.silence.check(another_app_plays(), Instant::now())?;
+            }
         }
-        self.queue.as_ref().map_or(Ok(None), PacketQueue::read)
+        let event = self.queue.as_ref().map_or(Ok(None), PacketQueue::read)?;
+        if let Some(SourceEvent::Pcm(packet)) = &event {
+            self.silence.hear(&packet.samples);
+        }
+        Ok(event)
     }
 
     fn stop(&mut self) {
@@ -61,7 +71,53 @@ impl AudioSource for CoreAudioSystemAudio {
     }
 }
 
-impl SystemAudioSource for CoreAudioSystemAudio {}
+impl SystemAudioSource for CoreAudioSystemAudio {
+    fn audible(&self) -> bool {
+        !self.silence.doubted
+    }
+}
+
+/// macOS gives a tap without permission silence instead of an error. A quiet Mac sounds the same,
+/// so silence is only doubted while another app plays.
+#[derive(Default)]
+struct Silence {
+    heard: bool,
+    playing_since: Option<Instant>,
+    opened_again: u32,
+    doubted: bool,
+}
+
+impl Silence {
+    /// Apps also play silence, for example a call nobody speaks in yet.
+    const DOUBT: Duration = Duration::from_secs(15);
+    /// A tap opened before the permission was given stays silent, so it is opened again after this
+    /// long, then after twice as long, and so on.
+    const REOPEN: Duration = Duration::from_secs(30);
+
+    fn hear(&mut self, samples: &[f32]) {
+        if !self.heard && samples.iter().any(|sample| *sample != 0.0) {
+            self.heard = true;
+            self.doubted = false;
+        }
+    }
+
+    fn check(&mut self, another_app_plays: bool, now: Instant) -> io::Result<()> {
+        if !another_app_plays {
+            self.playing_since = None;
+            self.doubted = false;
+            return Ok(());
+        }
+        let silent = now.duration_since(*self.playing_since.get_or_insert(now));
+        self.doubted |= silent >= Self::DOUBT;
+        if silent >= Self::REOPEN * (1 << self.opened_again.min(6)) {
+            self.opened_again += 1;
+            return Err(io::Error::other(
+                "System audio is silent while another app plays, so its permission may be off",
+            ));
+        }
+        Ok(())
+    }
+}
 
 struct Tap {
     id: AudioObjectID,
@@ -206,7 +262,8 @@ fn aggregate_description(
         (kAudioAggregateDeviceMainSubDeviceKey, anchor),
         (kAudioAggregateDeviceIsPrivateKey, &yes),
         (kAudioAggregateDeviceIsStackedKey, &no),
-        (kAudioAggregateDeviceTapAutoStartKey, &yes),
+        // Never kAudioAggregateDeviceTapAutoStartKey. A tap that waits for the first sound delivers
+        // nothing on a quiet Mac, and until then microphones cannot start in any app.
         (kAudioAggregateDeviceSubDeviceListKey, &subdevices),
         (kAudioAggregateDeviceTapListKey, &taps),
     ])
@@ -282,4 +339,48 @@ unsafe fn float_buffer(buffer: &AudioBuffer) -> Result<&[f32], ()> {
     }
     // The tap format was checked before registering the callback.
     Ok(unsafe { slice::from_raw_parts(ptr, size / size_of::<f32>()) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_aggregate_never_waits_for_another_app_to_play() {
+        let id = NSString::from_str("synthetic");
+        let description = aggregate_description(&id, &id);
+        let value =
+            |key: &CStr| description.objectForKey(&NSString::from_str(key.to_str().unwrap()));
+        assert!(value(kAudioAggregateDeviceTapListKey).is_some());
+        assert!(value(kAudioAggregateDeviceTapAutoStartKey).is_none());
+    }
+
+    #[test]
+    fn silence_is_doubted_only_while_another_app_plays_and_until_something_is_heard() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut silence = Silence::default();
+        // A quiet Mac: an in-person meeting has nothing else to record.
+        for second in 0..60 {
+            silence.check(false, at(second)).unwrap();
+            silence.hear(&[0.0; 4]);
+        }
+        assert!(!silence.doubted);
+
+        silence.check(true, at(60)).unwrap();
+        silence.check(true, at(74)).unwrap();
+        assert!(!silence.doubted);
+        silence.check(true, at(75)).unwrap();
+        assert!(silence.doubted);
+        // Opened again in case the permission was just given, less and less often.
+        assert!(silence.check(true, at(90)).is_err());
+        silence.playing_since = None;
+        silence.check(true, at(91)).unwrap();
+        assert!(silence.doubted);
+        silence.check(true, at(150)).unwrap();
+        assert!(silence.check(true, at(151)).is_err());
+
+        silence.hear(&[0.0, 0.01]);
+        assert!(silence.heard && !silence.doubted);
+    }
 }
