@@ -520,6 +520,7 @@
   "attachNeedsAi": "AI를 먼저 연결한 다음 첨부 파일을 보내 주세요.",
   "modelPicker": "모델",
   "chatPickBilling": "구독을 연결하거나 사용량 과금 모델을 직접 고른 뒤 보내세요.",
+  "chatEngineStarting": "채팅 엔진을 켜는 중입니다.",
   "modelPickerNone": "모델 없음",
   "modelPickerEmpty": "이 Mac에 로그인된 제공자가 없어요",
   "modelPickerEmptyDetail": "이 Mac에서 Claude Code, Codex 같은 에이전트 CLI에 로그인하면 여기에 모델이 보여요.",
