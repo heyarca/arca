@@ -1,4 +1,7 @@
 use super::*;
+use crate::desktop_chat::people_identity::{
+    exact_assignment, full_assignment, given_assignment, short_assignment,
+};
 mod deadline;
 pub(super) mod identity;
 mod reconcile;
@@ -948,16 +951,21 @@ pub(super) enum Attendee {
     Known(String),
 }
 
-pub(super) fn attendee_id(
+fn attendee_id(s: &Meetings, participants: &[Participant], name: &str) -> Result<Attendee> {
+    one_page(
+        s,
+        participants
+            .iter()
+            .filter(|p| exact_assignment(name, &p.name)),
+    )
+}
+
+fn one_page<'a>(
     s: &Meetings,
-    participants: &[Participant],
-    name: &str,
+    participants: impl Iterator<Item = &'a Participant>,
 ) -> Result<Attendee> {
     let mut page = None;
-    for participant in participants
-        .iter()
-        .filter(|p| super::super::people_identity::assignment_matches(name, &p.name))
-    {
+    for participant in participants {
         let Some(id) = &participant.person_id else {
             return Ok(Attendee::Ambiguous);
         };
@@ -968,6 +976,46 @@ pub(super) fn attendee_id(
         page = Some(id);
     }
     Ok(page.map_or(Attendee::Absent, Attendee::Known))
+}
+
+/// Only widen a name after ruling out an exact roster, owner or directory match.
+pub(super) fn assignment(
+    s: &Meetings,
+    participants: &[Participant],
+    name: &str,
+    owners: &[String],
+) -> Result<Attendee> {
+    let exact = attendee_id(s, participants, name)?;
+    if !matches!(exact, Attendee::Absent) {
+        return Ok(exact);
+    }
+    let owner = &s.chat.memory.owner;
+    if owners.iter().any(|o| full_assignment(name, o)) {
+        return Ok(Attendee::Known(owner.clone()));
+    }
+    let mut shorter = participants
+        .iter()
+        .filter(|p| {
+            short_assignment(name, &p.name)
+                || owners.iter().any(|o| {
+                    // A known full spelling can identify the given name in a reversed roster row.
+                    full_assignment(&p.name, o) && given_assignment(name, o)
+                })
+        })
+        .peekable();
+    if shorter.peek().is_none() {
+        return Ok(Attendee::Absent);
+    }
+    // Leave an existing name to the ordinary directory path, which also
+    // handles confirmed aliases and namesakes. This probe creates no page.
+    if s.brain()
+        .person_is_owner(name, (owner, false))
+        .map_err(brain_error)?
+        .is_some()
+    {
+        return Ok(Attendee::Absent);
+    }
+    one_page(s, shorter)
 }
 
 pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
@@ -982,7 +1030,7 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     resolve_participants(s, m, &event.id, &owners)?;
     let participants = m.participants.as_deref().unwrap_or_default();
     let side = |name: &str| -> Result<String> {
-        match attendee_id(s, participants, name)? {
+        match assignment(s, participants, name, &owners)? {
             Attendee::Known(id) => Ok(id),
             Attendee::Ambiguous => participants_topic(brain, m.id),
             Attendee::Absent => Ok(s

@@ -1767,3 +1767,90 @@ fn roster_name_order_and_given_names_protect_both_promise_sides() {
         assert!(rows.iter().any(|p| p.beneficiary_id == *id));
     }
 }
+
+#[test]
+fn note_name_priority_table_checks_both_promise_sides() {
+    use Expected::*;
+    enum Expected {
+        Guest(usize),
+        Owner,
+        Ambiguous,
+        Directory,
+    }
+    let other = "Robin Fox";
+    for (room, mention, owner, expected) in [
+        ("Dana Lee|Dana", "Dana Lee", other, Guest(0)),
+        ("Dana Lee|Dana", "Dana", other, Guest(1)),
+        ("김민수|민수", "김민수", other, Guest(0)),
+        ("김민수|민수", "민수", other, Guest(1)),
+        ("Dana Lee|Dana Kim", "Dana", other, Ambiguous),
+        ("Dana Lee|Lee Dana", "Dana Lee", "Dana Lee", Ambiguous),
+        ("Dana Lee", "Dana", other, Guest(0)),
+        ("Dana", "Dana Lee", other, Guest(0)),
+        ("Dana", "Dana Shin", "Dana Shin", Owner),
+        ("민성", "박민성", "박민성", Owner),
+        ("Dana Shin", "Dana Shin", "Dana Shin", Guest(0)),
+        ("Dana Shin", "Shin Dana", "Dana Shin", Guest(0)),
+        ("Dana Shin", "Dana", "Dana Shin", Guest(0)),
+        ("Taylor", "Shin Dana", "Dana Shin", Owner),
+        ("Dana Lee|Dana", "Dana Lee CEO", other, Guest(0)),
+        ("Dana Lee|Dana", "LEE dana", other, Guest(0)),
+        ("김민수", "민수 팀장님", other, Guest(0)),
+        ("José García", "José", other, Guest(0)),
+        ("Lee, Dana", "Dana", other, Guest(0)),
+        ("Shin Dana", "Dana", "Dana Shin", Guest(0)),
+        ("박 민성", "민성", "박민성", Guest(0)),
+        ("Dana", "Shin Dana CEO", "Dana Shin", Owner),
+        ("김민수", "민수", other, Guest(0)),
+        ("Dana Lee", "Dana", other, Directory),
+        ("Dana", "Dana Lee", other, Directory),
+    ] {
+        let dir = tempdir().unwrap();
+        let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+        let settings = dir.path().join("meetings");
+        fs::create_dir_all(&settings).unwrap();
+        fs::write(
+            settings.join("preferences.json"),
+            json!({"ownerName":owner}).to_string(),
+        )
+        .unwrap();
+        let mut m = fixture(&s);
+        let directory = matches!(expected, Directory)
+            .then(|| s.chat.memory.person(&[], mention, None, None).unwrap().id);
+        m.participants = Some(room.split('|').enumerate().map(|(index,name)| {
+            serde_json::from_value(json!({"name":name,"source":"calendar","email":format!("guest{index}@other.test")})).unwrap()
+        }).collect());
+        let promises = &mut m.notes.as_mut().unwrap().promises;
+        promises[0].who = mention.into();
+        promises[0].beneficiary = Some("Alex".into());
+        let mut second = promises[0].clone();
+        second.who = "Alex".into();
+        second.beneficiary = Some(mention.into());
+        second.what = "Confirm delivery".into();
+        promises.push(second);
+        persist(&s, &mut m).unwrap();
+        let id = match expected {
+            Guest(i) => {
+                let id = m.participants.as_ref().unwrap()[i]
+                    .person_id
+                    .clone()
+                    .unwrap();
+                assert_ne!(id, s.chat.memory.owner);
+                id
+            }
+            Owner => s.chat.memory.owner.clone(),
+            Ambiguous => participants_topic(s.brain(), m.id).unwrap(),
+            Directory => directory.unwrap(),
+        };
+        let rows = s.brain().list_promises(Some(&id)).unwrap();
+        assert_eq!(rows.len(), 2, "{room} / {mention} / {owner}");
+        assert!(
+            rows.iter()
+                .any(|p| p.promisor_id == id && p.action != "Confirm delivery")
+        );
+        assert!(
+            rows.iter()
+                .any(|p| p.beneficiary_id == id && p.action == "Confirm delivery")
+        );
+    }
+}

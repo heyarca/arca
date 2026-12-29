@@ -3,7 +3,9 @@
 //! leaves the open promises when the phone removes it or gives it to someone else. The phone
 //! does not say what is done, so an old recording files only what is still ahead.
 use super::*;
-use crate::desktop_chat::people_identity::assignment_matches;
+use crate::desktop_chat::people_identity::{
+    assignment_matches, exact_assignment, full_assignment, given_assignment,
+};
 use arca_brain::{
     DueSpec, EventChannel, EventTrust, NewEvent, NewPromise, PromiseStatus, SourceSpan,
 };
@@ -125,6 +127,21 @@ pub(super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
         return Ok(());
     };
     let owners = owner_names(s, &replica.wire)?;
+    // A phone roster can include the recorder by given name. Interpret this
+    // locally for filing only, without changing the participant's saved page.
+    let mut roster = m.participants.clone().unwrap_or_default();
+    let full_in_room = roster
+        .iter()
+        .any(|p| owners.iter().any(|o| full_assignment(&p.name, o)));
+    for p in &mut roster {
+        if p.email.is_none()
+            && owners.iter().any(|o| {
+                exact_assignment(&p.name, o) || (!full_in_room && given_assignment(&p.name, o))
+            })
+        {
+            p.person_id = Some(s.chat.memory.owner.clone());
+        }
+    }
     let items = actions_wire::decode(&replica.wire[actions_wire::KEY]).unwrap_or_default();
     let before = replica.filed.clone().unwrap_or_default();
     let receipts: Vec<&str> = before.values().map(|item| item.receipt.as_str()).collect();
@@ -141,22 +158,14 @@ pub(super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
     for item in &items {
         let text = item["text"].as_str().unwrap_or_default().trim();
         let assignee = item["assigneeName"].as_str();
-        let attendee = notes::attendee_id(
-            s,
-            m.participants.as_deref().unwrap_or_default(),
-            assignee.unwrap_or_default(),
-        )?;
+        let attendee = notes::assignment(s, &roster, assignee.unwrap_or_default(), &owners)?;
         let mine_now = match &attendee {
             notes::Attendee::Known(person) => person == &s.chat.memory.owner,
             notes::Attendee::Ambiguous => false,
             notes::Attendee::Absent => {
                 let name = assignee.unwrap_or_default();
-                let key = normalized(name);
-                let exact = owners
-                    .iter()
-                    .any(|o| crate::desktop_chat::people_identity::full_owner_match(&key, o));
                 s.brain()
-                    .person_is_owner(name, (&s.chat.memory.owner, exact))
+                    .person_is_owner(name, (&s.chat.memory.owner, false))
                     .map_err(ledger)?
                     .unwrap_or_else(|| is_mine(assignee, &owners))
             }

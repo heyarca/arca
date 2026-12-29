@@ -31,10 +31,10 @@ pub fn given_name(full: &str) -> Option<&str> {
     }
     let (first, last) = full.split_once(' ')?;
     (first.chars().count() >= 2
-        && first.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
+        && first.chars().all(|c| c.is_alphabetic() || c == '-')
         && last
             .chars()
-            .all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | '-' | '\'')))
+            .all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '\'')))
     .then_some(first)
 }
 
