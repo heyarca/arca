@@ -601,10 +601,8 @@ pub(super) async fn resummarize(
     if !same_notes {
         corrections::remember(&s, &replaced, &current)?;
     }
-    if decisions_changed {
-        decisions::sync(&s, &current, None)?;
-    }
     s.save(&current)?;
+    decisions::follow(&s, &current, decisions_changed);
     Ok(Json(true))
 }
 

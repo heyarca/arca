@@ -310,10 +310,8 @@ pub(super) async fn apply(
     notes.decisions = corrected.decisions;
     notes.topics = corrected.topics;
     remember(&s, &before, &current)?;
-    if decisions_changed {
-        decisions::sync(&s, &current, None)?;
-    }
     s.save(&current)?;
+    decisions::follow(&s, &current, decisions_changed);
     Ok(Json(Outcome {
         changed: true,
         revision: revision(&current)?,
@@ -349,10 +347,8 @@ pub(super) async fn undo(
     let decisions_changed = notes.decisions != record.decisions;
     notes.decisions = record.decisions;
     let outcome_revision = revision(&current)?;
-    if decisions_changed {
-        decisions::sync(&s, &current, None)?;
-    }
     s.save(&current)?;
+    decisions::follow(&s, &current, decisions_changed);
     let _ = std::fs::remove_file(undo_path(&s, id));
     Ok(Json(Outcome {
         changed: true,

@@ -591,10 +591,10 @@ fn apply(
     }
     filing::file(s, &mut m)?;
     fs::create_dir_all(s.folder(id))?;
-    if local_author && decisions_changed {
-        decisions::sync(s, &m, None)?;
-    }
     s.save(&m)?;
+    if local_author {
+        decisions::follow(s, &m, decisions_changed);
+    }
     Ok(m)
 }
 

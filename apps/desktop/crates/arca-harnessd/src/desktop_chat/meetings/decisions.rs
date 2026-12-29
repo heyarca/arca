@@ -44,6 +44,19 @@ pub(super) fn recover(s: &Meetings, m: &Meeting) -> Result<()> {
     Ok(())
 }
 
+/// After an edit is saved. The note is the record, so Memory never refuses the edit: a failed
+/// write is repaired by the next edit or start. An edit elsewhere in an old note files nothing.
+pub(super) fn follow(s: &Meetings, m: &Meeting, changed: bool) {
+    let result = if changed {
+        sync(s, m, None)
+    } else {
+        recover(s, m)
+    };
+    if let Err(e) = result {
+        eprintln!("Arca meetings: decisions of {} pending ({})", m.id, e.0);
+    }
+}
+
 pub(super) fn sync(s: &Meetings, m: &Meeting, recording: Option<&Event>) -> Result<()> {
     if m.is_swift_import() {
         return Ok(());
@@ -188,6 +201,24 @@ mod tests {
         decisions
     }
 
+    /// Memory refuses to let go of a source, as on a full disk, until `allow_writes`.
+    fn refuse_writes(s: &Meetings) {
+        store(s)
+            .execute_batch(
+                "CREATE TRIGGER refuse BEFORE INSERT ON event_revocations
+                 BEGIN SELECT RAISE(ABORT, 'full'); END;",
+            )
+            .unwrap();
+    }
+
+    fn allow_writes(s: &Meetings) {
+        store(s).execute_batch("DROP TRIGGER refuse;").unwrap();
+    }
+
+    fn store(s: &Meetings) -> rusqlite::Connection {
+        rusqlite::Connection::open(s.chat.state.join("brain.sqlite3")).unwrap()
+    }
+
     async fn correct(s: &MeetingsApp, id: Uuid, line: i64, old: &str, replacement: &[&str]) {
         let request = json!({
             "revision": actions::revision(&s.get(id).unwrap()).unwrap(),
@@ -232,6 +263,10 @@ mod tests {
         assert_eq!(day["decisions"], json!(decisions));
         let owner = s.chat.memory.entity_json(&s.chat.memory.owner).unwrap();
         assert_eq!(owner["events"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            owner["events"][0]["eventId"],
+            notes::recording_event(&s, &m).unwrap().id
+        );
         let person = s
             .brain()
             .memory_index()
@@ -364,8 +399,63 @@ mod tests {
         assert!(!prompt.contains("Zircon"));
     }
 
-    #[test]
-    fn recovery_reconciles_an_interrupted_edit_without_backfilling_other_notes() {
+    #[tokio::test]
+    async fn a_correction_is_saved_without_memory_and_the_next_edit_repairs_it() {
+        let tmp = tempdir().unwrap();
+        let s = service(tmp.path());
+        let mut m = fixture(&s);
+        save(&s, &mut m);
+        refuse_writes(&s);
+        correct(&s, m.id, 1, "We decided to ship.", &["We decided to wait."]).await;
+        let saved = s.get(m.id).unwrap();
+        let notes = saved.notes.as_ref().unwrap();
+        assert_eq!(notes.decisions, ["We decided to wait."]);
+        assert_eq!(text(&s), ["We decided to ship."]);
+
+        allow_writes(&s);
+        let request = json!({
+            "revision": actions::revision(&saved).unwrap(),
+            "edits": {"summary": [{"op": "replace", "pos": arca_hashline::tag(1, &notes.tldr), "lines": ["A new summary."]}]}
+        });
+        let _ = corrections::apply(
+            State(s.clone()),
+            Path(m.id),
+            None,
+            Json(serde_json::from_value(request).unwrap()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(text(&s), ["We decided to wait."]);
+    }
+
+    #[tokio::test]
+    async fn deletion_frees_the_audio_even_when_memory_cannot_be_written() {
+        let tmp = tempdir().unwrap();
+        let s = service(tmp.path());
+        let mut m = fixture(&s);
+        save(&s, &mut m);
+        fs::write(s.folder(m.id).join("import.wav"), b"audio").unwrap();
+        refuse_writes(&s);
+        let result = recording_tools::delete(State(s.clone()), Path(m.id))
+            .await
+            .unwrap();
+        assert_eq!(result.0, "cleanupPending");
+        let left = |name: &str| {
+            fs::read_dir(&s.dir)
+                .unwrap()
+                .any(|entry| entry.unwrap().path().join(name).exists())
+        };
+        assert!(!left("import.wav"));
+        assert!(left("meeting.json"));
+
+        allow_writes(&s);
+        recording_tools::resume_deletions(&s).unwrap();
+        assert!(!left("meeting.json"));
+        assert!(visible(&s).is_empty());
+    }
+
+    #[tokio::test]
+    async fn startup_reconciles_an_interrupted_edit_without_backfilling_other_notes() {
         let tmp = tempdir().unwrap();
         let s = service(tmp.path());
         let mut m = fixture(&s);
@@ -376,8 +466,7 @@ mod tests {
         m.notes.as_mut().unwrap().decisions = vec!["Keep the zircon prototype.".into()];
         sync(&s, &m, None).unwrap();
         assert_eq!(text(&s), ["Keep the zircon prototype."]);
-        recover(&s, &s.get(m.id).unwrap()).unwrap();
-        recover(&s, &s.get(old.id).unwrap()).unwrap();
+        let _router = router(s.chat.clone()).unwrap();
         assert_eq!(text(&s), ["We decided to ship."]);
         assert_eq!(visible(&s)[0]["evidence"][0]["meetingId"], m.id.to_string());
     }
