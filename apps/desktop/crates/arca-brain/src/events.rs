@@ -254,26 +254,21 @@ impl BrainStore {
                 params![event_id, receipt.seq],
             )
             .map_err(BrainError::from)?;
-            let mut linked: Vec<String> = tx
-                .prepare("SELECT entity_id FROM event_entities WHERE event_id = ?1")
-                .map_err(BrainError::from)?
-                .query_map(params![event_id], |row| row.get(0))
-                .map_err(BrainError::from)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(BrainError::from)?;
-            let subjects: Vec<String> = tx
-                .prepare(
-                    "SELECT DISTINCT subject_id FROM claims WHERE source_event_id = ?1 \
-                     UNION SELECT DISTINCT object_entity_id FROM claims \
-                     WHERE source_event_id = ?1 AND object_entity_id IS NOT NULL",
-                )
-                .map_err(BrainError::from)?
-                .query_map(params![event_id], |row| row.get(0))
-                .map_err(BrainError::from)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(BrainError::from)?;
-            for entity_id in linked.drain(..).chain(subjects) {
-                context.touch(&entity_id);
+            let mut affected = tx.prepare(
+                "WITH affected_claims AS (
+                     SELECT subject_id, object_entity_id FROM claims
+                     WHERE source_event_id = ?1 OR id IN (
+                         SELECT claim_id FROM claim_evidence WHERE event_id = ?1)
+                 )
+                 SELECT entity_id FROM event_entities WHERE event_id = ?1
+                 UNION SELECT entity_id FROM entity_aliases WHERE source_event_id = ?1
+                 UNION SELECT viewer_id FROM relationship_signals WHERE event_id = ?1
+                 UNION SELECT person_id FROM relationship_signals WHERE event_id = ?1
+                 UNION SELECT subject_id FROM affected_claims
+                 UNION SELECT object_entity_id FROM affected_claims WHERE object_entity_id IS NOT NULL"
+            )?;
+            for entity in affected.query_map([event_id], |row| row.get::<_,String>(0))? {
+                context.touch(&entity?);
             }
             Ok(WriteOutcome::fresh(()))
         })

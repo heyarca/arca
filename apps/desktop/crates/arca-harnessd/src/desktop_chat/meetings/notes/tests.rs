@@ -1705,7 +1705,10 @@ fn same_name_attendees_require_one_known_canonical_page() {
     s.brain()
         .merge_entities(&commit("join", "join"), first, second, &source.id)
         .unwrap();
-    assert!(matches!(attendee_id(&s,rows,"Jordan").unwrap(),Attendee::Known(id) if &id == second));
+    assert!(matches!(
+        attendee_id(&s, rows, "Jordan").unwrap(),
+        Attendee::Known(id) if &id == second
+    ));
     rows[0].person_id = None;
     assert!(matches!(
         attendee_id(&s, rows, "Jordan").unwrap(),

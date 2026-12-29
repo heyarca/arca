@@ -745,6 +745,12 @@ fn joined_signal_windows_ignore_other_pages_dates_and_revoked_events() {
         )
     };
     assert_eq!(counts(), (1, 1, 2));
+    let mut feed = s.subscribe();
     s.revoke_event(&commit("forget"), &ev).unwrap();
     assert_eq!(counts(), (0, 0, 0));
+    let change = feed.try_recv().unwrap();
+    assert_eq!(change.entity_ids.len(), 3);
+    for id in [v, b, peer] {
+        assert!(change.entity_ids.contains(&id));
+    }
 }
