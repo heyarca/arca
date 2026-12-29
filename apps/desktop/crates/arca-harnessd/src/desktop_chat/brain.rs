@@ -514,7 +514,9 @@ impl Memory {
             .decisions
             .iter()
             .filter(|d| d.replaced_by.is_none())
-            .map(|d| json!({"key": d.claim.slot_key.rsplit('\u{1f}').next(), "text": d.claim.value.as_ref().and_then(|v| v["text"].as_str())}))
+            // A meeting's decision has no topic key to reuse and must not push out those that do.
+            .filter_map(|d| Some((d.claim.slot_key.rsplit_once('\u{1f}')?.1, d)))
+            .map(|(key, d)| json!({"key": key, "text": d.claim.value.as_ref().and_then(|v| v["text"].as_str())}))
             .take(100)
             .collect();
         Ok(format!(

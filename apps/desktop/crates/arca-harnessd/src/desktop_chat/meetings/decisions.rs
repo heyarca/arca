@@ -327,6 +327,44 @@ mod tests {
     }
 
     #[test]
+    fn meeting_decisions_leave_the_chat_prompt_its_reusable_keys() {
+        let tmp = tempdir().unwrap();
+        let s = service(tmp.path());
+        let mut m = fixture(&s);
+        // More than the prompt lists, and all newer than the chat's decision.
+        m.notes.as_mut().unwrap().decisions = (0..101).map(|i| format!("Zircon {i}.")).collect();
+        save(&s, &mut m);
+        let event = notes::recording_event(&s, &m).unwrap().id;
+        let owner = &s.chat.memory.owner;
+        s.brain()
+            .add_claim(
+                &notes::commit("chat-decision", "launch"),
+                owner,
+                NewClaim {
+                    slot_key: format!("{owner}\u{1f}decision\u{1f}launch-day"),
+                    predicate: ClaimPredicate::Decision,
+                    object_entity_id: None,
+                    value: Some(json!({"text": "We decided to launch on Monday."})),
+                    valid_from: Some(m.created_at - 1),
+                    confidence: 0.7,
+                    provenance: Provenance::Ai,
+                    source_event_id: event.clone(),
+                    evidence: vec![ClaimEvidenceInput {
+                        event_id: event,
+                        span: SourceSpan::Record,
+                        polarity: EvidencePolarity::Supports,
+                        extractor_version: "test".into(),
+                    }],
+                },
+            )
+            .unwrap();
+        assert_eq!(visible(&s).len(), 102);
+        let prompt = s.chat.memory.prompt("hello").unwrap();
+        assert!(prompt.contains("launch-day"));
+        assert!(!prompt.contains("Zircon"));
+    }
+
+    #[test]
     fn recovery_reconciles_an_interrupted_edit_without_backfilling_other_notes() {
         let tmp = tempdir().unwrap();
         let s = service(tmp.path());
