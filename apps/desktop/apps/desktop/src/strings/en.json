@@ -2057,7 +2057,7 @@
   "memoryDifferentPeople": "Different people",
   "memoryJoinPerson": "Pick someone to join",
   "memoryChoosePerson": "Choose a person",
-  "memoryOtherNames": "Other names",
+  "memoryOtherNames": "Other names · {names}",
   "memoryUndoJoin": "Undo join",
   "memoryJoinPromiseConflict": "These people have a promise between them. Their pages are still separate.",
   "memoryJoinSignalConflict": "These people have overlapping relationship records. Their pages are still separate."

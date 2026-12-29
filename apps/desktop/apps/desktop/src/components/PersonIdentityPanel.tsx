@@ -53,7 +53,7 @@ export function PersonIdentityPanel({ id, index, ownerName, load, review, onChan
   const suggestion = identity?.suggestion;
   const people = index.entries.filter((entry) => entry.kind === "person" && entry.id !== id);
   return <div className="person-identity">
-    {Boolean(identity?.aliases.length) && <p className="memory-meta">{t("memoryOtherNames")} · {identity?.aliases.join(", ")}</p>}
+    {Boolean(identity?.aliases.length) && <p className="memory-meta">{t("memoryOtherNames").replace("{names}", identity?.aliases.join(", ") ?? "")}</p>}
     {suggestion && !picking && <p>{t("memorySamePersonQuestion").replace("{name}", suggestion.name)}</p>}
     {error && <p role="alert">{error}</p>}
     <div className="person-identity-actions">
