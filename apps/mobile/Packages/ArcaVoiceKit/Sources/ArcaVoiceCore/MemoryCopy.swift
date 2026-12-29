@@ -58,7 +58,11 @@ public final class MemoryCopy {
                     formatter.locale = Locale(identifier: "en_US_POSIX")
                     formatter.timeZone = zone
                     formatter.dateFormat = "yyyy-MM-dd"
-                    return formatter.date(from: day)
+                    guard let start = formatter.date(from: day) else { return nil }
+                    // A date without a time is due when that day ends, as on the Mac.
+                    var calendar = Calendar(identifier: .gregorian)
+                    calendar.timeZone = zone
+                    return calendar.date(byAdding: .day, value: 1, to: start)
                 }
             }
             struct Source: Codable { let title: String; let at: Date }

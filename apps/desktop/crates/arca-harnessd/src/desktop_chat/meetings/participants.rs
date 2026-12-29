@@ -37,6 +37,9 @@ pub(super) struct Participant {
     /// The owner corrected this row; imported evidence keeps its own source.
     #[serde(default)]
     pub(super) confirmed: bool,
+    /// The notes cited this person as present, whatever the row's first source was.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    present: bool,
 }
 
 #[derive(Deserialize)]
@@ -189,6 +192,11 @@ impl Context {
             let key = normalized(name);
             if transcript_evidences_segment(&seg.text, &key) {
                 merge(list, name, None, Source::Transcript);
+                // Two guests with one name: the words cannot say which of them came.
+                let mut same = list.iter_mut().filter(|p| normalized(&p.name) == key);
+                if let (Some(row), None) = (same.next(), same.next()) {
+                    row.present = true;
+                }
             }
         }
         if legacy
@@ -243,6 +251,7 @@ fn merge(list: &mut Vec<Participant>, name: &str, email: Option<&str>, source: S
             roster_id: None,
             email_origin: email.map(|_| source),
             confirmed: false,
+            present: false,
         });
     }
 }
@@ -534,6 +543,7 @@ pub(super) fn apply_replica(
             person_id: None,
             email_origin: Some(email_origin),
             confirmed: value["confirmed"].as_bool().unwrap_or(false),
+            present: false,
         };
         let id = row_id(m.id, &row);
         if !ids.insert(id) {
@@ -542,6 +552,7 @@ pub(super) fn apply_replica(
         row.roster_id = Some(id);
         if let Some(old) = old_rows.iter().find(|old| row_id(m.id, old) == id) {
             row.person_id = old.person_id.clone();
+            row.present = old.present;
             let from = Identity::of(old);
             let to = Identity::of(&row);
             row.confirmed |= old.confirmed || from != to;
@@ -837,6 +848,7 @@ mod tests {
             roster_id: None,
             email_origin: None,
             confirmed: false,
+            present: false,
         }
     }
 
@@ -849,6 +861,7 @@ mod tests {
             roster_id: None,
             email_origin: None,
             confirmed: false,
+            present: false,
         }
     }
 
@@ -1057,6 +1070,35 @@ mod tests {
         assert!(rows[0].confirmed);
     }
 
+    #[test]
+    fn a_guest_counts_as_present_only_when_the_notes_cite_them() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.segments[0].text = "Hi Ari, thanks for joining. I will ask Max later.".into();
+        let guests = |names: &[(&str, &str)]| Context {
+            event: Some(json!({"invited": names
+                .iter()
+                .map(|(name, email)| json!({"name": name, "email": email}))
+                .collect::<Vec<_>>()})),
+            owner: HashSet::new(),
+        };
+        let ari = || Named {
+            name: "Ari".into(),
+            segment: 0,
+        };
+        let present = |m: &Meeting| -> Vec<bool> {
+            m.participants.iter().flatten().map(|p| p.present).collect()
+        };
+        m.participants = Some(vec![]);
+        guests(&[("Ari", "ari@a.example"), ("Max", "max@a.example")]).collect(&mut m, vec![ari()]);
+        // Max is only talked about, and stays an invitation.
+        assert_eq!(present(&m), [true, false]);
+        m.participants = Some(vec![]);
+        guests(&[("Ari", "ari@a.example"), ("Ari", "ari@b.example")]).collect(&mut m, vec![ari()]);
+        assert_eq!(present(&m), [false, false]);
+    }
+
     #[tokio::test]
     async fn a_calendar_removal_keeps_the_transcript_evidenced_namesake_after_regeneration() {
         let dir = tempdir().unwrap();
@@ -1074,6 +1116,7 @@ mod tests {
             roster_id: None,
             email_origin: None,
             confirmed: false,
+            present: false,
         }]);
         s.save(&m).unwrap();
         let _ = remove(
@@ -1095,6 +1138,7 @@ mod tests {
             roster_id: None,
             email_origin: None,
             confirmed: false,
+            present: false,
         }]);
         let overrides = load_overrides(&s, m.id).unwrap();
         apply_user_overrides(&mut regenerated, &overrides);

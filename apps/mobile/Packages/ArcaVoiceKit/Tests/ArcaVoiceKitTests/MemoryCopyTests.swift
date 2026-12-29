@@ -83,7 +83,7 @@ import Testing
         #expect(rows.first?.mine == false && rows.first?.from == "Mina")
         #expect(item.title == "TitleFixture" && item.quote == "QuoteFixture")
         #expect(item.recorded == Date(timeIntervalSince1970: 1))
-        #expect(item.due == Date(timeIntervalSince1970: 1799074800))
+        #expect(item.due == Date(timeIntervalSince1970: 1799161200))
         #expect(copy.promises(openItems: ["  deliverFixture\n"], at: server.time).map(\.id) == ["q"])
         let first = try #require(rows.first)
         #expect(!first.dueNow(server.time.addingTimeInterval(-86401)))
