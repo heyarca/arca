@@ -98,6 +98,10 @@ impl BrainStore {
 
     pub fn dismiss_same_person(&self, commit: &Commit, a: &str, b: &str) -> Result<(), BrainError> {
         self.with_tx(|tx, context| {
+            let receipt = self.record_commit_tx(tx, context, commit)?;
+            if receipt.replayed {
+                return Ok(());
+            }
             let a = resolve_redirect_tx(tx, a)?;
             let b = resolve_redirect_tx(tx, b)?;
             if a == b {
@@ -108,7 +112,6 @@ impl BrainStore {
                     return Err(BrainError::NotFound("person".into()));
                 }
             }
-            let receipt = self.record_commit_tx(tx, context, commit)?;
             let (key, target) = pair(&a, &b);
             let changed = tx.execute(
                 "INSERT INTO review_candidates (id, kind, target_id, reason, created_seq, resolved_seq)

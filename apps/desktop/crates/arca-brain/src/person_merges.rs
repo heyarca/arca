@@ -11,6 +11,10 @@ CREATE TABLE IF NOT EXISTS person_merge_moves_v1 (
   seq INTEGER PRIMARY KEY REFERENCES commits(seq),
   moves TEXT NOT NULL CHECK(json_valid(moves))
 ) STRICT;
+CREATE TABLE IF NOT EXISTS person_alias_receipts_v1 (
+  seq INTEGER PRIMARY KEY REFERENCES commits(seq),
+  alias_id TEXT NOT NULL
+) STRICT;
 ";
 
 // A link has a composite key. Track independent observations after a move so
@@ -35,7 +39,98 @@ const COLUMNS: [(&str, &str, &str); 7] = [
     ("relationship_signals", "person_id", "rowid"),
 ];
 
-fn record_moves(tx: &Transaction<'_>, seq: i64, from: &str, to: &str) -> Result<(), BrainError> {
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ClaimChange {
+    id: String,
+    slot: String,
+    winner: Option<String>,
+}
+
+fn reconcile_claim_slots(
+    tx: &Transaction<'_>,
+    seq: i64,
+    from: &str,
+    to: &str,
+) -> Result<Vec<ClaimChange>, BrainError> {
+    let mut rows = tx.prepare(
+        "SELECT id, subject_id, slot_key, recorded_to IS NULL AND valid_to IS NULL AND
+             NOT EXISTS (SELECT 1 FROM event_revocations WHERE event_id = source_event_id)
+         FROM claims WHERE subject_id IN (?1, ?2)
+         ORDER BY valid_from DESC, recorded_from DESC, id",
+    )?;
+    let mut winners = std::collections::HashMap::new();
+    let mut changes = Vec::new();
+    for row in rows
+        .query_map(params![from, to], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, bool>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?
+    {
+        let (id, subject, slot, open) = row;
+        let canonical = crate::claims::person_claim_slot(&slot, &subject, to);
+        let mut winner = None;
+        if open && canonical.starts_with(&format!("{to}\u{1f}")) {
+            match winners.entry(canonical.clone()) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(id.clone());
+                }
+                std::collections::hash_map::Entry::Occupied(entry) => {
+                    winner = Some(entry.get().clone());
+                }
+            }
+        }
+        if slot != canonical || winner.is_some() {
+            tx.execute(
+                "UPDATE claims SET slot_key = ?1,
+                    recorded_to = CASE WHEN ?2 IS NULL THEN recorded_to ELSE ?3 END,
+                    superseded_by = coalesce(?2, superseded_by) WHERE id = ?4",
+                params![canonical, winner, seq, id],
+            )?;
+            changes.push(ClaimChange { id, slot, winner });
+        }
+    }
+    Ok(changes)
+}
+
+fn touch_counterparts(
+    tx: &Transaction<'_>,
+    context: &mut TxContext,
+    moves: &[serde_json::Value],
+) -> Result<(), BrainError> {
+    for (table, columns, key, indices) in [
+        ("promises", ["promisor_id", "beneficiary_id"], "id", [3, 4]),
+        (
+            "relationship_signals",
+            ["viewer_id", "person_id"],
+            "rowid",
+            [5, 6],
+        ),
+    ] {
+        for (column, index) in columns.into_iter().rev().zip(indices) {
+            let mut statement = tx.prepare(&format!(
+                "SELECT DISTINCT {column} FROM {table} WHERE {key} IN (SELECT value FROM json_each(?1))",
+            ))?;
+            for row in statement.query_map([moves[index].to_string()], |r| r.get::<_, String>(0))? {
+                context.touch(&row?);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn record_moves(
+    tx: &Transaction<'_>,
+    context: &mut TxContext,
+    seq: i64,
+    from: &str,
+    to: &str,
+) -> Result<(), BrainError> {
+    let claim_changes = reconcile_claim_slots(tx, seq, from, to)?;
     let mut moves = Vec::new();
     for (table, column, key) in COLUMNS {
         let ids: String = tx.query_row(
@@ -58,6 +153,8 @@ fn record_moves(tx: &Transaction<'_>, seq: i64, from: &str, to: &str) -> Result<
         |row| row.get(0),
     )?;
     moves.push(serde_json::from_str(&links)?);
+    moves.push(serde_json::to_value(claim_changes)?);
+    touch_counterparts(tx, context, &moves)?;
     tx.execute(
         "INSERT INTO person_merge_moves_v1 VALUES (?1, ?2)",
         params![seq, serde_json::to_string(&moves)?],
@@ -184,7 +281,8 @@ impl BrainStore {
                 return Err(BrainError::Conflict("These people have overlapping relationship records.".into()));
             }
             let source_event_id = source_event(tx, context)?;
-            record_moves(tx, receipt.seq, from_id, &resolved_to)?;
+            context.record_commit(&receipt, commit);
+            record_moves(tx, context, receipt.seq, from_id, &resolved_to)?;
             tx.execute(
                 "INSERT INTO entity_redirects (from_id, to_id, recorded_from, recorded_to, source_event_id)
                  VALUES (?1, ?2, ?3, NULL, ?4)",
@@ -207,9 +305,6 @@ impl BrainStore {
                 return Ok(());
             }
             let id = resolve_redirect_tx(tx, id)?;
-            if crate::person_reviews::latest_person_merge_tx(tx, &id)? != Some(seq) {
-                return Err(BrainError::Conflict("This join has changed.".into()));
-            }
             let (from, to, moves): (String, String, String) = tx.query_row(
                 "SELECT from_id, to_id, moves FROM entity_redirects
                  JOIN person_merge_moves_v1 ON seq = recorded_from
@@ -219,12 +314,43 @@ impl BrainStore {
             if resolve_redirect_tx(tx, &to)? != to {
                 return Err(BrainError::Conflict("Undo the more recent join first.".into()));
             }
+            if id != to || crate::person_reviews::latest_person_merge_tx(tx, &id)? != Some(seq) {
+                return Err(BrainError::Conflict("This join has changed.".into()));
+            }
             let moves: Vec<serde_json::Value> = serde_json::from_str(&moves)?;
+            touch_counterparts(tx, context, &moves)?;
             for ((table, column, key), ids) in COLUMNS.into_iter().zip(&moves) {
                 tx.execute(
                     &format!("UPDATE {table} SET {column} = ?1 WHERE {column} = ?2
                               AND {key} IN (SELECT value FROM json_each(?3))"),
                     params![from, to, ids.to_string()],
+                )?;
+            }
+            if let Some(changes) = moves.get(COLUMNS.len() + 1) {
+                for change in serde_json::from_value::<Vec<ClaimChange>>(changes.clone())? {
+                    tx.execute("UPDATE claims SET slot_key = ?1 WHERE id = ?2",
+                        params![change.slot, change.id])?;
+                    if change.winner.is_some() {
+                        tx.execute(
+                            "UPDATE claims SET recorded_to = NULL, superseded_by = NULL
+                             WHERE id = ?1 AND recorded_to = ?2",
+                            params![change.id, seq],
+                        )?;
+                    }
+                }
+                // A new survivor observation still wins over any earlier survivor row
+                // reopened by undo. Match using their original subject-scoped slot.
+                tx.execute(
+                    "UPDATE claims AS old SET (recorded_to, superseded_by) = (
+                        SELECT newer.recorded_from, newer.id FROM claims newer
+                        WHERE newer.subject_id = ?1 AND newer.recorded_from > ?2
+                          AND (newer.slot_key = old.slot_key OR
+                            (newer.slot_key = ?3 AND substr(old.slot_key, 1, length(?4)) = ?4))
+                        ORDER BY newer.recorded_from, newer.id LIMIT 1
+                     )
+                     WHERE old.subject_id = ?1 AND old.recorded_to IS NULL AND old.valid_to IS NULL
+                       AND old.recorded_from < ?2",
+                    params![to, seq, format!("{to}\u{1f}works_at"), format!("{to}\u{1f}works_at\u{1f}")],
                 )?;
             }
             for (event, role, shared) in serde_json::from_value::<Vec<(String, String, i64)>>(moves[COLUMNS.len()].clone())? {

@@ -195,14 +195,36 @@ impl BrainStore {
                 return Err(BrainError::NotFound(format!("event {source_event_id}")));
             }
             let receipt = self.record_commit_tx(tx, context, commit)?;
+            if receipt.replayed
+                && let Some(id) = tx
+                    .query_row(
+                        "SELECT alias_id FROM person_alias_receipts_v1 WHERE seq = ?1",
+                        [receipt.seq],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?
+            {
+                return fetch_alias_tx(tx, &id)?
+                    .map(WriteOutcome::existing)
+                    .ok_or_else(|| BrainError::Internal("recorded alias is missing".into()));
+            }
+            let remember = |existing: Alias| -> Result<WriteOutcome<Alias>, BrainError> {
+                if !receipt.replayed {
+                    tx.execute(
+                        "INSERT INTO person_alias_receipts_v1 VALUES (?1, ?2)",
+                        params![receipt.seq, existing.id],
+                    )?;
+                }
+                Ok(WriteOutcome::existing(existing))
+            };
             if let Some(existing) = fetch_alias_tx(tx, &alias_id)? {
-                return Ok(WriteOutcome::existing(existing));
+                return remember(existing);
             }
             if original_alias_id != alias_id
                 && let Some(existing) = fetch_alias_tx(tx, &original_alias_id)?
                 && existing.entity_id == entity_id
             {
-                return Ok(WriteOutcome::existing(existing));
+                return remember(existing);
             }
             if receipt.replayed {
                 return Err(BrainError::Internal(format!(
@@ -235,7 +257,7 @@ impl BrainStore {
                                 "verified alias already bound to {entity_id} but its row is missing"
                             ))
                         })?;
-                        return Ok(WriteOutcome::existing(existing));
+                        return remember(existing);
                     }
                     Some(holder) => {
                         return Err(BrainError::Conflict(format!(
@@ -266,6 +288,10 @@ impl BrainStore {
                 ],
             )
             .map_err(BrainError::from)?;
+            tx.execute(
+                "INSERT INTO person_alias_receipts_v1 VALUES (?1, ?2)",
+                params![receipt.seq, alias_id],
+            )?;
             context.touch(entity_id);
             let stored = fetch_alias_tx(tx, &alias_id)?
                 .ok_or_else(|| BrainError::Internal("inserted alias is missing".to_string()))?;

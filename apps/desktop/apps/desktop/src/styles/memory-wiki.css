@@ -88,5 +88,6 @@ button.memory-plain-row:hover { background: var(--surface); }
 
 .person-identity { margin-block: 12px 20px; }
 .person-identity p { margin-block: 0 8px; overflow-wrap: anywhere; }
+.person-identity [role="alert"] { color: var(--o1); }
 .person-identity-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .person-identity select { max-width: 100%; color: inherit; background: var(--surface); }

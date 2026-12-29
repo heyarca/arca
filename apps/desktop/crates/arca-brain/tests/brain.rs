@@ -1879,6 +1879,167 @@ fn a_promise_between_the_pair_blocks_the_join_without_losing_history() {
 }
 
 #[test]
+fn chained_joins_reconcile_roles_and_employers_and_restore_earlier_claims() {
+    let s = store();
+    let a = person(&s, "a", "Avery");
+    let b = person(&s, "b", "Avery Bell");
+    let c = person(&s, "c", "Avery C Bell");
+    let source = event(&s, "source", BASE);
+    let observe = |tag: &str, subject: &str, at: i64| {
+        let org = s
+            .create_entity(&commit(&format!("org-{tag}")), EntityKind::Org, tag)
+            .unwrap()
+            .value;
+        let role = fact_claim(
+            &s,
+            &format!("role-{tag}"),
+            subject,
+            &format!("{subject}\u{1f}role"),
+            ClaimPredicate::Role,
+            json!(tag),
+            at,
+            &source.id,
+        );
+        let edge = s
+            .add_claim(
+                &commit(&format!("edge-{tag}")),
+                subject,
+                NewClaim {
+                    slot_key: format!("{subject}\u{1f}works_at\u{1f}{}", org.id),
+                    predicate: ClaimPredicate::WorksAt,
+                    object_entity_id: Some(org.id),
+                    value: None,
+                    valid_from: Some(at),
+                    confidence: 1.0,
+                    provenance: Provenance::User,
+                    source_event_id: source.id.clone(),
+                    evidence: vec![evidence(&source.id)],
+                },
+            )
+            .unwrap()
+            .value;
+        [role, edge]
+    };
+    let current = |id: &str| {
+        s.claims_for_subject(id, None)
+            .unwrap()
+            .into_iter()
+            .filter(|claim| claim.valid_to.is_none() && claim.recorded_to.is_none())
+            .map(|claim| claim.id)
+            .collect::<Vec<_>>()
+    };
+    let original_a = observe("first", &a.id, BASE);
+    let original_b = observe("second", &b.id, BASE + 1);
+    let original_c = observe("third", &c.id, BASE + 2);
+    s.merge_entities(&commit("join-a"), &a.id, &b.id, &source.id)
+        .unwrap();
+    let first = s.latest_person_merge(&b.id).unwrap().unwrap();
+    assert_eq!(current(&a.id), original_b.clone().map(|row| row.id));
+    s.merge_entities(&commit("join-b"), &b.id, &c.id, &source.id)
+        .unwrap();
+    let second = s.latest_person_merge(&c.id).unwrap().unwrap();
+    assert_eq!(current(&a.id), original_c.map(|row| row.id));
+    assert!(
+        matches!(s.undo_person_merge(&commit("too-early"), &c.id, first),
+        Err(arca_brain::BrainError::Conflict(message)) if message == "Undo the more recent join first.")
+    );
+    let new = observe("fourth", &a.id, BASE + 3);
+    assert_eq!(current(&c.id), new.clone().map(|row| row.id));
+    s.undo_person_merge(&commit("undo-b"), &c.id, second)
+        .unwrap();
+    assert_eq!(current(&b.id), original_b.clone().map(|row| row.id));
+    assert_eq!(current(&c.id), new.map(|row| row.id));
+    s.undo_person_merge(&commit("undo-a"), &b.id, first)
+        .unwrap();
+    assert_eq!(s.claims_for_subject(&a.id, None).unwrap(), original_a);
+    assert_eq!(s.claims_for_subject(&b.id, None).unwrap(), original_b);
+}
+
+#[test]
+fn a_join_change_names_the_user_command_and_notifies_counterparties() {
+    let s = store();
+    let a = person(&s, "a", "Avery");
+    let b = person(&s, "b", "Avery Bell");
+    let other = person(&s, "other", "Zoe");
+    let signal_peer = person(&s, "signal-peer", "Mira");
+    let source = event(&s, "source", BASE);
+    open_promise(
+        &s,
+        "promise",
+        &a.id,
+        &other.id,
+        "Share the notes",
+        &source.id,
+        None,
+    );
+    s.add_signal(SignalInput {
+        viewer_id: signal_peer.id.clone(),
+        person_id: a.id.clone(),
+        kind: SignalKind::Give,
+        event_id: source.id,
+        occurred_at: BASE,
+        reply_to_event_id: None,
+        reply_ms: None,
+        weight: Some(2),
+    })
+    .unwrap();
+    let mut feed = s.subscribe();
+    let review = NewEvent {
+        channel: EventChannel::User,
+        source_account: "local".into(),
+        source_object: "join-review".into(),
+        source_revision: "1".into(),
+        segment_key: "person-review".into(),
+        thread_key: None,
+        occurred_at: BASE,
+        trust: EventTrust::Direct,
+        source_ref: json!(null),
+        content_hash: "join-review".into(),
+    };
+    s.dismiss_same_person(&commit("dismiss"), &a.id, &b.id)
+        .unwrap();
+    feed.try_recv().unwrap();
+    s.merge_people_with_event(&commit("join"), &a.id, &b.id, &commit("join-event"), review)
+        .unwrap();
+    let seq = s.latest_person_merge(&b.id).unwrap().unwrap();
+    let change = feed.try_recv().unwrap();
+    assert_eq!(change.command_id.as_deref(), Some("cmd-join"));
+    assert_eq!(change.seq, Some(seq));
+    for id in [&a.id, &b.id, &other.id, &signal_peer.id] {
+        assert!(change.entity_ids.contains(id));
+    }
+    s.dismiss_same_person(&commit("dismiss"), &a.id, &b.id)
+        .unwrap();
+    assert!(feed.try_recv().is_err());
+    let input = NewAlias {
+        kind: AliasKind::Name,
+        namespace: "test".into(),
+        lookup_key: "Avie".into(),
+        verified: false,
+        valid_from: BASE,
+        valid_to: None,
+    };
+    let source = event(&s, "alias-event", BASE);
+    let written = s
+        .add_alias(&commit("alias"), &a.id, input.clone(), &source.id)
+        .unwrap()
+        .value;
+    feed.try_recv().unwrap();
+    s.undo_person_merge(&commit("undo"), &b.id, seq).unwrap();
+    let change = feed.try_recv().unwrap();
+    for id in [&a.id, &b.id, &other.id, &signal_peer.id] {
+        assert!(change.entity_ids.contains(id));
+    }
+    assert_eq!(
+        s.add_alias(&commit("alias"), &a.id, input, &source.id)
+            .unwrap()
+            .value,
+        written
+    );
+    assert!(feed.try_recv().is_err());
+}
+
+#[test]
 fn cross_person_signal_blocks_join_without_recording_the_review_event() {
     let s = store();
     let a = person(&s, "a", "Remy Cole");

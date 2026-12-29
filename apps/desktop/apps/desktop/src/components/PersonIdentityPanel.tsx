@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MemoryData, MemoryIndex, PersonIdentity, PersonReview } from "../data/memory";
 import { useLanguage } from "../strings/language";
 
@@ -19,6 +19,12 @@ export function PersonIdentityPanel({ id, index, ownerName, load, review, onChan
   const [revision, setRevision] = useState(0);
   const picker = useRef<HTMLSelectElement>(null);
   const pickButton = useRef<HTMLButtonElement>(null);
+
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
 
   useEffect(() => {
     let current = true;
@@ -44,18 +50,21 @@ export function PersonIdentityPanel({ id, index, ownerName, load, review, onChan
     setError("");
     try {
       const result = await review(id, input);
+      if (!active.current) return;
       setIdentity(null);
       setOther("");
       setPicking(false);
       setRevision((value) => value + 1);
       onChanged(result.id);
     } catch (failure) {
+      if (!active.current) return;
       const code = (failure as { code?: string } | null)?.code;
       setError(t(code === "personPromiseConflict" ? "memoryJoinPromiseConflict" :
         code === "personSignalConflict" ? "memoryJoinSignalConflict" :
-        code === "personUndoConflict" ? "memoryUndoConflict" : "loadError"));
+        code === "personUndoConflict" ? "memoryUndoConflict" :
+        code === "personUndoNewerFirst" ? "memoryUndoNewerFirst" : "loadError"));
     } finally {
-      setPending(false);
+      if (active.current) setPending(false);
     }
   }
 

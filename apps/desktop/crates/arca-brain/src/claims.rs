@@ -56,6 +56,22 @@ pub(crate) fn fetch_claim_tx(
         .map_err(BrainError::from)
 }
 
+/// Chat's entity-scoped slots use a unit separator after the subject ID.
+pub(crate) fn person_claim_slot(key: &str, subject: &str, canonical: &str) -> String {
+    let Some((prefix, tail)) = key.split_once('\u{1f}') else {
+        return key.to_owned();
+    };
+    if prefix != subject {
+        return key.to_owned();
+    }
+    let tail = if tail.starts_with("works_at\u{1f}") {
+        "works_at"
+    } else {
+        tail
+    };
+    format!("{canonical}\u{1f}{tail}")
+}
+
 pub(crate) fn fetch_open_slot_claim_tx(
     tx: &Transaction<'_>,
     subject_id: &str,
@@ -374,6 +390,13 @@ impl BrainStore {
         let body = claim_index_body(input.value.as_ref());
         self.with_tx(|tx, context| {
             let canonical = crate::entities::resolve_redirect_tx(tx, subject_id)?;
+            if canonical != subject_id || tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM entity_redirects WHERE to_id = ?1 AND recorded_to IS NULL)
+                 OR EXISTS(SELECT 1 FROM claims WHERE subject_id = ?1 AND slot_key = ?2)",
+                params![canonical, format!("{canonical}\u{1f}works_at")], |row| row.get::<_, bool>(0),
+            )? {
+                input.slot_key = person_claim_slot(&input.slot_key, subject_id, &canonical);
+            }
             let subject_id = canonical.as_str();
             canonical_object(tx, &mut input.object_entity_id)?;
             if fetch_entity_tx(tx, subject_id)?.is_none() {

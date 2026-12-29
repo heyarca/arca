@@ -108,7 +108,7 @@ export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, 
 }) {
   const { t } = useLanguage();
   const memory = hasMemory(data) ? data : null;
-  const { index, failed } = useMemoryIndex(memory);
+  const { index, failed, refresh } = useMemoryIndex(memory);
   const [segment, setSegment] = useState<MemorySegment>(initialNoteId ? "notes" : initialSegment);
   const [query, setQuery] = useState("");
   const [selection, setSelection] = useState<Selection>(initialPersonId ? { kind: "entity", id: initialPersonId }
@@ -195,7 +195,7 @@ export function MemoryWiki({ data, initialSegment = "people", initialPromiseId, 
   const page = minePage(selection) ?? (selection?.kind === "note" && notesApi ? <NotePage key={selection.id} data={data} api={notesApi} id={selection.id}
     title={noteRows.find((n) => n.id === selection.id)?.title} onOpen={open} />
     : selection?.kind === "biography" ? <BiographyPage day={biography.days?.find((d) => d.key === selection.id)} index={index} snap={snap} onOpen={open} />
-    : index && memory && selection ? <Detail key={`${selection.kind}:${selection.id}`} memory={memory} index={index} selection={selection} onOpen={open} onForgot={rescan} />
+    : index && memory && selection ? <Detail key={`${selection.kind}:${selection.id}`} memory={memory} index={index} selection={selection} onOpen={open} onForgot={rescan} refreshIndex={refresh} />
     : <p className="memory-pick">{t("memoryPick")}</p>);
   const openSource: ContextType<typeof OpenSource> = (source) => {
     const { noteId, meetingId, threadId } = source ?? {};
@@ -428,10 +428,11 @@ function SearchList({ index, query, notes, noteHits, imported = [], mine = [], s
   </>;
 }
 
-function Detail({ memory, index, selection, onOpen, onForgot }: {
+function Detail({ memory, index, selection, onOpen, onForgot, refreshIndex }: {
   memory: MemoryData; index: MemoryIndex; selection: NonNullable<Selection>; onOpen: (s: Selection) => void;
   /** A forget ran (either way): the notes list rescans so a removed mirror leaves it. */
   onForgot: () => void;
+  refreshIndex: () => void;
 }) {
   if (selection.kind === "writing") return <WritingPage memory={memory} id={selection.id} onForgot={onForgot} />;
   if (selection.kind === "promise") {
@@ -442,7 +443,7 @@ function Detail({ memory, index, selection, onOpen, onForgot }: {
     const decision = index.decisions.find((d) => d.id === selection.id);
     return decision ? <DecisionPage index={index} decision={decision} onOpen={onOpen} /> : null;
   }
-  return <EntityPage memory={memory} index={index} id={selection.id} onOpen={onOpen} />;
+  return <EntityPage memory={memory} index={index} id={selection.id} onOpen={onOpen} refreshIndex={refreshIndex} />;
 }
 
 /** One line on a page: what it says, a grey line about it, and a press when there is something to open. */
@@ -689,7 +690,7 @@ const KIND_NAME: Partial<Record<MemoryKind, StringKey>> = { project: "noteKindPr
 const ELSEWHERE = new Set<string>(["decision", "note", "preference", "works_at", "works_on"]);
 
 /** A person, a project, a company or a topic: who and what it belongs with, what is open, what happened. */
-function EntityPage({ memory, index, id, onOpen }: { memory: MemoryData; index: MemoryIndex; id: string; onOpen: (s: Selection) => void }) {
+function EntityPage({ memory, index, id, onOpen, refreshIndex }: { memory: MemoryData; index: MemoryIndex; id: string; onOpen: (s: Selection) => void; refreshIndex: () => void }) {
   const { t, lang } = useLanguage();
   const line = usePromiseLine(index);
   const ownerName = useOwnerName();
@@ -719,7 +720,7 @@ function EntityPage({ memory, index, id, onOpen }: { memory: MemoryData; index: 
     {page.entity.kind === "person" && memory.personIdentity && memory.reviewPerson &&
       <PersonIdentityPanel key={page.entity.id} id={page.entity.id} index={index} ownerName={ownerName}
         load={memory.personIdentity} review={memory.reviewPerson}
-        onChanged={(next) => { if (next !== id) onOpen({ kind: "entity", id: next }); setAttempt((value) => value + 1); }} />}
+        onChanged={(next) => { refreshIndex(); if (next !== id) onOpen({ kind: "entity", id: next }); setAttempt((value) => value + 1); }} />}
     <Links entries={page.links} onOpen={onOpen}>{facts.length > 0 && facts.map((c) => <Fact key={c.id} fact={c} earlier={earlierValues(page, c)} />)}</Links>
     {promises.length > 0 && <Section title={t("memoryOpenPromises")}>{promises.map((p) => <PageRow key={p.id} title={p.action} detail={line(p, id)} overdue={isOverdue(p)}
       onOpen={() => onOpen({ kind: "promise", id: p.id })} />)}</Section>}
