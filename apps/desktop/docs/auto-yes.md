@@ -12,11 +12,13 @@ In **Settings > Auto Yes**, choose a Gmail filter, then select individual action
 | --- | --- | --- |
 | Gmail import | Settings > Memory > Gmail. Connect the account if needed, preview, select and import. | Read new messages matching the chosen Gmail mailbox and Inbox or All Mail filter. |
 | Gmail analysis | Select imported excerpts and allow the displayed model once. | Applies to newly auto-imported messages, only while both grants match. Each call is text-only and can use subscription quota or incur charges. |
-| Transcription | In **Settings > Recording & notes**, select local transcription or allow ElevenLabs once, then start the recording or import a WAV there. A private stop or local choice overrides automation. | Applies to new recordings/imports admitted under this exact key and profile. No key or no permission means local Whisper. A failed chunk can fall back locally. Live captions stay local. |
+| Transcription | In **Settings > Recording & notes**, select local transcription or allow ElevenLabs once, then start the recording or import a WAV there. A private stop or local choice overrides automation. | Applies to new recordings/imports admitted under this exact key and profile. No key or no permission means transcription on this Mac. A failed chunk can fall back locally. Live captions stay local. |
 | Audio transfer | On a finished recording, choose an enrolled iPhone, the audio, then allow once. | A separate copy of audio from newly admitted recordings. |
 | Draft transfer | On a finished recording, choose an enrolled iPhone, the draft, then allow once. | A separate copy of typed notes for newly admitted recordings. This never implies permission to include them in an AI prompt. |
 
 Use the per-recording **Exclude this recording from Auto Yes** control to stop future Scribe and private-copy requests for that recording. Neither Auto Yes nor that control changes the ordinary meeting-library sync, the notes provider, the automatic-notes switch or a calendar event. Automatic mail sending, sharing, calendar writes, deletion propagation and agent tool approval are not options.
+
+On supported Macs with Whisper already installed, local recordings use Whisper while the 486 MB Nano model downloads in the background. Later recordings can use Nano once it is installed. After a failed background download, a new recording can retry after one hour. Restarting the daemon resets that timer. Opening live captions uses an installed model. The explicit caption download installs the model offered for that recording.
 
 ## Deployment order and compatibility
 

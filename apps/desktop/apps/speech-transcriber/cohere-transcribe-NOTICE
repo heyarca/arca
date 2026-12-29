@@ -1,0 +1,15 @@
+Cohere Transcribe 2.0 Nano
+Developed by Cohere and Cohere Labs
+https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
+
+Licensed under the Apache License, Version 2.0. The license text is in
+cohere-transcribe-LICENSE beside this file.
+
+Arca does not include the model. On a supported Mac it downloads a converted
+copy that someone else publishes under the same license:
+https://huggingface.co/mmimazin/cohere-transcribe-2.0-nano-ios
+folder 8bit, revision e8dfa935828fb05f1bd5cb79ab25fa544ba460f4
+
+The publisher changed the original files. The encoder weights are stored at
+8 bits and the decoder weights at 4 bits, in the layout that the cohere-metal
+engine reads. Arca uses the downloaded files unchanged.

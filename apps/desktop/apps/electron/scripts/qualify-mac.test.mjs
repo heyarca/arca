@@ -25,8 +25,10 @@ const info = {
   NSAppleEventsUsageDescription: "Fixture",
 };
 
+const shader = name => `speech-transcriber/cohere-metal_CohereMetal.bundle/${name}.metal`;
+
 async function fixture(t, { revision = commit, missingCalendarEntitlement = false, refusedTicket = false,
-  missingSpeech = false, gatekeeperSource = "Notarized Developer ID" } = {}) {
+  missingSpeech = false, shaderMode = 0o644, gatekeeperSource = "Notarized Developer ID" } = {}) {
   const temp = await mkdtemp(join(tmpdir(), "arca-qualification-test-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const zip = join(temp, "release.zip");
@@ -50,13 +52,14 @@ async function fixture(t, { revision = commit, missingCalendarEntitlement = fals
         "harnessd/arca-harnessd": "", "harnessd/arca-calendar-helper": "", "harnessd/arca-talk-model": "",
         "notch/arca-notch": "", "notch/arca-character-body.png": "fixture", "screen-snapshot": "",
         "speaker-diarizer/arca-speaker-diarizer": "", "talk-voice": "", "whisper/talk-decoder": "", "engine/t3": "",
-        ...(missingSpeech ? {} : { "whisper/whisper-cli": "" }),
+        "speech-transcriber/arca-speech-transcriber": "", [shader("Kernels")]: "fixture",
+        ...(missingSpeech ? {} : { "whisper/whisper-cli": "", [shader("Alignment")]: "fixture" }),
       };
       return Promise.all(Object.entries(files).map(async ([name, body]) => {
         const file = join(resources, name);
         await mkdir(join(file, ".."), { recursive: true });
         await writeFile(file, body);
-        await chmod(file, 0o700);
+        await chmod(file, file.endsWith(".metal") ? shaderMode : 0o700);
       }));
     }
     if (cmd === "sw_vers") return args[0] === "-productVersion" ? "15.0\n" : "24A335\n";
@@ -118,6 +121,14 @@ test("fails the release with missing signed resources, stale commit, or weak not
   assert.match(result.checks["app-build"].reason, /commit/);
   assert.match(result.checks["harnessd/arca-calendar-helper"].reason, /Missing entitlement/);
   assert.match(result.checks["whisper/whisper-cli"].reason, /ENOENT/);
+  assert.match(result.checks["speech-shaders"].reason, /ENOENT/);
   assert.equal(result.checks["dmg-ticket"].status, "failed");
   assert.equal(result.checks["app-gatekeeper"].status, "failed");
+});
+
+test("fails the release when only the builder can read the speech shaders", async t => {
+  const { release, execute } = await fixture(t, { shaderMode: 0o400 });
+  const result = await inspectRelease(release, { execute });
+  assert.equal(result.pass, false);
+  assert.match(result.checks["speech-shaders"].reason, /unreadable speech shader/);
 });
