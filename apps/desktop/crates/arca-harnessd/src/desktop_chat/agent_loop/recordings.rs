@@ -38,6 +38,7 @@ pub(in crate::desktop_chat) struct Recording {
 pub(in crate::desktop_chat) struct Participant {
     pub name: String,
     pub email: String,
+    pub person_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -131,6 +132,7 @@ impl Recording {
                     (!email.is_empty()).then(|| Participant {
                         name: text(&p["name"]),
                         email,
+                        person_id: p["personId"].as_str().map(str::to_owned),
                     })
                 })
                 .collect(),

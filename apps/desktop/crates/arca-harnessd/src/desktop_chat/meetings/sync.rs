@@ -815,6 +815,50 @@ mod tests {
     use crate::desktop_chat::meetings::tests::{fixture, service_with};
 
     #[tokio::test]
+    async fn phone_contact_requires_the_same_email_as_the_local_page() {
+        use crate::desktop_chat::agent_loop::{promises::Signals, recordings};
+        let folder = tempfile::tempdir().unwrap();
+        let s = service_with(folder.path(), share::Share::new(Arc::new(share::Offline)));
+        let mut first = fixture(&s);
+        first.participants = serde_json::from_value(json!([
+            {"name":"Ari Finch","email":"ari@a.example","source":"typed"}
+        ]))
+        .unwrap();
+        notes::link_participants(&s, &mut first).unwrap();
+        let ari = first.participants.unwrap()[0].person_id.clone().unwrap();
+
+        for (email, expected) in [("ari@b.example", None), ("ARI@a.example", Some(&ari))] {
+            let id = Uuid::new_v4();
+            fs::create_dir_all(s.folder(id)).unwrap();
+            let saved = apply(
+                &s,
+                id,
+                json!({
+                    "uid":id, "title":"New conversation",
+                    "createdAt": first.created_at, "duration":5, "stateRaw":"ready",
+                    "segments":[],
+                    "participants":[{"name":"Ari Finch","email":email,"origin":"typed"}]
+                }),
+                None,
+                None,
+                &Default::default(),
+            )
+            .unwrap();
+            let participant = &saved.participants.as_ref().unwrap()[0];
+            assert!(participant.person_id.is_none());
+            assert_eq!(participant.email.as_deref(), Some(email));
+            let rows = recordings::all(folder.path());
+            let signals = Signals::read(&s.chat.memory, &[], &rows);
+            assert_eq!(
+                signals.attended.get(&id.to_string()),
+                expected
+                    .map(|person| std::collections::HashSet::from([person.clone()]))
+                    .as_ref()
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn native_edit_rights_topics_and_brain_links_survive_relay_and_reopen() {
         let folder = tempfile::tempdir().unwrap();
         let s = service_with(folder.path(), share::Share::new(Arc::new(share::Offline)));

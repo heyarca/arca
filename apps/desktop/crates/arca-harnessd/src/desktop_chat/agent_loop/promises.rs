@@ -40,6 +40,7 @@ impl Signals {
         }
         let owner = |name: &str| records::mine(name, names) == Some(true);
         let mut emails = HashMap::new();
+        let mut saved_ids = HashMap::new();
         for r in rows {
             for participant in r.participants.iter().filter(|p| !owner(&p.name)) {
                 let Some(id) = emails

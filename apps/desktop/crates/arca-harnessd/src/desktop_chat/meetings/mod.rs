@@ -1255,6 +1255,68 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    #[tokio::test]
+    async fn saved_encounters_follow_email_through_person_join_and_undo() {
+        use super::super::agent_loop::{promises::Signals, recordings};
+        let folder = tempdir().unwrap();
+        let s = service(folder.path());
+        let save = |name, email: Option<&str>, source, confirmed| {
+            let mut m = fixture(&s);
+            m.phase = Phase::TranscriptReady;
+            m.notes = None;
+            m.segments[0].text = format!("Thanks, {name}.");
+            m.participants = serde_json::from_value(json!([
+                {"name":name,"email":email,"source":source,"confirmed":confirmed}
+            ]))
+            .unwrap();
+            notes::link_participants(&s, &mut m).unwrap();
+            s.save(&m).unwrap();
+            let person = m.participants.unwrap()[0].person_id.clone().unwrap();
+            (m.id.to_string(), person)
+        };
+        let (old_call, old_page) = save("Ari Finch", Some("old@example.test"), "typed", false);
+        let (transcript, transcript_page) = save("Ari Finch", None, "transcript", false);
+        let (_, new_page) = save("Ari Finch", Some("new@example.test"), "typed", false);
+        let (confirmed, confirmed_page) =
+            save("Ari Finch", Some("old@example.test"), "calendar", true);
+        let (invited, _) = save("Ari Finch", Some("old@example.test"), "calendar", false);
+        assert_ne!(old_page, new_page);
+        assert_eq!(transcript_page, old_page);
+        assert_eq!(confirmed_page, old_page);
+        let attended = || {
+            let rows = recordings::all(folder.path());
+            Signals::read(&s.chat.memory, &[], &rows).attended
+        };
+        let before = attended();
+        assert_eq!(
+            before[&old_call],
+            std::collections::HashSet::from([old_page.clone()])
+        );
+        assert_eq!(before[&confirmed], before[&old_call]);
+        assert!(!before.contains_key(&transcript));
+        assert!(!before.contains_key(&invited));
+
+        let brain = s.brain();
+        let source = brain.list_aliases(&old_page).unwrap();
+        brain
+            .merge_entities(
+                &notes::commit("join", "fixture"),
+                &old_page,
+                &new_page,
+                &source[0].source_event_id,
+            )
+            .unwrap();
+        let join = brain.latest_person_merge(&new_page).unwrap().unwrap();
+        assert_eq!(
+            attended()[&old_call],
+            std::collections::HashSet::from([new_page.clone()])
+        );
+        brain
+            .undo_person_merge(&notes::commit("undo", "fixture"), &new_page, join)
+            .unwrap();
+        assert_eq!(attended(), before);
+    }
+
     fn service(path: &FsPath) -> MeetingsApp {
         service_with(path, share::Share::new(Arc::new(share::Offline)))
     }
