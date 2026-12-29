@@ -246,11 +246,12 @@ export function MeetingShareCard({ api, meeting, pdf, openLink, connections, foc
   }, [api, meeting.id]);
   useEffect(() => { void read(); }, [read, reload]);
   useEffect(() => {
+    if (!connections) return;
     const refresh = () => void read();
     window.addEventListener("focus", refresh);
     window.addEventListener("arca-connections", refresh);
     return () => { window.removeEventListener("focus", refresh); window.removeEventListener("arca-connections", refresh); };
-  }, [read]);
+  }, [connections, read]);
   const slackLinked = state?.slack ?? false;
   useEffect(() => {
     if (!slackLinked) return;

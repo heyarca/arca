@@ -64,7 +64,7 @@ export function useConnection(api: ConnectionsData, app: AppId, options: {
   }, [end, look]);
   useEffect(() => {
     if (card.phase !== "waiting" || busy) return;
-    const again = () => void look();
+    const again = () => { if (attempt.current) void look(); };
     window.addEventListener("focus", again);
     const timer = setInterval(again, LOOK_MS);
     return () => { window.removeEventListener("focus", again); clearInterval(timer); };
