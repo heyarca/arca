@@ -268,8 +268,8 @@ impl BrainStore {
     }
 
     /// Full-text search over indexed event spans, ranked by term coverage
-    /// and BM25. Revoked source events are excluded. Short Hangul queries
-    /// use substring matching.
+    /// and BM25. Revoked source events are excluded. Short Hangul terms
+    /// also count toward coverage, including in the substring fallback.
     pub fn search_documents(&self, query: &str) -> Result<Vec<SearchDocHit>, BrainError> {
         let terms = query_terms(query.trim());
         if terms.is_empty()
@@ -297,8 +297,25 @@ impl BrainStore {
                 }
             }
             let fts_terms: Vec<_> = terms_for_fts.iter().map(|term| fts_phrase(term)).collect();
-            let distinct_terms: HashSet<_> = terms_for_fts.iter().map(String::as_str).collect();
+            let distinct_terms: HashSet<_> = terms_for_fts
+                .into_iter()
+                .chain(
+                    terms
+                        .iter()
+                        .filter(|term| {
+                            term.chars().count() < FTS_MIN_QUERY_CHARS
+                                && term.chars().any(is_hangul)
+                        })
+                        .map(|term| term.to_lowercase()),
+                )
+                .collect();
             let rerank = distinct_terms.len() > 1;
+            // Bound the work of coverage ranking before cutting to SEARCH_LIMIT.
+            let candidate_limit = if rerank {
+                DOCUMENT_RERANK_LIMIT
+            } else {
+                SEARCH_LIMIT as i64
+            };
             let (sql, values): (String, Vec<Box<dyn ToSql>>) = if !fts_terms.is_empty() {
                 (
                     "SELECT docs.id, docs.event_id, docs.span_key, docs.normalized_text \
@@ -311,14 +328,7 @@ impl BrainStore {
                      ORDER BY bm25(search_fts), docs.id
                      LIMIT ?2"
                         .to_string(),
-                    vec![
-                        Box::new(fts_terms.join(" OR ")),
-                        Box::new(if rerank {
-                            DOCUMENT_RERANK_LIMIT
-                        } else {
-                            SEARCH_LIMIT as i64
-                        }),
-                    ],
+                    vec![Box::new(fts_terms.join(" OR ")), Box::new(candidate_limit)],
                 )
             } else {
                 let conditions = terms
@@ -329,7 +339,7 @@ impl BrainStore {
                     })
                     .collect::<Vec<_>>()
                     .join(" OR ");
-                let mut values: Vec<Box<dyn ToSql>> = vec![Box::new(SEARCH_LIMIT as i64)];
+                let mut values: Vec<Box<dyn ToSql>> = vec![Box::new(candidate_limit)];
                 values.extend(
                     terms
                         .iter()
@@ -366,13 +376,13 @@ impl BrainStore {
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(BrainError::from)?;
             if rerank {
-                // Stable sorting keeps the original BM25 order for ties.
+                // Stable sorting keeps BM25 or original document order for ties.
                 rows.sort_by_cached_key(|doc| {
                     let text = doc.normalized_text.to_lowercase();
                     std::cmp::Reverse(
                         distinct_terms
                             .iter()
-                            .filter(|&&term| text.contains(term))
+                            .filter(|term| text.contains(term.as_str()))
                             .count(),
                     )
                 });
