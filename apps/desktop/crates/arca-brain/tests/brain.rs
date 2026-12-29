@@ -3173,11 +3173,7 @@ fn meeting_email_distinguishes_namesakes_and_links_old_names_after_a_join() {
         )
         .unwrap()
     };
-    let a = resolve("chat", "Perry Knox", None, "");
-    assert_eq!(
-        resolve("first-email", "perry knox", Some("first@example.test"), ""),
-        a
-    );
+    let a = resolve("first-email", "perry knox", Some("first@example.test"), "");
     let b = resolve(
         "second-email",
         "Perry Knox",
@@ -3202,4 +3198,60 @@ fn meeting_email_distinguishes_namesakes_and_links_old_names_after_a_join() {
         .unwrap();
     assert_eq!(resolve("from-old-name", "Perry", None, ""), a);
     assert_eq!(resolve("from-old-id", "Perry", None, &old.id), a);
+}
+
+#[test]
+fn an_unbound_email_cannot_claim_a_namesakes_page() {
+    let s = store();
+    let owner = person(&s, "owner-mail-test", "Me");
+    let source = event(&s, "email-observation", BASE);
+    let name = "Ari Finch";
+    let address = "ari@example.test";
+    let resolve = |tag: &str, email: Option<&str>, saved: &str| {
+        s.resolve_person(
+            &commit(tag),
+            name,
+            email,
+            (&owner.id, false),
+            Some((saved, &source.id, BASE)),
+        )
+        .unwrap()
+    };
+    let name_only = resolve("chat", None, "");
+    let email_page = resolve("calendar", Some(address), &name_only.id);
+    assert_ne!(name_only, email_page);
+    assert!(s.list_aliases(&name_only.id).unwrap().is_empty());
+    let aliases = s.list_aliases(&email_page.id).unwrap();
+    assert_eq!(aliases.len(), 1);
+    assert_eq!(aliases[0].lookup_key, address);
+    assert!(!aliases[0].verified);
+    assert_eq!(
+        s.same_person_candidate(&name_only.id, &owner.id, &[])
+            .unwrap(),
+        Some(email_page.clone())
+    );
+    assert_eq!(resolve("chat-later", None, ""), name_only);
+    assert_eq!(resolve("chat-again", None, ""), name_only);
+
+    s.merge_entities(
+        &commit("join-ari"),
+        &email_page.id,
+        &name_only.id,
+        &source.id,
+    )
+    .unwrap();
+    assert_eq!(
+        resolve("calendar-joined", Some(address), &email_page.id),
+        name_only
+    );
+    let join = s.latest_person_merge(&name_only.id).unwrap().unwrap();
+    s.undo_person_merge(&commit("undo-ari"), &name_only.id, join)
+        .unwrap();
+    assert_eq!(s.list_aliases(&email_page.id).unwrap(), aliases);
+    assert!(s.list_aliases(&name_only.id).unwrap().is_empty());
+    assert_eq!(
+        resolve("calendar-undone", Some(address), &name_only.id),
+        email_page
+    );
+    assert_eq!(resolve("chat-undone", None, ""), name_only);
 }

@@ -401,7 +401,8 @@ pub fn person_name_key(name: &str) -> String {
 
 impl BrainStore {
     /// Resolve both meeting and chat observations through the same identity directory.
-    /// An email distinguishes namesakes. An ambiguous name gets its own name-only page.
+    /// Only an existing email binding can match an observation with an email.
+    /// When namesakes exist, name-only observations use a name-only page.
     pub fn resolve_person(
         &self,
         commit: &Commit,
@@ -460,15 +461,15 @@ fn find_person(
         {
             return Ok(Some(entity));
         }
+        return Ok(None);
     }
-    if owner.1 && email.is_none() {
+    if owner.1 {
         return fetch_entity_tx(tx, owner.0);
     }
     if let Some(saved) = saved.filter(|id| !id.is_empty()) {
         let id = resolve_redirect_tx(tx, saved)?;
         if let Some(entity) = fetch_entity_tx(tx, &id)?
             && entity.kind == EntityKind::Person
-            && (email.is_none() || compatible_email(tx, &id, email)?)
         {
             return Ok(Some(entity));
         }
@@ -504,30 +505,28 @@ fn find_person(
             }
         }
     }
+    if matches.len() > 1 {
+        let mut name_only = std::collections::BTreeMap::new();
+        for (id, row) in matches {
+            if active_emails(tx, &id)?.is_empty() {
+                name_only.insert(id, row);
+            }
+        }
+        matches = name_only;
+    }
     let exact: Vec<_> = matches
         .iter()
         .filter(|(_, row)| row.display_name.trim() == name.trim())
         .collect();
     let selected = match (matches.len(), exact.as_slice()) {
         (1, _) => matches.first_key_value().map(|(id, _)| id),
-        (_, [(id, _)]) if email.is_none() => Some(*id),
+        (_, [(id, _)]) => Some(*id),
         _ => None,
     };
-    if let Some(id) = selected
-        && (email.is_none() || compatible_email(tx, id, email)?)
-    {
-        // Case can disambiguate legacy name-only entries, never email-bound namesakes.
-        let mut has_email = false;
-        if matches.len() > 1 {
-            for candidate in matches.keys() {
-                has_email |= !compatible_email(tx, candidate, None)?;
-            }
-        }
-        if !has_email {
-            return fetch_entity_tx(tx, id);
-        }
+    match selected {
+        Some(id) => fetch_entity_tx(tx, id),
+        None => Ok(None),
     }
-    Ok(None)
 }
 
 fn active_email_ids(tx: &Transaction<'_>, email: &str) -> Result<Vec<String>, BrainError> {
@@ -549,15 +548,6 @@ fn active_email_ids(tx: &Transaction<'_>, email: &str) -> Result<Vec<String>, Br
     ids.sort();
     ids.dedup();
     Ok(ids)
-}
-
-fn compatible_email(
-    tx: &Transaction<'_>,
-    entity: &str,
-    email: Option<&str>,
-) -> Result<bool, BrainError> {
-    let aliases = active_emails(tx, entity)?;
-    Ok(aliases.is_empty() || email.is_some_and(|email| aliases.iter().any(|a| a == email)))
 }
 
 pub(crate) fn active_emails(tx: &Transaction<'_>, entity: &str) -> Result<Vec<String>, BrainError> {
