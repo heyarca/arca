@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { validateEngine } from "./engine-patch-set.mjs";
 import { stageSpeakerDiarizer } from "./stage-speaker-diarizer.mjs";
+import { stageSpeechTranscriber } from "./stage-speech-transcriber.mjs";
 
 export default async ({ appOutDir, packager, arch }) => {
   const source = process.env.ARCA_ENGINE_DIR || path.join(packager.projectDir, "resources", "engine");
@@ -18,6 +19,7 @@ export default async ({ appOutDir, packager, arch }) => {
   await fs.access(path.join(resources, "notch", "arca-notch"), fs.constants.X_OK);
   await fs.access(path.join(resources, "whisper", "talk-decoder"), fs.constants.X_OK);
   await stageSpeakerDiarizer(path.join(resources, "speaker-diarizer"));
+  await stageSpeechTranscriber(path.join(resources, "speech-transcriber"));
   // The calendar writer runs beside the daemon; compiled, never an interpreter.
   execFileSync("/usr/bin/xcrun", ["swiftc", "-O", "-parse-as-library", "-target", "arm64-apple-macos15.0",
     path.join(packager.projectDir, "scripts/calendar-helper.swift"),

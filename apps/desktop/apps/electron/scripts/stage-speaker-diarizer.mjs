@@ -6,7 +6,6 @@ import { URL, fileURLToPath } from "node:url";
 
 const source = fileURLToPath(new URL("../../speaker-diarizer", import.meta.url));
 const pins = JSON.parse(await readFile(new URL("./speaker-models.json", import.meta.url), "utf8"));
-const modelBase = `https://huggingface.co/${pins.repository}/resolve/${pins.revision}`;
 
 export async function stageSpeakerDiarizer(destination) {
   const args = ["swift", "build", "--package-path", source, "--configuration", "release", "--arch", "arm64", "--disable-automatic-resolution"];
@@ -23,18 +22,36 @@ export async function stageSpeakerDiarizer(destination) {
     await copyFile(path.join(upstream, "ThirdPartyLicenses", license), path.join(destination, license));
   }
 
-  // Only the redistributable Community-1 files. LFS files use their SHA-256;
-  // small git-tracked files use the pinned git blob hash.
-  for (const [relative, expected] of Object.entries(pins.files)) {
-    const target = path.join(models, relative);
+  await stageFiles(models, pins, 15_000_000, fetchModel);
+  await stageNemotronModels(path.join(models, "nemotron"));
+}
+
+export async function stageNemotronModels(nemotron, download = fetchModel) {
+  const localPins = await stageFiles(nemotron, pins.nemotron, 100_000_000, download);
+  await copyFile(new URL("./speaker-nemotron-LICENSE", import.meta.url), path.join(nemotron, "LICENSE"));
+  await writeFile(path.join(nemotron, "checksums.json"), JSON.stringify(localPins));
+}
+
+async function stageFiles(directory, { repository, revision, files }, limit, download) {
+  const base = `https://huggingface.co/${repository}/resolve/${revision}`;
+  const localPins = {};
+  for (const [remote, expected] of Object.entries(files)) {
+    const relative = remote.replace(/^split\//, "");
+    localPins[relative] = expected;
+    const target = path.join(directory, relative);
     if (verified(await readFile(target).catch(() => null), expected)) continue;
-    const bytes = execFileSync("/usr/bin/curl", ["-q", "--fail", "--silent", "--show-error", "--location",
-      "--proto", "=https", "--proto-redir", "=https", "--retry", "2", "--connect-timeout", "20",
-      "--max-time", "180", "--max-filesize", "15000000", `${modelBase}/${relative}`], { maxBuffer: 15_000_000 });
-    if (!verified(bytes, expected)) throw new Error(`Speaker model checksum mismatch: ${relative}`);
+    const bytes = download(`${base}/${remote}`, limit);
+    if (!verified(bytes, expected)) throw new Error(`Speaker model checksum mismatch: ${remote}`);
     await mkdir(path.dirname(target), { recursive: true });
     await writeFile(target, bytes);
   }
+  return localPins;
+}
+
+function fetchModel(url, limit) {
+  return execFileSync("/usr/bin/curl", ["-q", "--fail", "--silent", "--show-error", "--location",
+    "--proto", "=https", "--proto-redir", "=https", "--retry", "2", "--connect-timeout", "20",
+    "--max-time", "180", "--max-filesize", String(limit), url], { maxBuffer: limit });
 }
 
 function verified(bytes, expected) {
