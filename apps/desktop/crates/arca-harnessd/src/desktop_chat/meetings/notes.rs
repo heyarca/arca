@@ -956,6 +956,7 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     let owner = &s.chat.memory.owner;
     let mut people = directory(s)?;
     resolve_participants(s, m, &event.id, &mut people)?;
+    m.decisions_filed = true;
     let notes = m.notes.as_mut().ok_or(Failure("missing notes"))?;
     // Promises this meeting already wrote, by commitment key. The ledger is
     // the durable record, so this holds even when the receipt never reached
@@ -1074,7 +1075,7 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     for entity in linked.iter().filter(|e| *e != owner) {
         link(s, m.id, &event.id, entity)?;
     }
-    decisions::sync(s, m, Some(&event))
+    decisions::sync(s, m, &event)
 }
 
 #[cfg(test)]

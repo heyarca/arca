@@ -35,33 +35,28 @@ pub(super) fn remove(s: &Meetings, id: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// Recovery only reconciles notes that have begun filing, so startup never backfills.
-pub(super) fn recover(s: &Meetings, m: &Meeting) -> Result<()> {
+/// After an edit is saved, and at startup. The note is the record, so Memory never refuses an
+/// edit: a write it missed is made up for by the next edit or start. Notes that never filed
+/// their decisions stay as they are, so this is no backfill.
+pub(super) fn follow(s: &Meetings, m: &Meeting) {
+    if let Err(e) = recover(s, m) {
+        eprintln!("Arca meetings: decisions of {} pending ({})", m.id, e.0);
+    }
+}
+
+fn recover(s: &Meetings, m: &Meeting) -> Result<()> {
+    if m.is_swift_import() || m.notes.is_none() {
+        return Ok(());
+    }
     let previous = latest(s, &m.id.to_string())?;
-    if previous.is_some() {
+    if m.decisions_filed || previous.is_some() {
         reconcile(s, m, None, previous)?;
     }
     Ok(())
 }
 
-/// After an edit is saved. The note is the record, so Memory never refuses the edit: a failed
-/// write is repaired by the next edit or start. An edit elsewhere in an old note files nothing.
-pub(super) fn follow(s: &Meetings, m: &Meeting, changed: bool) {
-    let result = if changed {
-        sync(s, m, None)
-    } else {
-        recover(s, m)
-    };
-    if let Err(e) = result {
-        eprintln!("Arca meetings: decisions of {} pending ({})", m.id, e.0);
-    }
-}
-
-pub(super) fn sync(s: &Meetings, m: &Meeting, recording: Option<&Event>) -> Result<()> {
-    if m.is_swift_import() {
-        return Ok(());
-    }
-    reconcile(s, m, recording, latest(s, &m.id.to_string())?)
+pub(super) fn sync(s: &Meetings, m: &Meeting, recording: &Event) -> Result<()> {
+    reconcile(s, m, Some(recording), latest(s, &m.id.to_string())?)
 }
 
 fn reconcile(
@@ -201,18 +196,22 @@ mod tests {
         decisions
     }
 
-    /// Memory refuses to let go of a source, as on a full disk, until `allow_writes`.
+    /// Memory takes no new source and lets go of none, as on a full disk, until `allow_writes`.
     fn refuse_writes(s: &Meetings) {
         store(s)
             .execute_batch(
-                "CREATE TRIGGER refuse BEFORE INSERT ON event_revocations
+                "CREATE TRIGGER refuse_new BEFORE INSERT ON events
+                 BEGIN SELECT RAISE(ABORT, 'full'); END;
+                 CREATE TRIGGER refuse_revoke BEFORE INSERT ON event_revocations
                  BEGIN SELECT RAISE(ABORT, 'full'); END;",
             )
             .unwrap();
     }
 
     fn allow_writes(s: &Meetings) {
-        store(s).execute_batch("DROP TRIGGER refuse;").unwrap();
+        store(s)
+            .execute_batch("DROP TRIGGER refuse_new; DROP TRIGGER refuse_revoke;")
+            .unwrap();
     }
 
     fn store(s: &Meetings) -> rusqlite::Connection {
@@ -429,6 +428,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_first_decision_memory_missed_is_filed_at_the_next_start() {
+        let tmp = tempdir().unwrap();
+        let s = service(tmp.path());
+        let mut m = fixture(&s);
+        // Saved by a version that filed no decisions, so nothing in Memory points at it.
+        m.notes.as_mut().unwrap().decisions.clear();
+        m.phase = Phase::Complete;
+        s.save(&m).unwrap();
+        refuse_writes(&s);
+        let request = json!({
+            "revision": actions::revision(&s.get(m.id).unwrap()).unwrap(),
+            "edits": {"decisions": [{"op": "append", "pos": null, "lines": ["We decided to wait."]}]}
+        });
+        let _ = corrections::apply(
+            State(s.clone()),
+            Path(m.id),
+            None,
+            Json(serde_json::from_value(request).unwrap()),
+        )
+        .await
+        .unwrap();
+        let saved = s.get(m.id).unwrap().notes.unwrap();
+        assert_eq!(saved.decisions, ["We decided to wait."]);
+        assert!(visible(&s).is_empty());
+
+        allow_writes(&s);
+        let _router = router(s.chat.clone()).unwrap();
+        assert_eq!(text(&s), ["We decided to wait."]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn deletion_forgets_the_decisions_even_when_a_file_cannot_be_removed() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempdir().unwrap();
+        let s = service(tmp.path());
+        let mut m = fixture(&s);
+        save(&s, &mut m);
+        let images = s.folder(m.id).join("snapshots");
+        fs::create_dir(&images).unwrap();
+        fs::write(images.join("1.jpg"), b"image").unwrap();
+        fs::set_permissions(&images, fs::Permissions::from_mode(0o500)).unwrap();
+        let result = recording_tools::delete(State(s.clone()), Path(m.id))
+            .await
+            .unwrap();
+        // Before the asserts, so that the temporary folder can always be cleaned up.
+        for entry in fs::read_dir(&s.dir).unwrap() {
+            let images = entry.unwrap().path().join("snapshots");
+            if images.exists() {
+                fs::set_permissions(images, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+        }
+        assert_eq!(result.0, "cleanupPending");
+        assert!(visible(&s).is_empty());
+    }
+
+    #[tokio::test]
     async fn deletion_frees_the_audio_even_when_memory_cannot_be_written() {
         let tmp = tempdir().unwrap();
         let s = service(tmp.path());
@@ -460,11 +516,14 @@ mod tests {
         let s = service(tmp.path());
         let mut m = fixture(&s);
         save(&s, &mut m);
+        // Its decisions were filed, another part of the save was not.
+        m.phase = Phase::Failed;
+        s.save(&m).unwrap();
         let mut old = fixture(&s);
         old.phase = Phase::Complete;
         s.save(&old).unwrap();
         m.notes.as_mut().unwrap().decisions = vec!["Keep the zircon prototype.".into()];
-        sync(&s, &m, None).unwrap();
+        recover(&s, &m).unwrap();
         assert_eq!(text(&s), ["Keep the zircon prototype."]);
         let _router = router(s.chat.clone()).unwrap();
         assert_eq!(text(&s), ["We decided to ship."]);

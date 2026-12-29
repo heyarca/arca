@@ -452,6 +452,7 @@ fn apply(
         model: None,
         thread: None,
         notes: None,
+        decisions_filed: false,
         transcription_ms: 0,
         transcription: None,
         notes_ms: 0,
@@ -529,7 +530,6 @@ fn apply(
         || decisions.as_ref().is_some_and(|rows| !rows.is_empty());
     // A new title or name on the phone does not make notes for a recording that waits for
     // them here; they would stop this Mac from writing the real ones.
-    let mut decisions_changed = false;
     if fresh || written || m.notes.is_some() {
         let n = m.notes.get_or_insert_with(|| Notes {
             title: String::new(),
@@ -550,7 +550,7 @@ fn apply(
         if changed("decisionsJSON")
             && let Some(decisions) = decisions
         {
-            decisions_changed = n.decisions != decisions;
+            m.decisions_filed |= local_author && n.decisions != decisions;
             n.decisions = decisions;
         }
         if written && m.phase == Phase::TranscriptReady {
@@ -592,9 +592,7 @@ fn apply(
     filing::file(s, &mut m)?;
     fs::create_dir_all(s.folder(id))?;
     s.save(&m)?;
-    if local_author {
-        decisions::follow(s, &m, decisions_changed);
-    }
+    decisions::follow(s, &m);
     Ok(m)
 }
 

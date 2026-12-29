@@ -575,6 +575,7 @@ pub(super) async fn resummarize(
     for (index, body) in topics {
         notes.topics[index].body = body;
     }
+    current.decisions_filed |= decisions_changed;
     let previous = current.participants.clone();
     context.collect(
         &mut current,
@@ -602,7 +603,7 @@ pub(super) async fn resummarize(
         corrections::remember(&s, &replaced, &current)?;
     }
     s.save(&current)?;
-    decisions::follow(&s, &current, decisions_changed);
+    decisions::follow(&s, &current);
     Ok(Json(true))
 }
 
