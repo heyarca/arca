@@ -56,7 +56,17 @@ impl Signals {
                 else {
                     continue;
                 };
-                if *id == memory.owner || !signals.people.get(id).is_some_and(|name| !owner(name)) {
+                if *id == memory.owner
+                    || !signals.people.get(id).is_some_and(|name| !owner(name))
+                    || participant.person_id.as_ref().is_some_and(|saved| {
+                        saved != id
+                            && saved_ids
+                                .entry(saved)
+                                .or_insert_with(|| memory.store.canonical_id(saved).ok())
+                                .as_ref()
+                                != Some(id)
+                    })
+                {
                     continue;
                 }
                 signals
