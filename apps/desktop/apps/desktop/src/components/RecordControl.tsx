@@ -28,7 +28,7 @@ export function RecordingHints({ recording, className, micOnly = "recordErrorSys
   return <>
     {recording.microphoneSilent && <p className={className} role="status">{t("recordMicrophoneSilent")}</p>}
     {recording.systemAudio === false && <p className={className} role="status">{t(micOnly)}</p>}
-    {download && <p className={className}>{t("meetingSpeechProgress", { status: t("meetingSpeechDownloading"), progress: modelProgress(download.downloaded, download.total, lang) })}</p>}
+    {download && <p className={className}>{modelProgress(download.downloaded, download.total, lang, t("meetingSpeechDownloading"))}</p>}
   </>;
 }
 
