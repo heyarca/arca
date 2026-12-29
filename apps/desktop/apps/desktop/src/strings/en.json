@@ -623,6 +623,7 @@
   "meetingLanguage": "Transcription language",
   "meetingLanguageAuto": "Automatic",
   "meetingSpeechModel": "Offline speech model",
+  "meetingSpeechProgress": "{status} · {progress}",
   "meetingSpeechReady": "Ready",
   "meetingSpeechPaused": "Download paused",
   "meetingSpeechDownloading": "Downloading speech model",

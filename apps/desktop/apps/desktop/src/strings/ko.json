@@ -623,6 +623,7 @@
   "meetingLanguage": "전사 언어",
   "meetingLanguageAuto": "자동",
   "meetingSpeechModel": "오프라인 음성 모델",
+  "meetingSpeechProgress": "{status} · {progress}",
   "meetingSpeechReady": "준비 완료",
   "meetingSpeechPaused": "다운로드 일시 정지",
   "meetingSpeechDownloading": "음성 모델 다운로드 중",
