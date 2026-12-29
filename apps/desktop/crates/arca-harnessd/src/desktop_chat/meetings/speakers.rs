@@ -1521,6 +1521,52 @@ mod tests {
     }
 
     #[test]
+    fn tied_voices_across_a_turn_do_not_create_an_assignment() {
+        let dir = tempdir().unwrap();
+        let s = super::super::tests::service_with(
+            dir.path(),
+            share::Share::new(Arc::new(share::Offline)),
+        );
+        let mut m = super::super::tests::fixture(&s);
+        for (case, duration, ranges) in [
+            ("exact tie", 1000, vec![("a", 0, 500), ("b", 500, 1000)]),
+            (
+                "three voices",
+                1000,
+                vec![("a", 0, 800), ("b", 200, 840), ("c", 800, 1000)],
+            ),
+            ("overlap", 1000, vec![("a", 0, 840), ("b", 160, 1000)]),
+            ("very short fragment", 90, vec![("a", 20, 40)]),
+        ] {
+            m.segments = vec![segment(0, duration, None, "Yes")];
+            let prepared = Prepared {
+                input: dir.path().join("meeting.wav"),
+                _temp: None,
+                track: Fallback::Mixed,
+                ranges: std::iter::once(0..duration).collect(),
+            };
+            let spans = ranges
+                .into_iter()
+                .map(|(voice, start_ms, end_ms)| Span {
+                    voice: voice.into(),
+                    start_ms,
+                    end_ms,
+                })
+                .collect::<Vec<_>>();
+            let mut annotations = Annotations::default();
+            let previous = resolved(&m, &keys(&m), &annotations);
+            assert!(
+                matches!(
+                    assign(&m, &prepared, &spans, &previous, &mut annotations),
+                    Assignment::NoVoices
+                ),
+                "{case}"
+            );
+            assert!(annotations.turns.is_empty(), "{case}");
+        }
+    }
+
+    #[test]
     fn saving_matches_repeated_live_turns_per_track_without_changing_voice_groups() {
         let dir = tempdir().unwrap();
         let s = super::super::tests::service_with(
