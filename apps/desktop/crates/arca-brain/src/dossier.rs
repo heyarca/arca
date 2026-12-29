@@ -77,9 +77,11 @@ impl BrainStore {
 
             let recent_signals: Vec<Signal> = tx
                 .prepare(&format!(
-                    "SELECT {SIGNAL_COLUMNS} FROM page_signals
-                     WHERE person_id = ?1 AND occurred_at >= ?2 AND occurred_at <= ?3
-                     ORDER BY occurred_at DESC, event_id"
+                    "SELECT {SIGNAL_COLUMNS} FROM {} ORDER BY occurred_at DESC, event_id",
+                    crate::person_views::signals(
+                        "original_person IN (SELECT id FROM pages WHERE page = ?1)
+                        AND occurred_at BETWEEN ?2 AND ?3"
+                    )
                 ))
                 .map_err(BrainError::from)?
                 .query_map(params![entity_id, window_start, now_ms], signal_from_row)

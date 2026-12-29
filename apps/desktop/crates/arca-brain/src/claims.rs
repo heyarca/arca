@@ -647,6 +647,17 @@ impl BrainStore {
                     evidence.event_id, span_json, polarity
                 )));
             }
+            // A forgotten row can regain support only while its slot is free.
+            // Adding a citation must not resurrect a second current value.
+            if evidence.polarity == crate::EvidencePolarity::Supports
+                && claim.recorded_to.is_none()
+                && claim.valid_to.is_none()
+                && !visible_support_tx(tx, claim_id, i64::MAX)?
+                && fetch_open_slot_claim_tx(tx, &claim.subject_id, &claim.slot_key, i64::MAX)?
+                    .is_some()
+            {
+                return Err(BrainError::Conflict("This fact has been replaced.".into()));
+            }
             insert_claim_evidence_tx(tx, claim_id, receipt.seq, &evidence)?;
             context.touch(&claim.subject_id);
             if let Some(object_id) = &claim.object_entity_id {

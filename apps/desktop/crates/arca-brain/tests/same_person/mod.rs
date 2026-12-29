@@ -639,3 +639,112 @@ fn randomised_join_undo_matches_an_unjoined_store() {
         "256 fixed seeds, 5120 steps; join/chain/undo/forget/promise/correct/observe counts {totals:?}"
     );
 }
+
+#[test]
+fn restored_evidence_cannot_reopen_an_occupied_slot() {
+    let s = store();
+    let a = person(&s, "a", "Avery").id;
+    let ev = event(&s, "one", BASE).id;
+    let next = event(&s, "two", BASE + 1).id;
+    let first = fact_claim(
+        &s,
+        "old",
+        &a,
+        "term",
+        ClaimPredicate::ContractTerm,
+        json!("trial"),
+        BASE,
+        &ev,
+    );
+    s.revoke_event(&commit("forget"), &ev).unwrap();
+    let replacement = fact_claim(
+        &s,
+        "new",
+        &a,
+        "term",
+        ClaimPredicate::ContractTerm,
+        json!("annual"),
+        BASE + 1,
+        &next,
+    );
+    assert!(matches!(
+        s.attach_claim_evidence(&commit("attach"), &first.id, evidence(&next)),
+        Err(arca_brain::BrainError::Conflict(_))
+    ));
+    assert_eq!(s.get_dossier(&a).unwrap().facts, vec![replacement]);
+}
+
+#[test]
+fn email_matches_until_its_expiry() {
+    let s = store();
+    let a = person(&s, "a", "Avery");
+    let ev = event(&s, "event", BASE).id;
+    for (address, end) in [("live@example.test", i64::MAX), ("expired@example.test", 2)] {
+        s.add_alias(
+            &commit(address),
+            &a.id,
+            NewAlias {
+                kind: AliasKind::Email,
+                namespace: "local".into(),
+                lookup_key: address.into(),
+                verified: false,
+                valid_from: 1,
+                valid_to: Some(end),
+            },
+            &ev,
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        attendee(&s, "live", "Avery", "live@example.test", "", &ev),
+        a
+    );
+    assert_ne!(
+        attendee(&s, "expired", "Avery", "expired@example.test", "", &ev),
+        a
+    );
+}
+
+#[test]
+fn joined_signal_windows_ignore_other_pages_dates_and_revoked_events() {
+    let s = store();
+    let a = person(&s, "a", "Avery").id;
+    let b = person(&s, "b", "Avery Bell").id;
+    let v = person(&s, "v", "Observer").id;
+    let peer = person(&s, "peer", "Peer").id;
+    let ev = event(&s, "event", BASE).id;
+    let future = event(&s, "future", BASE + 1).id;
+    for (person, event, at) in [
+        (&a, &ev, BASE),
+        (&b, &ev, BASE),
+        (&peer, &ev, BASE),
+        (&a, &future, BASE + 1),
+    ] {
+        for kind in [SignalKind::Give, SignalKind::DirectContact] {
+            s.add_signal(SignalInput {
+                viewer_id: v.clone(),
+                person_id: person.clone(),
+                kind,
+                event_id: event.clone(),
+                occurred_at: at,
+                reply_to_event_id: None,
+                reply_ms: None,
+                weight: (kind == SignalKind::Give).then_some(1),
+            })
+            .unwrap();
+        }
+    }
+    join(&s, "join", &a, &b, &ev);
+    let counts = || {
+        (
+            s.relationship_temperature_as_of(&v, &a, BASE)
+                .unwrap()
+                .samples,
+            s.contact_heat_as_of(&v, &b, BASE).unwrap().contact_days,
+            s.get_dossier_as_of(&b, BASE).unwrap().recent_signals.len(),
+        )
+    };
+    assert_eq!(counts(), (1, 1, 2));
+    s.revoke_event(&commit("forget"), &ev).unwrap();
+    assert_eq!(counts(), (0, 0, 0));
+}

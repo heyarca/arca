@@ -37,18 +37,13 @@ pub(crate) fn install(conn: &Connection) -> Result<(), BrainError> {
             FROM current_promises p JOIN pages a ON a.id = p.promisor_id
                                     JOIN pages b ON b.id = p.beneficiary_id;
          CREATE TEMP VIEW page_signals AS
-            SELECT * FROM (
-                SELECT v.page AS viewer_id, p.page AS person_id, s.kind, s.event_id,
-                       s.occurred_at, s.reply_to_event_id, s.reply_ms, s.weight,
-                       row_number() OVER (
-                           PARTITION BY v.page, p.page, s.kind, s.event_id
-                           ORDER BY s.person_id <> p.page, s.viewer_id <> v.page,
-                                    s.person_id, s.viewer_id
-                       ) AS position
-                FROM relationship_signals s JOIN pages v ON v.id = s.viewer_id
-                                            JOIN pages p ON p.id = s.person_id
-                WHERE v.page <> p.page
-            ) WHERE position = 1;
+            SELECT v.page AS viewer_id, p.page AS person_id, s.kind, s.event_id,
+                   s.occurred_at, s.reply_to_event_id, s.reply_ms, s.weight,
+                   s.viewer_id AS original_viewer, s.person_id AS original_person
+            FROM relationship_signals s JOIN pages v ON v.id = s.viewer_id
+                                        JOIN pages p ON p.id = s.person_id
+            WHERE v.page <> p.page AND NOT EXISTS (
+                SELECT 1 FROM event_revocations r WHERE r.event_id = s.event_id);
          CREATE TEMP VIEW supported AS
             SELECT DISTINCT ce.claim_id FROM claim_evidence ce
             WHERE ce.polarity = 'supports' AND NOT EXISTS (
@@ -73,4 +68,18 @@ pub(crate) fn install(conn: &Connection) -> Result<(), BrainError> {
                 AND (predicate <> 'role' OR (valid_to IS NULL AND id NOT IN (SELECT id FROM earlier_roles)));"
     ))?;
     Ok(())
+}
+
+// Scope the indexed signal reads before ranking collisions. Both ids and
+// timestamps in the filter refer to the original observation.
+pub(crate) fn signals(filter: &str) -> String {
+    format!(
+        "(SELECT * FROM (
+        SELECT *, row_number() OVER (
+            PARTITION BY viewer_id, person_id, kind, event_id
+            ORDER BY original_person <> person_id, original_viewer <> viewer_id,
+                     original_person, original_viewer
+        ) AS position FROM page_signals WHERE {filter}
+    ) WHERE position = 1)"
+    )
 }

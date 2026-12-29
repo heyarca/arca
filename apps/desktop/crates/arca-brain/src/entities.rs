@@ -498,10 +498,10 @@ impl BrainStore {
                 }) {
                     continue;
                 }
-                let receipt = self.record_commit_tx(tx, context, &alias_change(tx, &id)?)?;
+                self.record_commit_tx(tx, context, &alias_change(tx, &id)?)?;
                 tx.execute(
                     "UPDATE entity_aliases SET valid_to = max(valid_from+1, ?2) WHERE id = ?1",
-                    params![id, receipt.recorded_at],
+                    params![id, crate::store::now_ms()],
                 )?;
                 context.touch(&entity);
             }
@@ -605,7 +605,7 @@ fn find_person(
 pub(crate) fn active_emails(tx: &Transaction<'_>, entity: &str) -> Result<Vec<String>, BrainError> {
     let mut stmt = tx.prepare(
         "SELECT lower(lookup_key) FROM page_aliases a WHERE entity_id = ?1
-         AND kind = 'email' AND valid_from <= ?2 AND valid_to IS NULL",
+         AND kind = 'email' AND valid_from <= ?2 AND (valid_to IS NULL OR valid_to > ?2)",
     )?;
     Ok(stmt
         .query_map(params![entity, crate::store::now_ms()], |row| row.get(0))?

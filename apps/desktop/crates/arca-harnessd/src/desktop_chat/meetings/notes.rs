@@ -954,19 +954,18 @@ pub(super) fn attendee_id(
     name: &str,
 ) -> Result<Attendee> {
     let key = normalized(name);
-    let mut attendees = participants
-        .iter()
-        .filter(|p| normalized(&p.name) == key)
-        .filter_map(|p| p.person_id.as_deref());
-    let Some(id) = attendees.next() else {
-        return Ok(Attendee::Absent);
-    };
-    if attendees.next().is_some() {
-        return Ok(Attendee::Ambiguous);
+    let mut page = None;
+    for participant in participants.iter().filter(|p| normalized(&p.name) == key) {
+        let Some(id) = &participant.person_id else {
+            return Ok(Attendee::Ambiguous);
+        };
+        let id = s.brain().canonical_id(id).map_err(brain_error)?;
+        if page.as_ref().is_some_and(|other| other != &id) {
+            return Ok(Attendee::Ambiguous);
+        }
+        page = Some(id);
     }
-    Ok(Attendee::Known(
-        s.brain().canonical_id(id).map_err(brain_error)?,
-    ))
+    Ok(page.map_or(Attendee::Absent, Attendee::Known))
 }
 
 pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {

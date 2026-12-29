@@ -1680,3 +1680,35 @@ fn m4_a_new_ambiguous_chat_mention_cannot_replay_the_joined_page() {
     assert_ne!(new, full);
     assert_eq!(memory.person(&[], "Mina", None, None).unwrap(), new);
 }
+
+#[test]
+fn same_name_attendees_require_one_known_canonical_page() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    m.participants = Some(
+        serde_json::from_value(json!([
+            {"name":"Jordan","source":"calendar","email":"one@example.test"},
+            {"name":"Jordan","source":"calendar","email":"two@example.test"}
+        ]))
+        .unwrap(),
+    );
+    link_participants(&s, &mut m).unwrap();
+    let source = recording_event(&s, &m).unwrap();
+    let rows = m.participants.as_mut().unwrap();
+    let first = rows[0].person_id.as_ref().unwrap();
+    let second = rows[1].person_id.as_ref().unwrap();
+    assert!(matches!(
+        attendee_id(&s, rows, "Jordan").unwrap(),
+        Attendee::Ambiguous
+    ));
+    s.brain()
+        .merge_entities(&commit("join", "join"), first, second, &source.id)
+        .unwrap();
+    assert!(matches!(attendee_id(&s,rows,"Jordan").unwrap(),Attendee::Known(id) if &id == second));
+    rows[0].person_id = None;
+    assert!(matches!(
+        attendee_id(&s, rows, "Jordan").unwrap(),
+        Attendee::Ambiguous
+    ));
+}

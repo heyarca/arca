@@ -198,12 +198,14 @@ impl BrainStore {
             let viewer_id = crate::entities::resolve_redirect_tx(tx, viewer_id)?;
             let person_id = crate::entities::resolve_redirect_tx(tx, person_id)?;
             let rows = tx
-                .prepare(
-                    "SELECT kind, weight, occurred_at FROM page_signals
-                     WHERE viewer_id = ?1 AND person_id = ?2 AND kind IN ('give','take')
-                       AND occurred_at >= ?3 AND occurred_at <= ?4
-                     ORDER BY occurred_at, event_id",
-                )
+                .prepare(&format!(
+                    "SELECT kind, weight, occurred_at FROM {} ORDER BY occurred_at, event_id",
+                    crate::person_views::signals(
+                        "original_viewer IN (SELECT id FROM pages WHERE page = ?1)
+                        AND original_person IN (SELECT id FROM pages WHERE page = ?2)
+                        AND kind IN ('give','take') AND occurred_at BETWEEN ?3 AND ?4"
+                    )
+                ))
                 .map_err(BrainError::from)?
                 .query_map(params![viewer_id, person_id, window_start, now_ms], |row| {
                     Ok((
@@ -268,11 +270,14 @@ impl BrainStore {
             let viewer_id = crate::entities::resolve_redirect_tx(tx, viewer_id)?;
             let person_id = crate::entities::resolve_redirect_tx(tx, person_id)?;
             let occurred: Vec<i64> = tx
-                .prepare(
-                    "SELECT occurred_at FROM page_signals
-                     WHERE viewer_id = ?1 AND person_id = ?2 AND kind = 'direct_contact'
-                       AND occurred_at >= ?3 AND occurred_at <= ?4",
-                )
+                .prepare(&format!(
+                    "SELECT occurred_at FROM {}",
+                    crate::person_views::signals(
+                        "original_viewer IN (SELECT id FROM pages WHERE page = ?1)
+                        AND original_person IN (SELECT id FROM pages WHERE page = ?2)
+                        AND kind = 'direct_contact' AND occurred_at BETWEEN ?3 AND ?4"
+                    )
+                ))
                 .map_err(BrainError::from)?
                 .query_map(params![viewer_id, person_id, window_start, now_ms], |row| {
                     row.get(0)
