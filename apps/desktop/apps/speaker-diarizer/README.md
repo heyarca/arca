@@ -1,6 +1,6 @@
 # Local speaker diarizer
 
-The private Electron daemon uses this helper to work out who spoke, both in saved recordings and while a recording is open. Saved recordings use NVIDIA's Nemotron 3 Diarization on the Neural Engine, with up to eight model voices. The helper checks the bundled model's hashes before loading it. If the assets are missing or damaged, or inference fails, it uses the FluidAudio Community-1 pass. It loads only the compiled Core ML files shipped beside it. No speech, embeddings, transcript, or participant data goes to a service.
+The private Electron daemon uses this helper to work out who spoke, both in saved recordings and while a recording is open. Saved recordings use NVIDIA's Nemotron 3 Diarization on the Neural Engine, with eight model slots. Silence returns an empty result. If assets are missing or damaged, inference fails, or its result is untrustworthy, the helper uses the FluidAudio Community-1 pass. It rejects non-finite predictions and audible recordings with no accepted voices or all eight slots occupied. It loads only the compiled Core ML files shipped beside it. No speech, embeddings, transcript, or participant data goes to a service.
 
 Build and stage with Xcode 26 or later on Apple Silicon:
 
