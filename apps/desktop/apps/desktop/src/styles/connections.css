@@ -1,0 +1,22 @@
+.connection { display: grid; gap: 10px; padding: 14px 16px; border: 1px solid var(--line2); border-radius: var(--radius-md); background: var(--control); color: var(--ink); }
+.connection[data-variant="chat"] { width: min(100%, 460px); animation: connection-in .28s cubic-bezier(.2, .8, .2, 1) both; }
+.connection-head { display: flex; align-items: flex-start; gap: 12px; }
+.connection-mark { flex: none; margin-top: 1px; }
+.connection-text { display: grid; flex: 1; gap: 3px; min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }
+.connection-text strong { font: 600 15px/20px var(--font); }
+.connection-promise, .connection-note { color: var(--mute); font: 400 13px/18px var(--font); overflow-wrap: anywhere; }
+.connection-status { font: 500 13px/18px var(--font); overflow-wrap: anywhere; }
+.connection-status[data-tone="good"] { color: var(--ink); }
+.connection-status[data-tone="quiet"] { color: var(--dim); }
+.connection-status[data-tone="warn"] { color: var(--o1); }
+.connection-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 10px; }
+.connection-mac, .connection-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--dim); font: 400 13px/18px var(--font); }
+.connections-page { display: grid; gap: 12px; }
+.connections-page > p { margin: 0; color: var(--mute); font: 400 14px/20px var(--font); }
+.connection[data-phase="waiting"] .connection-mark { animation: connection-wait 1.4s ease-in-out infinite; }
+@keyframes connection-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes connection-wait { 50% { opacity: .45; } }
+@media (max-width: 460px) { .connection-head { flex-wrap: wrap; } .connection-actions { flex-basis: 100%; justify-content: flex-start; } }
+@media (prefers-reduced-motion: reduce) { .connection[data-variant="chat"], .connection[data-phase="waiting"] .connection-mark { animation: none; } }
+.connection summary { cursor: pointer; }
+.connection details p { margin: 6px 0; }

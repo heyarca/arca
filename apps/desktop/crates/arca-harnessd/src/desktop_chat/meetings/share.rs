@@ -3,6 +3,7 @@
 //! the meeting's `share.json`, and nothing leaves without a POST from the
 //! user's approval click.
 use super::*;
+pub(in crate::desktop_chat) mod calendars;
 use async_trait::async_trait;
 use axum::extract::Extension;
 use sha2::{Digest, Sha256};
@@ -155,6 +156,14 @@ pub(super) trait Connections: Send + Sync {
         Err(ToolError::not_sent("attachments are not supported"))
     }
     async fn calendar(&self, start: i64, end: i64) -> Vec<arca_connectors::Item>;
+    async fn meeting_calendar(
+        &self,
+        _s: &Meetings,
+        start: i64,
+        end: i64,
+    ) -> Vec<arca_connectors::Item> {
+        self.calendar(start, end).await
+    }
     /// Reads which toolkits are connected when that lives on a server; a no-op for local files.
     async fn refresh(&self) {}
     /// Read-only Gmail import never uses the cached sharing account or local credentials.
@@ -285,7 +294,7 @@ impl Share {
     pub(super) async fn events_at(&self, s: &Meetings, start: i64) -> Vec<arca_connectors::Item> {
         self.fresh(s)
             .await
-            .calendar(start, start + super::live_event::NEAR)
+            .meeting_calendar(s, start, start + super::live_event::NEAR)
             .await
     }
     /// The Gmail account's own address; cached once known.
@@ -415,7 +424,15 @@ impl Connections for Composio {
     /// The Mac's calendar first. When it gives nothing (no Calendar permission, or the Google
     /// account isn't added to macOS Calendar), the connected Google Calendar over Composio.
     async fn calendar(&self, start: i64, end: i64) -> Vec<arca_connectors::Item> {
-        calendar_via(self, start, end).await
+        calendar_via(self, None, start, end).await
+    }
+    async fn meeting_calendar(
+        &self,
+        s: &Meetings,
+        start: i64,
+        end: i64,
+    ) -> Vec<arca_connectors::Item> {
+        calendar_via(self, Some(&s.chat), start, end).await
     }
 }
 
@@ -492,15 +509,41 @@ async fn put_presigned(
 }
 /// The Mac's calendar first. When it gives nothing (no Calendar permission, or the Google
 /// account isn't added to macOS Calendar), the connected Google Calendar.
-async fn calendar_via(c: &dyn Connections, start: i64, end: i64) -> Vec<arca_connectors::Item> {
-    let local = tokio::task::spawn_blocking(move || {
-        arca_connectors::Calendar
-            .for_meeting(start, end)
-            .unwrap_or_default()
-    })
-    .await
-    .unwrap_or_default();
-    if !local.is_empty() || !c.connected("GOOGLECALENDAR") {
+async fn calendar_via(
+    c: &dyn Connections,
+    chat: Option<&Service>,
+    start: i64,
+    end: i64,
+) -> Vec<arca_connectors::Item> {
+    let Some(choices) = chat.map_or_else(|| Some(Default::default()), calendars::choices) else {
+        return vec![];
+    };
+    let valid = || chat.is_none_or(|s| calendars::choices(s).as_ref() == Some(&choices));
+    let local = if calendars::enabled(&choices, calendars::MAC) {
+        tokio::task::spawn_blocking(move || {
+            arca_connectors::Calendar
+                .for_meeting(start, end)
+                .unwrap_or_default()
+        })
+        .await
+        .unwrap_or_default()
+    } else {
+        vec![]
+    };
+    if !valid() {
+        return vec![];
+    }
+    if !local.is_empty() || !calendars::enabled(&choices, calendars::GOOGLE) {
+        return local;
+    }
+    if let Some((s, id)) = chat.zip(calendars::account(&choices, calendars::GOOGLE)) {
+        let data = calendars::events(s, id, start, end).await;
+        return data
+            .ok()
+            .filter(|_| valid())
+            .map_or_else(Vec::new, |v| google_events(&v));
+    }
+    if !c.connected("GOOGLECALENDAR") {
         return local;
     }
     let rfc = |ms: i64| {
@@ -520,8 +563,8 @@ async fn calendar_via(c: &dyn Connections, start: i64, end: i64) -> Vec<arca_con
         .tool("GOOGLECALENDAR", "GOOGLECALENDAR_EVENTS_LIST", args)
         .await
     {
-        Ok(data) => google_events(&data),
-        Err(_) => local,
+        Ok(data) if valid() => google_events(&data),
+        _ => local,
     }
 }
 
@@ -744,7 +787,15 @@ impl Connections for Cloud {
         put_presigned(&reqwest::Client::new(), response, file).await
     }
     async fn calendar(&self, start: i64, end: i64) -> Vec<arca_connectors::Item> {
-        calendar_via(self, start, end).await
+        calendar_via(self, None, start, end).await
+    }
+    async fn meeting_calendar(
+        &self,
+        s: &Meetings,
+        start: i64,
+        end: i64,
+    ) -> Vec<arca_connectors::Item> {
+        calendar_via(self, Some(&s.chat), start, end).await
     }
     async fn connect(&self, toolkit: &str) -> std::result::Result<String, ToolError> {
         let failed = |m: &str| ToolError::not_sent(m.to_owned());
@@ -935,13 +986,27 @@ pub(super) async fn invited(s: &Meetings, m: &Meeting) -> Option<Value> {
     let window = m.recording_window?;
     let (start, end) = (window.started_at_ms, window.ended_at_ms);
     let until = end.max(start + super::live_event::NEAR);
-    let items = s.share.fresh(s).await.calendar(start, until).await;
+    let choices = calendars::choices(&s.chat)?;
+    let items = s
+        .share
+        .fresh(s)
+        .await
+        .meeting_calendar(s, start, until)
+        .await;
     let (matched, _) = matching_events(&items, start, end);
     let shown = || super::live_event::pick(&items, start).filter(|event| event.at < end);
     let event = matched.or_else(shown)?;
+    let source = if event.account == "google" {
+        calendars::GOOGLE
+    } else {
+        calendars::MAC
+    };
+    if !calendars::enabled(&choices, source) || calendars::choices(&s.chat)? != choices {
+        return None;
+    }
     let invited = super::live_event::with_known_names(s, &event.participants);
     Some(
-        json!({"title": event.body, "invited": invited, "recorder":event.reference.get("recorder")}),
+        json!({"source":source,"choice":choices.get(source),"title": event.body, "invited": invited, "recorder":event.reference.get("recorder")}),
     )
 }
 
@@ -1440,7 +1505,7 @@ pub(super) async fn state(
                 },
                 |window| (window.started_at_ms, window.ended_at_ms),
             );
-            let items = tools.calendar(start, end).await;
+            let items = tools.meeting_calendar(&s, start, end).await;
             // A legacy timestamp or another profile's calendar can only suggest.
             let (matched, suggested) = attendees(
                 &items,

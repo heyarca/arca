@@ -995,6 +995,48 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
     captain::label_notes(&mut view);
     agent_loop::label_work(&s, &id, &mut view);
     agent_loop::show_main(&s, &id, &mut view);
+    #[cfg(target_os = "macos")]
+    if view["isMain"] == true {
+        let book = captain::load(&s.state);
+        let protected: std::collections::HashSet<_> = p["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| {
+                m["role"] == "user" && m["text"].as_str().is_some_and(captain::has_calendar)
+            })
+            .filter_map(|m| m["id"].as_str())
+            .collect();
+        let runs: std::collections::HashSet<_> = p["runs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| {
+                r["userMessageId"]
+                    .as_str()
+                    .is_some_and(|id| protected.contains(id))
+            })
+            .filter_map(|r| r["id"].as_str())
+            .collect();
+        for m in view["messages"].as_array_mut().into_iter().flatten() {
+            if m["runId"].as_str().is_some_and(|id| runs.contains(id)) {
+                m["calendarReply"] = json!(true)
+            }
+            if m["markdown"]
+                .as_str()
+                .is_some_and(|text| text.contains("arca-connect"))
+                && let Some((key, _)) = agent_loop::agenda::offer(
+                    &s.owner,
+                    &id,
+                    &book.notes,
+                    &p,
+                    m["id"].as_str().unwrap_or_default(),
+                )
+            {
+                m["connectKey"] = json!(key);
+            }
+        }
+    }
     view["runInProgress"] = json!(
         p["runs"]
             .as_array()

@@ -270,6 +270,13 @@ fn clip(text: &str, max: usize) -> String {
 
 // --- Context the daemon puts before a message ------------------------------------------------
 
+pub(super) const WINDOW: &str = "Calendar window: ";
+pub(super) fn has_calendar(raw: &str) -> bool {
+    context_of(raw)
+        .lines()
+        .nth(2)
+        .is_some_and(|v| v.starts_with(WINDOW))
+}
 const OPEN: &str = "<arca-context>";
 const CLOSE: &str = "</arca-context>";
 

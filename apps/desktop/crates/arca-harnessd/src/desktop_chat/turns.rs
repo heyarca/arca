@@ -219,6 +219,10 @@ pub(super) async fn send(
     // Older phones show questions but not approval cards, so a run they start declines approvals
     // instead of waiting on a Mac nobody may be at. Phones with cards answer them themselves.
     let from_phone = phone.is_some();
+    let resume = input.message_id.starts_with("acace001-");
+    if from_phone && resume {
+        return Err(Failure("only on this Mac"));
+    }
     let decline_approvals = from_phone && !input.phone_approves;
     if briefing::is_reserved(&id) {
         return Ok(readonly_thread());
@@ -227,12 +231,24 @@ pub(super) async fn send(
     s.require_visible(&id)?;
     // From here on the person has the word in the main chat: what Arca was about to say waits.
     let main = agent_loop::is_main(&s.state, &id);
+    #[cfg(target_os = "macos")]
+    let question = if main
+        && input.attachments.is_empty()
+        && input.dispatch_mode == DispatchMode::StartImmediately
+    {
+        agent_loop::agenda::requested(&s, &input.text)
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "macos"))]
+    let question = None;
+    let protected = question.is_some() || resume;
     let person = main.then(|| agent_loop::person_turn(&s.briefing));
     chat_sync::prepare_continuation(&s, &id, input.selection.as_ref()).await?;
     let follow_up = input.dispatch_mode != DispatchMode::StartImmediately;
     // A follow-up, or a phone message retried after a lost acknowledgement, sent again under the id
     // it was first sent under is already stored: acknowledge it, never post it twice.
-    if (follow_up || from_phone) && stored(&s.detail(&id).await?, &input.message_id) {
+    if (follow_up || from_phone || resume) && stored(&s.detail(&id).await?, &input.message_id) {
         return Ok((StatusCode::ACCEPTED, Json(Value::Null)).into_response());
     }
     let desktop_alert = !input.selection.as_ref().is_some_and(|s| s.talk_turn);
@@ -241,7 +257,7 @@ pub(super) async fn send(
         agent_loop::open_turn(&s, &id, &input.message_id);
     }
     let message_id = input.message_id.clone();
-    let sent = dispatch(&s, &id, input).await;
+    let sent = dispatch(&s, &id, input, question).await;
     let (rpc, mut stream, mid) = match (sent, person.is_some()) {
         (Ok(sent), _) => sent,
         (Err(e), false) => return Err(e),
@@ -291,9 +307,15 @@ pub(super) async fn send(
         }
         match followed {
             Ok(reply) if reply.is_null() => {} // Steers belong to the already-running turn.
-            Ok(reply) => {
+            Ok(mut reply) => {
+                if protected {
+                    reply["calendarReply"] = json!(true)
+                }
                 let answer = reply["markdown"].as_str().unwrap_or("").to_owned();
                 emit(&frames, "done", reply.clone()).await;
+                if protected {
+                    return;
+                }
                 // A queued message can be edited before it starts.
                 let text = if follow_up {
                     s.detail(&id).await.ok().and_then(|p| {
@@ -344,7 +366,12 @@ fn stored(p: &Value, message_id: &str) -> bool {
         .is_some_and(|m| m.iter().any(|m| m["id"] == message_id))
 }
 
-async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStream, String)> {
+async fn dispatch(
+    s: &App,
+    id: &str,
+    input: Send,
+    _question: Option<(i64, i64, String)>,
+) -> Result<(T3Client, ThreadStream, String)> {
     if (input.text.trim().is_empty() && input.attachments.is_empty())
         || input.text.len() > 128 * 1024
         || input.message_id.len() != 36
@@ -441,6 +468,30 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     };
     // Notes from other threads (and, in the main chat, everything it knows) ride in front of the text.
     let (text, carried) = super::captain::with_context(s, id, &input.text, p).await;
+    #[cfg(target_os = "macos")]
+    let text = {
+        let mut text = text;
+        let window = if mid.starts_with("acace001-") {
+            if !main
+                || !immediate
+                || input.from_arca
+                || !input.attachments.is_empty()
+                || !meetings::calendars::completed(s, &mid)
+            {
+                return Err(Failure("connection question changed"));
+            }
+            Some(
+                agent_loop::agenda::original(&s.owner, id, &captain::load(&s.state).notes, p, &mid)
+                    .ok_or(Failure("connection question changed"))?,
+            )
+        } else {
+            _question
+        };
+        if let Some(w) = window {
+            agent_loop::agenda::attach(s, w, &mut text).await?;
+        }
+        text
+    };
     let mut command = json!({"type":"message.dispatch","commandId":format!("send-{mid}"),"messageId":mid,"threadId":id,"text":text,"modelSelection":selection,"attachments":input.attachments,"dispatchMode":dispatch_mode,"createdBy":"user","creationSource":"web"});
     if input.from_arca {
         command["createdBy"] = json!("system");
@@ -458,6 +509,14 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     }
     if let Some(seed) = title_seed(p, &input.text) {
         command["titleSeed"] = json!(seed);
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(result) = meetings::calendars::INVITATION.try_with(|event| {
+        event
+            .as_ref()
+            .map_or(Ok(()), |e| meetings::calendars::validate(s, e))
+    }) {
+        result?
     }
     rpc.unary("orchestration.dispatchCommand", &command).await?;
     super::captain::mark_delivered(s, &carried, &mid);
@@ -1273,6 +1332,7 @@ pub(super) async fn start(
             from_arca: false,
             phone_approves: false,
         },
+        None,
     )
     .await
 }
@@ -1304,6 +1364,7 @@ pub(super) async fn hand_off(
             from_arca: false,
             phone_approves: false,
         },
+        None,
     )
     .await
 }
@@ -1328,6 +1389,7 @@ pub(super) async fn start_from_arca(
             from_arca: true,
             phone_approves: false,
         },
+        None,
     )
     .await
 }

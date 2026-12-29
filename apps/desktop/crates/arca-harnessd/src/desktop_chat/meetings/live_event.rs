@@ -122,11 +122,13 @@ fn view(s: &Meetings, event: &arca_connectors::Item) -> Value {
 /// Someone who refused is not asked again here.
 async fn unasked(s: &Meetings) -> bool {
     use super::super::calendar::Authorization::{NotDetermined, WriteOnly};
-    !s.share.has_google_calendar(s)
-        && matches!(
-            s.chat.calendar.access().await,
-            Ok((NotDetermined | WriteOnly, _))
-        )
+    calendars::choices(&s.chat).is_some_and(|c| {
+        calendars::enabled(&c, calendars::MAC)
+            && (!calendars::enabled(&c, calendars::GOOGLE) || !s.share.has_google_calendar(s))
+    }) && matches!(
+        s.chat.calendar.access().await,
+        Ok((NotDetermined | WriteOnly, _))
+    )
 }
 
 /// Null when no single event fits, or this is not one of the owner's recordings.

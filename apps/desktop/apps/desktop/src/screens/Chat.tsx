@@ -15,6 +15,7 @@ import { billingOf, ModelPicker, rememberMeteredChoice } from "../components/Mod
 import { ArcaReaction } from "../components/ArcaReaction";
 import { useSmoothText, WorkingRow } from "../components/ChatMotion";
 import { ChatChoiceCard } from "../components/ChatChoiceCard";
+import { ChatConnect } from "../components/connections/ConnectionsPage";
 import { readChatChoice } from "../data/chatChoice";
 import { QuestionCard } from "../components/QuestionCard";
 import { ChatApprovalCard } from "../components/ChatApprovalCard";
@@ -497,7 +498,8 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
     setQueued(null);
     setFailedQueueId(null);
   }
-  function submitDraft(text: string, queue = false, files = attachmentsRef.current) {
+  function submitDraft(text: string, queue = false, files = attachmentsRef.current, resumeKey?: string) {
+    if (resumeKey && (chat.busy || waitingForRoute || !transcriptReady || chat.detail?.id !== chat.selectedId || chat.detail?.messages.at(-1)?.connectKey !== resumeKey)) return Promise.resolve(false);
     pinned.current = true;
     if (waitingForRoute && !chat.busy) {
       // The waiting first message is kept across reloads as text; files cannot wait with it.
@@ -527,7 +529,7 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
       followUp = queue || queueSeparateTask(text, prompt?.markdown ?? "", started) ? "queue" : "steer";
     }
     const key = JSON.stringify([draftScope, text, files.map(item => item.key)]);
-    const messageId = failedDrafts.current.get(key) ?? crypto.randomUUID();
+    const messageId = resumeKey ?? failedDrafts.current.get(key) ?? crypto.randomUUID();
     failedDrafts.current.delete(key);
     const sent = new Set(files.map(item => item.key));
     for (const id of sent) reservedFiles.current.add(id);
@@ -552,9 +554,9 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
       });
     });
   }
-  const respondRef = useRef((text: string) => submitDraft(text, false, NO_FILES));
-  respondRef.current = (text) => transcriptReady ? submitDraft(text, false, NO_FILES) : Promise.resolve(false);
-  const respondToChoice = useCallback((text: string) => respondRef.current(text), []);
+  const respondRef = useRef((text: string, key?: string) => submitDraft(text, false, NO_FILES, key));
+  respondRef.current = (text, key) => transcriptReady ? submitDraft(text, false, NO_FILES, key) : Promise.resolve(false);
+  const respondToChoice = useCallback((text: string, key?: string) => respondRef.current(text, key), []);
   const openThread = chat.openThread;
   // "Ask about this": quote the stored brief under a divider; the question typed above it
   // is the user's own, sent from an ordinary thread. Nothing runs on its own.
@@ -674,7 +676,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
               onOpenFile={transcriptReady && data.readMarkdownFile ? showMarkdown : undefined} openThread={openThread}
               briefingThread={briefing} onAskAbout={askAboutMessage} onChoose={respondToChoice} choiceDisabled={!transcriptReady}
               savedOnly={Boolean(chat.saved)}
-              main={isMain ? mainChat : undefined} />;
+              main={isMain ? mainChat : undefined} latest={message.id === thread.messages.at(-1)?.id} />;
           })}</ol>
           {chat.running && !workingSince && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
           {!briefing && data.answerQuestion && chat.detail?.id === thread.id && chat.detail.pendingQuestions?.map(q =>
@@ -803,7 +805,9 @@ function useRoom() {
   return { chrome, room };
 }
 
-const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, workingSince, data, onOpenFile, openThread, briefingThread, onAskAbout, onChoose, choiceDisabled, savedOnly, queue, canSteerNow, onFork, forkRun, onOpenNote, main }: {
+const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, workingSince, data, onOpenFile, openThread, briefingThread, onAskAbout, onChoose, choiceDisabled, savedOnly, queue, canSteerNow, onFork, forkRun, onOpenNote, main, latest }: {
+  /** The last message of the chat: only it may offer to go on once an app is connected. */
+  latest?: boolean;
   /** Set in the main chat: work its replies hand off or propose shows as cards, and offers stay text. */
   main?: MainChat;
   checkpoint?: ReactNode;
@@ -816,7 +820,7 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
   message: ChatMessage; threadId: string; showTime: boolean; work: ChatActivity[]; workingSince?: string;
   data: DesktopData;
   onOpenFile?: (path: string) => void; openThread: (id: string) => void;
-  briefingThread?: boolean; onAskAbout?: (message: ChatMessage) => void; onChoose: (text: string) => Promise<boolean>; choiceDisabled: boolean; savedOnly: boolean;
+  briefingThread?: boolean; onAskAbout?: (message: ChatMessage) => void; onChoose: (text: string, key?: string) => Promise<boolean>; choiceDisabled: boolean; savedOnly: boolean;
 }) {
   const { lang, t } = useLanguage();
   const pendingReply = Boolean(workingSince);
@@ -825,14 +829,14 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
   // A thread may end a reply with an `arca-note` (the daemon delivers it) or, in the main chat, an
   // `arca-split` proposal; neither block shows as code. In the main chat the person answers offers in
   // their own words, so a list there never turns into buttons.
-  const source = useMemo(() => message.role === "assistant" ? message.markdown.replace(/\n*```arca-note\n[\s\S]*?```\s*/g, "\n").trimEnd() : message.markdown, [message.role, message.markdown]);
-  const split = useMemo(() => message.role === "assistant" && !briefingThread ? readSplit(source, !pendingReply) : null, [message.role, source, briefingThread, pendingReply]);
+  const source = useMemo(() => message.role === "assistant" && !message.calendarReply ? message.markdown.replace(/\n*```arca-note\n[\s\S]*?```\s*/g, "\n").trimEnd() : message.markdown, [message.role, message.markdown, message.calendarReply]);
+  const split = useMemo(() => message.role === "assistant" && !briefingThread && !message.calendarReply ? readSplit(source, !pendingReply) : null, [message.role, source, briefingThread, pendingReply, message.calendarReply]);
   const choice = useMemo(() => message.role === "assistant" && !briefingThread && !split && !main
     ? readChatChoice(source, !pendingReply) : null, [message.role, source, briefingThread, pendingReply, split, main]);
-  const markdown = split?.markdown ?? choice?.markdown ?? source;
-  // Copy and Save take the reply without its hidden blocks; a choice read from a plain list keeps the list.
-  const actionText = useMemo(() => message.role === "assistant" ? (readSplit(source, false) ?? readChatChoice(source, false))?.markdown ?? source : source,
-    [message.role, source]);
+  const connect = main && message.connectKey && !savedOnly && !pendingReply ? message.connectKey : undefined;
+  const markdown = connect ? source.split("\n```arca-connect\n")[0]!.trimEnd() : split?.markdown ?? choice?.markdown ?? source;
+  const actionText = useMemo(() => connect || message.calendarReply ? markdown : message.role === "assistant" ? (readSplit(source, false) ?? readChatChoice(source, false))?.markdown ?? source : source,
+    [message.role, source, connect, markdown, message.calendarReply]);
   if (message.note) return <li data-role="note" data-fresh={fresh || undefined}>
     <div className="chat-note" data-kind={message.note.kind}>
       <span>{t(message.note.kind === "result" ? "resultFrom" : "noteFrom").replace("{title}", message.note.fromTitle)}</span>
@@ -859,6 +863,7 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
         {!empty && <div className="chat-bubble" data-streaming={pendingReply || undefined}><span className="visually-hidden">{t(message.role === "user" ? "me" : "product")}</span>
           <div data-message-id={message.id} data-thread-id={threadId} data-source-revision={sourceRevision} data-message-text={message.markdown}><MarkdownContent source={markdown} variant="chat" data={data} onOpenFile={onOpenFile} /></div>
         </div>}
+        {connect && <ChatConnect key={connect} data={data} card={connect} latest={Boolean(latest) && !choiceDisabled} respond={text => onChoose(text, connect)} />}
         {choice?.card && <ChatChoiceCard card={choice.card} onChoose={onChoose} disabled={choiceDisabled} />}
         {!savedOnly && main && message.role === "assistant" && !pendingReply && <ReplyWork data={data} replyId={message.id} split={split?.split} chat={main} onOpen={openThread} />}
         {!savedOnly && !briefingThread && message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} queue={queue} sendNow={canSteerNow} />}

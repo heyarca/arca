@@ -23,12 +23,25 @@ func identity(_ attendee: EKParticipant) -> [String: String] {
     let email = attendee.url.scheme == "mailto" ? String(attendee.url.absoluteString.dropFirst(7)) : ""
     return ["name": attendee.name ?? email, "email": email]
 }
+let day = DateFormatter()
+day.locale = Locale(identifier: "en_US_POSIX")
+day.dateFormat = "yyyy-MM-dd"
 let output: [[String: Any]] = events.map { event in
     let start = Int64(event.startDate.timeIntervalSince1970 * 1000)
     let occurrence = Int64((event.occurrenceDate ?? event.startDate).timeIntervalSince1970 * 1000)
     let id = event.calendarItemIdentifier
     let recorder = event.attendees?.first(where: { $0.isCurrentUser })
+    let response: String
+    switch recorder?.participantStatus {
+    case .declined: response = "declined"
+    case .accepted, .tentative: response = "accepted"
+    case .pending: response = "needsAction"
+    default: response = event.organizer?.isCurrentUser == true ? "accepted" : "unknown"
+    }
     return [
+        "uid": event.calendarItemExternalIdentifier ?? "",
+        "date": event.isAllDay ? day.string(from: event.startDate) : "",
+        "response": response,
         "id": event.hasRecurrenceRules ? "\(id)/\(occurrence)" : id,
         "account": event.calendar.calendarIdentifier,
         "title": event.title ?? "",
