@@ -4,45 +4,70 @@ import FluidAudio
 import Foundation
 
 package enum NemotronSpans {
+    enum Failure: String, Error {
+        case checksum, load, inference, untrusted
+    }
+
     package static func separate(
         _ source: AudioSampleSource, directory: URL,
         isolation: isolated (any Actor)? = #isolation, fallback: () async throws -> [Span]
     ) async throws -> [Span] {
+        try await withFallback({
+            try await infer(source, directory: directory)
+        }, fallback: fallback)
+    }
+
+    static func withFallback(
+        _ operation: () async throws -> [Span],
+        isolation: isolated (any Actor)? = #isolation, fallback: () async throws -> [Span]
+    ) async throws -> [Span] {
         do {
-            return try await infer(source, directory: directory)
+            return try await operation()
         } catch {
-            FileHandle.standardError.write(Data("Nemotron failed; using Community-1: \(error)\n".utf8))
+            let reason = (error as? Failure) ?? .inference
+            FileHandle.standardError.write(Data("arca-nemotron-fallback:\(reason.rawValue)\n".utf8))
             return try await fallback()
         }
     }
 
     private static func infer(_ source: AudioSampleSource, directory: URL) async throws -> [Span] {
-        let preset = "c128-split-w8a8"
-        guard let config = Nemotron3Config.preset(named: preset) else {
-            throw Nemotron3Error.modelLoadFailed(preset)
-        }
-        try verifyAssets(in: directory, model: config.modelFileName)
-        let models = try await Nemotron3Models.load(config: config, directory: directory,
-                                                     computeUnits: .cpuAndNeuralEngine)
-        let diarizer = Nemotron3Diarizer(config: config, models: models)
-        var activity = VoiceActivity(voices: config.numSpeakers)
-        var audible = false
         let step = 10 * 16_000
-        for offset in stride(from: 0, to: source.sampleCount, by: step) {
+        let offsets = stride(from: 0, to: source.sampleCount, by: step)
+        func read(at offset: Int) throws -> [Float] {
             var samples = [Float](repeating: 0, count: min(step, source.sampleCount - offset))
             try samples.withUnsafeMutableBufferPointer {
                 try source.copySamples(into: $0.baseAddress!, offset: offset, count: $0.count)
             }
-            audible = audible || samples.contains { $0 != 0 }
-            diarizer.appendAudio(samples)
-            for chunk in try diarizer.processBufferedAudio() { activity.add(chunk.probabilities) }
+            return samples
         }
-        guard audible else { return [] }
-        for chunk in try diarizer.finishStream() { activity.add(chunk.probabilities) }
-        return activity.finish(durationMs: source.sampleCount / 16)
+        // Return actual silence even when the model assets are unavailable.
+        guard try offsets.contains(where: { try read(at: $0).contains { $0 != 0 } }) else { return [] }
+
+        guard let config = Nemotron3Config.preset(named: "c128-split-w8a8") else { throw Failure.load }
+        do {
+            try verifyAssets(in: directory, model: config.modelFileName)
+        } catch {
+            throw Failure.checksum
+        }
+        let models: Nemotron3Models
+        do {
+            models = try await Nemotron3Models.load(config: config, directory: directory,
+                                                   computeUnits: .cpuAndNeuralEngine)
+        } catch {
+            throw Failure.load
+        }
+
+        let diarizer = Nemotron3Diarizer(config: config, models: models)
+        var activity = VoiceActivity(voices: config.numSpeakers)
+        for offset in offsets {
+            diarizer.appendAudio(try read(at: offset))
+            for chunk in try diarizer.processBufferedAudio() { try activity.add(chunk.probabilities) }
+        }
+        for chunk in try diarizer.finishStream() { try activity.add(chunk.probabilities) }
+        return try activity.finish(durationMs: source.sampleCount / 16)
     }
 
-    private static func verifyAssets(in directory: URL, model: String) throws {
+    static func verifyAssets(in directory: URL, model: String) throws {
         let checksums = try JSONDecoder().decode(
             [String: String].self, from: Data(contentsOf: directory.appendingPathComponent("checksums.json"))
         )
@@ -56,14 +81,14 @@ package enum NemotronSpans {
             }
             let actual = hash.finalize().map { String(format: "%02x", $0) }.joined()
             guard actual == checksums[name] else {
-                throw Nemotron3Error.modelLoadFailed("Checksum mismatch for \(name)")
+                throw Failure.checksum
             }
         }
     }
 }
 
 /// Keep speech ranges across Core ML chunks without keeping per-frame predictions.
-private struct VoiceActivity {
+struct VoiceActivity {
     private var starts: [Int?]
     private var ranges: [[Range<Int>]]
     private var frame = 0
@@ -73,8 +98,11 @@ private struct VoiceActivity {
         ranges = Array(repeating: [], count: voices)
     }
 
-    mutating func add(_ probabilities: [Float]) {
+    mutating func add(_ probabilities: [Float]) throws {
         let voices = starts.count
+        guard probabilities.count.isMultiple(of: voices), probabilities.allSatisfy(\.isFinite) else {
+            throw NemotronSpans.Failure.untrusted
+        }
         for start in stride(from: 0, to: probabilities.count - voices + 1, by: voices) {
             for voice in starts.indices {
                 if probabilities[start + voice] > 0.5 {
@@ -88,12 +116,12 @@ private struct VoiceActivity {
         }
     }
 
-    mutating func finish(durationMs: Int) -> [Span] {
+    mutating func finish(durationMs: Int) throws -> [Span] {
         for voice in starts.indices {
             if let first = starts[voice] { ranges[voice].append(first..<frame) }
         }
         // Match the phone's minimum of one second of speech per voice.
-        return ranges
+        let spans = ranges
             .filter { $0.reduce(0) { $0 + $1.count } >= 100 }
             .sorted { $0[0].lowerBound < $1[0].lowerBound }
             .enumerated()
@@ -106,5 +134,10 @@ private struct VoiceActivity {
                 }
             }
             .sorted { $0.startMs < $1.startMs }
+        // A saturated model can merge additional speakers into its last available slots.
+        guard !spans.isEmpty, Set(spans.map(\.voice)).count < starts.count else {
+            throw NemotronSpans.Failure.untrusted
+        }
+        return spans
     }
 }
