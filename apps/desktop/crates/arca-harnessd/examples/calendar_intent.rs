@@ -12,7 +12,7 @@ fn main() {
         let request: Value = serde_json::from_str(&line).unwrap();
         let mut row = json!({"limit_ms":intent::LIMIT.as_millis()});
         let offsets = if let Some(reply) = request["reply"].as_str() {
-            match intent::parse(reply) {
+            match intent::classify(request["text"].as_str().unwrap(), reply) {
                 Ok(range) => range,
                 Err(()) => {
                     row["invalid"] = json!(true);

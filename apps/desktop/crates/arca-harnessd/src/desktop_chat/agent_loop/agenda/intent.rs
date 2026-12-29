@@ -41,99 +41,247 @@ fn candidate(text: &str) -> bool {
     }
     let lower = text.to_lowercase();
     let compact: String = lower.split_whitespace().collect();
-    // A date in a weather query, meeting recap or quotation is not a
-    // reason to send the message for a second model call.
-    if [
+    let has = |terms: &[&str]| terms.iter().any(|word| compact.contains(word));
+    let english = |terms: &[&str]| terms.iter().any(|word| lower.contains(word));
+    // Talking about an event (or writing about one) is not looking it up.
+    if has(&[
         "날씨",
         "회의록",
-        "회의에서뭐",
+        "미팅노트",
+        "녹취",
+        "회의에서",
         "번역",
-        "일정한",
+        "할일정리",
+        "한일정리",
         "스케줄링",
         "라고답장",
-    ]
-    .iter()
-    .any(|term| compact.contains(term))
-        || [
-            "weather",
-            "meeting minutes",
-            "what did we say",
-            "translate ",
-            "summarize this email",
-        ]
-        .iter()
-        .any(|term| lower.contains(term))
-    {
+        "만들어",
+        "작성",
+        "써줘",
+        "추천",
+        "준비",
+        "바꿔",
+        "정해줘",
+        "잡아줘",
+        "캘린더앱",
+        "일정표",
+        "회의안건",
+        "기록에서",
+        "방법",
+        "정리한",
+        "하기로했어",
+    ]) || english(&[
+        "weather",
+        "event handler",
+        "event loop",
+        "to prepare",
+        "notes from",
+        "meeting recap",
+        "meeting summary",
+        "how should i ",
+        "meeting minutes",
+        "meeting notes",
+        "transcript",
+        "what did",
+        "translate ",
+        "summarize this email",
+        "draft ",
+        "write ",
+        "prepare ",
+        "schedule a ",
+        "calendar app",
+        "how do i ",
+    ]) {
         return false;
     }
-    if ["시간돼", "한가해"].iter().any(|x| compact.contains(x))
-        && !(text.ends_with(['?', '？'])
-            && ["나", "저", "내시간", "제시간"]
-                .iter()
-                .any(|x| compact.contains(x)))
-    {
-        return false;
-    }
-    [
-        "일정",
-        "스케줄",
-        "캘린더",
-        "약속",
-        "미팅",
-        "회의",
-        "시간",
+
+    let question = text.ends_with(['?', '？']);
+    let korean_request = question
+        || has(&[
+            "알려",
+            "보여",
+            "확인",
+            "봐줘",
+            "봐주세요",
+            "부탁",
+            "읽어",
+            "정리",
+            "요약",
+            "몇시",
+            "몇개",
+            "언제",
+            "누구",
+            "어디",
+            "뭐있",
+            "있나",
+            "있지",
+            "있어",
+            "있니",
+            "얼마나",
+            "목록",
+            "좀",
+        ]);
+    let personal = lower
+        .split_whitespace()
+        .any(|w| matches!(w, "나" | "저" | "내가" | "제가" | "난" | "저는" | "나는"))
+        || has(&["내시간", "제시간", "나시간", "저시간", "나한가", "저한가"]);
+    let dated = has(&[
         "오늘",
         "내일",
         "모레",
         "요일",
+        "오전",
+        "오후",
         "이번주",
         "다음주",
         "주말",
-        "한가",
-        "비어",
-        "바빠",
-        "비는",
-    ]
-    .iter()
-    .any(|w| compact.contains(w))
-        || lower.split(|c: char| !c.is_alphabetic()).any(|w| {
-            matches!(
-                w,
-                "calendar"
-                    | "schedule"
-                    | "agenda"
-                    | "event"
-                    | "events"
-                    | "meeting"
-                    | "meetings"
-                    | "appointment"
-                    | "appointments"
-                    | "call"
-                    | "calls"
-                    | "plans"
-                    | "availability"
-                    | "free"
-                    | "available"
-                    | "booked"
-                    | "busy"
-                    | "today"
-                    | "tomorrow"
-                    | "tonight"
-                    | "morning"
-                    | "afternoon"
-                    | "evening"
-                    | "week"
-                    | "weekend"
-                    | "monday"
-                    | "tuesday"
-                    | "wednesday"
-                    | "thursday"
-                    | "friday"
-                    | "saturday"
-                    | "sunday"
-            )
-        })
-        || lower.contains("my day")
+        "다음",
+        "남은",
+        "잡힌",
+        "첫",
+        "마지막",
+        "가까운",
+        "월",
+        "일에",
+    ]);
+    if korean_request
+        && (has(&[
+            "일정",
+            "스케줄",
+            "캘린더",
+            "약속",
+            "내미팅",
+            "내회의",
+            "잡혀",
+            "잡힌",
+            "빈시간",
+            "비는시간",
+            "시간비",
+            "비는때",
+            "비는날",
+            "시간이비",
+            "누굴만",
+            "누구랑만",
+            "누구만",
+            "누구를만",
+        ]) || ((dated || personal) && has(&["미팅", "회의", "면담", "통화", "뭐있", "뭐가있"]))
+            || (personal
+                && has(&[
+                    "바빠",
+                    "바쁠",
+                    "비어",
+                    "한가",
+                    "시간돼",
+                    "시간있",
+                    "시간될",
+                    "시간이있",
+                    "몇시에끝",
+                    "퇴근",
+                    "뭐하",
+                ])))
+    {
+        return true;
+    }
+
+    let request = question
+        || [
+            "what",
+            "who",
+            "where",
+            "when",
+            "how",
+            "do i ",
+            "have i ",
+            "am i ",
+            "is my ",
+            "any ",
+            "anything ",
+            "check ",
+            "show ",
+            "tell ",
+            "give ",
+            "list ",
+            "find ",
+            "read ",
+            "look ",
+            "walk me ",
+            "summarize ",
+            "please ",
+            "could you ",
+            "can you ",
+        ]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix));
+    if !request {
+        return false;
+    }
+    let own = english(&["my ", " i ", "i'm ", "i’m ", "for me", "me booked"]);
+    let appointment = lower.split(|c: char| !c.is_alphabetic()).any(|word| {
+        matches!(
+            word,
+            "meeting"
+                | "meetings"
+                | "appointment"
+                | "appointments"
+                | "call"
+                | "calls"
+                | "calendar"
+                | "schedule"
+                | "agenda"
+                | "plans"
+                | "events"
+                | "event"
+        )
+    }) || english(&[
+        "my day",
+        "workday",
+        "my plate",
+        "availability",
+        "booked",
+        "next event",
+    ]);
+    let available = english(&[
+        "am i free",
+        "am i busy",
+        "i'm free",
+        "i'm busy",
+        "busy am i",
+        " free ",
+        " free?",
+        " busy ",
+        "tied up",
+        "available",
+        " open",
+        " clear",
+        "gap",
+        "a break",
+        "fit ",
+        "have time",
+        "have room",
+        "have anything",
+        "wrap up",
+        "finish work",
+        "seeing",
+        "lined up",
+        "coming up",
+        "doing ",
+        "look like",
+        "looking like",
+    ]);
+    (own && (appointment
+        || available
+        || (lower.starts_with("what do i have ") && !lower.starts_with("what do i have to "))))
+        || (appointment
+            && (lower.starts_with("any ")
+                || lower.starts_with("anything ")
+                || english(&[
+                    "today's ",
+                    "tomorrow's ",
+                    "next meeting",
+                    "next appointment",
+                    "next call",
+                ])))
+        || english(&["what's on for ", "what’s on for "])
 }
 
 pub enum Plan {
@@ -166,6 +314,43 @@ struct Days {
     read: bool,
     start: i64,
     end: i64,
+}
+
+// A next-event answer may never widen an explicit "today" into a fortnight.
+pub fn classify(text: &str, reply: &str) -> Result<Option<(i64, i64)>, ()> {
+    let range = parse(reply)?;
+    let lower = text.to_lowercase();
+    let compact: String = lower.split_whitespace().collect();
+    if range.is_some()
+        && (lower.contains("today") || lower.contains("오늘"))
+        && [
+            "nextmeeting",
+            "nextcall",
+            "nextappointment",
+            "nextevent",
+            "다음회의",
+            "다음미팅",
+            "다음약속",
+            "다음일정",
+        ]
+        .iter()
+        .any(|term| compact.contains(term))
+        && ![
+            "tomorrow",
+            "week",
+            "days",
+            "내일",
+            "모레",
+            "주간",
+            "일부터",
+            "오늘부터",
+        ]
+        .iter()
+        .any(|term| lower.contains(term))
+    {
+        return Ok(Some((0, 0)));
+    }
+    Ok(range)
 }
 
 pub fn parse(reply: &str) -> Result<Option<(i64, i64)>, ()> {

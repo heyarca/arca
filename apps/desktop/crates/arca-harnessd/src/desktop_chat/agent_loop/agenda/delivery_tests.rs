@@ -1,0 +1,143 @@
+use super::super::fixture::{Fixture, codex, until};
+use crate::desktop_chat::{App, Failure, idle, turns};
+use axum::{
+    Json,
+    extract::{Path, State},
+    response::Response,
+};
+use serde_json::json;
+
+async fn send(
+    s: App,
+    main: String,
+    mid: String,
+    phone: bool,
+    text: &str,
+) -> Result<Response, Failure> {
+    let body = json!({"text":text, "messageId":mid,"selection":{"provider":"codex","model":"gpt-6.2-sol"}});
+    turns::send(
+        State(s),
+        Path(main),
+        phone.then_some(axum::Extension(idle::FromPhone)),
+        Json(serde_json::from_value(body).unwrap()),
+    )
+    .await
+}
+
+const QUESTION: &str = "내일 오후 회의 있어?";
+type Sending = tokio::task::JoinHandle<Result<Response, Failure>>;
+async fn waiting() -> (Fixture, String, String, Sending) {
+    let f = Fixture::new(json!([codex()]));
+    let main = f.main("codex").await;
+    f.rules(json!([
+        {"via":"call","when":"Classify only","hold":"release","reply":r#"{"read":true,"start":1,"end":1}"#},
+        {"via":"thread","when":QUESTION,"reply":"Checking."},
+        {"via":"thread","when":"Thanks","reply":"Welcome."}
+    ]));
+    let mid = uuid::Uuid::new_v4().to_string();
+    let first = tokio::spawn(send(
+        f.s.clone(),
+        main.clone(),
+        mid.clone(),
+        false,
+        QUESTION,
+    ));
+    until("the classifier to be waiting", || {
+        f.requests("orchestration.toollessTurn")
+            .iter()
+            .any(|r| r["text"].as_str().unwrap().starts_with("Classify only"))
+    })
+    .await;
+    assert!(f.commands("message.dispatch").is_empty());
+    (f, main, mid, first)
+}
+
+#[tokio::test]
+async fn closing_the_window_during_classification_stores_exactly_once_even_on_retry() {
+    let (f, main, mid, first) = waiting().await;
+    first.abort();
+    assert!(first.await.unwrap_err().is_cancelled());
+    f.touch("release");
+    f.idle().await;
+    assert_eq!(f.commands("message.dispatch").len(), 1);
+    let f = f.restart().await;
+    assert!(
+        send(f.s.clone(), main.clone(), mid.clone(), false, QUESTION)
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    let view = f.view(&main).await;
+    assert_eq!(
+        view["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["id"] == mid)
+            .count(),
+        1
+    );
+    assert_eq!(f.commands("message.dispatch").len(), 1);
+}
+
+#[tokio::test]
+async fn renderer_reload_reads_the_stored_message_after_the_classifier_finishes() {
+    let (f, main, mid, first) = waiting().await;
+    first.abort();
+    let mut view = Box::pin(f.view(&main));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut view)
+            .await
+            .is_err()
+    );
+    f.touch("release");
+    assert!(
+        view.await["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == mid)
+    );
+    f.idle().await;
+    assert_eq!(f.commands("message.dispatch").len(), 1);
+}
+
+#[tokio::test]
+async fn stop_during_classification_never_dispatches_after_release() {
+    let (f, main, _, first) = waiting().await;
+    assert!(
+        turns::stop(State(f.s.clone()), Path(main))
+            .await
+            .unwrap()
+            .status()
+            .is_success()
+    );
+    assert_eq!(first.await.unwrap().unwrap_err().0, "send cancelled");
+    f.touch("release");
+    f.idle().await;
+    assert!(f.commands("message.dispatch").is_empty());
+}
+
+#[tokio::test]
+async fn neither_desktop_nor_phone_overtakes_a_waiting_message() {
+    for phone in [false, true] {
+        let (f, main, mid, first) = waiting().await;
+        let next = uuid::Uuid::new_v4().to_string();
+        let mut second = Box::pin(send(f.s.clone(), main, next.clone(), phone, "Thanks"));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(150), &mut second)
+                .await
+                .is_err()
+        );
+        assert!(f.commands("message.dispatch").is_empty());
+        f.touch("release");
+        assert!(first.await.unwrap().unwrap().status().is_success());
+        assert!(second.await.unwrap().status().is_success());
+        f.idle().await;
+        let sent = f.commands("message.dispatch");
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0]["messageId"], mid);
+        assert_eq!(sent[1]["messageId"], next);
+    }
+}

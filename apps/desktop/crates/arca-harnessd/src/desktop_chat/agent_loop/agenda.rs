@@ -123,10 +123,9 @@ pub(in crate::desktop_chat) async fn requested(
             let Ok(Some(reply)) = tokio::time::timeout(intent::LIMIT, classify).await else {
                 return failed;
             };
-            match intent::parse(&reply) {
+            match intent::classify(text, &reply) {
                 Ok(Some(days)) => days,
-                Ok(None) => return None,
-                Err(()) => return failed,
+                Ok(None) | Err(()) => return failed,
             }
         }
     };
@@ -292,11 +291,51 @@ pub(in crate::desktop_chat) fn original(
 }
 
 #[cfg(test)]
+mod delivery_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     use super::super::fixture::{Fixture, NOW, codex};
     use serde_json::json;
+
+    #[test]
+    fn ordinary_messages_skip_but_lookups_and_next_meetings_keep_their_scope() {
+        let today = "2027-01-04T09:30:00+09:00[Asia/Seoul]"
+            .parse::<jiff::Zoned>()
+            .unwrap();
+        for text in [
+            "오늘 점심 뭐 먹을까?",
+            "시간 복잡도가 어떻게 돼?",
+            "Fix the event handler bug",
+            "The server is busy",
+            "Is this library free to use?",
+            "시간 돼?",
+            "미팅 노트 템플릿 만들어줘",
+        ] {
+            assert!(
+                matches!(intent::plan(text, &today), intent::Plan::Skip),
+                "{text}"
+            );
+        }
+        let next = r#"{"read":true,"next":true}"#;
+        for text in [
+            "How long until my next meeting today?",
+            "오늘 다음 회의 언제야?",
+        ] {
+            assert!(matches!(intent::plan(text, &today), intent::Plan::Ask(_)));
+            assert_eq!(intent::classify(text, next), Ok(Some((0, 0))));
+            assert_eq!(
+                intent::classify(text, r#"{"read":true,"start":0,"end":13}"#),
+                Ok(Some((0, 0)))
+            );
+        }
+        assert_eq!(
+            intent::classify("How long until my next meeting?", next),
+            Ok(Some((0, 13)))
+        );
+    }
 
     #[test]
     fn strict_local_ranges_reject_unsafe_or_ambiguous_answers() {
@@ -422,6 +461,12 @@ mod tests {
             f.say(&main, text, false).await;
             f.idle().await;
         }
+        assert!(f.commands("message.dispatch").iter().all(|m| {
+            m["text"]
+                .as_str()
+                .unwrap()
+                .contains("say the calendar was not checked and never guess")
+        }));
         assert!(captain::load(&f.s.state).calendar_questions.is_empty());
         assert!(
             f.requests("orchestration.toollessTurn")
@@ -464,7 +509,7 @@ mod tests {
             let sent = f.commands("message.dispatch");
             let raw = sent.last().unwrap()["text"].as_str().unwrap();
             assert!(!captain::has_calendar(raw));
-            assert_eq!(raw.contains("Calendar was not checked"), i != 0);
+            assert!(raw.contains("Calendar was not checked"));
             let view = f.view(&main).await;
             assert!(view["messages"].as_array().unwrap().last().unwrap()["connectKey"].is_null());
         }

@@ -223,7 +223,6 @@ pub(super) async fn send(
     if from_phone && resume {
         return Err(Failure("only on this Mac"));
     }
-    let decline_approvals = from_phone && !input.phone_approves;
     if briefing::is_reserved(&id) {
         return Ok(readonly_thread());
     }
@@ -232,11 +231,44 @@ pub(super) async fn send(
     // From here on the person has the word in the main chat: what Arca was about to say waits.
     let main = agent_loop::is_main(&s.state, &id);
     let person = main.then(|| agent_loop::person_turn(&s.briefing));
+    if main {
+        let order = s.briefing.conversation.sending.clone().lock_owned().await;
+        // The HTTP client can disappear during classification. Finish storage even if it
+        // drops the response. A full daemon shutdown is covered by the composer's draft.
+        return tokio::spawn(send_admitted(
+            s,
+            id,
+            input,
+            from_phone,
+            turn,
+            person,
+            Some(order),
+        ))
+        .await
+        .map_err(|_| Failure("chat send interrupted"))?;
+    }
+    send_admitted(s, id, input, from_phone, turn, person, None).await
+}
+
+async fn send_admitted(
+    s: App,
+    id: String,
+    input: Send,
+    from_phone: bool,
+    turn: idle::Turn,
+    person: Option<agent_loop::PersonTurn>,
+    order: Option<tokio::sync::OwnedMutexGuard<()>>,
+) -> Result<Response> {
+    let main = person.is_some();
+    let resume = input.message_id.starts_with("acace001-");
+    let decline_approvals = from_phone && !input.phone_approves;
     chat_sync::prepare_continuation(&s, &id, input.selection.as_ref()).await?;
     let follow_up = input.dispatch_mode != DispatchMode::StartImmediately;
-    // A follow-up, or a phone message retried after a lost acknowledgement, sent again under the id
-    // it was first sent under is already stored: acknowledge it, never post it twice.
-    if (follow_up || from_phone || resume) && stored(&s.detail(&id).await?, &input.message_id) {
+    // After a lost acknowledgement the same id may arrive from a recovered composer
+    // or the phone. Check under the FIFO before classifying or dispatching it again.
+    if (main || follow_up || from_phone || resume)
+        && stored(&s.detail(&id).await?, &input.message_id)
+    {
         return Ok((StatusCode::ACCEPTED, Json(Value::Null)).into_response());
     }
     #[cfg(target_os = "macos")]
@@ -246,7 +278,18 @@ pub(super) async fn send(
         && input.attachments.is_empty()
         && input.dispatch_mode == DispatchMode::StartImmediately
     {
-        agent_loop::agenda::requested(&s, &id, input.selection.as_ref(), &input.text).await
+        let (cancel, mut stopped) = tokio::sync::oneshot::channel();
+        let checking = &s.briefing.conversation.checking;
+        *checking.lock().unwrap() = Some(cancel);
+        let result = tokio::select! {
+            biased;
+            _ = &mut stopped => return Err(Failure("send cancelled")),
+            result = agent_loop::agenda::requested(&s, &id, input.selection.as_ref(), &input.text) => result,
+        };
+        if checking.lock().unwrap().take().is_none() {
+            return Err(Failure("send cancelled"));
+        }
+        result
     } else {
         None
     };
@@ -260,6 +303,7 @@ pub(super) async fn send(
     }
     let message_id = input.message_id.clone();
     let sent = dispatch(&s, &id, input, question).await;
+    drop(order);
     let (rpc, mut stream, mid) = match (sent, person.is_some()) {
         (Ok(sent), _) => sent,
         (Err(e), false) => return Err(e),
@@ -1892,6 +1936,13 @@ pub(super) fn in_progress(run: &Value) -> bool {
 pub(super) async fn stop(State(s): State<App>, Path(id): Path<String>) -> Result<Response> {
     if briefing::is_reserved(&id) {
         return Ok(readonly_thread());
+    }
+    #[cfg(target_os = "macos")]
+    if agent_loop::is_main(&s.state, &id)
+        && let Some(cancel) = s.briefing.conversation.checking.lock().unwrap().take()
+        && cancel.send(()).is_ok()
+    {
+        return Ok(Json(Value::Null).into_response());
     }
     let p = s.detail(&id).await?;
 

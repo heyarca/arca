@@ -951,6 +951,11 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
         view["messages"] = json!(phone);
         return Ok(Json(view));
     }
+    // A reopening composer reconciles a pending draft with this snapshot. Don't return
+    // the gap between receipt and storage as evidence that the send was lost.
+    if agent_loop::is_main(&s.state, &id) {
+        drop(s.briefing.conversation.sending.lock().await);
+    }
     let p = s.detail(&id).await?;
     let mut view = thread(&p["thread"], &p);
     schedules::decorate(&s.state, std::slice::from_mut(&mut view));

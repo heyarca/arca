@@ -9,7 +9,7 @@ import { MessageAttachments } from "../components/Attachments";
 import { admit, MAX_IMAGE_BYTES, release, type ComposerAttachment } from "../data/attachments";
 import { DROP_FILES_EVENT, NEW_CHAT_FILES_EVENT, noteDraft, takeNewChatFiles } from "../data/sidebarDrafts";
 import { prepareImages } from "../data/imageIntake";
-import { createDrafts, stash } from "../data/promptDrafts";
+import { createDrafts, sendingDraft, stash } from "../data/promptDrafts";
 import { HighlightBar } from "../components/HighlightBar";
 import { billingOf, ModelPicker, rememberMeteredChoice } from "../components/ModelPicker";
 import { ArcaReaction } from "../components/ArcaReaction";
@@ -384,6 +384,28 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
   const loadedThread = useRef<ChatState["detail"]>(null);
   if (chat.detail?.id === chat.selectedId) loadedThread.current = chat.detail;
   const transcriptReady = Boolean(chat.selectedId && chat.detail?.id === chat.selectedId);
+  // Only an authoritative thread read can settle a send interrupted by a restart.
+  // Neither cached history nor optimistic bubbles count as delivery.
+  const recovering = useRef<number | null>(null);
+  useEffect(() => {
+    if (!transcriptReady || streaming || !chat.detail || recovering.current === chat.viewGeneration) return;
+    recovering.current = chat.viewGeneration;
+    const row = sendingDraft.get(draftScope);
+    if (!row) return;
+    if (chat.detail.messages.some(message => message.id === row.id)) {
+      if (draftStore.get(draftScope) === row.text) seedDraft("");
+      sendingDraft.finish(draftScope, row.id);
+      return;
+    }
+    failedDrafts.current.set(JSON.stringify([draftScope, row.text, []]), row.id);
+    const typed = draftStore.get(draftScope);
+    seedDraft(typed && typed !== row.text ? row.text + "\n" + typed : row.text);
+    // Retain the retry id across another restart until they edit or send it.
+    if (typed && typed !== row.text) {
+      draftStore.flush();
+      sendingDraft.finish(draftScope, row.id);
+    }
+  }, [transcriptReady, streaming, chat.detail, chat.viewGeneration, draftScope, draftStore, seedDraft]);
   const renderedThread = chat.saved ?? loadedThread.current;
   const thread: ThreadView | undefined = chat.selectedId && (live.length > 0 || chat.saved) && renderedThread
     ? { id: renderedThread.id, title: renderedThread.title || t("newChat"), main: isMainThread(renderedThread), messages: live }
@@ -530,6 +552,9 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
     }
     const key = JSON.stringify([draftScope, text, files.map(item => item.key)]);
     const messageId = resumeKey ?? failedDrafts.current.get(key) ?? crypto.randomUUID();
+    const protect = picksMain && !followUp && !resumeKey && !files.length;
+    let scope = draftScope;
+    if (protect && !sendingDraft.begin(scope, { id: messageId, text })) return Promise.resolve(false);
     failedDrafts.current.delete(key);
     const sent = new Set(files.map(item => item.key));
     for (const id of sent) reservedFiles.current.add(id);
@@ -538,8 +563,16 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
       let accepted = false;
       const chosen = turnSelection();
       void chat.send(text, chosen, undefined, { followUp, attachments: files, messageId,
-        onCreated: threadId => rememberMeteredChoice(threadId, chosen, owner),
+        onCreated: threadId => {
+          rememberMeteredChoice(threadId, chosen, owner);
+          const next = JSON.stringify([owner, "thread", threadId]);
+          if (protect && sendingDraft.begin(next, { id: messageId, text })) {
+            sendingDraft.finish(scope, messageId);
+            scope = next;
+          }
+        },
         onAccepted: () => {
+          if (protect) sendingDraft.finish(scope, messageId);
           accepted = true;
           if (freshNext && !followUp) setFreshNext(false);
           releaseFiles();
@@ -760,7 +793,14 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
           act={async (askId, action) => { const id = chat.selectedId!; await data.actOnAsk!(id, askId, action); await chat.refresh(id).catch(() => {}); }} /> : null}
         <Composer key={chat.viewGeneration + ":" + (seed?.key ?? 0)} initialDraft={seed?.scope === chat.viewGeneration ? seed.text : draft || draftStore.get(draftScope) || ""}
           history={promptHistory} onStash={text => setStashed(stash.add(text))} onToggleMode={togglePlanMode}
-          onDraftChange={text => { draftStore.set(draftScope, text); noteDraft(chat.selectedId, text); }}
+          onDraftChange={text => {
+            const retry = sendingDraft.get(draftScope);
+            if (retry && retry.text !== text && failedDrafts.current.has(JSON.stringify([draftScope, retry.text, []]))) {
+              sendingDraft.finish(draftScope, retry.id);
+            }
+            draftStore.set(draftScope, text);
+            noteDraft(chat.selectedId, text);
+          }}
           onDetachedDraft={text => {
             const current = draftStore.get(draftScope);
             draftStore.set(draftScope, current ? current + "\n" + text : text);

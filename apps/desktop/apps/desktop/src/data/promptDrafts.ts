@@ -31,6 +31,29 @@ export function createDrafts() {
   };
 }
 
+// Before clearing the composer, keep the original id until a server snapshot can
+// prove delivery. This is a draft, never a queue to replay automatically.
+const SENDING = "arca.sending.";
+export const sendingDraft = {
+  get(scope: string): Stashed | null {
+    try {
+      const row = JSON.parse(read(SENDING + scope) ?? "null");
+      return typeof row?.id === "string" && typeof row.text === "string" ? row : null;
+    } catch { return null; }
+  },
+  begin(scope: string, row: Stashed) {
+    try {
+      localStorage.setItem(SENDING + scope, JSON.stringify(row));
+      // An older debounced copy must not surface alongside an acknowledged message.
+      localStorage.removeItem(PREFIX + scope);
+      return true;
+    } catch { return false; }
+  },
+  finish(scope: string, id: string) {
+    if (this.get(scope)?.id === id) write(SENDING + scope, null);
+  },
+};
+
 export type Stashed = { id: string; text: string };
 export const stash = {
   list(): Stashed[] {

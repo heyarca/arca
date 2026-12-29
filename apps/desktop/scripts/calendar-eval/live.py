@@ -54,13 +54,13 @@ def percentile(rows, fraction):
 
 def run():
     parser = argparse.ArgumentParser()
-    parser.add_argument("split", choices=["tune", "sealed"])
+    parser.add_argument("split", choices=["tune", "sealed", "sealed-v2"])
     parser.add_argument("output", type=Path)
     parser.add_argument("--sample", type=int)
     parser.add_argument("--port", required=True, type=int, help="Local subscription gateway port")
     parser.add_argument("--gateway-token-file", required=True, type=Path)
     args = parser.parse_args()
-    if args.split == "sealed" and args.sample is not None:
+    if args.split.startswith("sealed") and args.sample is not None:
         parser.error("run the complete sealed half only")
     token = args.gateway_token_file.read_text().strip()
     if not token:
@@ -82,7 +82,7 @@ def run():
             if "prompt" in plan:
                 via, reply = ask(plan["prompt"], plan["limit_ms"] / 1000, args.port, token)
                 if via == "model":
-                    answer = query(reply=reply)
+                    answer = query(text=text, reply=reply)
                     if answer.get("invalid"):
                         via = "invalid"
                     plan.update(answer)
@@ -102,6 +102,9 @@ def run():
         exact=sum(r["got"] == r["want"] for r in reads), misses=sum(not r["got"] for r in reads),
         wrong_ranges=sum(bool(r["got"]) and r["got"] != r["want"] for r in reads),
         negatives=len(negatives), false_reads=sum(bool(r["got"]) for r in negatives),
+        ordinary_waited=sum(r["via"] not in ("filter", "shortcut") for r in negatives),
+        ordinary_p50_ms=percentile(negatives,.5), ordinary_p95_ms=percentile(negatives,.95),
+        positive_p50_ms=percentile(reads,.5), positive_p95_ms=percentile(reads,.95),
         routes={v:sum(r["via"]==v for r in rows) for v in sorted({r["via"] for r in rows})},
         p50_ms=percentile(rows,.5), p95_ms=percentile(rows,.95),
         model_p50_ms=percentile(model,.5), model_p95_ms=percentile(model,.95))))

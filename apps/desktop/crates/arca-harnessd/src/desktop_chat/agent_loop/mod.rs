@@ -69,7 +69,13 @@ const ASKED: &str = "morning:ask:";
 /// Who is talking in the main chat. A person's message always goes first: it waits for nothing,
 /// and a message Arca was still writing when it arrived is thrown away.
 #[derive(Default)]
-pub(super) struct Conversation(std::sync::Mutex<Talk>);
+pub(super) struct Conversation {
+    talk: std::sync::Mutex<Talk>,
+    // There is one main thread. Hold the FIFO only through storage, never through a reply.
+    pub(super) sending: Arc<tokio::sync::Mutex<()>>,
+    #[cfg(target_os = "macos")]
+    pub(super) checking: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+}
 
 #[derive(Default)]
 struct Talk {
@@ -83,7 +89,7 @@ struct Talk {
 
 impl Conversation {
     fn talk(&self) -> std::sync::MutexGuard<'_, Talk> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.talk.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// How much the person has said, while none of their turns is going.
