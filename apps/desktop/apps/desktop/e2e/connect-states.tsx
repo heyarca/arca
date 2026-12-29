@@ -61,6 +61,7 @@ if (scene === "card") {
   const ask = ko ? "내일 캘린더에 뭐 있어?" : "What's on my calendar tomorrow?";
   const needs = (ko ? "일정을 보려면 캘린더가 필요해요." : "I need your calendar for that.") + "\n\n```arca-connect\n{\"app\": \"GOOGLECALENDAR\"}\n```";
   const messages: ChatMessage[] = [say("u1", "user", ask), say("a1", "assistant", needs, { connectKey: "acace001-1234-5678-1234-123456789abc" })];
+  if (params.get("stale") === "1") messages.push(say("later", "user", ko ? "이제 다른 질문이 있어요." : "I have another question."));
   const main: ChatThread = { id: "main", title: "Arca", isMain: true, createdAt: at, updatedAt: at, status: "idle", messages };
   saveSpot({ place: "agent", wiki: false, thread: null });
   const data = fixtureData({

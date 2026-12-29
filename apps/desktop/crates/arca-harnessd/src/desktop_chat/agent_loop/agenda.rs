@@ -290,7 +290,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_connected_calendar_brings_its_week_as_information() {
+    async fn a_connected_calendar_brings_the_requested_day_as_information() {
         let (text, _) = asked("내일 일정 뭐 있어?", || {
             CalendarView::Events(vec![
                 event("Pilot review", NOW + 3_600_000, "Juniper Lee"),

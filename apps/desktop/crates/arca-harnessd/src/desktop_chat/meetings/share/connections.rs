@@ -869,7 +869,9 @@ mod tests {
         let c = Arc::new(cloud(&serve(server.clone()).await, true));
         let copy = c.clone();
         let read = tokio::spawn(async move { check(&*copy, true, "GMAIL").await });
-        gate.entered.notified().await;
+        tokio::time::timeout(Duration::from_secs(10), gate.entered.notified())
+            .await
+            .expect("request did not reach the test server");
         let cached = c.lease("GMAIL").unwrap();
         c.disconnect("GMAIL").await.unwrap();
         gate.release.notify_one();
@@ -925,7 +927,9 @@ mod tests {
             copy.upload("GMAIL", "GMAIL_SEND_EMAIL", copy.stamp().unwrap(), &file)
                 .await
         });
-        gate.entered.notified().await;
+        tokio::time::timeout(Duration::from_secs(10), gate.entered.notified())
+            .await
+            .expect("request did not reach the test server");
         c.choices.disconnect("GMAIL").unwrap();
         gate.release.notify_one();
         assert_eq!(uploading.await.unwrap().unwrap_err().message, CHANGED);

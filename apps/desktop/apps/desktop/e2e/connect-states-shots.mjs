@@ -2,7 +2,7 @@
 // Captures every state of the connection card (and the chat, Settings and sharing places that use
 // it) in Chrome. Start the fixture server first, from apps/desktop/apps/desktop:
 //   pnpm exec vite --config e2e/memory-write.vite.config.ts   (serves e2e/connect-states.html)
-// Usage: node connect-shots.mjs <out-dir> <playwright-core path>
+// Usage: node connect-states-shots.mjs <out-dir> <playwright-core path>
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
@@ -76,7 +76,7 @@ for (const [theme, lang] of looks) {
 // The chat: Arca asks for the calendar, the person signs in, the request goes on by itself.
 for (const [theme, lang] of looks) {
   for (const width of [1050, 375]) {
-    const page = await open(`${URL}?scene=chat&theme=${theme}&lang=${lang}`, { theme, width, height: 720 });
+    const page = await open(`${URL}?scene=chat&theme=${theme}&lang=${lang}`, { theme, width, height: width === 375 ? 900 : 720 });
     await page.waitForSelector(".connection[data-variant='chat']");
     await snap(`chat-1-asks-for-the-calendar-${theme}-${lang}-${width}`, page, null, width);
     await page.locator(".connection button.primary").first().click();
@@ -88,6 +88,20 @@ for (const [theme, lang] of looks) {
     await page.waitForFunction(() => window.__sent.length === 1);
     await page.waitForTimeout(600);
     await snap(`chat-3-connected-and-the-request-went-on-${theme}-${lang}-${width}`, page, null, width);
+  }
+}
+
+// The Mac source can finish with the keyboard. An older question must stay silent.
+for (const [theme, lang] of looks) {
+  for (const stale of [false, true]) {
+    const page = await open(`${URL}?scene=chat&theme=${theme}&lang=${lang}&stale=${Number(stale)}`, { theme, width: 375, height: 990 });
+    const button = page.locator(".connection button.primary").nth(1);
+    await button.press("Enter");
+    await page.waitForSelector("[data-phase='connected']");
+    if (stale) await page.waitForSelector(".connection-resume button:disabled");
+    else await page.waitForFunction(() => window.__sent.length === 1);
+    await snap(`chat-mac-${stale ? "earlier" : "resumed"}-${theme}-${lang}-375`, page, null, 375);
+    if (await page.evaluate(() => window.__sent.length) !== (stale ? 0 : 1)) throw new Error("Unexpected resume count");
   }
 }
 
