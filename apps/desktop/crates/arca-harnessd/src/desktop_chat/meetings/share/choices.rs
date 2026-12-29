@@ -61,11 +61,11 @@ impl Choices {
         inner.saved = next;
         Ok(())
     }
-    pub fn snapshot<const N: usize>(&self, apps: [&str; N]) -> Checked<[Choice; N]> {
+    pub(super) fn snapshot<const N: usize>(&self, apps: [&str; N]) -> Checked<[Choice; N]> {
         let inner = self.locked()?;
         Ok(apps.map(|app| inner.saved.get(app).cloned().unwrap_or_default()))
     }
-    pub fn choice(&self, app: &str) -> Checked<Option<Choice>> {
+    pub(super) fn choice(&self, app: &str) -> Checked<Option<Choice>> {
         Ok(self.locked()?.saved.get(app).cloned())
     }
     pub fn selected(&self, app: &str, candidate: Option<String>) -> Option<String> {

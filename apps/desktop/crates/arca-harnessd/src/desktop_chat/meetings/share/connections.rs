@@ -371,10 +371,7 @@ pub(super) async fn calendar_readable(c: &dyn Connections, start: i64, end: i64)
         match read {
             Ok(Ok(events)) if choices.commit(&lease).is_ok() => local = Some(events),
             Ok(Err(arca_connectors::ReadError::NotAuthorized))
-                if choices.choice(MAC).ok() == Some(None) =>
-            {
-                ()
-            }
+                if choices.choice(MAC).ok() == Some(None) => {}
             _ => failed = true,
         }
     }
