@@ -35,6 +35,12 @@ final class NotchModel: ObservableObject {
     /// The 📸 button's result, shown for a moment.
     @Published var snapshotFlash: Bool?
     weak var meeting: MeetingAgent?
+    /// "Send these notes?": the one-click popup and what it is doing.
+    @Published var offer = OfferFlow()
+    /// Every email address, not just the first two.
+    @Published var offerShowAll = false
+    @Published var offerHeight: CGFloat = 150
+    weak var offers: OfferAgent?
     /// Escape in the message field.
     var onEscape: (() -> Void)?
     weak var poller: Poller?
@@ -72,7 +78,7 @@ final class NotchModel: ObservableObject {
         } else {
             recordingStart = nil
         }
-        if next.capture != nil { recordRequested = false }
+        if next.capture != nil { recordRequested = false; offers?.recordingStarted() }
         if next != previous { snap = next }
     }
 
@@ -135,6 +141,7 @@ final class NotchModel: ObservableObject {
     var shapeSize: CGSize {
         if dropping { return CGSize(width: max(bandWidth, 300), height: bandHeight + 64) }
         if meetingPrompt != nil, !expanded { return CGSize(width: max(bandWidth, 360), height: bandHeight + 86) }
+        if offer.visible, !expanded { return CGSize(width: max(bandWidth, 400), height: bandHeight + offerHeight) }
         if expanded { return CGSize(width: openWidth, height: bandHeight + panelHeight) }
         return CGSize(width: bandWidth, height: bandHeight)
     }

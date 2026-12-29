@@ -24,8 +24,10 @@ final class Daemon: @unchecked Sendable {
         sends = URLSession(configuration: slow)
     }
 
-    /// nil when the daemon is unreachable; otherwise the HTTP status and body.
-    func call(_ method: String, _ path: String, body: Data? = nil) async -> (status: Int, data: Data)? {
+    /// nil when the daemon is unreachable; otherwise the HTTP status and body. `slow` waits up to a
+    /// minute for the answer: a send to several people takes that long, and giving up early would
+    /// only leave the person unsure whether it left.
+    func call(_ method: String, _ path: String, body: Data? = nil, slow: Bool = false) async -> (status: Int, data: Data)? {
         guard let url = URL(string: base + path) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = method
@@ -35,7 +37,8 @@ final class Daemon: @unchecked Sendable {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        guard let (data, response) = try? await session.data(for: request),
+        if slow { request.timeoutInterval = 60 }
+        guard let (data, response) = try? await (slow ? sends : session).data(for: request),
               let http = response as? HTTPURLResponse else { return nil }
         return (http.statusCode, data)
     }
@@ -86,6 +89,8 @@ final class Poller {
     private var capture: Capture?
     private var captureAt = Date.distantPast
     private var recentAt = Date.distantPast
+    /// When a recording was last seen running: the notes of a meeting that just ended follow soon.
+    private var lastCaptureAt = Date.distantPast
     private var share: (id: String, state: ShareState?, at: Date)?
     /// The approve-to-send route ships with the share feature; an older daemon answers 404.
     private var shareMissingAt = Date.distantPast
@@ -144,6 +149,25 @@ final class Poller {
             captureAt = now
             let result = await daemon.call("POST", "/v3/meetings/capture/status", body: Data("{}".utf8))
             capture = result.flatMap { $0.status == 200 ? try? JSONDecoder().decode(Capture.self, from: $0.data) : nil }
+            if capture?.active == true { lastCaptureAt = now }
+            show(now)
+        }
+        // Meetings first: the thread list can wait for the engine, and a finished meeting must not.
+        // While a recording just ended or notes are being written, the list is read every 4 s so
+        // "회의록 정리 중" and the send popup follow the real state; otherwise every 30 s.
+        let settling = model.snap.notesWorking != nil || now.timeIntervalSince(lastCaptureAt) < 180
+        if urgent || now.timeIntervalSince(recentAt) >= (settling ? 4 : 30) {
+            recentAt = now
+            if let data = await daemon.get("/v3/meetings/recent"), let rows = try? JSONDecoder().decode([MeetingRow].self, from: data) {
+                model.recent = rows
+            }
+            if let candidate = notesCandidate(model.recent, now: now), now.timeIntervalSince(shareMissingAt) > 600 {
+                let result = await daemon.call("GET", "/v3/meetings/\(candidate.id)/share")
+                if result?.status == 404 { shareMissingAt = now }
+                let state = result.flatMap { $0.status == 200 ? try? JSONDecoder().decode(ShareState.self, from: $0.data) : nil }
+                share = (candidate.id, state, now)
+                if state?.awaitingApproval == true { await model.offers?.consider(candidate.id) }
+            }
             show(now)
         }
         if let data = await daemon.get("/v3/chat/threads"), let rows = decodeThreads(data) { threads = rows }
@@ -157,18 +181,6 @@ final class Poller {
             asking[id] = (try? JSONDecoder().decode(ThreadWaits.self, from: data))?.status
         }
         checkedDetails = true
-        if urgent || now.timeIntervalSince(recentAt) >= 30 {
-            recentAt = now
-            if let data = await daemon.get("/v3/meetings/recent"), let rows = try? JSONDecoder().decode([MeetingRow].self, from: data) {
-                model.recent = rows
-            }
-            if let candidate = notesCandidate(model.recent, now: now), now.timeIntervalSince(shareMissingAt) > 600 {
-                let result = await daemon.call("GET", "/v3/meetings/\(candidate.id)/share")
-                if result?.status == 404 { shareMissingAt = now }
-                let state = result.flatMap { $0.status == 200 ? try? JSONDecoder().decode(ShareState.self, from: $0.data) : nil }
-                share = (candidate.id, state, now)
-            }
-        }
         if model.expanded, urgent || now.timeIntervalSince(todosAt) >= 20 {
             todosAt = now
             if let data = await daemon.get("/v3/chat/asks"), let rows = try? JSONDecoder().decode([AskRow].self, from: data) { asks = rows }
@@ -184,7 +196,8 @@ final class Poller {
     private func show(_ now: Date) {
         let candidate = notesCandidate(model.recent, now: now)
         let shareState = candidate != nil && share?.id == candidate?.id ? share?.state : nil
-        model.apply(snapshot(threads: threads, asking: asking, mainId: mainId, capture: capture, notes: candidate, share: shareState, now: now))
+        model.apply(snapshot(threads: threads, asking: asking, mainId: mainId, capture: capture, notes: candidate, share: shareState,
+                             working: notesWorking(model.recent, now: now), now: now))
     }
 
     private func showTodos(_ now: Date) {

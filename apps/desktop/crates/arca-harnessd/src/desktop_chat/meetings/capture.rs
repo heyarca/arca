@@ -344,6 +344,8 @@ async fn save(
         choice.date = day;
     }
     s.enqueue(id, choice, stopped_at, window, approval, labels)?;
+    // The first announce came before the row existed; this one lets the notch show "writing up" now.
+    announce();
     Ok(Json(json!(id)))
 }
 

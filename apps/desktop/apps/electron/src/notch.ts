@@ -99,6 +99,8 @@ export type NotchOptions = {
   color?: string | null;
   /** "Ask when a meeting starts"; the helper treats a missing value as on. */
   askMeetings?: boolean;
+  /** "Send these notes?" after a meeting; follows the notifications setting. A missing value is on. */
+  offerSend?: boolean;
   onMessage: (message: NotchMessage) => void;
   log: (line: string) => void;
 };
@@ -114,6 +116,7 @@ export type NotchControl = {
   /** What came of a click on Record: null when it records, otherwise why not. */
   recordAnswered(refusal: RecordingRefusal | null): void;
   setAskMeetings(on: boolean): void;
+  setOfferSend(on: boolean): void;
   stop(graceMs?: number): Promise<void>;
   readonly child: ChildProcess;
 };
@@ -131,7 +134,7 @@ export function startNotch(options: NotchOptions): NotchControl {
   });
   if (child.stderr) createInterface({ input: child.stderr }).on("line", (line) => options.log(`notch: ${line}`));
   write({ type: "config", port: options.target.port, bearer: options.bearer, art: options.art, language: options.language, ...(options.color ? { color: options.color } : {}),
-    ...(options.askMeetings === false ? { askMeetings: false } : {}) });
+    ...(options.askMeetings === false ? { askMeetings: false } : {}), ...(options.offerSend === false ? { offerSend: false } : {}) });
   return {
     child,
     refresh: () => write({ type: "refresh" }),
@@ -141,6 +144,7 @@ export function startNotch(options: NotchOptions): NotchControl {
     setTalk: (phase) => write({ type: "talk", phase }),
     recordAnswered: (refusal) => write({ type: "record-answered", refusal }),
     setAskMeetings: (on) => write({ type: "ask-meetings", value: on }),
+    setOfferSend: (on) => write({ type: "offer-send", value: on }),
     async stop(graceMs = 2000) {
       if (child.exitCode !== null || child.signalCode !== null) return;
       const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));

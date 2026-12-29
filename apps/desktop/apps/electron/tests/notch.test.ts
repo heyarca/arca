@@ -38,9 +38,10 @@ describe("the notch helper", () => {
     control.setTalk("listening");
     control.recordAnswered("microphoneBusy");
     control.setAskMeetings(false);
+    control.setOfferSend(false);
     const seen = () => readFileSync(join(dir, "seen.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    await until(() => seen().length === 9);
-    const [launch, config, refresh, language, main, noMain, talk, failed, ask] = seen();
+    await until(() => seen().length === 10);
+    const [launch, config, refresh, language, main, noMain, talk, failed, ask, offer] = seen();
     expect(launch).toEqual({ argv: [], leaked: false });
     expect(config).toEqual({ type: "config", port: 51234, bearer, art: dir, language: "ko" });
     expect(refresh).toEqual({ type: "refresh" });
@@ -50,6 +51,7 @@ describe("the notch helper", () => {
     expect(talk).toEqual({ type: "talk", phase: "listening" });
     expect(failed).toEqual({ type: "record-answered", refusal: "microphoneBusy" });
     expect(ask).toEqual({ type: "ask-meetings", value: false });
+    expect(offer).toEqual({ type: "offer-send", value: false });
     await control.stop(2000);
     expect(control.child.exitCode).toBe(0);
     // Stopping twice is harmless.
@@ -82,6 +84,22 @@ describe("the notch helper", () => {
     await on.stop(2000);
     // The "Listen" answer arrives as the Record button's own click.
     expect(readNotchMessage('{"type":"record","action":"start"}')).toEqual({ type: "record", action: "start" });
+  });
+
+  it("tells the helper when the send popup is off, and leaves the default (on) unsaid", async () => {
+    dir = mkdtempSync(join(tmpdir(), "arca-notch-"));
+    const off = startNotch({ binary: fixture, art: dir, target: { port: 51234 }, bearer, language: "ko", offerSend: false,
+      onMessage: () => {}, log: () => {} });
+    const seen = () => { try { return readFileSync(join(dir, "seen.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line)); } catch { return []; } };
+    await until(() => seen().length === 2);
+    expect(seen()[1]).toMatchObject({ type: "config", offerSend: false });
+    await off.stop(2000);
+    rmSync(join(dir, "seen.jsonl"));
+    const on = startNotch({ binary: fixture, art: dir, target: { port: 51234 }, bearer, language: "ko", offerSend: true,
+      onMessage: () => {}, log: () => {} });
+    await until(() => seen().length === 2);
+    expect(seen()[1]).not.toHaveProperty("offerSend");
+    await on.stop(2000);
   });
 
   it("sends the saved character color with the config and when it changes, and drops a bad one", async () => {

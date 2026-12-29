@@ -711,6 +711,26 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
                 .layer(DefaultBodyLimit::max(share::MAX_APPROVAL_BYTES)),
         )
         .route(
+            "/v3/meetings/{id}/offer",
+            get(share::offer::read).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/v3/meetings/{id}/offer/shown",
+            post(share::offer::shown).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/v3/meetings/{id}/offer/send",
+            post(share::offer::send).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route(
+            "/v3/meetings/{id}/offer/status",
+            get(share::offer::status).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/v3/meetings/{id}/offer/slack",
+            post(share::offer::slack).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
             "/v3/meetings/capture/snapshot",
             post(snapshots::upload).layer(DefaultBodyLimit::max(snapshots::MAX_BODY)),
         )
@@ -1210,6 +1230,10 @@ mod tests {
         service_with(path, share::Share::new(Arc::new(share::Offline)))
     }
     pub(super) fn service_with(path: &FsPath, share: share::Share) -> MeetingsApp {
+        service_as(path, share, "local")
+    }
+    /// The same service for a signed-in owner: the only kind that can start connecting.
+    pub(super) fn service_as(path: &FsPath, share: share::Share, owner: &str) -> MeetingsApp {
         let memory = Arc::new(
             super::super::brain::Memory::open(
                 &path.join("brain.sqlite3"),
@@ -1220,7 +1244,7 @@ mod tests {
         let chat = Arc::new(Service {
             voice_sessions: Default::default(),
             state: path.to_owned(),
-            owner: "local".into(),
+            owner: owner.into(),
             binary: path.join("unused"),
             git_card_engine: false,
             checkpoint_writes: Default::default(),

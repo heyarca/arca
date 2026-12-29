@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { LocalMeeting, MeetingSharing, ShareState, SharedNotes } from "../data/localMeetings";
-import { MeetingShareCard, SharePreferences } from "../screens/MeetingShare";
+import { MeetingShareCard, SharePreferences, shareSummary } from "../screens/MeetingShare";
 import { catalogs } from "../strings/catalog";
 import { findSelectTrigger, pickOption, selectOptions, selectTrigger } from "./select";
 
@@ -373,4 +373,56 @@ it("picks the default Slack channel and can clear it again", async () => {
   pickOption(labels.meetingShareSlackDefault, labels.meetingShareSlackNone);
   await vi.waitFor(() => expect(prefs.setSettings).toHaveBeenLastCalledWith({ ...settings, slackChannel: null }));
   await vi.waitFor(() => expect(selectTrigger(labels.meetingShareSlackDefault).textContent).toBe(labels.meetingShareSlackNone));
+});
+
+const tEn = ((key: string) => (catalogs.en as Record<string, string>)[key]) as never;
+const promise = (who: string, what: string, due: string | null) =>
+  ({ who, what, beneficiary: null, due, dueSegment: null, segment: 0, receipt: null });
+const withNotes = (notes: Record<string, unknown>) => notes as unknown as NonNullable<LocalMeeting["notes"]>;
+
+// The Rust tests in share/offer.rs hold the same notes and the same expected strings.
+it("builds the same outgoing text the notch popup sends", () => {
+  const notes = withNotes({
+    title: "Review", tldr: "  Release this week.  ", topics: [], decisions: ["We decided to ship."],
+    promises: [promise("Mina", "Send report", "2026-12-04"), promise("Alex", "Book room", null)],
+  });
+  expect(shareSummary(notes, tEn)).toBe(
+    "Release this week.\n\n## Promises\n- Mina · Send report · 2026-12-04\n- Alex · Book room\n\n## What you agreed\n- We decided to ship.");
+});
+
+it("carries the topics when there are no decisions, promises first", () => {
+  const notes = withNotes({
+    title: "Review", tldr: "One sentence.", decisions: [], promises: [promise("Mina", "Send report", null)],
+    topics: [{ title: "Pricing", body: "- Keep the free plan\n- Revisit in March" }, { title: "Hiring", body: "  Two roles open.  " }],
+  });
+  expect(shareSummary(notes, tEn)).toBe(
+    "One sentence.\n\n## Promises\n- Mina · Send report\n\n## Pricing\n- Keep the free plan\n- Revisit in March\n\n## Hiring\nTwo roles open.");
+});
+
+it("leaves long topics out whole and says so, and the person can still edit before sending", () => {
+  const line = "x".repeat(99);
+  const long = Array(40).fill(line).join("\n");
+  const notes = withNotes({
+    title: "Review", tldr: "Short.", decisions: [], promises: [],
+    topics: [{ title: "A", body: long }, { title: "B", body: long }, { title: "C", body: long }, { title: "D", body: "tiny" }],
+  });
+  const text = shareSummary(notes, tEn);
+  expect([...text].length).toBeLessThanOrEqual(10_000);
+  expect(text).toContain("## A\n");
+  expect(text).toContain("## B\n");
+  expect(text).not.toContain("## C");
+  expect(text).not.toContain("tiny");
+  expect(text.endsWith("Shortened: 2 topics are not included here.")).toBe(true);
+  expect(shareSummary(notes, tEn, "ko").endsWith("줄였어요: 주제 2개는 여기에 담지 못했어요.")).toBe(true);
+  expect(shareSummary(withNotes({ ...(notes as object), topics: [{ title: "A", body: long }] }), tEn)).not.toContain("Shortened");
+});
+
+it("shows the topics in the editable text, and sends the edited text", async () => {
+  const approve = vi.fn().mockResolvedValue({});
+  const sharing = api(fresh, approve);
+  render(<MeetingShareCard api={sharing} meeting={{ ...meeting, notes: { ...meeting.notes!, decisions: [], topics: [{ title: "Pricing", body: "- Keep the free plan" }] } }} />);
+  const summary = await screen.findByLabelText<HTMLTextAreaElement>(labels.meetingShareSummary);
+  expect(summary.value).toContain("## Pricing\n- Keep the free plan");
+  fireEvent.change(summary, { target: { value: "Edited by hand" } });
+  expect(summary.value).toBe("Edited by hand");
 });

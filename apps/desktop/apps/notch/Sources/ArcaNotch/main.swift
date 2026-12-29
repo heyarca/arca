@@ -37,6 +37,8 @@ func send(_ message: Outbound) {
     private var art: NSImage?
     private var meeting: MeetingAgent?
     private var askMeetings = true
+    private var offerSend = true
+    private var offers: OfferAgent?
     private let hotKey = SnapshotHotKey()
     private var recordingWatch: AnyCancellable?
 
@@ -47,6 +49,7 @@ func send(_ message: Outbound) {
             korean = config.korean
             color = config.color
             askMeetings = config.askMeetings
+            offerSend = config.offerSend
             build()
             send(.ready)
         case .config:
@@ -72,6 +75,13 @@ func send(_ message: Outbound) {
             askMeetings = on
             meeting?.asking = on
             if !on { panel?.model.meetingPrompt = nil }
+        case .offerSend(let on):
+            offerSend = on
+            offers?.enabled = on
+            if !on { offers?.dismiss() }
+        case .press(let id):
+            // Dev only, for the Studio proof: a control pressed by id, through the call its button makes.
+            if ProcessInfo.processInfo.environment["ARCA_NOTCH_PROOF"] != nil { offers?.press(id) }
         case .snapshot(let path, _, true):
             if talk == nil { toggleTalk() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
@@ -118,6 +128,12 @@ func send(_ message: Outbound) {
         model.meeting = agent
         meeting = agent
         agent.start()
+        offers?.stop()
+        let offering = OfferAgent(daemon: daemon, model: model)
+        offering.enabled = offerSend
+        offering.inCall = { [weak agent] in agent?.inCall ?? false }
+        model.offers = offering
+        offers = offering
         hotKey.onPress = { [weak agent] in agent?.snapshotNow() }
         recordingWatch = model.$snap.map { $0.capture?.phase == "recording" }.removeDuplicates()
             .sink { [weak self] on in self?.hotKey.set(on) }

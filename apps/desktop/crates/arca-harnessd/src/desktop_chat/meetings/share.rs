@@ -8,6 +8,8 @@ use axum::extract::Extension;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
+pub(super) mod offer;
+
 const COMPOSIO: &str = "https://backend.composio.dev/api/v3";
 /// Arca's server-side connector proxy: it picks the account from the device sign-in.
 const ARCA_CLOUD: &str = "https://arca-the-zone-bio.vercel.app/api/arca/cloud/composio";
@@ -1391,8 +1393,14 @@ pub(super) async fn state(
     State(s): State<MeetingsApp>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
+    state_json(&s, id).await.map(Json)
+}
+
+/// The card's state as JSON. The send popup reads the same thing, so it can never offer
+/// recipients the card would not have preselected.
+async fn state_json(s: &MeetingsApp, id: Uuid) -> Result<Value> {
     let m = s.get(id)?;
-    let mut shared = load(&s, id)?;
+    let mut shared = load(s, id)?;
     // Nothing is sending while the lock is free: a claim without a result was cut off.
     if let (Ok(_idle), Some(sh)) = (s.share.lock.try_lock(), shared.as_mut()) {
         for d in sh.emails.iter_mut().chain(sh.slack.as_mut()) {
@@ -1402,7 +1410,7 @@ pub(super) async fn state(
         }
     }
     if let Some(elsewhere) = foreign_claim(&m, shared.as_ref()).or_else(|| {
-        if !sync::locally_authored_for_sharing(&s, &m) {
+        if !sync::locally_authored_for_sharing(s, &m) {
             Some(json!({"status":"remote"}))
         } else {
             m.relay
@@ -1411,23 +1419,23 @@ pub(super) async fn state(
                 .map(|_| json!({"status":"upgrade"}))
         }
     }) {
-        return Ok(Json(
+        return Ok(
             json!({"elsewhere":elsewhere,"recipients":[],"autoSend":false,
             "gmail":false,"slack":false,"canConnect":false}),
-        ));
+        );
     }
-    let tools = s.share.fresh(&s).await;
+    let tools = s.share.fresh(s).await;
     let gmail = tools.connected("GMAIL");
     let slack = tools.connected("SLACK");
     let (settings, channel) = if shared.is_none() && slack {
-        checked_settings(&s).await?
+        checked_settings(s).await?
     } else {
-        (load_settings(&s)?, None)
+        (load_settings(s)?, None)
     };
     let mut recipients = vec![];
     let mut suggestion = None;
     if shared.is_none() && gmail {
-        let me = s.share.owner(&s).await;
+        let me = s.share.owner(s).await;
         recipients.extend(me.clone());
         if settings.recipients == Rule::Attendees {
             let (start, end) = m.recording_window.map_or_else(
@@ -1458,7 +1466,7 @@ pub(super) async fn state(
             });
         }
     }
-    Ok(Json(json!({
+    Ok(json!({
         "shared": shared,
         "recipients": normalized(recipients),
         "suggestion": suggestion,
@@ -1468,7 +1476,7 @@ pub(super) async fn state(
         "slack": slack,
         // Only a signed-in account can start a connection (through the server).
         "canConnect": s.chat.owner != "local",
-    })))
+    }))
 }
 
 #[derive(Deserialize)]
@@ -1504,6 +1512,21 @@ pub(super) async fn approve(
     Path(id): Path<Uuid>,
     Json(a): Json<Approval>,
 ) -> Result<Json<Value>> {
+    let shared = approve_now(&s, id, a, false).await?;
+    shared
+        .map(Json)
+        .ok_or(Failure("meeting was already shared"))
+}
+
+/// `first_only` is for the one-click popup: it refuses (None) once any share record exists,
+/// checked under the same lock as the send, so a click on the card or a second click on the
+/// popup can never send a second time.
+async fn approve_now(
+    s: &MeetingsApp,
+    id: Uuid,
+    a: Approval,
+    first_only: bool,
+) -> Result<Option<Value>> {
     let m = s.get(id)?;
     if m.phase != Phase::Complete || m.notes.is_none() {
         return Err(Failure("meeting notes are not ready"));
@@ -1537,7 +1560,11 @@ pub(super) async fn approve(
     if m.phase != Phase::Complete || m.notes.is_none() {
         return Err(Failure("meeting notes are not ready"));
     }
-    let mut shared = load(&s, id)?.unwrap_or_default();
+    let existing = load(s, id)?;
+    if first_only && existing.is_some() {
+        return Ok(None);
+    }
+    let mut shared = existing.unwrap_or_default();
     if foreign_claim(&m, Some(&shared)).is_some() {
         return Err(Failure(
             "meeting sharing needs reconciliation on the source device",
@@ -1548,7 +1575,7 @@ pub(super) async fn approve(
             "reconnect an updated iPhone before sharing this meeting",
         ));
     }
-    if !sync::locally_authored_for_sharing(&s, &m) {
+    if !sync::locally_authored_for_sharing(s, &m) {
         return Err(Failure(
             "approve and send on the device that created this meeting",
         ));
@@ -1603,9 +1630,9 @@ pub(super) async fn approve(
             }
         }
     }
-    save_share(&s, id, &shared).await?;
+    save_share(s, id, &shared).await?;
     if !a.send || queue.is_empty() {
-        return Ok(Json(json!(shared)));
+        return Ok(Some(json!(shared)));
     }
     // Save the claim before any external request. The library projects this ledger even
     // when the meeting has never been edited by a phone.
@@ -1616,7 +1643,7 @@ pub(super) async fn approve(
             .to_string(),
     };
     shared.claimed_at = Some(claimed_at);
-    save_share(&s, id, &shared).await?;
+    save_share(s, id, &shared).await?;
     let body = html(&shared.subject, &shared.summary, m.created_at);
     let text = format!("**{}**\n\n{}", shared.subject, shared.summary);
     // The PDF is uploaded once for every email in this click. If that fails the emails are not
@@ -1628,7 +1655,7 @@ pub(super) async fn approve(
     {
         match s
             .share
-            .fresh(&s)
+            .fresh(s)
             .await
             .upload("GMAIL", "GMAIL_SEND_EMAIL", file)
             .await
@@ -1650,7 +1677,7 @@ pub(super) async fn approve(
                     .as_ref()
                     .map(|d| d.to.clone())
                     .unwrap_or_default();
-                !slack_targets(&s)
+                !slack_targets(s)
                     .await
                     .is_ok_and(|targets| targets.allows(&to))
             }
@@ -1668,14 +1695,14 @@ pub(super) async fn approve(
             if !already_uncertain {
                 delivery.error = Some("This Slack destination is not allowed".into());
             }
-            save_share(&s, id, &shared).await?;
+            save_share(s, id, &shared).await?;
             continue;
         }
         if let (Some(_), Some(message)) = (target, &upload_failed) {
             if !already_uncertain {
                 delivery.error = Some(message.clone());
             }
-            save_share(&s, id, &shared).await?;
+            save_share(s, id, &shared).await?;
             continue;
         }
         let kind = if target.is_some() { "gmail" } else { "slack" };
@@ -1684,7 +1711,7 @@ pub(super) async fn approve(
         delivery.started_at = Some(now());
         delivery.error = None;
         let to = delivery.to.clone();
-        save_share(&s, id, &shared).await?;
+        save_share(s, id, &shared).await?;
         let result = match target {
             Some(_) => {
                 let mut args = json!({"recipient_email":to,"subject":shared.subject,"body":body,"is_html":true});
@@ -1692,14 +1719,14 @@ pub(super) async fn approve(
                     args["attachment"] = file.clone();
                 }
                 s.share
-                    .fresh(&s)
+                    .fresh(s)
                     .await
                     .tool("GMAIL", "GMAIL_SEND_EMAIL", args)
                     .await
             }
             None => {
                 s.share
-                    .fresh(&s)
+                    .fresh(s)
                     .await
                     .tool(
                         "SLACK",
@@ -1724,9 +1751,9 @@ pub(super) async fn approve(
             Err(e) if e.maybe_sent || already_uncertain => delivery.error = Some(UNKNOWN.into()),
             Err(e) => delivery.error = Some(e.message),
         }
-        save_share(&s, id, &shared).await?;
+        save_share(s, id, &shared).await?;
     }
-    Ok(Json(json!(shared)))
+    Ok(Some(json!(shared)))
 }
 
 /// No connections at all, so tests never reach this Mac's calendar or a real Composio key.
@@ -1755,18 +1782,20 @@ mod tests {
     /// Records sends only. `fail` rejects before anything goes out; `lost`
     /// behaves like a timeout, where the message may have gone out.
     #[derive(Default)]
-    struct Fake {
-        calls: std::sync::Mutex<Vec<(String, Value)>>,
-        fail: std::sync::Mutex<Vec<String>>,
-        lost: std::sync::Mutex<Vec<String>>,
-        events: Vec<arca_connectors::Item>,
-        uploads: std::sync::Mutex<Vec<(String, String, usize)>>,
-        refuse_upload: std::sync::atomic::AtomicBool,
+    pub(super) struct Fake {
+        pub(super) calls: std::sync::Mutex<Vec<(String, Value)>>,
+        pub(super) fail: std::sync::Mutex<Vec<String>>,
+        pub(super) lost: std::sync::Mutex<Vec<String>>,
+        pub(super) events: Vec<arca_connectors::Item>,
+        pub(super) uploads: std::sync::Mutex<Vec<(String, String, usize)>>,
+        pub(super) refuse_upload: std::sync::atomic::AtomicBool,
+        /// Only these toolkits are connected (all of them when unset).
+        pub(super) only: Option<&'static [&'static str]>,
     }
     #[async_trait]
     impl Connections for Fake {
-        fn connected(&self, _: &str) -> bool {
-            true
+        fn connected(&self, toolkit: &str) -> bool {
+            self.only.is_none_or(|only| only.contains(&toolkit))
         }
         async fn tool(
             &self,
@@ -1836,7 +1865,7 @@ mod tests {
                 .collect()
         }
     }
-    fn event(at: i64, end: i64, emails: &[&str]) -> arca_connectors::Item {
+    pub(super) fn event(at: i64, end: i64, emails: &[&str]) -> arca_connectors::Item {
         arca_connectors::Item {
             account: "a".into(),
             id: at.to_string(),
@@ -1861,7 +1890,7 @@ mod tests {
             attachment: None,
         }
     }
-    fn complete(s: &MeetingsApp) -> Meeting {
+    pub(super) fn complete(s: &MeetingsApp) -> Meeting {
         let mut m = fixture(s);
         m.phase = Phase::Complete;
         s.save(&m).unwrap();

@@ -57,6 +57,8 @@ final class MeetingAgent {
     /// The call the person said yes to; its window is the one captured.
     private var accepted: String?
     private var calls: [String] = []
+    /// A meeting app holds the microphone right now.
+    var inCall: Bool { !calls.isEmpty }
     var asking = true
 
     init(daemon: Daemon, model: NotchModel) {

@@ -34,6 +34,10 @@ final class NotchPanel {
         panel.isReleasedWhenClosed = false
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        // Dev only (the Studio proof): draw in one appearance whatever the system is set to.
+        if let name = ProcessInfo.processInfo.environment["ARCA_NOTCH_APPEARANCE"] {
+            panel.appearance = NSAppearance(named: name == "dark" ? .darkAqua : .aqua)
+        }
 
         let root = DropView(frame: NSRect(origin: .zero, size: Self.size))
         root.panel = self
@@ -97,7 +101,7 @@ final class NotchPanel {
         if model.expanded {
             // While a message is being typed the panel stays, wherever the pointer goes.
             if inside || model.typing { closeTimer?.invalidate(); closeTimer = nil } else { scheduleClose() }
-        } else if inside, !model.dropping, model.meetingPrompt == nil {
+        } else if inside, !model.dropping, model.meetingPrompt == nil, !model.offer.visible {
             if openTimer == nil {
                 openTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: false) { [weak self] _ in
                     MainActor.assumeIsolated { self?.setExpanded(true) }

@@ -8,20 +8,43 @@ import { Icon } from "../components/Icon";
 import { Select, SelectItem } from "../components/Select";
 import "../styles/meeting-share.css";
 
-/** The text that goes out, built from the notes; the user edits it before approving. */
-export function shareSummary(notes: NonNullable<LocalMeeting["notes"]>, t: Translate) {
+/** The most characters the outgoing text may have: Slack takes 12 000 in a message and the subject
+ *  line goes above it. The same number is SUMMARY_BUDGET in share/offer.rs. */
+export const SUMMARY_BUDGET = 10_000;
+
+/** The text that goes out, built from the notes; the user edits it before approving. Promises come
+ *  first (what people have to do), then decisions, then every topic with its lines. Topics that do
+ *  not fit the budget are left out whole, never cut in the middle, and the text says so. Held to
+ *  the Rust builder (`summary` in share/offer.rs) by the same fixtures in both test suites. */
+export function shareSummary(notes: NonNullable<LocalMeeting["notes"]>, t: Translate, lang: Language = "en") {
   const parts = [notes.tldr.trim()];
-  if (notes.decisions.length) parts.push(`## ${t("decisions")}\n` + notes.decisions.map((d) => `- ${d}`).join("\n"));
   if (notes.promises.length) {
     parts.push(`## ${t("meetingPromises")}\n` + notes.promises
       .map((p) => `- ${[p.who, p.what, p.due].filter(Boolean).join(" · ")}`).join("\n"));
   }
-  return parts.filter(Boolean).join("\n\n");
+  if (notes.decisions.length) parts.push(`## ${t("decisions")}\n` + notes.decisions.map((d) => `- ${d}`).join("\n"));
+  const kept = parts.filter(Boolean);
+  const topics = notes.topics.flatMap((topic) => {
+    const title = topic.title.trim(), body = topic.body.trim();
+    return title && body ? [`## ${title}\n${body}`] : title ? [`## ${title}`] : body ? [body] : [];
+  });
+  const notice = (n: number) => copy[lang].shortened.replace("{n}", String(n)).replace("{topics}", n === 1 && lang === "en" ? "topic is" : "topics are");
+  const length = () => kept.reduce((sum, part) => sum + [...part].length + 2, 0);
+  for (const [i, topic] of topics.entries()) {
+    const reserve = i + 1 < topics.length ? [...notice(topics.length)].length + 2 : 0;
+    if (length() + [...topic].length + 2 + reserve > SUMMARY_BUDGET + 2) {
+      kept.push(notice(topics.length - i));
+      break;
+    }
+    kept.push(topic);
+  }
+  return kept.join("\n\n");
 }
 
 // This card's newer words. en.json and ko.json are being edited by several slices at once, so these
 // live here; `satisfies` keeps both languages complete. Fold in when quiet.
 const en = {
+  shortened: "Shortened: {n} {topics} not included here.",
   needsCheck: "Needs checking",
   resend: "Send again (may duplicate)",
   resendWarning: "These may already have arrived. Sending again can make a duplicate.",
@@ -81,6 +104,7 @@ const ko: typeof en = {
   pdfAttachedEmail: "이메일마다 첨부돼요.",
   pdfSentWith: "{name} 첨부해서 보냈어요",
   close: "닫기",
+  shortened: "줄였어요: 주제 {n}개는 여기에 담지 못했어요.",
   connect: "연결하기",
   connectGmail: "Gmail 연결하기",
   connectSlack: "Slack 연결하기",
@@ -196,7 +220,7 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
   const [state, setState] = useState<CardState>();
   const [loadFailed, setLoadFailed] = useState(false);
   const [summaryDraft, setSummary] = useState<string>();
-  const summary = summaryDraft ?? (notes ? shareSummary(notes, t) : "");
+  const summary = summaryDraft ?? (notes ? shareSummary(notes, t, lang) : "");
   const [recipients, setRecipients] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [slack, setSlack] = useState<string | null>(null);

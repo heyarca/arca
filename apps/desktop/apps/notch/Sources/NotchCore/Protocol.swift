@@ -14,6 +14,8 @@ public struct LaunchConfig: Equatable, Sendable {
     public var color: String? = nil
     /// "Ask when a meeting starts" (on unless the person turned it off).
     public var askMeetings: Bool = true
+    /// "Offer to send notes when they are ready": follows the notifications setting.
+    public var offerSend: Bool = true
 }
 
 public enum Inbound: Equatable, Sendable {
@@ -35,6 +37,11 @@ public enum Inbound: Equatable, Sendable {
     case recordAnswered(RecordFailure?)
     /// The "ask when a meeting starts" setting changed.
     case askMeetings(Bool)
+    /// The send-offer setting changed.
+    case offerSend(Bool)
+    /// Dev only (honored when ARCA_NOTCH_PROOF is set): press the control with this id, through
+    /// the same call its button makes. The Studio proof runs have no Accessibility permission to click.
+    case press(id: String)
 }
 
 /// What the window's voice session is doing (`TalkPhase` in components/talk/session.ts, plus off).
@@ -63,7 +70,8 @@ public func readInbound(_ line: String) -> Inbound? {
               bearer.unicodeScalars.allSatisfy({ $0.value > 0x20 && $0.value < 0x7f }),
               let art = object["art"] as? String, art.hasPrefix("/") else { return nil }
         return .config(LaunchConfig(port: port, bearer: bearer, art: art, korean: (object["language"] as? String) == "ko",
-                                       color: validColor(object["color"]), askMeetings: object["askMeetings"] as? Bool ?? true))
+                                       color: validColor(object["color"]), askMeetings: object["askMeetings"] as? Bool ?? true,
+                                       offerSend: object["offerSend"] as? Bool ?? true))
     case "refresh":
         return .refresh
     case "language":
@@ -88,6 +96,12 @@ public func readInbound(_ line: String) -> Inbound? {
     case "ask-meetings":
         guard let value = object["value"] as? Bool else { return nil }
         return .askMeetings(value)
+    case "offer-send":
+        guard let value = object["value"] as? Bool else { return nil }
+        return .offerSend(value)
+    case "press":
+        guard let id = object["id"] as? String, !id.isEmpty, id.count < 200 else { return nil }
+        return .press(id: id)
     default:
         return nil
     }
