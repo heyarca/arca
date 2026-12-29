@@ -1155,7 +1155,7 @@ async fn process_notes(
     if !saved_transcript || m.phase == Phase::Transcribing {
         let (approval, labels, cache) = match &mut run {
             NotesRun::Captured { approval, capture } => (
-                approval.as_ref(),
+                &**approval,
                 capture.labels.as_slice(),
                 std::mem::take(&mut capture.transcript),
             ),
