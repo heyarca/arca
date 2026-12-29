@@ -2060,5 +2060,6 @@
   "memoryOtherNames": "Other names · {names}",
   "memoryUndoJoin": "Undo join",
   "memoryJoinPromiseConflict": "These people have a promise between them. Their pages are still separate.",
+  "memoryUndoConflict": "The join has changed. Refresh the page and undo the latest join.",
   "memoryJoinSignalConflict": "These people have overlapping relationship records. Their pages are still separate."
 }

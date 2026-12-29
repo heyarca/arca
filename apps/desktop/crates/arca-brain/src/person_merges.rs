@@ -135,6 +135,9 @@ impl BrainStore {
                     ))),
                 };
             }
+            if resolved_to == from_id {
+                return Err(BrainError::Invalid("an entity cannot merge into itself".into()));
+            }
             let existing_target: Option<String> = tx
                 .query_row(
                     "SELECT to_id FROM entity_redirects WHERE from_id = ?1 AND recorded_to IS NULL",
@@ -226,7 +229,7 @@ impl BrainStore {
             }
             for (event, role, shared) in serde_json::from_value::<Vec<(String, String, i64)>>(moves[COLUMNS.len()].clone())? {
                 tx.execute(
-                    "INSERT INTO event_entities SELECT event_id, ?1, role FROM event_entities
+                    "INSERT OR IGNORE INTO event_entities SELECT event_id, ?1, role FROM event_entities
                      WHERE event_id = ?2 AND entity_id = ?3 AND role = ?4",
                     params![from, event, to, role],
                 )?;

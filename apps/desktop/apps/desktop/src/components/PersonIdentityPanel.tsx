@@ -28,7 +28,10 @@ export function PersonIdentityPanel({ id, index, ownerName, load, review, onChan
         setError("");
       }
     }, () => {
-      if (current) setError(t("loadError"));
+      if (current) {
+        setIdentity(null);
+        setError(t("loadError"));
+      }
     });
     return () => { current = false; };
   }, [id, index, load, revision, t]);
@@ -49,7 +52,8 @@ export function PersonIdentityPanel({ id, index, ownerName, load, review, onChan
     } catch (failure) {
       const code = (failure as { code?: string } | null)?.code;
       setError(t(code === "personPromiseConflict" ? "memoryJoinPromiseConflict" :
-        code === "personSignalConflict" ? "memoryJoinSignalConflict" : "loadError"));
+        code === "personSignalConflict" ? "memoryJoinSignalConflict" :
+        code === "personUndoConflict" ? "memoryUndoConflict" : "loadError"));
     } finally {
       setPending(false);
     }
@@ -61,6 +65,8 @@ export function PersonIdentityPanel({ id, index, ownerName, load, review, onChan
     {Boolean(identity?.aliases.length) && <p className="memory-meta">{t("memoryOtherNames").replace("{names}", identity?.aliases.join(", ") ?? "")}</p>}
     {suggestion && !picking && <p>{t("memorySamePersonQuestion").replace("{name}", suggestion.name)}</p>}
     {error && <p role="alert">{error}</p>}
+    {error && !identity && <button type="button" className="button"
+      onClick={() => setRevision((value) => value + 1)}>{t("tryAgain")}</button>}
     <div className="person-identity-actions">
       {suggestion && !picking && <>
         <button type="button" className="button" disabled={pending} onClick={() => void submit({ action: "join", other: suggestion.id })}>{t("memorySamePerson")}</button>
@@ -74,7 +80,7 @@ export function PersonIdentityPanel({ id, index, ownerName, load, review, onChan
           {people.map((entry) => <option key={entry.id} value={entry.id}>{entry.id === index.ownerId ? ownerName || entry.name : entry.name}</option>)}
         </select>
         <button type="button" className="button" disabled={pending || !other} onClick={() => void submit({ action: "join", other })}>{t("memorySamePerson")}</button>
-        <button type="button" className="button" disabled={pending} onClick={() => { setPicking(false); requestAnimationFrame(() => pickButton.current?.focus()); }}>{t("cancel")}</button>
+        <button type="button" className="button" disabled={pending} onClick={() => { setOther(""); setPicking(false); requestAnimationFrame(() => pickButton.current?.focus()); }}>{t("cancel")}</button>
       </> : (people.length > 0 || (index.ownerId && index.ownerId !== id)) && <button ref={pickButton} type="button" className="button" disabled={pending} onClick={() => setPicking(true)}>{t("memoryJoinPerson")}</button>}
       {identity?.undo != null && <button type="button" className="button" disabled={pending} onClick={() => {
         if (identity?.undo != null) void submit({ action: "undo", seq: identity.undo });

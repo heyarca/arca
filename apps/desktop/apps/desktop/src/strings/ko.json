@@ -2060,5 +2060,6 @@
   "memoryOtherNames": "다른 이름 · {names}",
   "memoryUndoJoin": "합치기 취소",
   "memoryJoinPromiseConflict": "두 사람 사이에 약속이 있어 페이지를 합칠 수 없습니다.",
+  "memoryUndoConflict": "합친 기록이 바뀌었습니다. 페이지를 새로고침한 뒤 최근에 합친 기록부터 취소하세요.",
   "memoryJoinSignalConflict": "두 사람의 관계 기록이 겹쳐 페이지를 합칠 수 없습니다."
 }

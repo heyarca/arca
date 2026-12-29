@@ -11,7 +11,7 @@ pub(super) fn owner_names(s: &App) -> Vec<String> {
 }
 
 pub(super) fn full_owner_match(key: &str, owner: &str) -> bool {
-    let owner = person_name_key(owner);
+    let owner = person_name_key(&owner.replace(',', " "));
     let full = owner.contains(' ')
         || (owner.chars().count() >= 3 && owner.chars().all(|c| ('가'..='힣').contains(&c)));
     full && (key == owner || {
@@ -44,6 +44,7 @@ fn reply(result: std::result::Result<Value, BrainError>) -> Response {
             let code = match message.as_str() {
                 "These people have a promise between them." => "personPromiseConflict",
                 "These people have overlapping relationship records." => "personSignalConflict",
+                "This join has changed." => "personUndoConflict",
                 _ => "idempotencyConflict",
             };
             (

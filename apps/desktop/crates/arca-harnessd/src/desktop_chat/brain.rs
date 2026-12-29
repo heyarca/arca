@@ -251,6 +251,7 @@ impl Memory {
         email: Option<&str>,
         observation: Option<(&str, &str, i64)>,
     ) -> std::result::Result<Entity, BrainError> {
+        let email = email.map(str::trim).filter(|value| !value.is_empty());
         let key = arca_brain::person_name_key(name);
         let exact_owner = owners
             .iter()

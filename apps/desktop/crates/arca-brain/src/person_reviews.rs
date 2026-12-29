@@ -110,14 +110,16 @@ impl BrainStore {
             }
             let receipt = self.record_commit_tx(tx, context, commit)?;
             let (key, target) = pair(&a, &b);
-            tx.execute(
+            let changed = tx.execute(
                 "INSERT INTO review_candidates (id, kind, target_id, reason, created_seq, resolved_seq)
                  VALUES (?1, 'same_person', ?2, 'different people', ?3, ?3)
                  ON CONFLICT(id) DO NOTHING",
                 params![key, target, receipt.seq],
             )?;
-            context.touch(&a);
-            context.touch(&b);
+            if changed != 0 {
+                context.touch(&a);
+                context.touch(&b);
+            }
             Ok(())
         })
     }
