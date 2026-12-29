@@ -229,7 +229,7 @@ impl BrainStore {
         // Tables added after schema v3 that need no migration: created when missing.
         conn.execute_batch(crate::notes::NOTES_TABLE)?;
         conn.execute_batch(crate::person_merges::SCHEMA_V1)?;
-        conn.execute_batch(crate::person_merges::LINK_SCHEMA_V1)?;
+        crate::person_views::install(&conn)?;
         Ok(BrainStore {
             conn: Mutex::new(conn),
             subscribers: Mutex::new(Vec::new()),
@@ -280,6 +280,9 @@ impl BrainStore {
         let tx = conn.transaction()?;
         let mut context = TxContext::default();
         let result = body(&tx, &mut context)?;
+        for id in std::mem::take(&mut context.entity_ids) {
+            context.touch(&crate::entities::resolve_redirect_tx(&tx, &id)?);
+        }
         tx.commit()?;
         if let Some(event) = context.into_event() {
             self.publish(event);

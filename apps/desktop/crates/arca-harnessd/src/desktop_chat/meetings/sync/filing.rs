@@ -28,7 +28,7 @@ fn owner_names(s: &Meetings, wire: &Value) -> Result<Vec<String>> {
     let aliases = memory.store.list_aliases(&memory.owner).map_err(ledger)?;
     let mut names: Vec<String> = aliases
         .into_iter()
-        .filter(|alias| alias.valid_to.is_none())
+        .filter(|alias| alias.kind == arca_brain::AliasKind::Name && alias.valid_to.is_none())
         .map(|alias| alias.lookup_key)
         .chain(s.chat.briefing.display_name())
         .chain(s.prefs()?.owner_name)
@@ -216,10 +216,34 @@ pub(super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
     for item in &items {
         let text = item["text"].as_str().unwrap_or_default().trim();
         let assignee = item["assigneeName"].as_str();
+        let attendee = notes::attendee_id(
+            s,
+            m.participants.as_deref().unwrap_or_default(),
+            assignee.unwrap_or_default(),
+        )?;
+        let mine_now = match &attendee {
+            notes::Attendee::Known(person) => person == &s.chat.memory.owner,
+            notes::Attendee::Ambiguous => false,
+            notes::Attendee::Absent => {
+                let name = assignee.unwrap_or_default();
+                let key = normalized(name);
+                let exact = owners
+                    .iter()
+                    .any(|o| crate::desktop_chat::people_identity::full_owner_match(&key, o));
+                s.brain()
+                    .person_is_owner(name, (&s.chat.memory.owner, exact))
+                    .map_err(ledger)?
+                    .unwrap_or_else(|| is_mine(assignee, &owners))
+            }
+        };
         let Some(id) = actions_wire::id(item).filter(|id| {
             let mine = match before.get(id) {
-                Some(filed) => filed.assignee.as_deref() == assignee || is_mine(assignee, &owners),
-                None => (recent || is_ahead(m, item)) && is_mine(assignee, &owners),
+                Some(filed) => {
+                    (matches!(attendee, notes::Attendee::Absent)
+                        && filed.assignee.as_deref() == assignee)
+                        || mine_now
+                }
+                None => (recent || is_ahead(m, item)) && mine_now,
             };
             !text.is_empty() && mine
         }) else {

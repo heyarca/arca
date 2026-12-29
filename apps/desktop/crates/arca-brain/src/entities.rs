@@ -1,10 +1,7 @@
-//! Entities, aliases, and merges. A merge never deletes the merged-away id:
-//! it leaves an open redirect row, moves the connected rows onto the
-//! surviving entity.
+//! People keep their own rows. Reads group them by the open redirects.
 
 use rusqlite::{OptionalExtension, Transaction, params};
 
-use crate::MERGE_MAX_REDIRECT_DEPTH;
 use crate::error::BrainError;
 use crate::model::{Alias, Commit, Entity, EntityKind, NewAlias, WriteOutcome, derived_id};
 use crate::store::{BrainStore, bad_stored};
@@ -53,7 +50,7 @@ pub(crate) fn list_aliases_tx(
     entity_id: &str,
 ) -> Result<Vec<Alias>, BrainError> {
     let statement = format!(
-        "SELECT {ALIAS_COLUMNS} FROM entity_aliases WHERE entity_id = ?1 \
+        "SELECT {ALIAS_COLUMNS} FROM page_aliases WHERE entity_id = ?1 \
          ORDER BY kind, namespace, lookup_key, id"
     );
     let aliases = tx
@@ -68,29 +65,20 @@ pub(crate) fn list_aliases_tx(
 
 /// Follow open redirects to the terminal entity id.
 pub(crate) fn resolve_redirect_tx(tx: &Transaction<'_>, start: &str) -> Result<String, BrainError> {
-    let mut current = start.to_string();
-    for _ in 0..MERGE_MAX_REDIRECT_DEPTH {
-        let target: Option<String> = tx
-            .query_row(
-                "SELECT to_id FROM entity_redirects WHERE from_id = ?1 AND recorded_to IS NULL",
-                params![current],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(BrainError::from)?;
-        match target {
-            None => return Ok(current),
-            Some(next) if next == current => {
-                return Err(BrainError::Internal(format!(
-                    "redirect cycle at entity {current}"
-                )));
-            }
-            Some(next) => current = next,
-        }
+    // Most ids have no redirect. Preserve callers' handling of unknown ids.
+    if !tx
+        .prepare_cached(
+            "SELECT 1 FROM entity_redirects WHERE from_id = ?1 AND recorded_to IS NULL",
+        )?
+        .exists([start])?
+    {
+        return Ok(start.to_owned());
     }
-    Err(BrainError::Internal(format!(
-        "redirect chain from entity {start} exceeds {MERGE_MAX_REDIRECT_DEPTH} steps"
-    )))
+    tx.query_row("SELECT page FROM pages WHERE id = ?1", [start], |row| {
+        row.get(0)
+    })
+    .optional()?
+    .ok_or_else(|| BrainError::Internal(format!("invalid redirect chain from entity {start}")))
 }
 
 /// Keep the entity display name searchable through the FTS index.
@@ -186,7 +174,6 @@ impl BrainStore {
         self.with_tx(|tx, context| {
             let canonical = resolve_redirect_tx(tx, entity_id)?;
             let alias_id = alias_id_for(&canonical);
-            let original_alias_id = alias_id_for(entity_id);
             let entity_id = canonical.as_str();
             if fetch_entity_tx(tx, entity_id)?.is_none() {
                 return Err(BrainError::NotFound(format!("entity {entity_id}")));
@@ -204,9 +191,10 @@ impl BrainStore {
                     )
                     .optional()?
             {
-                return fetch_alias_tx(tx, &id)?
-                    .map(WriteOutcome::existing)
-                    .ok_or_else(|| BrainError::Internal("recorded alias is missing".into()));
+                let mut alias = fetch_alias_tx(tx, &id)?
+                    .ok_or_else(|| BrainError::Internal("recorded alias is missing".into()))?;
+                alias.entity_id = resolve_redirect_tx(tx, &alias.entity_id)?;
+                return Ok(WriteOutcome::existing(alias));
             }
             let remember = |existing: Alias| -> Result<WriteOutcome<Alias>, BrainError> {
                 if !receipt.replayed {
@@ -218,12 +206,6 @@ impl BrainStore {
                 Ok(WriteOutcome::existing(existing))
             };
             if let Some(existing) = fetch_alias_tx(tx, &alias_id)? {
-                return remember(existing);
-            }
-            if original_alias_id != alias_id
-                && let Some(existing) = fetch_alias_tx(tx, &original_alias_id)?
-                && existing.entity_id == entity_id
-            {
                 return remember(existing);
             }
             if receipt.replayed {
@@ -244,10 +226,10 @@ impl BrainStore {
                     .optional()
                     .map_err(BrainError::from)?;
                 match holder {
-                    Some(holder) if holder == entity_id => {
+                    Some(holder) if resolve_redirect_tx(tx, &holder)? == entity_id => {
                         let existing = fetch_alias_by_identity_tx(
                             tx,
-                            entity_id,
+                            &holder,
                             alias.kind.as_str(),
                             &alias.namespace,
                             &alias.lookup_key,
@@ -257,7 +239,10 @@ impl BrainStore {
                                 "verified alias already bound to {entity_id} but its row is missing"
                             ))
                         })?;
-                        return remember(existing);
+                        return remember(Alias {
+                            entity_id: entity_id.to_owned(),
+                            ..existing
+                        });
                     }
                     Some(holder) => {
                         return Err(BrainError::Conflict(format!(
@@ -399,7 +384,38 @@ pub fn person_name_key(name: &str) -> String {
         .to_lowercase()
 }
 
+/// A meeting row keeps its identity through edits and page joins.
+#[derive(Clone, Copy)]
+pub struct MeetingPerson<'a> {
+    pub saved: Option<&'a str>,
+    pub row: &'a str,
+    pub event: &'a str,
+    pub at: i64,
+}
+
+enum PersonMatch {
+    Found(Entity),
+    Ambiguous,
+    Unknown,
+}
+
 impl BrainStore {
+    /// Look up a phone assignment without creating a contact for an action label.
+    pub fn person_is_owner(
+        &self,
+        name: &str,
+        owner: (&str, bool),
+    ) -> Result<Option<bool>, BrainError> {
+        let key = person_name_key(name);
+        self.with_tx(|tx, _| {
+            Ok(match find_person(tx, name, &key, None, owner, None)? {
+                PersonMatch::Found(person) => Some(person.id == owner.0),
+                PersonMatch::Ambiguous => Some(false),
+                PersonMatch::Unknown => None,
+            })
+        })
+    }
+
     /// Resolve both meeting and chat observations through the same identity directory.
     /// Only an existing email binding can match an observation with an email.
     /// When namesakes exist, name-only observations use a name-only page.
@@ -409,7 +425,7 @@ impl BrainStore {
         name: &str,
         email: Option<&str>,
         owner: (&str, bool),
-        observation: Option<(&str, &str, i64)>,
+        observation: Option<MeetingPerson<'_>>,
     ) -> Result<Entity, BrainError> {
         let key = person_name_key(name);
         let email = email
@@ -420,22 +436,28 @@ impl BrainStore {
             return Err(BrainError::Invalid("A person needs a name.".into()));
         }
         self.with_tx(|tx, context| {
-            let entity = if let Some(entity) = find_person(tx, name, &key, email.as_deref(), owner, observation.map(|o| o.0))? {
+            let entity = if let PersonMatch::Found(entity) = find_person(tx, name, &key, email.as_deref(), owner, observation.and_then(|o| o.saved))? {
                 entity
             } else {
                 let id = derived_id("entity", &format!("{}\u{1f}{}", commit.device_id, commit.command_id));
                 create_entity_tx(self, tx, context, commit, EntityKind::Person, name.trim(), id)?.value
             };
-            if let (Some(email), Some((_, source, observed_at))) = (&email, observation) {
-                let alias_id = derived_id("alias", &format!("meeting-email\u{1f}{email}\u{1f}{source}"));
+            if let (Some(email), Some(MeetingPerson {row, event: source, at: observed_at, ..})) = (&email, observation) {
+                if crate::events::event_revoked_tx(tx, source)? {
+                    return Ok(entity);
+                }
+                // Retrying this exact row is not a new observation on the
+                // survivor. A new row, even at the same address, is independent.
+                let alias_id = meeting_alias(row, email, source);
                 let changed = tx.execute(
                     "INSERT INTO entity_aliases (id, entity_id, kind, namespace, lookup_key, verified, valid_from, valid_to, source_event_id)
-                     VALUES (?1, ?2, 'email', 'meeting', ?3, 0, ?4, NULL, ?5) ON CONFLICT(id) DO NOTHING",
+                     VALUES (?1, ?2, 'email', 'meeting', ?3, 0, ?4, NULL, ?5)
+                     ON CONFLICT(id) DO UPDATE SET valid_to = NULL WHERE valid_to IS NOT NULL",
                     params![alias_id, entity.id, email, observed_at, source],
                 )?;
                 // Alias-only writes also advance Memory's sequence and notify subscribers.
                 if changed != 0 {
-                    let alias_commit = Commit::new("person-email", &alias_id, &alias_id);
+                    let alias_commit = alias_change(tx, &alias_id)?;
                     self.record_commit_tx(tx, context, &alias_commit)?;
                     context.touch(&entity.id);
                 }
@@ -443,6 +465,63 @@ impl BrainStore {
             Ok(entity)
         })
     }
+
+    /// Withdraw only evidence supplied by this recording. An identical address
+    /// in another meeting remains independent, including after a join.
+    pub fn retain_meeting_emails(
+        &self,
+        source: &str,
+        roster: &[(&str, &str)],
+    ) -> Result<(), BrainError> {
+        self.with_tx(|tx, context| {
+            let mut stmt = tx.prepare(
+                "SELECT a.id, a.entity_id, a.lookup_key, a.source_event_id FROM entity_aliases a
+                 JOIN events e ON e.id = a.source_event_id JOIN events current ON current.id = ?1
+                 WHERE e.channel = current.channel AND e.source_account = current.source_account
+                 AND e.source_object = current.source_object AND a.namespace = 'meeting'
+                 AND a.kind = 'email' AND a.valid_to IS NULL",
+            )?;
+            let existing = stmt
+                .query_map([source], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            for (id, entity, email, event) in existing {
+                if roster.iter().any(|(row, address)| {
+                    address.trim().eq_ignore_ascii_case(&email)
+                        && meeting_alias(row, &email, &event) == id
+                }) {
+                    continue;
+                }
+                let receipt = self.record_commit_tx(tx, context, &alias_change(tx, &id)?)?;
+                tx.execute(
+                    "UPDATE entity_aliases SET valid_to = max(valid_from+1, ?2) WHERE id = ?1",
+                    params![id, receipt.recorded_at],
+                )?;
+                context.touch(&entity);
+            }
+            Ok(())
+        })
+    }
+}
+
+fn alias_change(tx: &Transaction<'_>, id: &str) -> Result<Commit, BrainError> {
+    let head: i64 = tx.query_row("SELECT coalesce(max(seq), 0) FROM commits", [], |r| {
+        r.get(0)
+    })?;
+    Ok(Commit::new("person-email", format!("{id}/{head}"), id))
+}
+
+fn meeting_alias(row: &str, email: &str, source: &str) -> String {
+    derived_id(
+        "alias",
+        &format!("meeting-email\u{1f}{row}\u{1f}{email}\u{1f}{source}"),
+    )
 }
 
 fn find_person(
@@ -452,109 +531,81 @@ fn find_person(
     email: Option<&str>,
     owner: (&str, bool),
     saved: Option<&str>,
-) -> Result<Option<Entity>, BrainError> {
-    if let Some(email) = email {
-        let ids = active_email_ids(tx, email)?;
-        if let [id] = ids.as_slice()
-            && let Some(entity) = fetch_entity_tx(tx, id)?
-            && entity.kind == EntityKind::Person
-        {
-            return Ok(Some(entity));
-        }
-        return Ok(None);
-    }
-    if owner.1 {
-        return fetch_entity_tx(tx, owner.0);
-    }
+) -> Result<PersonMatch, BrainError> {
     if let Some(saved) = saved.filter(|id| !id.is_empty()) {
         let id = resolve_redirect_tx(tx, saved)?;
         if let Some(entity) = fetch_entity_tx(tx, &id)?
             && entity.kind == EntityKind::Person
         {
-            return Ok(Some(entity));
+            return Ok(PersonMatch::Found(entity));
         }
     }
-    let mut statement = tx.prepare(
-        "SELECT id, kind, display_name, created_seq FROM entities WHERE kind = 'person' ORDER BY created_seq",
-    )?;
-    let mut matches = std::collections::BTreeMap::new();
-    for row in statement.query_map([], entity_from_row)? {
-        let row = row?;
-        if person_name_key(&row.display_name) == key {
-            let id = resolve_redirect_tx(tx, &row.id)?;
-            if row.id != owner.0 {
-                matches.insert(id, row);
-            }
-        }
+    if owner.1 && email.is_none() {
+        return Ok(fetch_entity_tx(tx, owner.0)?.map_or(PersonMatch::Unknown, PersonMatch::Found));
     }
-    let mut aliases = tx.prepare(
-        "SELECT entity_id, lookup_key FROM entity_aliases a WHERE kind = 'name'
-         AND valid_from <= ?1 AND (valid_to IS NULL OR valid_to > ?1)
-         AND NOT EXISTS (SELECT 1 FROM event_revocations r WHERE r.event_id = a.source_event_id)",
+    let mut names = tx.prepare(
+        "SELECT m.page, e.display_name FROM entities e JOIN pages m ON m.id = e.id
+         WHERE e.kind = 'person' AND e.id <> ?1
+         UNION SELECT entity_id, lookup_key FROM page_aliases WHERE kind = 'name'
+            AND valid_from <= ?2 AND (valid_to IS NULL OR valid_to > ?2)",
     )?;
-    for alias in aliases.query_map([crate::store::now_ms()], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    let mut ids = std::collections::BTreeSet::new();
+    for row in names.query_map(params![owner.0, crate::store::now_ms()], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
     })? {
-        let (id, name) = alias?;
-        if person_name_key(&name) == key {
-            let canonical = resolve_redirect_tx(tx, &id)?;
-            if let Some(entity) = fetch_entity_tx(tx, &canonical)?
-                && entity.kind == EntityKind::Person
-            {
-                matches.insert(canonical, entity);
-            }
+        let (id, other) = row?;
+        let compatible = if email.is_some() {
+            crate::person_reviews::compatible_person_names(name, &other)
+        } else {
+            person_name_key(&other) == key
+        };
+        if compatible {
+            ids.insert(id);
         }
     }
-    if matches.len() > 1 {
-        let mut name_only = std::collections::BTreeMap::new();
-        for (id, row) in matches {
-            if active_emails(tx, &id)?.is_empty() {
-                name_only.insert(id, row);
+    if owner.1 {
+        ids.insert(owner.0.to_owned());
+    }
+    let mut matches = Vec::new();
+    let mut plain = Vec::new();
+    for id in ids {
+        let Some(page) = fetch_entity_tx(tx, &id)?.filter(|e| e.kind == EntityKind::Person) else {
+            continue;
+        };
+        let addresses = active_emails(tx, &id)?;
+        if let Some(email) = email {
+            if addresses.iter().any(|address| address == email) {
+                matches.push(page);
             }
+        } else {
+            if id != owner.0 && addresses.is_empty() && person_name_key(&page.display_name) == key {
+                plain.push(page.clone());
+            }
+            matches.push(page);
         }
-        matches = name_only;
     }
-    let exact: Vec<_> = matches
-        .iter()
-        .filter(|(_, row)| row.display_name.trim() == name.trim())
-        .collect();
-    let selected = match (matches.len(), exact.as_slice()) {
-        (1, _) => matches.first_key_value().map(|(id, _)| id),
-        (_, [(id, _)]) => Some(*id),
-        _ => None,
-    };
-    match selected {
-        Some(id) => fetch_entity_tx(tx, id),
-        None => Ok(None),
+    if matches.is_empty() {
+        return Ok(PersonMatch::Unknown);
     }
-}
-
-fn active_email_ids(tx: &Transaction<'_>, email: &str) -> Result<Vec<String>, BrainError> {
-    let raw = tx
-        .prepare(
-            "SELECT DISTINCT entity_id FROM entity_aliases a
-         WHERE kind = 'email' AND lower(lookup_key) = ?1 AND valid_from <= ?2
-           AND (valid_to IS NULL OR valid_to > ?2)
-           AND NOT EXISTS (SELECT 1 FROM event_revocations r WHERE r.event_id = a.source_event_id)",
-        )?
-        .query_map(params![email, crate::store::now_ms()], |row| {
-            row.get::<_, String>(0)
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut ids = raw
-        .iter()
-        .map(|id| resolve_redirect_tx(tx, id))
-        .collect::<Result<Vec<_>, _>>()?;
-    ids.sort();
-    ids.dedup();
-    Ok(ids)
+    if matches.len() == 1 {
+        return Ok(PersonMatch::Found(matches.remove(0)));
+    }
+    // A confirmed alias cannot win against a namesake. Keep ambiguous
+    // observations apart, reusing the oldest identical legacy spelling.
+    let identical = plain
+        .windows(2)
+        .all(|p| p[0].display_name == p[1].display_name);
+    Ok(plain
+        .into_iter()
+        .filter(|p| identical || p.display_name.trim() == name.trim())
+        .min_by_key(|p| p.created_seq)
+        .map_or(PersonMatch::Ambiguous, PersonMatch::Found))
 }
 
 pub(crate) fn active_emails(tx: &Transaction<'_>, entity: &str) -> Result<Vec<String>, BrainError> {
     let mut stmt = tx.prepare(
-        "SELECT lower(lookup_key) FROM entity_aliases a WHERE entity_id = ?1
-         AND kind = 'email' AND valid_from <= ?2 AND (valid_to IS NULL OR valid_to > ?2)
-         AND NOT EXISTS (SELECT 1 FROM event_revocations r WHERE r.event_id = a.source_event_id)",
+        "SELECT lower(lookup_key) FROM page_aliases a WHERE entity_id = ?1
+         AND kind = 'email' AND valid_from <= ?2 AND valid_to IS NULL",
     )?;
     Ok(stmt
         .query_map(params![entity, crate::store::now_ms()], |row| row.get(0))?

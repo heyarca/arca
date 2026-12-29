@@ -1595,3 +1595,88 @@ async fn a_recording_stuck_as_failed_opens_with_its_transcript_and_is_not_rewrit
     assert_eq!(fs::read(&path).unwrap(), before);
     assert!(s.meeting_events.lock().unwrap().is_empty());
 }
+
+#[test]
+fn m3_namesake_in_the_room_keeps_both_sides_of_promises_off_the_owner() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let settings = dir.path().join("meetings");
+    fs::create_dir_all(&settings).unwrap();
+    fs::write(
+        settings.join("preferences.json"),
+        r#"{"ownerName":"Jordan Lee"}"#,
+    )
+    .unwrap();
+    let owner = &s.chat.memory.owner;
+    let names = super::super::super::people_identity::owner_names(&s.chat);
+    assert_eq!(
+        &s.chat
+            .memory
+            .person(&names, "Jordan Lee", None, None)
+            .unwrap()
+            .id,
+        owner
+    );
+    m.participants = Some(
+        serde_json::from_value(json!([
+            {"name":"Jordan Lee","source":"calendar","email":"jordan@other.example"}
+        ]))
+        .unwrap(),
+    );
+    let promises = &mut m.notes.as_mut().unwrap().promises;
+    promises[0].who = "Jordan Lee".into();
+    let mut second = promises[0].clone();
+    second.who = "Alex".into();
+    second.beneficiary = Some("Jordan Lee".into());
+    second.what = "Check the draft".into();
+    promises.push(second);
+    persist(&s, &mut m).unwrap();
+    let attendee = m.participants.unwrap()[0].person_id.clone().unwrap();
+    assert_ne!(&attendee, owner);
+    assert_eq!(s.brain().list_promises(Some(&attendee)).unwrap().len(), 2);
+    assert!(s.brain().list_promises(Some(owner)).unwrap().is_empty());
+}
+
+#[test]
+fn m4_a_new_ambiguous_chat_mention_cannot_replay_the_joined_page() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let memory = &s.chat.memory;
+    let mut m = fixture(&s);
+    let source = recording_event(&s, &m).unwrap().id;
+    let short = memory.person(&[], "Mina", None, None).unwrap();
+    let full = memory
+        .person(
+            &[],
+            "Mina Park",
+            Some("first@example.test"),
+            Some(arca_brain::MeetingPerson {
+                saved: None,
+                row: "a",
+                event: &source,
+                at: m.created_at,
+            }),
+        )
+        .unwrap();
+    s.brain()
+        .merge_entities(&commit("join", "join"), &short.id, &full.id, &source)
+        .unwrap();
+    assert_eq!(memory.person(&[], "Mina", None, None).unwrap(), full);
+    m.participants = Some(
+        serde_json::from_value(json!([
+            {"name":"Mina","source":"calendar","email":"other@example.test"}
+        ]))
+        .unwrap(),
+    );
+    // A different meeting supplies evidence against the confirmed name.
+    m.id = Uuid::new_v4();
+    persist(&s, &mut m).unwrap();
+    let other = m.participants.unwrap()[0].person_id.clone().unwrap();
+    assert_ne!(other, full.id);
+    assert_eq!(s.brain().list_promises(None).unwrap()[0].promisor_id, other);
+    let new = memory.person(&[], "Mina", None, None).unwrap();
+    assert_ne!(new.id, other);
+    assert_ne!(new, full);
+    assert_eq!(memory.person(&[], "Mina", None, None).unwrap(), new);
+}

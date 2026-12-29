@@ -199,7 +199,7 @@ impl BrainStore {
             let person_id = crate::entities::resolve_redirect_tx(tx, person_id)?;
             let rows = tx
                 .prepare(
-                    "SELECT kind, weight, occurred_at FROM relationship_signals
+                    "SELECT kind, weight, occurred_at FROM page_signals
                      WHERE viewer_id = ?1 AND person_id = ?2 AND kind IN ('give','take')
                        AND occurred_at >= ?3 AND occurred_at <= ?4
                      ORDER BY occurred_at, event_id",
@@ -269,7 +269,7 @@ impl BrainStore {
             let person_id = crate::entities::resolve_redirect_tx(tx, person_id)?;
             let occurred: Vec<i64> = tx
                 .prepare(
-                    "SELECT occurred_at FROM relationship_signals
+                    "SELECT occurred_at FROM page_signals
                      WHERE viewer_id = ?1 AND person_id = ?2 AND kind = 'direct_contact'
                        AND occurred_at >= ?3 AND occurred_at <= ?4",
                 )

@@ -38,7 +38,7 @@ pub fn given_name(full: &str) -> Option<&str> {
     .then_some(first)
 }
 
-fn likely(a: &str, b: &str) -> bool {
+pub fn compatible_person_names(a: &str, b: &str) -> bool {
     let a = person_name_key(a);
     let b = person_name_key(b);
     a == b || given_name(&a) == Some(&b) || given_name(&b) == Some(&a)
@@ -65,13 +65,13 @@ impl BrainStore {
                 let related = if person.id == owner {
                     owner_names
                         .iter()
-                        .any(|name| likely(name, &other.display_name))
+                        .any(|name| compatible_person_names(name, &other.display_name))
                 } else if other.id == owner {
                     owner_names
                         .iter()
-                        .any(|name| likely(name, &person.display_name))
+                        .any(|name| compatible_person_names(name, &person.display_name))
                 } else {
-                    likely(&person.display_name, &other.display_name)
+                    compatible_person_names(&person.display_name, &other.display_name)
                 };
                 if related {
                     // Do not suggest two known email identities on a name alone.
@@ -80,14 +80,9 @@ impl BrainStore {
                     if !a.is_empty() && !b.is_empty() && !a.iter().any(|key| b.contains(key)) {
                         continue;
                     }
-                    let (key, _) = pair(&person.id, &other.id);
-                    let dismissed: bool = tx.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM review_candidates
-                        WHERE id = ?1 AND kind = 'same_person' AND resolved_seq IS NOT NULL)",
-                        [key],
-                        |row| row.get(0),
-                    )?;
-                    if !dismissed {
+                    if !crate::person_merges::promise_between(tx, &person.id, &other.id)?
+                        && !dismissed(tx, &person.id, &other.id)?
+                    {
                         return Ok(Some(other));
                     }
                 }
@@ -135,13 +130,9 @@ impl BrainStore {
         self.with_tx(|tx, _| {
             let id = resolve_redirect_tx(tx, id)?;
             let mut stmt = tx.prepare(
-                "WITH RECURSIVE merged(id) AS (
-                   SELECT ?1 UNION
-                   SELECT r.from_id FROM entity_redirects r JOIN merged m ON r.to_id = m.id
-                   WHERE r.recorded_to IS NULL
-                 )
-                 SELECT display_name AS name FROM entities WHERE id IN merged AND id <> ?1
-                 UNION SELECT lookup_key FROM entity_aliases a WHERE entity_id = ?1 AND kind = 'name'
+                "SELECT display_name AS name FROM entities
+                 WHERE id IN (SELECT id FROM pages WHERE page = ?1) AND id <> ?1
+                 UNION SELECT lookup_key FROM page_aliases a WHERE entity_id = ?1 AND kind = 'name'
                    AND valid_from <= ?2 AND (valid_to IS NULL OR valid_to > ?2)
                    AND NOT EXISTS (SELECT 1 FROM event_revocations r WHERE r.event_id = a.source_event_id)
                  ORDER BY name",
@@ -159,10 +150,23 @@ pub(crate) fn latest_person_merge_tx(
     Ok(tx
         .query_row(
             "SELECT recorded_from FROM entity_redirects
-         JOIN person_merge_moves_v1 ON seq = recorded_from
          WHERE to_id = ?1 AND recorded_to IS NULL ORDER BY recorded_from DESC LIMIT 1",
             [id],
             |r| r.get(0),
         )
         .optional()?)
+}
+
+fn dismissed(tx: &rusqlite::Transaction<'_>, a: &str, b: &str) -> Result<bool, BrainError> {
+    let mut pairs =
+        tx.prepare("SELECT x.id, y.id FROM pages x, pages y WHERE x.page = ?1 AND y.page = ?2")?;
+    let mut check = tx.prepare("SELECT 1 FROM review_candidates WHERE id = ?1 AND kind = 'same_person' AND resolved_seq IS NOT NULL")?;
+    for key in pairs.query_map(params![a, b], |r| {
+        Ok(pair(&r.get::<_, String>(0)?, &r.get::<_, String>(1)?).0)
+    })? {
+        if check.exists([key?])? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

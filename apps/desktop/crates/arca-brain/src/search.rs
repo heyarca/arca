@@ -369,13 +369,9 @@ impl BrainStore {
                 let claims: Vec<Claim> = tx
                     .prepare(&format!(
                         "SELECT {CLAIM_COLUMNS} FROM claim_fts
-                         JOIN claims ON claims.id = claim_fts.claim_id
+                         JOIN visible_claims AS claims ON claims.id = claim_fts.claim_id
                          WHERE claim_fts MATCH ?1
-                           AND claims.recorded_to IS NULL
-                           AND NOT EXISTS (
-                             SELECT 1 FROM event_revocations er
-                             WHERE er.event_id = claims.source_event_id
-                           )
+
                          ORDER BY bm25(claim_fts), claims.id
                          LIMIT ?2"
                     ))
@@ -396,7 +392,7 @@ impl BrainStore {
                         "SELECT DISTINCT entities.id AS id, entities.kind AS kind, \
                          entities.display_name AS display_name, entities.created_seq AS created_seq
                          FROM entities
-                         LEFT JOIN entity_aliases
+                         LEFT JOIN page_aliases AS entity_aliases
                            ON entity_aliases.entity_id = entities.id
                           AND entity_aliases.lookup_key LIKE ?1 ESCAPE '\\'
                           AND (entity_aliases.valid_to IS NULL OR entity_aliases.valid_to > ?2)
@@ -423,12 +419,8 @@ impl BrainStore {
                         .collect();
                     values.push(Box::new(SEARCH_LIMIT as i64));
                     let sql = format!(
-                        "SELECT {CLAIM_COLUMNS} FROM claims
-                         WHERE ({conditions}) AND claims.recorded_to IS NULL
-                           AND NOT EXISTS (
-                             SELECT 1 FROM event_revocations er
-                             WHERE er.event_id = claims.source_event_id
-                           )
+                        "SELECT {CLAIM_COLUMNS} FROM visible_claims AS claims
+                         WHERE ({conditions})
                          ORDER BY claims.valid_from DESC, claims.id LIMIT ?{}",
                         terms.len() + 1
                     );

@@ -813,7 +813,7 @@ fn brain_error(_: arca_brain::BrainError) -> Failure {
     Failure("could not save meeting to the local brain")
 }
 
-fn recording_event(s: &MeetingsApp, m: &Meeting) -> Result<arca_brain::Event> {
+fn recording_event(s: &Meetings, m: &Meeting) -> Result<arca_brain::Event> {
     let id = m.id.to_string();
     let digest =
         hash(&serde_json::to_string(&m.segments).map_err(|_| Failure("invalid transcript"))?);
@@ -849,7 +849,7 @@ pub(super) fn participants_topic(brain: &arca_brain::BrainStore, id: Uuid) -> Re
         .map_err(brain_error)
 }
 
-fn link(s: &MeetingsApp, id: Uuid, event: &str, entity: &str) -> Result<()> {
+fn link(s: &Meetings, id: Uuid, event: &str, entity: &str) -> Result<()> {
     s.brain()
         .link_event_entity(
             &commit(&format!("{id}/mentions/{entity}"), entity),
@@ -861,8 +861,8 @@ fn link(s: &MeetingsApp, id: Uuid, event: &str, entity: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn link_participants(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
-    if m.is_swift_import() || m.participants.as_ref().is_none_or(Vec::is_empty) {
+pub(super) fn link_participants(s: &Meetings, m: &mut Meeting) -> Result<()> {
+    if m.is_swift_import() || m.participants.is_none() {
         return Ok(());
     }
     let event = recording_event(s, m)?;
@@ -870,13 +870,47 @@ pub(super) fn link_participants(s: &MeetingsApp, m: &mut Meeting) -> Result<()> 
     resolve_participants(s, m, &event.id, &owners)
 }
 
+pub(super) fn refresh_roster(s: &Meetings, m: &mut Meeting) -> Result<()> {
+    if m.is_swift_import() {
+        return Ok(());
+    }
+    let id = m.id.to_string();
+    if s.brain()
+        .import_events(EventChannel::Recording, "local", Some(&id), false, 1)
+        .map_err(brain_error)?
+        .is_empty()
+    {
+        return Ok(());
+    }
+    link_participants(s, m)
+}
+
 fn resolve_participants(
-    s: &MeetingsApp,
+    s: &Meetings,
     m: &mut Meeting,
     event: &str,
     owners: &[String],
 ) -> Result<()> {
-    for p in m.participants.iter_mut().flatten() {
+    if s.brain().event_is_revoked(event).map_err(brain_error)? {
+        return Ok(());
+    }
+    let rows: Vec<_> = m
+        .participants
+        .iter()
+        .flatten()
+        .map(|p| participants::row_id(m.id, p).to_string())
+        .collect();
+    let roster = m
+        .participants
+        .iter()
+        .flatten()
+        .zip(&rows)
+        .filter_map(|(p, row)| Some((row.as_str(), p.email.as_deref()?)))
+        .collect::<Vec<_>>();
+    s.brain()
+        .retain_meeting_emails(event, &roster)
+        .map_err(brain_error)?;
+    for (p, row) in m.participants.iter_mut().flatten().zip(&rows) {
         let id = s
             .chat
             .memory
@@ -884,11 +918,12 @@ fn resolve_participants(
                 owners,
                 &p.name,
                 p.email.as_deref(),
-                Some((
-                    p.person_id.as_deref().unwrap_or_default(),
+                Some(arca_brain::MeetingPerson {
+                    saved: p.person_id.as_deref(),
+                    row,
                     event,
-                    m.created_at,
-                )),
+                    at: m.created_at,
+                }),
             )
             .map_err(brain_error)?
             .id;
@@ -906,6 +941,34 @@ fn resolve_participants(
     Ok(())
 }
 
+/// An ambiguous roster still rules out automatic assignment to the owner.
+pub(super) enum Attendee {
+    Absent,
+    Ambiguous,
+    Known(String),
+}
+
+pub(super) fn attendee_id(
+    s: &Meetings,
+    participants: &[Participant],
+    name: &str,
+) -> Result<Attendee> {
+    let key = normalized(name);
+    let mut attendees = participants
+        .iter()
+        .filter(|p| normalized(&p.name) == key)
+        .filter_map(|p| p.person_id.as_deref());
+    let Some(id) = attendees.next() else {
+        return Ok(Attendee::Absent);
+    };
+    if attendees.next().is_some() {
+        return Ok(Attendee::Ambiguous);
+    }
+    Ok(Attendee::Known(
+        s.brain().canonical_id(id).map_err(brain_error)?,
+    ))
+}
+
 pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     if m.is_swift_import() {
         return Err(Failure("the imported recording is already saved"));
@@ -916,6 +979,19 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     let owner = &s.chat.memory.owner;
     let owners = super::super::people_identity::owner_names(&s.chat);
     resolve_participants(s, m, &event.id, &owners)?;
+    let participants = m.participants.as_deref().unwrap_or_default();
+    let side = |name: &str| -> Result<String> {
+        match attendee_id(s, participants, name)? {
+            Attendee::Known(id) => Ok(id),
+            Attendee::Ambiguous => participants_topic(brain, m.id),
+            Attendee::Absent => Ok(s
+                .chat
+                .memory
+                .person(&owners, name, None, None)
+                .map_err(brain_error)?
+                .id),
+        }
+    };
     let notes = m.notes.as_mut().ok_or(Failure("missing notes"))?;
     // Promises this meeting already wrote, by commitment key. The ledger is
     // the durable record, so this holds even when the receipt never reached
@@ -959,20 +1035,10 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
                 .value
                 .id
         } else {
-            s.chat
-                .memory
-                .person(&owners, p.who.trim(), None, None)
-                .map_err(brain_error)?
-                .id
+            side(p.who.trim())?
         };
         let named = match p.beneficiary.as_deref().map(str::trim) {
-            Some(name) if !name.is_empty() && !anonymous(name) => Some(
-                s.chat
-                    .memory
-                    .person(&owners, name, None, None)
-                    .map_err(brain_error)?
-                    .id,
-            ),
+            Some(name) if !name.is_empty() && !anonymous(name) => Some(side(name)?),
             _ => None,
         };
         let to = match named.filter(|to| *to != who) {

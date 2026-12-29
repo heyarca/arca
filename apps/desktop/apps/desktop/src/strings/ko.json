@@ -2061,6 +2061,5 @@
   "memoryUndoJoin": "합치기 취소",
   "memoryJoinPromiseConflict": "두 사람 사이에 약속이 있어 페이지를 합칠 수 없어요.",
   "memoryUndoNewerFirst": "최근에 합친 기록부터 취소해 주세요.",
-  "memoryUndoConflict": "합친 기록이 바뀌었어요. 페이지를 새로고침한 뒤 최근에 합친 기록부터 취소해 주세요.",
-  "memoryJoinSignalConflict": "두 사람의 관계 기록이 겹쳐 페이지를 합칠 수 없어요."
+  "memoryUndoConflict": "합친 기록이 바뀌었어요. 페이지를 새로고침한 뒤 최근에 합친 기록부터 취소해 주세요."
 }

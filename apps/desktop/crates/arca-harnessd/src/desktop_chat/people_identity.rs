@@ -43,7 +43,6 @@ fn reply(result: std::result::Result<Value, BrainError>) -> Response {
         Err(BrainError::Conflict(message)) => {
             let code = match message.as_str() {
                 "These people have a promise between them." => "personPromiseConflict",
-                "These people have overlapping relationship records." => "personSignalConflict",
                 "Undo the more recent join first." => "personUndoNewerFirst",
                 "This join has changed." => "personUndoConflict",
                 _ => "idempotencyConflict",

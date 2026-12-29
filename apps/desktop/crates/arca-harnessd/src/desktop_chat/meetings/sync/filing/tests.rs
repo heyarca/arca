@@ -489,3 +489,25 @@ fn a_lone_named_voice_stands_in_only_for_an_unknown_name() {
     write(&s.dir.join("preferences.json"), &known).unwrap();
     assert_eq!(heard(json!([line("김교수")]), json!([])), ["박민성"]);
 }
+
+#[tokio::test]
+async fn m3_phone_namesake_does_not_become_an_owner_commitment() {
+    let (s, _dir) = mac().await;
+    let _ = set_settings(State(s.clone()), Json(json!({"ownerName":"Jordan Lee"})))
+        .await
+        .unwrap();
+    let mut wire = recording(
+        0,
+        &[json!({"id":REPORT,"text":"Send draft","assigneeName":"Jordan Lee"})],
+    );
+    wire["participants"] = json!([{"name":"Jordan Lee","origin":"typed","email":"guest@example.test","emailOrigin":"typed"}]);
+    put(&s, &wire).await;
+    assert!(ledger_rows(&s).is_empty());
+    assert!(
+        s.brain()
+            .list_people()
+            .unwrap()
+            .iter()
+            .any(|p| p.display_name == "Jordan Lee" && p.id != s.chat.memory.owner)
+    );
+}

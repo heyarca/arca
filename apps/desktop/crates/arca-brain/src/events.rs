@@ -312,13 +312,6 @@ impl BrainStore {
                 .optional()
                 .map_err(BrainError::from)?;
             if linked.is_some() {
-                tx.execute(
-                    "INSERT INTO person_merge_link_observations_v1 (entity_id, event_id, role, seq)
-                     SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (
-                        SELECT 1 FROM entity_redirects WHERE to_id = ?1 AND recorded_to IS NULL
-                     ) ON CONFLICT(entity_id, event_id, role) DO UPDATE SET seq = excluded.seq",
-                    params![entity_id, event_id, role.as_str(), receipt.seq],
-                )?;
                 return Ok(WriteOutcome::existing(()));
             }
             tx.execute(

@@ -62,3 +62,17 @@ it("explains that a more recent join must be undone first", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Undo join" }));
   expect((await screen.findByRole("alert")).textContent).toBe("Undo the more recent join first.");
 });
+
+it("coalesces two undo activations before the first render", async () => {
+  let complete!: (result: { id: string }) => void;
+  const review = vi.fn(() => new Promise<{ id: string }>((resolve) => { complete = resolve; }));
+  wiki(review, () => true);
+  const undo = await screen.findByRole("button", { name: "Undo join" });
+  act(() => {
+    undo.click();
+    undo.click();
+  });
+  expect(review).toHaveBeenCalledTimes(1);
+  await act(async () => complete({ id: remy.id }));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
