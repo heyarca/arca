@@ -374,3 +374,19 @@ it("picks the default Slack channel and can clear it again", async () => {
   await vi.waitFor(() => expect(prefs.setSettings).toHaveBeenLastCalledWith({ ...settings, slackChannel: null }));
   await vi.waitFor(() => expect(selectTrigger(labels.meetingShareSlackDefault).textContent).toBe(labels.meetingShareSlackNone));
 });
+
+it("a successful first card read opens recipients and account changes clear every old address", async () => {
+  const sharing = api(fresh);
+  vi.mocked(sharing.state).mockResolvedValueOnce({ ...fresh, gmail: false, recipients: [] }).mockResolvedValue({ ...fresh, sender: "a" });
+  render(<MeetingShareCard api={sharing} meeting={meeting} openLink={async () => undefined} connections={{
+    check: async toolkit => ({ toolkit, canConnect: true, otherAccounts: 0, state: toolkit === "GMAIL" ? "connected" : "notConnected" }),
+    connect: vi.fn(), disconnect: vi.fn(),
+  }} />);
+  await screen.findByRole("button", { name: labels.meetingShareRemove.replace("{email}", "owner@example.com") });
+  vi.mocked(sharing.state).mockResolvedValue({ ...fresh, sender: "b", recipients: ["next@example.com"] });
+  await act(async () => { window.dispatchEvent(new Event("arca-connections")); });
+  await screen.findByRole("button", { name: labels.meetingShareRemove.replace("{email}", "next@example.com") });
+  expect(screen.queryByText("owner@example.com")).toBeNull();
+  expect(screen.queryByText("guest@example.com")).toBeNull();
+  expect(sharing.approve).not.toHaveBeenCalled();
+});

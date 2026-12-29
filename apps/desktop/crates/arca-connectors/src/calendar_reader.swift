@@ -32,6 +32,7 @@ let output: [[String: Any]] = events.map { event in
         "id": event.hasRecurrenceRules ? "\(id)/\(occurrence)" : id,
         "account": event.calendar.calendarIdentifier,
         "title": event.title ?? "",
+        "allDay": event.isAllDay,
         "start": start,
         "end": Int64(event.endDate.timeIntervalSince1970 * 1000),
         "recorder": recorder.map(identity) ?? [:],

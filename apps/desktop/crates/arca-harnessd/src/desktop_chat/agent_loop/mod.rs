@@ -12,7 +12,7 @@
 //!
 //! `docs/agent-loop.md` describes the whole loop, with what the clients show.
 #[cfg(target_os = "macos")]
-mod agenda;
+pub(super) mod agenda;
 mod blocks;
 mod context;
 mod draft;

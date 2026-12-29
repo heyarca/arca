@@ -34,9 +34,9 @@ window.__world = JSON.parse(params.get("world") ?? "{}") as World; window.__open
 const base = (app: AppId): Verdict => ({ toolkit: app, state: "notConnected", otherAccounts: 0, canConnect: true });
 const connections: ConnectionsData = {
   check: async app => { const v = window.__world[app]; if (v === "throw") throw new Error("offline"); if (v === "hang") return new Promise<Verdict>(() => {}); return v ?? base(app); },
-  connect: async () => ({ url: "https://accounts.example/sign-in" }),
+  connect: async () => ({ url: "https://connect.composio.dev/link/test" }),
   disconnect: async () => { window.__world = {}; return { disconnected: true, atProvider: false }; },
-  allowMacCalendar: async () => { window.__world.GOOGLECALENDAR = { ...base("GOOGLECALENDAR"), state: "connected", via: "mac", mac: "fullAccess" }; },
+  allowMacCalendar: async () => { window.__world.MACCALENDAR = { ...base("MACCALENDAR"), state: "connected", via: "mac", mac: "fullAccess" }; },
 };
 const openLink = async (url: string) => { window.__opened.push(url); };
 const root = createRoot(document.getElementById("root")!);
@@ -49,7 +49,7 @@ if (scene === "card") {
 } else if (scene === "share") {
   const meeting: LocalMeeting = { id: "m", createdAt: 0, phase: "complete", provider: null, model: null, segments: [], durationMs: 0, transcriptionMs: 0, notesMs: 0, error: null,
     notes: { title: ko ? "가을 축제 준비 회의" : "Autumn fair planning", tldr: ko ? "무대는 열두 시 전에 준비해요." : "The stage is ready before noon.", topics: [], decisions: [], promises: [] } };
-  const sharing: MeetingSharing = { state: async () => ({ shared: null, recipients: [], slackChannel: null, autoSend: true, gmail: false, slack: false, canConnect: true } as never),
+  const sharing: MeetingSharing = { state: async () => ({ shared: null, recipients: ["juniper@example.com"], slackChannel: null, autoSend: true, gmail: Boolean(window.__world.GMAIL), slack: false, canConnect: true } as never),
     approve: async () => { throw new Error("not here"); }, settings: async () => ({ autoSend: true, recipients: "attendees", slackChannel: null }), setSettings: async s => s,
     slack: async () => ({ connected: false, me: null, channels: [] }) };
   root.render(<AppearanceProvider><LanguageProvider><div style={{ maxWidth: 520, padding: 16 }}>
@@ -60,7 +60,7 @@ if (scene === "card") {
   const say = (id: string, role: ChatMessage["role"], markdown: string, more: Partial<ChatMessage> = {}): ChatMessage => ({ id, role, markdown, createdAt: at, runId: id, ...more });
   const ask = ko ? "내일 캘린더에 뭐 있어?" : "What's on my calendar tomorrow?";
   const needs = (ko ? "일정을 보려면 캘린더가 필요해요." : "I need your calendar for that.") + "\n\n```arca-connect\n{\"app\": \"GOOGLECALENDAR\"}\n```";
-  const messages: ChatMessage[] = [say("u1", "user", ask), say("a1", "assistant", needs)];
+  const messages: ChatMessage[] = [say("u1", "user", ask), say("a1", "assistant", needs, { connectKey: "acace001-1234-5678-1234-123456789abc" })];
   const main: ChatThread = { id: "main", title: "Arca", isMain: true, createdAt: at, updatedAt: at, status: "idle", messages };
   saveSpot({ place: "agent", wiki: false, thread: null });
   const data = fixtureData({

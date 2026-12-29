@@ -216,6 +216,7 @@ export function MeetingShareCard({ api, meeting, pdf, openLink, connections, foc
   /** Bumped when the window regains focus after connecting, so the card reads its state again. */
   const [reload, setReload] = useState(0);
   /** Recipients and the Slack default already offered once: a re-read only adds what is new, so a removed recipient stays removed. */
+  const sender = useRef<string | undefined>(undefined);
   const offered = useRef(new Set<string>());
   const slackOffered = useRef(false);
   /** Replies apply in the order their reads started: a reply older than one already shown is dropped,
@@ -228,6 +229,11 @@ export function MeetingShareCard({ api, meeting, pdf, openLink, connections, foc
       const next: CardState = await api.state(meeting.id);
       if (ticket < shownRead.current) return undefined;
       shownRead.current = ticket;
+      if (sender.current !== next.sender) {
+        sender.current = next.sender;
+        offered.current.clear(); slackOffered.current = false;
+        setRecipients([]); setSlack(null); setTargets(undefined); setDraft(""); setConfirming(false);
+      }
       setState(next);
       setLoadFailed(false);
       // The shown read (not whichever effect started it) offers its new recipients and Slack default, in the same render.
@@ -239,13 +245,19 @@ export function MeetingShareCard({ api, meeting, pdf, openLink, connections, foc
     } catch { if (ticket >= shownRead.current) setLoadFailed(true); return undefined; }
   }, [api, meeting.id]);
   useEffect(() => { void read(); }, [read, reload]);
+  useEffect(() => {
+    const refresh = () => void read();
+    window.addEventListener("focus", refresh);
+    window.addEventListener("arca-connections", refresh);
+    return () => { window.removeEventListener("focus", refresh); window.removeEventListener("arca-connections", refresh); };
+  }, [read]);
   const slackLinked = state?.slack ?? false;
   useEffect(() => {
     if (!slackLinked) return;
     let active = true;
     api.slack().then((value) => { if (active) setTargets(value); }, () => {});
     return () => { active = false; };
-  }, [api, slackLinked]);
+  }, [api, slackLinked, state?.sender, reload]);
   // After the browser step, read the card again on focus and every 3 s for up to 2 minutes,
   // since the link may turn ACTIVE a moment after the person comes back.
   useEffect(() => {
@@ -290,7 +302,7 @@ export function MeetingShareCard({ api, meeting, pdf, openLink, connections, foc
     <p role="alert" className="meeting-share-hint">{words.connectFailed} <button type="button" className="text-button" onClick={() => void connect(connectFailed)}>{words.retry}</button></p>
   );
   const cardFor = (app: "GMAIL" | "SLACK") => connections && openLink
-    ? <ConnectionCard key={app} api={connections} app={app} openLink={openLink} focusApp={focusApp} onConnected={() => setReload((n) => n + 1)} /> : null;
+    ? <ConnectionCard key={app} api={connections} app={app} openLink={openLink} focusApp={focusApp} onReady={() => setReload((n) => n + 1)} /> : null;
   const connectButtons = (primary: boolean) => (<>
     <button type="button" className={primary ? "button primary" : "button"} onClick={() => void connect("GMAIL")}>{words.connectGmail}</button>
     <button type="button" className="button" onClick={() => void connect("SLACK")}>{words.connectSlack}</button>
@@ -347,6 +359,7 @@ export function MeetingShareCard({ api, meeting, pdf, openLink, connections, foc
     const attachment: ShareAttachment | null = send && list.length > 0 && pdfState?.status === "ready"
       ? { name: fileName, data: pdfState.pdf.base64 } : null;
     const body: Approval = {
+      ...(state?.sender ? { sender: state.sender } : {}),
       subject: shared?.subject || notes.title || t("meetingUntitled"),
       summary: shared?.summary || summary, recipients: list, slackChannel: channel, send,
       ...(resendUnknown ? { resendUnknown: true as const } : {}),
@@ -473,7 +486,7 @@ export function MeetingShareCard({ api, meeting, pdf, openLink, connections, foc
       ) : cardFor("GMAIL") ?? (state.canConnect === false ? null : <p className="meeting-share-hint">{t("meetingShareConnectGmail")} <button type="button" className="text-button" onClick={() => void connect("GMAIL")}>{words.connect}</button></p>)}
       {state.slack ? (targets
         ? <SlackPicker targets={targets} value={slack} onChange={setSlack} label="meetingShareSlack" none="meetingShareSlackNone" />
-        : null) : cardFor("SLACK") ?? (state.canConnect === false ? null : <p className="meeting-share-hint">{t("meetingShareConnectSlack")} <button type="button" className="text-button" onClick={() => void connect("SLACK")}>{words.connect}</button></p>)}
+        : <button type="button" className="text-button" onClick={() => setReload(n => n + 1)}>{words.retry}</button>) : cardFor("SLACK") ?? (state.canConnect === false ? null : <p className="meeting-share-hint">{t("meetingShareConnectSlack")} <button type="button" className="text-button" onClick={() => void connect("SLACK")}>{words.connect}</button></p>)}
       {connectError}
       {pdfBlock(state.gmail ? (state.slack && slack !== null ? words.pdfAttached : words.pdfAttachedEmail) : null, sendButton)}
       {sendButton}

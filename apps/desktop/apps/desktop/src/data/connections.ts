@@ -4,11 +4,12 @@
 // after one real read through the link worked. This file only decides what the person sees.
 import { parse } from "@arca/markdown/core";
 
-export type AppId = "GMAIL" | "GOOGLECALENDAR" | "SLACK";
-export const APPS: readonly AppId[] = ["GMAIL", "GOOGLECALENDAR", "SLACK"];
+export type AppId = "GMAIL" | "GOOGLECALENDAR" | "MACCALENDAR" | "SLACK";
+export const APPS: readonly AppId[] = ["GMAIL", "GOOGLECALENDAR", "MACCALENDAR", "SLACK"];
 
 /** Why a card is not simply connected or not connected. Each has its own next step. */
 export type Reason =
+  | "storage"
   | "offline"      // the server could not be asked
   | "signedOut"    // no Arca sign-in on this Mac
   | "declined"     // the permission page ended without access
@@ -34,9 +35,10 @@ export type Verdict = {
 };
 
 export interface ConnectionsData {
-  check(app: AppId): Promise<Verdict>;
+  cancel?(app: AppId, attempt: string): Promise<void>;
+  check(app: AppId, attempt?: string): Promise<Verdict>;
   /** The page to open, or why there is none. */
-  connect(app: AppId): Promise<{ url?: string; reason?: Reason }>;
+  connect(app: AppId, attempt?: string): Promise<{ url?: string; reason?: Reason }>;
   /** This Mac stops using the account at once. `atProvider` is false when the link itself still stands at the provider. */
   disconnect(app: AppId): Promise<{ disconnected: boolean; atProvider?: boolean; reason?: Reason }>;
   /** Asks macOS for this Mac's Calendar, the way for a signed-out Mac to read its calendar. */
@@ -87,7 +89,7 @@ export function step(card: Card, event: Event): Card {
     case "openFailed":
       return { ...card, phase: "failed", reason: event.reason, justConnected: false };
     case "timeout":
-      return card.phase === "waiting" ? { ...card, phase: "failed", reason: "closed", justConnected: false } : card;
+      return card.phase === "waiting" ? { ...card, phase: "failed", reason: card.reason ?? "closed", justConnected: false } : card;
     case "cancel":
     case "removed":
       return { ...card, phase: "notConnected", reason: undefined, account: undefined, via: undefined, justConnected: false };
@@ -102,10 +104,10 @@ export function step(card: Card, event: Event): Card {
           return { ...card, ...base, phase: "attention", reason: verdict.reason, justConnected: false };
         case "failed":
           // A network blip while the browser is open is not the end of the wait.
-          if (waiting && (verdict.reason === "offline" || verdict.reason === "unavailable")) return card;
+          if (waiting && (verdict.reason === "offline" || verdict.reason === "unavailable")) return { ...card, reason: verdict.reason };
           return { ...card, ...base, phase: "failed", reason: verdict.reason, justConnected: false };
         case "notConnected":
-          if (waiting) return card;
+          if (waiting && verdict.reason !== "signedOut") return card;
           return { ...card, ...base, phase: "notConnected", reason: verdict.reason, account: undefined, justConnected: false };
       }
     }
@@ -126,7 +128,7 @@ export function readConnect(source: string, settled = true): { markdown: string;
   if (tail?.kind !== "code" || tail.info !== "arca-connect") return null;
   const markdown = source.slice(0, tail.sourceUtf16.start).trimEnd();
   // Still arriving: the sentence shows, the card waits for the whole block.
-  if (!settled) return { markdown };
+  if (!settled || !source.trimEnd().endsWith("\n" + "```")) return { markdown };
   try {
     const body: unknown = JSON.parse(tail.copyText);
     const app = typeof body === "object" && body !== null && "app" in body ? body.app : undefined;

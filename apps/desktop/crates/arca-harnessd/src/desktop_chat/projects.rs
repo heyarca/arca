@@ -2013,6 +2013,8 @@ mod isolation_tests {
             brain::Memory::open(&state.join("brain.sqlite3"), state.join("memory-thread")).unwrap(),
         );
         Arc::new(Service {
+            #[cfg(target_os = "macos")]
+            share: Default::default(),
             state: state.to_owned(),
             owner: "fixture".into(),
             binary: state.join("unused-engine"),

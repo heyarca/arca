@@ -106,6 +106,8 @@ impl IntoResponse for Failure {
     }
 }
 struct Service {
+    #[cfg(target_os = "macos")]
+    share: std::sync::OnceLock<Arc<meetings::Share>>,
     state: PathBuf,
     owner: String,
     binary: PathBuf,
@@ -210,6 +212,8 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     let memory = Arc::new(memory);
     let briefing = briefing::Briefing::open(&state, memory.clone())?;
     let app = Arc::new(Service {
+        #[cfg(target_os = "macos")]
+        share: Default::default(),
         state: state.clone(),
         owner: uid.0.clone(),
         git_card_engine: git::patched_engine(&binary),
@@ -995,6 +999,25 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
     captain::label_notes(&mut view);
     agent_loop::label_work(&s, &id, &mut view);
     agent_loop::show_main(&s, &id, &mut view);
+    #[cfg(target_os = "macos")]
+    if view["isMain"] == true {
+        let book = captain::load(&s.state);
+        for m in view["messages"].as_array_mut().into_iter().flatten() {
+            if m["markdown"]
+                .as_str()
+                .is_some_and(|text| text.contains("arca-connect"))
+                && let Some((key, _)) = agent_loop::agenda::offer(
+                    &s.owner,
+                    &id,
+                    &book.notes,
+                    &p,
+                    m["id"].as_str().unwrap_or_default(),
+                )
+            {
+                m["connectKey"] = json!(key);
+            }
+        }
+    }
     view["runInProgress"] = json!(
         p["runs"]
             .as_array()

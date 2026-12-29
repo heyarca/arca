@@ -11,6 +11,8 @@ fn config(path: &FsPath) -> Value {
 
 fn service(path: &FsPath) -> App {
     Arc::new(Service {
+        #[cfg(target_os = "macos")]
+        share: Default::default(),
         voice_sessions: Default::default(),
         turns: Default::default(),
         engine: Mutex::new(None),

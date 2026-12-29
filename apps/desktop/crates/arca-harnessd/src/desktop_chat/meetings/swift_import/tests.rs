@@ -417,3 +417,29 @@ fn swift_stage_refuses_links_other_scopes_invalid_wav_and_oversized_files() {
     assert_eq!(fs::read(&external).unwrap(), wav);
     assert!(fs::read_dir(&s.dir).unwrap().next().is_none());
 }
+
+#[tokio::test]
+async fn connections_require_local_secret_and_reject_phone_relay() {
+    let profile = TestProfile::new();
+    let local = profile.serve(false).await;
+    let phone = profile.serve(true).await;
+    for route in ["connect", "check", "disconnect"] {
+        for (server, authorized, expected) in [
+            (&local, false, StatusCode::UNAUTHORIZED),
+            (&phone, true, StatusCode::SERVICE_UNAVAILABLE),
+        ] {
+            let url = format!(
+                "{}/connections/{route}",
+                server.base.trim_end_matches("/meetings")
+            );
+            let mut req = server
+                .client
+                .post(url)
+                .json(&json!({"toolkit":"GMAIL","attempt":"fake"}));
+            if authorized {
+                req = req.bearer_auth(&server.token);
+            }
+            assert_eq!(req.send().await.unwrap().status(), expected, "{route}");
+        }
+    }
+}

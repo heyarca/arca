@@ -98,6 +98,8 @@ impl Delivery {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Shared {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sender: Option<String>,
     approved_at: Option<i64>,
     /// The relay `sharedAt` this Mac wrote; any other value came from another device.
     #[serde(default)]
@@ -158,6 +160,7 @@ impl ToolError {
 /// How one app stands on this account, as the last read of the server has it.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct Standing {
+    statuses: HashMap<String, String>,
     /// A link that works is there.
     pub active: bool,
     /// Further active accounts of the same app that Arca does not read.
@@ -168,77 +171,66 @@ pub(super) struct Standing {
     pub stalled: Option<String>,
 }
 
-/// Accounts the person disconnected on this Mac. They are never read or used again, even while the
-/// link still stands at the provider. A later link is a new account and counts; a link that comes
-/// back under the same id counts when the person connects it again.
-#[derive(Default)]
-pub(super) struct Ignored {
-    file: std::sync::OnceLock<PathBuf>,
-    /// Where nothing was saved (tests).
-    memory: std::sync::Mutex<Vec<String>>,
-}
-const IGNORED_KEPT: usize = 100;
-impl Ignored {
-    #[cfg(test)]
-    pub(super) fn saved_in(state: &FsPath) -> Self {
-        let this = Self::default();
-        this.at(state);
-        this
-    }
-    fn at(&self, state: &FsPath) {
-        let _ = self.file.set(state.join("connections-ignored.json"));
-    }
-    fn list(&self) -> Vec<String> {
-        match self.file.get() {
-            Some(file) => read(file).unwrap_or_default(),
-            None => self.memory.lock().map(|m| m.clone()).unwrap_or_default(),
-        }
-    }
-    fn has(&self, id: &str) -> bool {
-        self.list().iter().any(|known| known == id)
-    }
-    fn save(&self, ids: Vec<String>) -> Result<()> {
-        match self.file.get() {
-            Some(file) => write(file, &ids),
-            None => {
-                *self.memory.lock().map_err(|_| Failure("could not save"))? = ids;
-                Ok(())
-            }
-        }
-    }
-    fn add(&self, new: &[String]) -> Result<()> {
-        let mut ids = self.list();
-        for id in new {
-            if !ids.contains(id) {
-                ids.push(id.clone());
-            }
-        }
-        let extra = ids.len().saturating_sub(IGNORED_KEPT);
-        ids.drain(..extra);
-        self.save(ids)
-    }
-    /// Takes the disconnected accounts out of a list of linked accounts.
-    fn hide(&self, list: &mut Value) {
-        let ignored = self.list();
-        if let Some(items) = list["items"].as_array_mut() {
-            items.retain(|item| {
-                !item["id"]
-                    .as_str()
-                    .is_some_and(|id| ignored.iter().any(|known| known == id))
-            });
-        }
-    }
-    fn allow(&self, id: &str) {
-        let ids = self.list();
-        if ids.iter().any(|known| known == id) {
-            let _ = self.save(ids.into_iter().filter(|known| known != id).collect());
-        }
-    }
+mod choices;
+use choices::{CHANGED, Choices, Lease, MAC};
+
+pub(super) fn profile(chat: &Service) -> &Arc<Share> {
+    chat.share.get_or_init(|| {
+        let share = Share::for_owner(&chat.owner, &chat.state);
+        share.tools.bind(&chat.owner, &chat.state);
+        Arc::new(share)
+    })
 }
 
 /// The outside world: Composio tools and the local calendar. Tests swap it.
 #[async_trait]
 pub(super) trait Connections: Send + Sync {
+    fn choices(&self) -> Option<&Choices> {
+        None
+    }
+    fn revision(&self, app: &str) -> u64 {
+        self.choices().map_or(0, |c| {
+            c.choice(app)
+                .map_or(u64::MAX, |a| a.map_or(0, |a| a.generation))
+        })
+    }
+    fn stamp(&self) -> Result<[u64; 4]> {
+        let Some(c) = self.choices() else {
+            return Ok([0; 4]);
+        };
+        Ok(c.snapshot(["GMAIL", "SLACK", "GOOGLECALENDAR", MAC])
+            .map_err(|_| Failure(CHANGED))?
+            .map(|a| a.generation))
+    }
+    fn require(&self, stamp: [u64; 4]) -> Result<()> {
+        if self.stamp()? != stamp {
+            return Err(Failure(CHANGED));
+        }
+        Ok(())
+    }
+    fn sender(&self) -> Result<Option<String>> {
+        let Some(c) = self.choices() else {
+            return Ok(None);
+        };
+        let identity = c
+            .snapshot(["GMAIL", "SLACK"])
+            .map_err(|_| Failure(CHANGED))?;
+        Ok(Some(format!(
+            "{:x}",
+            Sha256::digest(json!(identity).to_string())
+        )))
+    }
+    async fn probe(
+        &self,
+        app: &str,
+        slug: &str,
+        _lease: &Lease,
+    ) -> std::result::Result<Value, ToolError> {
+        self.tool(app, slug, json!({})).await
+    }
+    async fn start(&self, app: &str, _client: &str) -> std::result::Result<String, ToolError> {
+        self.connect(app).await
+    }
     /// Called with the daemon's owner and profile before any other method.
     fn bind(&self, _owner: &str, _state: &FsPath) {}
     fn connected(&self, toolkit: &str) -> bool;
@@ -248,11 +240,21 @@ pub(super) trait Connections: Send + Sync {
         slug: &str,
         args: Value,
     ) -> std::result::Result<Value, ToolError>;
+    async fn tool_at(
+        &self,
+        toolkit: &str,
+        slug: &str,
+        args: Value,
+        _stamp: [u64; 4],
+    ) -> std::result::Result<Value, ToolError> {
+        self.tool(toolkit, slug, args).await
+    }
     /// Uploads a file for one tool's file argument; the returned value goes in that argument.
     async fn upload(
         &self,
         _toolkit: &str,
         _slug: &str,
+        _stamp: [u64; 4],
         _file: &Attachment,
     ) -> std::result::Result<Value, ToolError> {
         Err(ToolError::not_sent("attachments are not supported"))
@@ -297,11 +299,21 @@ pub(super) trait Connections: Send + Sync {
             ..Standing::default()
         }
     }
-    /// Stops this Mac from reading or using every account of `toolkit`, at once and for good (it
-    /// survives a restart), and asks the server to remove the one Arca read. True when the server
-    /// did; false when only this Mac stopped, and the link still stands at the provider.
-    async fn disconnect(&self, _toolkit: &str) -> std::result::Result<bool, ToolError> {
-        Err(ToolError::not_sent("disconnecting is not available").because(Cause::Unsupported))
+    fn stop(&self, app: &str) -> std::result::Result<String, ToolError> {
+        let choices = self.choices().ok_or_else(|| ToolError::not_sent(CHANGED))?;
+        let first = choices
+            .selected(app, self.standing(app).ids.first().cloned())
+            .ok_or_else(|| ToolError::not_sent(CHANGED))?;
+        choices.disconnect(app)?;
+        Ok(first)
+    }
+    async fn unlink(&self, _id: &str) -> bool {
+        false
+    }
+    #[cfg(test)]
+    async fn disconnect(&self, app: &str) -> std::result::Result<bool, ToolError> {
+        let id = self.stop(app)?;
+        Ok(self.unlink(&id).await)
     }
 }
 
@@ -355,17 +367,15 @@ impl Attachment {
     }
 }
 
-pub(super) struct Share {
+pub(in crate::desktop_chat) struct Share {
     tools: Arc<dyn Connections>,
     pub(super) lock: Mutex<()>,
-    owner: std::sync::Mutex<Option<String>>,
 }
 impl Share {
     pub(super) fn new(tools: Arc<dyn Connections>) -> Self {
         Self {
             tools,
             lock: Mutex::new(()),
-            owner: Default::default(),
         }
     }
     pub(super) fn composio() -> Self {
@@ -376,7 +386,7 @@ impl Share {
                 .timeout(Duration::from_secs(60))
                 .build()
                 .unwrap_or_default(),
-            ignored: Default::default(),
+            choices: Default::default(),
         }))
     }
     /// A signed-in account sends through Arca's server; the signed-out Mac user, through the
@@ -412,6 +422,11 @@ impl Share {
         tools.refresh().await;
         tools
     }
+    pub(super) fn mac_enabled(&self, s: &Meetings) -> bool {
+        self.tools(s)
+            .choices()
+            .is_none_or(|c| c.lease(MAC, MAC, None).is_ok())
+    }
     pub(super) fn has_google_calendar(&self, s: &Meetings) -> bool {
         self.tools(s).connected("GOOGLECALENDAR")
     }
@@ -422,26 +437,21 @@ impl Share {
             .calendar(start, start + super::live_event::NEAR)
             .await
     }
-    /// The Gmail account's own address; cached once known.
+    /// The Gmail account's own address for the current lease.
     pub(super) async fn owner(&self, s: &Meetings) -> Option<String> {
-        let cached = self.owner.lock().ok().and_then(|o| o.clone());
-        if cached.is_some() {
-            return cached;
-        }
-        let tools = self.fresh(s).await;
+        let tools = self.tools(s);
+        let stamp = tools.stamp().ok()?;
+        tools.refresh().await;
+        tools.require(stamp).ok()?;
         if !tools.connected("GMAIL") {
             return None;
         }
         let data = tools
-            .tool("GMAIL", "GMAIL_GET_PROFILE", json!({}))
+            .tool_at("GMAIL", "GMAIL_GET_PROFILE", json!({}), stamp)
             .await
             .ok()?;
-        let profile = data.get("response_data").unwrap_or(&data);
-        let email = profile["emailAddress"]
-            .as_str()
-            .filter(|e| valid_email(e))?;
-        *self.owner.lock().ok()? = Some(email.to_owned());
-        Some(email.to_owned())
+        tools.require(stamp).ok()?;
+        connections::proof("GMAIL", &data).ok()?
     }
 }
 
@@ -458,7 +468,7 @@ struct Composio {
     path: std::sync::OnceLock<Option<PathBuf>>,
     base: String,
     http: reqwest::Client,
-    ignored: Ignored,
+    choices: Choices,
 }
 /// Where the signed-out Mac user's Composio links live: the Swift app keeps them in
 /// ~/.arca/connections.json. A signed-in owner never reads any file on this Mac: its Gmail and
@@ -476,20 +486,21 @@ impl Composio {
     fn config(&self) -> Option<Config> {
         let path = self.path.get()?.as_ref()?;
         let mut config: Config = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
-        // An account the person disconnected here is as good as not linked.
-        let ignored = self.ignored.list();
         config
             .connected_accounts
-            .retain(|_, id| !ignored.contains(id));
+            .retain(|app, id| self.choices.selected(app, Some(id.clone())).as_ref() == Some(id));
         Some(config)
     }
 }
 #[async_trait]
 impl Connections for Composio {
+    fn choices(&self) -> Option<&Choices> {
+        Some(&self.choices)
+    }
     fn bind(&self, owner: &str, state: &FsPath) {
         self.path
             .get_or_init(|| connections_path(owner, std::env::home_dir()));
-        self.ignored.at(state);
+        self.choices.at(state);
     }
     fn standing(&self, toolkit: &str) -> Standing {
         let id = self
@@ -501,17 +512,6 @@ impl Connections for Composio {
             ids: id.into_iter().collect(),
             ..Standing::default()
         }
-    }
-    async fn disconnect(&self, toolkit: &str) -> std::result::Result<bool, ToolError> {
-        let ids = self.standing(toolkit).ids;
-        if ids.is_empty() {
-            return Err(ToolError::not_sent(format!("{toolkit} is not connected")));
-        }
-        self.ignored
-            .add(&ids)
-            .map_err(|_| ToolError::not_sent("could not save the disconnect"))?;
-        // The Swift app owns these links: the link itself stays where it is.
-        Ok(false)
     }
     fn connected(&self, toolkit: &str) -> bool {
         self.config().is_some_and(|c| {
@@ -527,6 +527,21 @@ impl Connections for Composio {
         slug: &str,
         args: Value,
     ) -> std::result::Result<Value, ToolError> {
+        self.tool_at(
+            toolkit,
+            slug,
+            args,
+            self.stamp().map_err(|_| ToolError::not_sent(CHANGED))?,
+        )
+        .await
+    }
+    async fn tool_at(
+        &self,
+        toolkit: &str,
+        slug: &str,
+        args: Value,
+        stamp: [u64; 4],
+    ) -> std::result::Result<Value, ToolError> {
         let config = self
             .config()
             .ok_or_else(|| ToolError::not_sent("Composio is not set up"))?;
@@ -539,6 +554,9 @@ impl Connections for Composio {
             .get(toolkit)
             .filter(|a| !a.is_empty())
             .ok_or_else(|| ToolError::not_sent(format!("{toolkit} is not connected")))?;
+        let lease = self.choices.lease(toolkit, account, None)?;
+        self.require(stamp)
+            .map_err(|_| ToolError::not_sent(CHANGED))?;
         let response = self
             .http
             .post(format!("{}/tools/execute/{slug}", self.base))
@@ -547,7 +565,14 @@ impl Connections for Composio {
             .send()
             .await
             .map_err(unreached)?;
-        tool_result(response, toolkit).await
+        let data = tool_result(response, toolkit).await?;
+        self.choices.check(&lease)?;
+        if matches!(slug, "GMAIL_GET_PROFILE" | "GOOGLECALENDAR_EVENTS_LIST")
+            && (connections::proof(toolkit, &data).is_ok() || data["items"].is_array())
+        {
+            self.choices.commit(&lease)?;
+        }
+        Ok(data)
     }
     /// Composio's presigned upload (the flow the Swift app verified): ask for an upload URL with
     /// the file's md5, PUT the bytes there, then pass `{name, mimetype, s3key}` to the tool.
@@ -555,6 +580,7 @@ impl Connections for Composio {
         &self,
         toolkit: &str,
         slug: &str,
+        stamp: [u64; 4],
         file: &Attachment,
     ) -> std::result::Result<Value, ToolError> {
         let config = self
@@ -564,6 +590,13 @@ impl Connections for Composio {
             .composio_api_key
             .filter(|k| !k.is_empty())
             .ok_or_else(|| ToolError::not_sent("Composio is not set up"))?;
+        let account = config
+            .connected_accounts
+            .get(toolkit)
+            .ok_or_else(|| ToolError::not_sent(CHANGED))?;
+        let lease = self.choices.lease(toolkit, account, None)?;
+        self.require(stamp)
+            .map_err(|_| ToolError::not_sent(CHANGED))?;
         let md5 = md5_hex(&file.bytes);
         let request = json!({"toolkit_slug":toolkit.to_lowercase(),"tool_slug":slug,"filename":file.name,"mimetype":file.mimetype,"md5":md5});
         let response = self
@@ -574,7 +607,7 @@ impl Connections for Composio {
             .send()
             .await
             .map_err(|_| ToolError::not_sent("could not upload the attachment"))?;
-        put_presigned(&self.http, response, file).await
+        put_presigned(&self.http, response, file, &self.choices, &lease).await
     }
     /// The Mac's calendar first. When it gives nothing (no Calendar permission, or the Google
     /// account isn't added to macOS Calendar), the connected Google Calendar over Composio.
@@ -612,7 +645,7 @@ async fn tool_result(
         });
     }
     let body: Value = response.json().await.unwrap_or(Value::Null);
-    if body["successful"] == false {
+    if body["successful"] != true || !body["data"].is_object() {
         return Err(ToolError::not_sent(format!(
             "{toolkit} refused the message (HTTP {})",
             status.as_u16()
@@ -638,6 +671,8 @@ async fn put_presigned(
     http: &reqwest::Client,
     response: reqwest::Response,
     file: &Attachment,
+    choices: &Choices,
+    lease: &Lease,
 ) -> std::result::Result<Value, ToolError> {
     let failed = || ToolError::not_sent("could not upload the attachment");
     if !response.status().is_success() {
@@ -652,6 +687,7 @@ async fn put_presigned(
     ) else {
         return Err(failed());
     };
+    choices.check(lease)?;
     let put = http
         .put(url)
         .header("content-type", file.mimetype)
@@ -659,29 +695,27 @@ async fn put_presigned(
         .send()
         .await
         .map_err(|_| failed())?;
+    choices.check(lease)?;
     if !put.status().is_success() {
         return Err(failed());
     }
     Ok(json!({"name":file.name,"mimetype":file.mimetype,"s3key":s3key}))
 }
-/// The Mac's calendar first. When it gives nothing (no Calendar permission, or the Google
-/// account isn't added to macOS Calendar), the connected Google Calendar.
 async fn calendar_via(c: &dyn Connections, start: i64, end: i64) -> Vec<arca_connectors::Item> {
-    let local = tokio::task::spawn_blocking(move || {
-        arca_connectors::Calendar
-            .for_meeting(start, end)
-            .unwrap_or_default()
-    })
-    .await
-    .unwrap_or_default();
-    if !local.is_empty() || !c.connected("GOOGLECALENDAR") {
-        return local;
+    match c.calendar_view(start, end).await {
+        connections::CalendarView::Events(items) | connections::CalendarView::Partial(items) => {
+            items
+                .into_iter()
+                .filter(|e| e.reference["allDay"] != true)
+                .collect()
+        }
+        _ => vec![],
     }
-    google_calendar(c, start, end).await.unwrap_or(local)
 }
 /// The connected Google Calendar's events in the window; None when it could not be read.
 async fn google_calendar(
     c: &dyn Connections,
+    stamp: [u64; 4],
     start: i64,
     end: i64,
 ) -> Option<Vec<arca_connectors::Item>> {
@@ -697,9 +731,12 @@ async fn google_calendar(
     let (from, to) = (rfc(start)?, rfc(end.saturating_add(999))?);
     let args = json!({"calendarId":"primary","timeMin":from,"timeMax":to,"singleEvents":true,"maxResults":250});
     let data = c
-        .tool("GOOGLECALENDAR", "GOOGLECALENDAR_EVENTS_LIST", args)
+        .tool_at("GOOGLECALENDAR", "GOOGLECALENDAR_EVENTS_LIST", args, stamp)
         .await
         .ok()?;
+    data["items"]
+        .as_array()
+        .or_else(|| data["response_data"]["items"].as_array())?;
     Some(google_events(&data))
 }
 
@@ -716,15 +753,44 @@ struct Cloud {
     /// The device sign-in the shell keeps fresh in the daemon; None while signed out.
     token: Box<dyn Fn() -> Option<String> + Send + Sync>,
     http: reqwest::Client,
-    /// The account's active toolkits (name -> connected account id), and when they were read.
-    active: std::sync::Mutex<Option<(std::time::Instant, HashMap<String, String>)>>,
     /// How each app stands, from the same read.
     standing: std::sync::Mutex<HashMap<String, Standing>>,
-    ignored: Ignored,
+    choices: Choices,
 }
-/// How long a read of the active toolkits is reused: the card polls, the server is shared.
-const CLOUD_FRESH: Duration = Duration::from_secs(3);
 impl Cloud {
+    async fn execute(
+        &self,
+        lease: &Lease,
+        slug: &str,
+        args: Value,
+    ) -> std::result::Result<Value, ToolError> {
+        let request = self.authorized(
+            self.http
+                .post(format!("{}/tools/execute/{slug}", self.base))
+                .json(&json!({"connected_account_id":lease.choice.id,"arguments":args})),
+        )?;
+        self.choices.check(lease)?;
+        let response = request.send().await.map_err(unreached)?;
+        let data = tool_result(response, &lease.app).await?;
+        if self.choices.check(lease).is_err() {
+            return Err(ToolError {
+                message: CHANGED.into(),
+                maybe_sent: true,
+                cause: Cause::Other,
+            });
+        }
+        Ok(data)
+    }
+    fn lease(&self, app: &str) -> std::result::Result<Lease, ToolError> {
+        let id = self
+            .standing(app)
+            .ids
+            .into_iter()
+            .next()
+            .ok_or_else(|| ToolError::not_sent(CHANGED))?;
+        self.choices.lease(app, &id, None)
+    }
+
     fn new(
         base: &str,
         owner: &str,
@@ -742,14 +808,13 @@ impl Cloud {
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .unwrap_or_default(),
-            active: Default::default(),
             standing: Default::default(),
-            ignored: Default::default(),
+            choices: Default::default(),
         }
     }
-    /// Remembers disconnected accounts in this profile's folder.
+    /// Remembers chosen accounts in this profile's folder.
     fn remembering(self, state: &FsPath) -> Self {
-        self.ignored.at(state);
+        self.choices.at(state);
         self
     }
     fn authorized(
@@ -826,19 +891,47 @@ impl Cloud {
 }
 #[async_trait]
 impl Connections for Cloud {
+    fn choices(&self) -> Option<&Choices> {
+        Some(&self.choices)
+    }
     fn connected(&self, toolkit: &str) -> bool {
-        self.active
-            .lock()
-            .ok()
-            .and_then(|a| a.as_ref().map(|(_, m)| m.contains_key(toolkit)))
-            .unwrap_or(false)
+        self.standing(toolkit).active
+    }
+    async fn probe(
+        &self,
+        _app: &str,
+        slug: &str,
+        lease: &Lease,
+    ) -> std::result::Result<Value, ToolError> {
+        self.execute(lease, slug, json!({})).await
     }
     async fn gmail_links(&self) -> std::result::Result<Value, super::gmail::Issue> {
+        use super::gmail::Issue;
+        let generation = self.revision("GMAIL");
+        if self
+            .choices
+            .choice("GMAIL")
+            .map_err(|_| Issue::Unavailable)?
+            .is_some_and(|c| c.id.is_none())
+        {
+            return Err(Issue::Disconnected);
+        }
         let mut list = self
             .gmail_json(self.http.get(format!("{}/connected_accounts", self.base)))
             .await?;
-        // A disconnected account is not Arca's to read, here or in the background import.
-        self.ignored.hide(&mut list);
+        if generation != self.revision("GMAIL") {
+            return Err(Issue::ScopeChanged);
+        }
+        let rows = list["items"].as_array_mut().ok_or(Issue::Unavailable)?;
+        let first = rows
+            .iter()
+            .find(|r| r["toolkit"]["slug"] == "gmail" && r["status"] == "ACTIVE")
+            .and_then(|r| r["id"].as_str())
+            .map(str::to_owned);
+        let chosen = self.choices.selected("GMAIL", first);
+        rows.retain(|r| {
+            r["toolkit"]["slug"] != "gmail" || chosen.as_deref().is_some_and(|id| r["id"] == id)
+        });
         Ok(list)
     }
     async fn gmail_read(
@@ -846,9 +939,10 @@ impl Connections for Cloud {
         account: &str,
         read: super::gmail::Read,
     ) -> std::result::Result<Value, super::gmail::Issue> {
-        if self.ignored.has(account) {
-            return Err(super::gmail::Issue::Disconnected);
-        }
+        let lease = self
+            .choices
+            .lease("GMAIL", account, None)
+            .map_err(|_| super::gmail::Issue::Disconnected)?;
         let (slug, arguments) = read.request();
         let data = self
             .gmail_json(
@@ -860,23 +954,18 @@ impl Connections for Cloud {
         if data["successful"] != true || !data["data"].is_object() {
             return Err(super::gmail::Issue::ReadDenied);
         }
+        self.choices
+            .check(&lease)
+            .map_err(|_| super::gmail::Issue::ScopeChanged)?;
+        if slug == "GMAIL_GET_PROFILE" && connections::proof("GMAIL", &data["data"]).is_ok() {
+            self.choices
+                .commit(&lease)
+                .map_err(|_| super::gmail::Issue::ScopeChanged)?;
+        }
         Ok(data["data"].clone())
     }
     async fn reload(&self) -> std::result::Result<(), Cause> {
-        let fresh = self
-            .active
-            .lock()
-            .ok()
-            .and_then(|a| a.as_ref().map(|(at, _)| at.elapsed() < CLOUD_FRESH))
-            .unwrap_or(false);
-        if fresh {
-            return Ok(());
-        }
-        // Unreachable keeps what was known; a signed-out device clears it.
-        let Some(_) = (self.token)() else {
-            if let Ok(mut a) = self.active.lock() {
-                *a = None;
-            }
+        if (self.token)().is_none() {
             if let Ok(mut s) = self.standing.lock() {
                 s.clear();
             }
@@ -889,90 +978,61 @@ impl Connections for Cloud {
             Ok(list) => list,
             Err(e) => return Err(e.cause),
         };
-        let mut active = HashMap::new();
         let mut standing: HashMap<String, Standing> = HashMap::new();
-        let ignored = self.ignored.list();
-        for item in list["items"].as_array().into_iter().flatten() {
-            // Disconnected here: as if the link were not there.
-            if item["id"]
-                .as_str()
-                .is_some_and(|id| ignored.iter().any(|known| known == id))
-            {
+        for row in list["items"].as_array().ok_or(Cause::Other)? {
+            let (Some(app), Some(id), Some(status)) = (
+                row["toolkit"]["slug"].as_str(),
+                row["id"].as_str().filter(|id| !id.is_empty()),
+                row["status"].as_str(),
+            ) else {
                 continue;
-            }
-            if let (Some(slug), Some(status)) =
-                (item["toolkit"]["slug"].as_str(), item["status"].as_str())
+            };
+            let entry = standing.entry(app.to_ascii_uppercase()).or_default();
+            let status = status.to_ascii_uppercase();
+            entry.statuses.insert(id.into(), status.clone());
+            if status == "ACTIVE" {
+                entry.ids.push(id.into());
+            } else if entry
+                .stalled
+                .as_deref()
+                .is_none_or(|old| stall(old) < stall(&status))
             {
-                let known = standing.entry(slug.to_ascii_uppercase()).or_default();
-                let status = status.to_ascii_uppercase();
-                if status == "ACTIVE" {
-                    if known.active {
-                        known.others += 1;
-                    }
-                    known.active = true;
-                    known.ids.extend(item["id"].as_str().map(str::to_owned));
-                } else if known
-                    .stalled
-                    .as_deref()
-                    .is_none_or(|old| stall(old) < stall(&status))
-                {
-                    known.stalled = Some(status);
-                }
-            }
-            if let (Some(id), Some(slug), true) = (
-                item["id"].as_str().filter(|i| !i.is_empty()),
-                item["toolkit"]["slug"].as_str(),
-                item["status"]
-                    .as_str()
-                    .is_some_and(|st| st.eq_ignore_ascii_case("ACTIVE")),
-            ) {
-                active
-                    .entry(slug.to_ascii_uppercase())
-                    .or_insert_with(|| id.to_owned());
+                entry.stalled = Some(status);
             }
         }
-        if let Ok(mut a) = self.active.lock() {
-            *a = Some((std::time::Instant::now(), active));
-        }
-        if let Ok(mut s) = self.standing.lock() {
-            *s = standing;
-        }
+        *self.standing.lock().map_err(|_| Cause::Other)? = standing;
         Ok(())
     }
     fn standing(&self, toolkit: &str) -> Standing {
-        let known = self
+        let mut known = self
             .standing
             .lock()
             .ok()
             .and_then(|s| s.get(toolkit).cloned())
             .unwrap_or_default();
-        Standing {
-            active: self.connected(toolkit),
-            ..known
+        let chosen = self.choices.selected(toolkit, known.ids.first().cloned());
+        known.others = known.ids.len().saturating_sub(1);
+        known.ids.retain(|id| Some(id) == chosen.as_ref());
+        known.active = !known.ids.is_empty();
+        if let Ok(Some(choice)) = self.choices.choice(toolkit) {
+            known.stalled = choice.id.map(|id| {
+                known
+                    .statuses
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| "EXPIRED".into())
+            });
         }
+        known
     }
-    async fn disconnect(&self, toolkit: &str) -> std::result::Result<bool, ToolError> {
-        let known = self.standing(toolkit);
-        let ids: Vec<String> = known
-            .ids
-            .into_iter()
-            .filter(|id| {
-                id.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-            })
-            .collect();
-        let Some(first) = ids.first().cloned() else {
-            return Err(ToolError::not_sent(format!("{toolkit} is not connected")));
-        };
-        // First, and whatever the server says: this Mac stops. If that cannot be saved, nothing
-        // was disconnected and the person is told so.
-        self.ignored
-            .add(&ids)
-            .map_err(|_| ToolError::not_sent("could not save the disconnect"))?;
-        if let Ok(mut a) = self.active.lock() {
-            *a = None;
+    async fn unlink(&self, first: &str) -> bool {
+        if !first
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            return false;
         }
-        let removed = match self
+        match self
             .authorized(
                 self.http
                     .delete(format!("{}/connected_accounts/{first}", self.base)),
@@ -983,8 +1043,7 @@ impl Connections for Cloud {
                 .await
                 .is_ok_and(|response| response.status().is_success()),
             Err(_) => false,
-        };
-        Ok(removed)
+        }
     }
     async fn tool(
         &self,
@@ -992,29 +1051,42 @@ impl Connections for Cloud {
         slug: &str,
         args: Value,
     ) -> std::result::Result<Value, ToolError> {
-        let account = self
-            .active
-            .lock()
-            .ok()
-            .and_then(|a| a.as_ref().and_then(|(_, m)| m.get(toolkit).cloned()))
-            .ok_or_else(|| ToolError::not_sent(format!("{toolkit} is not connected")))?;
-        let response = self
-            .authorized(
-                self.http
-                    .post(format!("{}/tools/execute/{slug}", self.base))
-                    .json(&json!({"connected_account_id":account,"arguments":args})),
-            )?
-            .send()
-            .await
-            .map_err(unreached)?;
-        tool_result(response, toolkit).await
+        self.tool_at(
+            toolkit,
+            slug,
+            args,
+            self.stamp().map_err(|_| ToolError::not_sent(CHANGED))?,
+        )
+        .await
+    }
+    async fn tool_at(
+        &self,
+        toolkit: &str,
+        slug: &str,
+        args: Value,
+        stamp: [u64; 4],
+    ) -> std::result::Result<Value, ToolError> {
+        let lease = self.lease(toolkit)?;
+        self.require(stamp)
+            .map_err(|_| ToolError::not_sent(CHANGED))?;
+        let data = self.execute(&lease, slug, args).await?;
+        if matches!(slug, "GMAIL_GET_PROFILE" | "GOOGLECALENDAR_EVENTS_LIST")
+            && connections::proof(toolkit, &data).is_ok()
+        {
+            self.choices.commit(&lease)?;
+        }
+        Ok(data)
     }
     async fn upload(
         &self,
         toolkit: &str,
         slug: &str,
+        stamp: [u64; 4],
         file: &Attachment,
     ) -> std::result::Result<Value, ToolError> {
+        let lease = self.lease(toolkit)?;
+        self.require(stamp)
+            .map_err(|_| ToolError::not_sent(CHANGED))?;
         let request = json!({"toolkit_slug":toolkit.to_lowercase(),"tool_slug":slug,"filename":file.name,"mimetype":file.mimetype,"md5":md5_hex(&file.bytes)});
         let response = self
             .authorized(
@@ -1026,7 +1098,14 @@ impl Connections for Cloud {
             .await
             .map_err(|_| ToolError::not_sent("could not upload the attachment"))?;
         // S3, not Arca: a plain client, so the device credential stays with Arca's server.
-        put_presigned(&reqwest::Client::new(), response, file).await
+        put_presigned(
+            &reqwest::Client::new(),
+            response,
+            file,
+            &self.choices,
+            &lease,
+        )
+        .await
     }
     async fn calendar(&self, start: i64, end: i64) -> Vec<arca_connectors::Item> {
         calendar_via(self, start, end).await
@@ -1035,6 +1114,11 @@ impl Connections for Cloud {
         connections::calendar_readable(self, start, end).await
     }
     async fn connect(&self, toolkit: &str) -> std::result::Result<String, ToolError> {
+        self.start(toolkit, &Uuid::new_v4().to_string()).await
+    }
+    async fn start(&self, toolkit: &str, client: &str) -> std::result::Result<String, ToolError> {
+        self.choices
+            .begin(toolkit, client, self.standing(toolkit).ids.first().cloned())?;
         let failed = |m: &str| ToolError::not_sent(m.to_owned());
         let slug = toolkit.to_ascii_lowercase();
         let configs = self
@@ -1049,6 +1133,7 @@ impl Connections for Cloud {
             .ok_or_else(|| {
                 failed("this app is not set up for connecting").because(Cause::Unsupported)
             })?;
+        self.choices.starting(toolkit, client)?;
         let link = self
             .json(
                 self.http
@@ -1056,20 +1141,27 @@ impl Connections for Cloud {
                     .json(&json!({"auth_config_id": auth})),
             )
             .await?;
-        // The person asked for this link: if it comes back under an id they disconnected, it counts.
-        if let Some(id) = link["connected_account_id"].as_str() {
-            self.ignored.allow(id);
-        }
-        // Read again soon: the link becomes active once the page is done.
-        if let Ok(mut a) = self.active.lock() {
-            *a = None;
-        }
-        link["redirect_url"]
+        let url = link["redirect_url"]
             .as_str()
-            .filter(|u| u.starts_with("https://"))
-            .map(str::to_owned)
-            .ok_or_else(|| failed("could not start the connection"))
+            .filter(|u| sign_in_url(u))
+            .ok_or_else(|| failed("invalid sign-in link"))?;
+        let id = link["connected_account_id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| failed("missing connected account"))?;
+        self.choices.linked(toolkit, client, id)?;
+        Ok(url.into())
     }
+}
+fn sign_in_url(value: &str) -> bool {
+    reqwest::Url::parse(value).is_ok_and(|u| {
+        u.scheme() == "https"
+            && u.host_str() == Some("connect.composio.dev")
+            && u.port().is_none()
+            && u.username().is_empty()
+            && u.password().is_none()
+            && u.path().starts_with("/link/")
+    })
 }
 
 /// How much a link that is not active says about what went wrong; the worst one is kept.
@@ -1083,9 +1175,20 @@ fn stall(status: &str) -> u8 {
 }
 
 /// Google Calendar `events.list` items in the shape the Mac calendar reader returns:
-/// timed events only, attendees other than the calendar's owner, declined events skipped.
+/// timed and all-day events, attendees other than the calendar's owner, declined events skipped.
 fn google_events(data: &Value) -> Vec<arca_connectors::Item> {
     let ms = |v: &Value| {
+        if let Some(date) = v["date"].as_str() {
+            return Some(
+                date.parse::<jiff::civil::Date>()
+                    .ok()?
+                    .at(0, 0, 0, 0)
+                    .to_zoned(jiff::tz::TimeZone::system())
+                    .ok()?
+                    .timestamp()
+                    .as_millisecond(),
+            );
+        }
         time::OffsetDateTime::parse(
             v["dateTime"].as_str()?,
             &time::format_description::well_known::Rfc3339,
@@ -1132,7 +1235,7 @@ fn google_events(data: &Value) -> Vec<arca_connectors::Item> {
                 body: e["summary"].as_str().unwrap_or_default().into(),
                 participants,
                 candidates: vec![],
-                reference: json!({"endAt": end,"recorder":recorder}),
+                reference: json!({"endAt": end,"recorder":recorder,"allDay":e["start"]["date"].is_string()}),
             })
         })
         .collect()
@@ -1353,16 +1456,22 @@ impl SlackTargets {
 }
 /// Read fresh from Slack. Err when Slack is unreachable: callers fail closed.
 async fn slack_targets(s: &Meetings) -> std::result::Result<SlackTargets, ()> {
-    let tools = s.share.fresh(s).await;
+    let tools = s.share.tools(s);
+    let stamp = tools.stamp().map_err(|_| ())?;
+    tools.refresh().await;
+    tools.require(stamp).map_err(|_| ())?;
     if !tools.connected("SLACK") {
         return Err(());
     }
-    let me = match s.share.owner(s).await {
+    let owner = s.share.owner(s).await;
+    tools.require(stamp).map_err(|_| ())?;
+    let me = match owner {
         Some(email) => tools
-            .tool(
+            .tool_at(
                 "SLACK",
                 "SLACK_FIND_USER_BY_EMAIL_ADDRESS",
                 json!({"email":email}),
+                stamp,
             )
             .await
             .ok()
@@ -1370,11 +1479,13 @@ async fn slack_targets(s: &Meetings) -> std::result::Result<SlackTargets, ()> {
             .filter(|id| valid_channel(id)),
         None => None,
     };
+    tools.require(stamp).map_err(|_| ())?;
     let list = tools
-        .tool(
+        .tool_at(
             "SLACK",
             "SLACK_LIST_CONVERSATIONS",
             json!({"types":"public_channel,private_channel","exclude_archived":true,"limit":200}),
+            stamp,
         )
         .await
         .map_err(|_| ())?;
@@ -1390,6 +1501,7 @@ async fn slack_targets(s: &Meetings) -> std::result::Result<SlackTargets, ()> {
         })
         .collect();
     channels.sort_by(|a, b| a.1.cmp(&b.1));
+    tools.require(stamp).map_err(|_| ())?;
     Ok(SlackTargets { me, channels })
 }
 /// Settings with a saved Slack destination that no longer validates removed
@@ -1720,9 +1832,17 @@ pub(super) async fn state(
             "gmail":false,"slack":false,"canConnect":false}),
         ));
     }
-    let tools = s.share.fresh(&s).await;
-    let gmail = tools.connected("GMAIL");
-    let slack = tools.connected("SLACK");
+    let tools = s.share.tools(&s);
+    let stamp = tools.stamp()?;
+    let usable = |app: &'static str| async move {
+        if tools.choices().is_none() {
+            return tools.connected(app);
+        }
+        connections::check(tools, true, app).await.state == "connected"
+    };
+    let (gmail, slack) = tokio::join!(usable("GMAIL"), usable("SLACK"));
+    tools.require(stamp)?;
+    let sender = tools.sender()?;
     let (settings, channel) = if shared.is_none() && slack {
         checked_settings(&s).await?
     } else {
@@ -1762,7 +1882,9 @@ pub(super) async fn state(
             });
         }
     }
+    tools.require(stamp)?;
     Ok(Json(json!({
+        "sender":sender,
         "shared": shared,
         "recipients": normalized(recipients),
         "suggestion": suggestion,
@@ -1778,6 +1900,7 @@ pub(super) async fn state(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Approval {
+    sender: Option<String>,
     subject: String,
     summary: String,
     #[serde(default)]
@@ -1842,6 +1965,13 @@ pub(super) async fn approve(
         return Err(Failure("meeting notes are not ready"));
     }
     let mut shared = load(&s, id)?.unwrap_or_default();
+    let tools = s.share.tools(&s);
+    let stamp = tools.stamp()?;
+    if a.sender != tools.sender()? || (shared.sender.is_some() && shared.sender != a.sender) {
+        return Err(Failure(CHANGED));
+    }
+    shared.sender = a.sender;
+    tools.require(stamp)?;
     if foreign_claim(&m, Some(&shared)).is_some() {
         return Err(Failure(
             "meeting sharing needs reconciliation on the source device",
@@ -1930,13 +2060,8 @@ pub(super) async fn approve(
     if let Some(file) = &attachment
         && queue.iter().any(Option::is_some)
     {
-        match s
-            .share
-            .fresh(&s)
-            .await
-            .upload("GMAIL", "GMAIL_SEND_EMAIL", file)
-            .await
-        {
+        tools.require(stamp)?;
+        match tools.upload("GMAIL", "GMAIL_SEND_EMAIL", stamp, file).await {
             Ok(value) => {
                 uploaded = Some(value);
                 shared.attachment = Some(file.record());
@@ -1945,6 +2070,7 @@ pub(super) async fn approve(
         }
     }
     for target in queue {
+        tools.require(stamp)?;
         // Re-check the Slack destination against Slack itself right before posting.
         let refused = match target {
             Some(_) => false,
@@ -1960,6 +2086,7 @@ pub(super) async fn approve(
             }
         };
         let (subject, summary) = (shared.subject.clone(), shared.summary.clone());
+        tools.require(stamp)?;
         let delivery = match target {
             Some(i) => &mut shared.emails[i],
             None => shared
@@ -1989,30 +2116,29 @@ pub(super) async fn approve(
         delivery.error = None;
         let to = delivery.to.clone();
         save_share(&s, id, &shared).await?;
+        tools.require(stamp)?;
         let result = match target {
             Some(_) => {
                 let mut args = json!({"recipient_email":to,"subject":shared.subject,"body":body,"is_html":true});
                 if let Some(file) = &uploaded {
                     args["attachment"] = file.clone();
                 }
-                s.share
-                    .fresh(&s)
-                    .await
-                    .tool("GMAIL", "GMAIL_SEND_EMAIL", args)
+                tools
+                    .tool_at("GMAIL", "GMAIL_SEND_EMAIL", args, stamp)
                     .await
             }
             None => {
-                s.share
-                    .fresh(&s)
-                    .await
-                    .tool(
+                tools
+                    .tool_at(
                         "SLACK",
                         "SLACK_SEND_MESSAGE",
                         json!({"channel":to,"markdown_text":text}),
+                        stamp,
                     )
                     .await
             }
         };
+        tools.require(stamp)?;
         let delivery = match target {
             Some(i) => &mut shared.emails[i],
             None => shared
@@ -2115,6 +2241,7 @@ mod tests {
             &self,
             toolkit: &str,
             slug: &str,
+            _stamp: [u64; 4],
             file: &Attachment,
         ) -> std::result::Result<Value, ToolError> {
             if self.refuse_upload.load(std::sync::atomic::Ordering::SeqCst) {
@@ -2157,6 +2284,7 @@ mod tests {
     }
     fn approval(recipients: &[&str], slack: Option<&str>, send: bool) -> Approval {
         Approval {
+            sender: None,
             subject: "Review".into(),
             summary: "Ship it.\n\n## Decisions\n- We decided to ship.".into(),
             recipients: recipients.iter().map(|r| r.to_string()).collect(),
@@ -2415,7 +2543,8 @@ mod tests {
              "attendees":[{"email":"me@thezonebio.com","self":true,"responseStatus":"declined"}]}
         ]});
         let items = google_events(&data);
-        assert_eq!(items.len(), 1);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[1].reference["allDay"], true);
         assert_eq!(items[0].at, 1_796_394_600_000);
         assert_eq!(items[0].reference["endAt"], 1_796_396_400_000_i64);
         assert_eq!(items[0].body, "Brian Cho <> 민성님");
@@ -2424,7 +2553,7 @@ mod tests {
             vec![json!({"name":"brian@heybaro.com","email":"brian@heybaro.com"})]
         );
         // Composio may wrap the list.
-        assert_eq!(google_events(&json!({"response_data": data})).len(), 1);
+        assert_eq!(google_events(&json!({"response_data": data})).len(), 2);
     }
 
     #[tokio::test]
@@ -2768,7 +2897,7 @@ mod tests {
         )
         .unwrap();
         let at = |path: Option<PathBuf>| Composio {
-            ignored: Default::default(),
+            choices: Default::default(),
             path: std::sync::OnceLock::from(path),
             base: COMPOSIO.into(),
             http: reqwest::Client::new(),
@@ -2783,7 +2912,7 @@ mod tests {
         assert_eq!(connections_path("local", None), None);
         // Never bound: not connected.
         let unbound = Composio {
-            ignored: Default::default(),
+            choices: Default::default(),
             path: Default::default(),
             base: COMPOSIO.into(),
             http: reqwest::Client::new(),
@@ -2841,7 +2970,7 @@ mod tests {
                 "/connected_accounts/link",
                 post(move |headers: HeaderMap, Json(body): Json<Value>| {
                     n2("link", &headers, body);
-                    async { Json(json!({"redirect_url":"https://connect.example/gmail","connected_account_id":"ca_new"})) }
+                    async { Json(json!({"redirect_url":"https://connect.composio.dev/link/gmail","connected_account_id":"ca_new"})) }
                 }),
             )
             .route(
@@ -2913,7 +3042,7 @@ mod tests {
         }
         // Connecting: the server's auth config and link, the page to open, a fresh read after.
         let url = cloud.connect("GMAIL").await.unwrap();
-        assert_eq!(url, "https://connect.example/gmail");
+        assert_eq!(url, "https://connect.composio.dev/link/gmail");
         {
             let calls = calls.lock().unwrap();
             let link = calls.iter().find(|c| c.0 == "link").unwrap();
@@ -2963,7 +3092,7 @@ mod tests {
                 path: Default::default(),
                 base: COMPOSIO.into(),
                 http: reqwest::Client::new(),
-                ignored: Default::default(),
+                choices: Default::default(),
             }
             .connect("GMAIL")
             .await
@@ -3009,7 +3138,7 @@ mod tests {
             path: std::sync::OnceLock::from(Some(path)),
             base: format!("http://{addr}"),
             http: reqwest::Client::new(),
-            ignored: Default::default(),
+            choices: Default::default(),
         };
         let bad = c.tool("GMAIL", "BAD", json!({})).await.err().unwrap();
         assert_eq!(bad.message, "Composio refused the request (HTTP 400)");

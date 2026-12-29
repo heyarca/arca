@@ -101,7 +101,7 @@ The engine writes a message of its own into the thread to go on with a turn. Nob
 - **A message Arca wrote first** is an ordinary reply. It has `reasons`, which become the small line above it.
 - **A task card** stands under the reply with the matching `replyId`. The window reads the cards from `GET /v3/chat/map`. A card shows starting, working with the time and the newest step, needs you, done, failed or stopped. It has no buttons. A click opens the thread.
 - **The iPhone** gets the same texts, and Arca's own messages are in its synced history. A result is also pushed to a phone that is closed. A reply that only hands work off is not.
-- **A connect card** stands under a reply that ends with an `arca-connect` block (`{"app": "GOOGLECALENDAR"}`). Only a message that asks about the calendar looks at it (`agent_loop/agenda.rs`); with no calendar connected the agent is told so, says it needs one, and ends with that block. The window draws it as the same card as Settings → Connections. Once the app is connected in that window, one message in the person's name sends the request on. The iPhone gets the sentence only.
+- **A connect card** appears under a finished reply to a typed request. Calendar questions use the requested local day and combine enabled Google and Mac calendars. With neither connected, the person can choose either source. Explicit requests to connect Gmail or Slack can also show a card. Only the card that started the successful attempt can resume the last question in the same profile and thread. A repeated submission uses the same message ID. The phone gets the sentence only.
 - **Alerts** on the Mac never contain text of the chat. In the main chat they say that Arca sent a message.
 
 ## Settings

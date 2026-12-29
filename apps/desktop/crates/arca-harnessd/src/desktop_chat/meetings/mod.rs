@@ -32,6 +32,10 @@ mod recording_tools;
 mod retention;
 mod scribe;
 mod share;
+pub(super) use share::Share;
+pub(super) fn connection_stamp(s: &Service) -> Result<[u64; 4]> {
+    share::profile(s).gmail_tools().stamp()
+}
 #[cfg(test)]
 pub(super) use share::connections::test_tools;
 pub(super) use share::connections::{CalendarView, chat_calendar};
@@ -266,7 +270,7 @@ struct Meetings {
     /// Live-capture projections the status endpoint reads without touching
     /// audio, plus the test hook for its recognizer (meetings/live.rs).
     live: live::Shared,
-    share: share::Share,
+    share: Arc<share::Share>,
     gmail: gmail::StateData,
     /// Meetings whose diagram is being drawn right now.
     drawing: std::sync::Mutex<std::collections::HashSet<Uuid>>,
@@ -512,7 +516,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         .parent()
         .unwrap_or(&chat.state)
         .join("speech-models");
-    let share = share::Share::for_owner(&chat.owner, &chat.state);
+    let share = share::profile(&chat).clone();
     let app = Arc::new(Meetings {
         chat,
         dir,
@@ -1238,6 +1242,8 @@ mod tests {
             .unwrap(),
         );
         let chat = Arc::new(Service {
+            #[cfg(target_os = "macos")]
+            share: Default::default(),
             voice_sessions: Default::default(),
             state: path.to_owned(),
             owner: "local".into(),
@@ -1259,6 +1265,7 @@ mod tests {
     }
 
     pub(super) fn service_with_chat(chat: App, share: share::Share) -> MeetingsApp {
+        let share = chat.share.get_or_init(|| Arc::new(share)).clone();
         let path = &chat.state;
         // Where production keeps them (`<state>/meetings`), which is also
         // where Memory reads a meeting back for its pages.

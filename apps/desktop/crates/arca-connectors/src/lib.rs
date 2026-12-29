@@ -39,6 +39,8 @@ pub struct Calendar;
 
 #[derive(Deserialize)]
 struct CalendarRow {
+    #[serde(default, rename = "allDay")]
+    all_day: bool,
     id: String,
     account: String,
     title: String,
@@ -91,7 +93,7 @@ impl Calendar {
                 participants: row.participants,
                 candidates: vec![],
                 reference: if recording.is_some() {
-                    json!({"endAt":row.end,"recorder":row.recorder})
+                    json!({"endAt":row.end,"recorder":row.recorder,"allDay":row.all_day})
                 } else {
                     json!({"endAt":row.end})
                 },

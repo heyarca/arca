@@ -32,15 +32,17 @@ export function ChatConnect({ data, app, messageId, latest, respond }: {
   const [went, setWent] = useState(() => resumed(messageId));
   const going = useRef(false);
   if (!data.connections) return null;
-  const goOn = async () => {
-    if (going.current || resumed(messageId)) return;
+  const goOn = async (source: AppId) => {
+    if (!latest || going.current || resumed(messageId)) return;
     going.current = true;
     let sent = false;
-    try { sent = await respond(fill(text.resumeText, { app: text.app[app] })); } catch { sent = false; }
+    try { sent = await respond(fill(text.resumeText, { app: text.app[source] })); } catch { sent = false; }
     if (sent) { resumed(messageId, true); setWent(true); } else going.current = false;
   };
-  return <ConnectionCard api={data.connections} app={app} variant="chat" openLink={url => data.openMarkdownLink(url)} focusApp={data.focusApp}
-    onConnected={() => void goOn()}
-    footer={({ connected }) => connected && latest && !went
-      ? <div className="connection-resume"><button type="button" className="button primary" onClick={() => void goOn()}>{text.resume}</button></div> : null} />;
+  const sources: AppId[] = app === "GOOGLECALENDAR" ? [app, "MACCALENDAR"] : [app];
+  const api = data.connections;
+  return <>{sources.map(source => <ConnectionCard key={source} api={api} app={source} variant="chat" openLink={url => data.openMarkdownLink(url)} focusApp={data.focusApp}
+    onConnected={() => void goOn(source)}
+    footer={({ connected }) => connected && !went
+      ? <div className="connection-resume"><button type="button" className="button primary" disabled={!latest} onClick={() => void goOn(source)}>{text.resume}</button></div> : null} />)}</>;
 }

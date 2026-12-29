@@ -232,7 +232,9 @@ pub(super) async fn send(
     let follow_up = input.dispatch_mode != DispatchMode::StartImmediately;
     // A follow-up, or a phone message retried after a lost acknowledgement, sent again under the id
     // it was first sent under is already stored: acknowledge it, never post it twice.
-    if (follow_up || from_phone) && stored(&s.detail(&id).await?, &input.message_id) {
+    if (follow_up || from_phone || input.message_id.starts_with("acace001-"))
+        && stored(&s.detail(&id).await?, &input.message_id)
+    {
         return Ok((StatusCode::ACCEPTED, Json(Value::Null)).into_response());
     }
     let desktop_alert = !input.selection.as_ref().is_some_and(|s| s.talk_turn);
@@ -440,7 +442,35 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
         mode => (mode, false),
     };
     // Notes from other threads (and, in the main chat, everything it knows) ride in front of the text.
-    let (text, carried) = super::captain::with_context(s, id, &input.text, p).await;
+    #[cfg(target_os = "macos")]
+    let original = if mid.starts_with("acace001-") {
+        if !main || !immediate || input.from_arca || !input.attachments.is_empty() {
+            return Err(Failure("connection question changed"));
+        }
+        Some(
+            agent_loop::agenda::original(&s.owner, id, &captain::load(&s.state).notes, p, &mid)
+                .ok_or(Failure("connection question changed"))?,
+        )
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "macos"))]
+    let original: Option<&str> = None;
+    let words = original.unwrap_or(&input.text);
+    #[cfg(target_os = "macos")]
+    let stamp = agent_loop::agenda::asks_calendar(words)
+        .then(|| meetings::connection_stamp(s))
+        .transpose()?;
+    let (mut text, carried) = super::captain::with_context(s, id, words, p).await;
+    if original.is_some() {
+        text = format!("{}{}", super::captain::context_of(&text), input.text);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(before) = stamp
+        && meetings::connection_stamp(s)? != before
+    {
+        return Err(Failure("disconnected while working"));
+    }
     let mut command = json!({"type":"message.dispatch","commandId":format!("send-{mid}"),"messageId":mid,"threadId":id,"text":text,"modelSelection":selection,"attachments":input.attachments,"dispatchMode":dispatch_mode,"createdBy":"user","creationSource":"web"});
     if input.from_arca {
         command["createdBy"] = json!("system");

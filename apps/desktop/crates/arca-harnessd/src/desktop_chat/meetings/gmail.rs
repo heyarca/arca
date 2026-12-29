@@ -128,18 +128,30 @@ fn upstream_id(s: &str) -> bool {
 
 #[derive(Clone, Eq, PartialEq)]
 struct Mailbox {
+    generation: u64,
     account: String,
     address: String,
 }
 impl Mailbox {
     fn scope(&self, s: &Meetings, filter: Filter) -> String {
+        let account = if self.generation == 0 {
+            self.account.clone()
+        } else {
+            format!("{}:{}", self.account, self.generation)
+        };
         digest(&json!([
             IMPORT,
             s.chat.owner,
-            self.account,
+            account,
             self.address,
             filter.key()
         ]))
+    }
+    fn check(&self, s: &Meetings) -> GmailResult<()> {
+        if s.share.gmail_tools().revision("GMAIL") != self.generation {
+            return Err(Issue::ScopeChanged);
+        }
+        Ok(())
     }
     fn object(&self, id: &str) -> String {
         digest(&json!([self.address, id]))
@@ -149,6 +161,7 @@ impl Mailbox {
 async fn mailbox(s: &Meetings) -> GmailResult<Mailbox> {
     // The default connection provider has no Gmail read path and cannot fall back to local keys.
     let cloud = s.share.gmail_tools();
+    let generation = cloud.revision("GMAIL");
     let response = cloud.gmail_links().await?;
     let rows = response["items"].as_array().ok_or(Issue::Unavailable)?;
     let mut active = rows
@@ -162,13 +175,20 @@ async fn mailbox(s: &Meetings) -> GmailResult<Mailbox> {
         .as_str()
         .filter(|id| upstream_id(id))
         .ok_or(Issue::Unavailable)?;
+    if generation != cloud.revision("GMAIL") {
+        return Err(Issue::ScopeChanged);
+    }
     let data = cloud.gmail_read(account, Read::Profile).await?;
+    if generation != cloud.revision("GMAIL") {
+        return Err(Issue::ScopeChanged);
+    }
     let address = payload(&data)["emailAddress"]
         .as_str()
         .or(payload(&data)["email_address"].as_str())
         .filter(|address| address.len() <= 254 && share::valid_email(address))
         .ok_or(Issue::ReadDenied)?;
     Ok(Mailbox {
+        generation,
         account: account.into(),
         address: address.to_ascii_lowercase(),
     })
@@ -735,6 +755,7 @@ async fn import(
     }
     let mut saved = Vec::with_capacity(selected.len());
     for mail in selected {
+        preview.mailbox.check(&s)?;
         if let Some((id, added)) = save_mail(s.brain(), &preview.mailbox, mail, false)? {
             saved.push(json!({"id":id,"mail":mail.snippet,"added":added}));
         }
@@ -771,6 +792,7 @@ async fn remove(State(s): State<MeetingsApp>, phone: Phone) -> GmailResult<Json<
     Ok(Json(json!({"removed":count})))
 }
 async fn ensure_mailbox(s: &Meetings, expected: &Mailbox) -> GmailResult<()> {
+    expected.check(s)?;
     if mailbox(s).await? == *expected {
         Ok(())
     } else {
@@ -786,6 +808,7 @@ async fn fetch(
     page: Option<String>,
     automatic: bool,
 ) -> GmailResult<(Vec<Mail>, Option<String>)> {
+    mailbox.check(s)?;
     let data = s
         .share
         .gmail_tools()
@@ -799,6 +822,7 @@ async fn fetch(
             },
         )
         .await?;
+    mailbox.check(s)?;
     messages(&data, filter, start, end, automatic)
 }
 
@@ -1059,7 +1083,7 @@ async fn sync_new(
             through: grant.since,
             pending: None,
         });
-    let active = || live(s, IMPORT, scope, &grant.id);
+    let active = || mailbox.check(s).is_ok() && live(s, IMPORT, scope, &grant.id);
     if !active() {
         return Err(Issue::ScopeChanged);
     }

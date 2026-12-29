@@ -499,7 +499,8 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
     setQueued(null);
     setFailedQueueId(null);
   }
-  function submitDraft(text: string, queue = false, files = attachmentsRef.current) {
+  function submitDraft(text: string, queue = false, files = attachmentsRef.current, resumeKey?: string) {
+    if (resumeKey && (chat.busy || waitingForRoute || !transcriptReady || chat.detail?.id !== chat.selectedId || chat.detail?.messages.at(-1)?.connectKey !== resumeKey)) return Promise.resolve(false);
     pinned.current = true;
     if (waitingForRoute && !chat.busy) {
       // The waiting first message is kept across reloads as text; files cannot wait with it.
@@ -529,7 +530,7 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
       followUp = queue || queueSeparateTask(text, prompt?.markdown ?? "", started) ? "queue" : "steer";
     }
     const key = JSON.stringify([draftScope, text, files.map(item => item.key)]);
-    const messageId = failedDrafts.current.get(key) ?? crypto.randomUUID();
+    const messageId = resumeKey ?? failedDrafts.current.get(key) ?? crypto.randomUUID();
     failedDrafts.current.delete(key);
     const sent = new Set(files.map(item => item.key));
     for (const id of sent) reservedFiles.current.add(id);
@@ -554,9 +555,9 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
       });
     });
   }
-  const respondRef = useRef((text: string) => submitDraft(text, false, NO_FILES));
-  respondRef.current = (text) => transcriptReady ? submitDraft(text, false, NO_FILES) : Promise.resolve(false);
-  const respondToChoice = useCallback((text: string) => respondRef.current(text), []);
+  const respondRef = useRef((text: string, key?: string) => submitDraft(text, false, NO_FILES, key));
+  respondRef.current = (text, key) => transcriptReady ? submitDraft(text, false, NO_FILES, key) : Promise.resolve(false);
+  const respondToChoice = useCallback((text: string, key?: string) => respondRef.current(text, key), []);
   const openThread = chat.openThread;
   // "Ask about this": quote the stored brief under a divider; the question typed above it
   // is the user's own, sent from an ordinary thread. Nothing runs on its own.
@@ -820,7 +821,7 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
   message: ChatMessage; threadId: string; showTime: boolean; work: ChatActivity[]; workingSince?: string;
   data: DesktopData;
   onOpenFile?: (path: string) => void; openThread: (id: string) => void;
-  briefingThread?: boolean; onAskAbout?: (message: ChatMessage) => void; onChoose: (text: string) => Promise<boolean>; choiceDisabled: boolean; savedOnly: boolean;
+  briefingThread?: boolean; onAskAbout?: (message: ChatMessage) => void; onChoose: (text: string, key?: string) => Promise<boolean>; choiceDisabled: boolean; savedOnly: boolean;
 }) {
   const { lang, t } = useLanguage();
   const pendingReply = Boolean(workingSince);
@@ -865,7 +866,7 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
         {!empty && <div className="chat-bubble" data-streaming={pendingReply || undefined}><span className="visually-hidden">{t(message.role === "user" ? "me" : "product")}</span>
           <div data-message-id={message.id} data-thread-id={threadId} data-source-revision={sourceRevision} data-message-text={message.markdown}><MarkdownContent source={markdown} variant="chat" data={data} onOpenFile={onOpenFile} /></div>
         </div>}
-        {connect?.app && <ChatConnect data={data} app={connect.app} messageId={message.id} latest={Boolean(latest)} respond={onChoose} />}
+        {connect?.app && message.connectKey && !savedOnly && !pendingReply && <ChatConnect key={message.connectKey} data={data} app={connect.app} messageId={message.connectKey} latest={Boolean(latest) && !choiceDisabled} respond={text => onChoose(text, message.connectKey)} />}
         {choice?.card && <ChatChoiceCard card={choice.card} onChoose={onChoose} disabled={choiceDisabled} />}
         {!savedOnly && main && message.role === "assistant" && !pendingReply && <ReplyWork data={data} replyId={message.id} split={split?.split} chat={main} onOpen={openThread} />}
         {!savedOnly && !briefingThread && message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} queue={queue} sendNow={canSteerNow} />}

@@ -10,6 +10,8 @@ pub(in crate::desktop_chat) async fn fixture() -> (tempfile::TempDir, App, rusql
         brain::Memory::open(&path.join("brain.sqlite3"), path.join("memory-thread")).unwrap(),
     );
     let s = Arc::new(Service {
+        #[cfg(target_os = "macos")]
+        share: Default::default(),
         state: path.to_owned(),
         owner: "local".into(),
         binary: FsPath::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/idle-engine.py"),

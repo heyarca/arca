@@ -182,12 +182,12 @@ export interface LocalMeetings {
 }
 export interface ShareDelivery { to: string; startedAt: number | null; sentAt: number | null; error: string | null; receipt: string | null }
 export interface SharedNotes { approvedAt: number | null; subject: string; summary: string; emails: ShareDelivery[]; slack: ShareDelivery | null; attachment?: { name: string; bytes: number } }
-export interface ShareState { shared: SharedNotes | null; recipients: string[]; slackChannel: string | null; autoSend: boolean; gmail: boolean; slack: boolean }
+export interface ShareState { sender?: string; shared: SharedNotes | null; recipients: string[]; slackChannel: string | null; autoSend: boolean; gmail: boolean; slack: boolean }
 export interface ShareSettings { autoSend: boolean; recipients: "attendees" | "me"; slackChannel: string | null }
 export interface SlackTargets { connected: boolean; me: string | null; channels: { id: string; name: string }[] }
 /** The meeting as a PDF, attached to each email (Slack gets the text only). */
 export interface ShareAttachment { name: string; /** base64 */ data: string }
-export interface ShareApproval { subject: string; summary: string; recipients: string[]; slackChannel: string | null; send: boolean; attachment?: ShareAttachment }
+export interface ShareApproval { sender?: string; subject: string; summary: string; recipients: string[]; slackChannel: string | null; send: boolean; attachment?: ShareAttachment }
 /** Approve-and-send for finished notes. Nothing goes out without `approve`. */
 export interface MeetingSharing {
   state(id: string): Promise<ShareState>;

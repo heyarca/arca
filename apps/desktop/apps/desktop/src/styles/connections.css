@@ -21,3 +21,6 @@
 @keyframes connection-wait { 50% { opacity: .45; } }
 @media (max-width: 460px) { .connection-head { flex-wrap: wrap; } .connection-actions { flex-basis: 100%; justify-content: flex-start; } }
 @media (prefers-reduced-motion: reduce) { .connection[data-variant="chat"], .connection[data-phase="waiting"] .connection-mark { animation: none; } }
+.connection summary { cursor: pointer; }
+.connection details p { margin: 6px 0; }
+.connection + .connection { margin-top: 8px; }

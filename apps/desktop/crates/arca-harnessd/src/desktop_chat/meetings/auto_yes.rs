@@ -151,6 +151,17 @@ fn modify(s: &Meetings, update: impl FnOnce(&mut Policy) -> Result<()>) -> Resul
     Ok(policy)
 }
 
+pub(super) fn revoke_mail(s: &Meetings) -> Result<()> {
+    modify(s, |policy| {
+        policy
+            .grants
+            .retain(|g| !matches!(g.scope.kind.as_str(), "gmailImport" | "gmailAnalysis"));
+        policy.revision += 1;
+        Ok(())
+    })?;
+    Ok(())
+}
+
 pub(super) fn active(s: &Meetings, kind: &str) -> bool {
     Policy::load(s).is_ok_and(|p| !p.paused && p.grants.iter().any(|g| g.scope.kind == kind))
 }

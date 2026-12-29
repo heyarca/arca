@@ -31,6 +31,8 @@ fn fixture() -> Fixture {
     b.set_notifier(told.clone());
     b.set_sources(sources.clone());
     let s = Arc::new(Service {
+        #[cfg(target_os = "macos")]
+        share: Default::default(),
         state: path.to_owned(),
         owner: "local".into(),
         // There is no engine here, and nothing below may need one.

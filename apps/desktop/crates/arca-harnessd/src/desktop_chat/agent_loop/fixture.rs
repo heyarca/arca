@@ -54,6 +54,8 @@ fn service(dir: &FsPath, clock: &TestClock, told: &Arc<Told>, sources: &Arc<Fake
     briefing.set_notifier(told.clone());
     briefing.set_sources(sources.clone());
     let s = Arc::new(Service {
+        #[cfg(target_os = "macos")]
+        share: Default::default(),
         state: dir.to_owned(),
         owner: "local".into(),
         binary: dir.join("engine-bin/t3"),

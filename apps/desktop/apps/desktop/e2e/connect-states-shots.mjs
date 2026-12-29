@@ -40,10 +40,14 @@ async function snap(name, page, target, width) {
 const states = [
   ["checking", "SLACK", null, async () => {}],
   ["not-connected-calendar", "GOOGLECALENDAR", verdict("GOOGLECALENDAR", { mac: "notDetermined" }), async () => {}],
+  ["mac-disconnected", "MACCALENDAR", verdict("MACCALENDAR"), async () => {}],
+  ["mac-denied", "MACCALENDAR", verdict("MACCALENDAR", { mac: "denied" }), async () => {}],
+  ["storage-error", "GMAIL", verdict("GMAIL", { state: "attention", reason: "storage" }), async () => {}],
+  ["read-details", "GMAIL", verdict("GMAIL"), async page => { await page.locator("summary").click(); }],
   ["not-connected-slack", "SLACK", verdict("SLACK"), async () => {}],
   ["waiting-for-browser", "SLACK", verdict("SLACK"), async page => { await page.getByRole("button", { name: /Connect Slack|Slack 연결하기/ }).click(); await page.waitForSelector('[data-phase="waiting"]'); }],
   ["connected-gmail", "GMAIL", verdict("GMAIL", { state: "connected", account: "juniper@example.com" }), async () => {}],
-  ["connected-calendar-via-mac", "GOOGLECALENDAR", verdict("GOOGLECALENDAR", { state: "connected", via: "mac", mac: "fullAccess" }), async () => {}],
+  ["connected-calendar-via-mac", "MACCALENDAR", verdict("MACCALENDAR", { state: "connected", via: "mac", mac: "fullAccess" }), async () => {}],
   ["connected-slack-second-account", "SLACK", verdict("SLACK", { state: "connected", account: "Pilot team", otherAccounts: 1 }), async () => {}],
   ["needs-attention-expired", "SLACK", verdict("SLACK", { state: "attention", reason: "expired" }), async () => {}],
   ["needs-attention-refused", "GMAIL", verdict("GMAIL", { state: "attention", reason: "refused" }), async () => {}],
@@ -75,7 +79,7 @@ for (const [theme, lang] of looks) {
     const page = await open(`${URL}?scene=chat&theme=${theme}&lang=${lang}`, { theme, width, height: 720 });
     await page.waitForSelector(".connection[data-variant='chat']");
     await snap(`chat-1-asks-for-the-calendar-${theme}-${lang}-${width}`, page, null, width);
-    await page.locator(".connection button.primary").click();
+    await page.locator(".connection button.primary").first().click();
     await page.waitForSelector("[data-phase='waiting']");
     await snap(`chat-2-waiting-for-the-browser-${theme}-${lang}-${width}`, page, null, width);
     await page.evaluate(() => { window.__world.GOOGLECALENDAR = { toolkit: "GOOGLECALENDAR", state: "connected", account: "juniper@example.com", via: "google", otherAccounts: 0, canConnect: true }; });
@@ -105,13 +109,16 @@ for (const [theme, lang] of looks) {
   const share = await open(`${URL}?scene=share&theme=${theme}&lang=${lang}`, { theme, width: 560, height: 700 });
   await share.waitForSelector(".connection");
   await snap(`share-card-${theme}-${lang}-560`, share, null, 560);
+  await share.evaluate(() => { window.__world.GMAIL = { toolkit: "GMAIL", state: "connected", account: "juniper@example.com", otherAccounts: 0, canConnect: true }; window.dispatchEvent(new Event("arca-connections")); });
+  await share.waitForSelector("input[type=email]");
+  await snap("share-recipients-" + theme + "-" + lang + "-560", share, null, 560);
 }
 
 // The page never finishes: two minutes pass on a fake clock.
 for (const [theme, lang] of looks) {
   const page = await open(`${URL}?scene=card&app=SLACK&theme=${theme}&lang=${lang}`, { theme, width: 375, height: 420, clock: true });
   await page.waitForSelector("[data-phase='notConnected']");
-  await page.locator(".connection button.primary").click();
+  await page.locator(".connection button.primary").first().click();
   await page.waitForSelector("[data-phase='waiting']");
   await page.clock.fastForward(WAIT_MS + 4000);
   await page.waitForSelector("[data-phase='failed']");

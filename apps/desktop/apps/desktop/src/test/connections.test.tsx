@@ -65,7 +65,7 @@ describe("the chat's connect block", () => {
 function api(more: Partial<ConnectionsData> = {}): ConnectionsData {
   return {
     check: vi.fn(async (app: AppId) => verdict({ toolkit: app })),
-    connect: vi.fn(async () => ({ url: "https://accounts.example/sign-in" })),
+    connect: vi.fn(async () => ({ url: "https://connect.composio.dev/link/test" })),
     disconnect: vi.fn(async () => ({ disconnected: true })),
     ...more,
   };
@@ -80,8 +80,8 @@ describe("one card", () => {
     expect(await screen.findByText(en.promise.GOOGLECALENDAR)).toBeTruthy();
     expect(en.promise.GOOGLECALENDAR).toMatch(/only after you review and confirm it/);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Connect Google Calendar" })); });
-    expect(data.connect).toHaveBeenCalledWith("GOOGLECALENDAR");
-    expect(openLink).toHaveBeenCalledWith("https://accounts.example/sign-in");
+    expect(data.connect).toHaveBeenCalledWith("GOOGLECALENDAR", expect.any(String));
+    expect(openLink).toHaveBeenCalledWith("https://connect.composio.dev/link/test");
     expect(screen.getByRole("status").textContent).toBe(en.waiting);
     expect(screen.queryByText(en.connected)).toBeNull();
   });
@@ -204,7 +204,7 @@ describe("one card", () => {
   it("this Mac's own calendar is offered when Google is not connected, and says so once it works", async () => {
     const allowMacCalendar = vi.fn(async () => undefined);
     const check = vi.fn<ConnectionsData["check"]>().mockResolvedValueOnce(verdict({ mac: "notDetermined" })).mockResolvedValue(verdict({ state: "connected", via: "mac", mac: "fullAccess" }));
-    shown(<ConnectionCard api={api({ check, allowMacCalendar })} app="GOOGLECALENDAR" openLink={async () => undefined} />);
+    shown(<ConnectionCard api={api({ check, allowMacCalendar })} app="MACCALENDAR" openLink={async () => undefined} />);
     const open = await screen.findByRole("button", { name: en.useMac });
     await act(async () => { fireEvent.click(open); });
     expect(allowMacCalendar).toHaveBeenCalledTimes(1);
@@ -213,7 +213,7 @@ describe("one card", () => {
   });
 
   it("a denied Mac calendar points at System Settings instead of a button that does nothing", async () => {
-    shown(<ConnectionCard api={api({ check: async () => verdict({ mac: "denied" }) })} app="GOOGLECALENDAR" openLink={async () => undefined} />);
+    shown(<ConnectionCard api={api({ check: async () => verdict({ mac: "denied" }) })} app="MACCALENDAR" openLink={async () => undefined} />);
     expect(await screen.findByText(en.macOff)).toBeTruthy();
     expect(screen.queryByRole("button", { name: en.useMac })).toBeNull();
   });
@@ -295,7 +295,7 @@ describe("the request goes on by itself", () => {
 
   it("an app that was already connected asks nothing", async () => {
     const respond = vi.fn(async () => true);
-    shown(<ChatConnect data={fixtureData({ connections: api({ check: async () => verdict({ state: "connected", account: "owner@example.com" }) }) })} app="GOOGLECALENDAR" messageId="m3" latest respond={respond} />);
+    shown(<ChatConnect data={fixtureData({ connections: api({ check: async app => verdict({ toolkit: app, state: "connected", account: app === "GOOGLECALENDAR" ? "owner@example.com" : undefined }) }) })} app="GOOGLECALENDAR" messageId="m3" latest respond={respond} />);
     await screen.findByText(en.connectedAs.replace("{account}", "owner@example.com"));
     expect(respond).not.toHaveBeenCalled();
   });
@@ -319,7 +319,7 @@ describe("in the main chat", () => {
     const check = vi.fn<ConnectionsData["check"]>(async () => verdict());
     const sent: string[] = [];
     startOnAgent();
-    const threads = [thread(MAIN, [reply("r1", block)], { isMain: true })];
+    const threads = [thread(MAIN, [{ id: "q1", role: "user", markdown: "Show my calendar", createdAt: at }, { ...reply("r1", block), connectKey: "acace001-1234-5678-1234-123456789abc" }], { isMain: true })];
     render(<App data={fixtureData({
       listChatThreads: async () => threads, readChatThread: async id => structuredClone(threads.find(row => row.id === id)!),
       sendChatMessage: async (_id, text, onDelta) => { sent.push(text); onDelta("ok"); return reply("r2", "ok"); },
@@ -341,5 +341,64 @@ describe("in the main chat", () => {
     await screen.findByText(/I need your calendar/);
     expect(screen.queryByRole("region", { name: "Google Calendar" })).toBeNull();
     expect(document.body.textContent).toContain("arca-connect");
+  });
+});
+
+describe("connection attempts", () => {
+  it("one check in flight ignores a cancelled reply after retry", async () => {
+    let release!: (v: Verdict) => void;
+    const deferred = new Promise<Verdict>(resolve => { release = resolve; });
+    const check = vi.fn<ConnectionsData["check"]>().mockResolvedValue(verdict());
+    const cancel = vi.fn(async () => undefined);
+    const onConnected = vi.fn();
+    shown(<ConnectionCard api={api({ check, cancel })} app="SLACK" openLink={async () => undefined} onConnected={onConnected} />);
+    const start = async () => {
+      const button = await screen.findByRole("button", { name: "Connect Slack" });
+      await act(async () => { fireEvent.click(button); });
+    };
+    await start();
+    check.mockReturnValueOnce(deferred);
+    await act(async () => { window.dispatchEvent(new Event("focus")); window.dispatchEvent(new Event("focus")); });
+    expect(check).toHaveBeenCalledTimes(2);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: en.cancel })); });
+    await start();
+    expect(cancel).toHaveBeenCalledWith("SLACK", check.mock.calls[1]![1]);
+    await act(async () => { release(verdict({ state: "connected" })); });
+    expect(onConnected).not.toHaveBeenCalled();
+    expect(screen.getByRole("status").textContent).toBe(en.waiting);
+  });
+  it("the total timeout preserves the last network failure", () => {
+    const offline = step(waiting, { type: "verdict", verdict: verdict({ state: "failed", reason: "offline" }) });
+    const pending = step(offline, { type: "verdict", verdict: verdict({ reason: "pending" }) });
+    expect(step(pending, { type: "timeout" }).reason).toBe("offline");
+  });
+  it("rejects an untrusted sign-in address before opening it", async () => {
+    const openLink = vi.fn(async () => undefined);
+    shown(<ConnectionCard api={api({ connect: async () => ({ url: "https://connect.composio.dev.fake.invalid/link/x" }) })} app="GMAIL" openLink={openLink} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Gmail" }));
+    await screen.findByRole("alert");
+    expect(openLink).not.toHaveBeenCalled();
+  });
+  it.each([true, false])("Mac permission resumes only the latest question, latest=%s", async latest => {
+    const respond = vi.fn(async () => true);
+    const data = fixtureData({ connections: api({
+      check: async (app, client) => verdict({ toolkit: app, ...(client && app === "MACCALENDAR" ? { state: "connected", via: "mac" } : {}) }),
+      allowMacCalendar: async () => undefined,
+    }) });
+    shown(<ChatConnect data={data} app="GOOGLECALENDAR" messageId={"mac-" + String(latest)} latest={latest} respond={respond} />);
+    const button = await screen.findByRole("button", { name: en.useMac });
+    await act(async () => { fireEvent.click(button); });
+    await screen.findByText(en.viaMac);
+    if (latest) expect(respond).toHaveBeenCalledWith(en.resumeText.replace("{app}", en.app.MACCALENDAR));
+    else {
+      expect(respond).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: en.resume }).hasAttribute("disabled")).toBe(true);
+    }
+  });
+  it("notifies the sharing parent on a successful first check without resuming chat", async () => {
+    const onReady = vi.fn(), onConnected = vi.fn();
+    shown(<ConnectionCard api={api({ check: async () => verdict({ state: "connected" }) })} app="GMAIL" openLink={async () => undefined} onReady={onReady} onConnected={onConnected} />);
+    await waitFor(() => expect(onReady).toHaveBeenCalledTimes(1));
+    expect(onConnected).not.toHaveBeenCalled();
   });
 });
