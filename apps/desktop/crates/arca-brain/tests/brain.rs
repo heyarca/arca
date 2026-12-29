@@ -2787,3 +2787,33 @@ fn a_legacy_collection_with_foreign_reactions_is_not_claimed() {
     assert!(BrainStore::open_for_owner(&path, "other").is_err());
     assert!(BrainStore::open_for_owner(&path, "first").is_ok());
 }
+
+#[test]
+fn document_questions_prioritize_matching_content_terms() {
+    let s = store();
+    let meeting = event(&s, "ranking-event", BASE);
+    let spans = [
+        ("decoy", "Did they file that? They said that they did."),
+        (
+            "answer",
+            "The observatory team studied several designs before sharing the aurora report.",
+        ),
+    ];
+    for (key, text) in spans {
+        s.add_search_doc(
+            &commit(&format!("ranking-{key}")),
+            NewSearchDoc {
+                event_id: meeting.id.clone(),
+                span_key: key.into(),
+                normalized_text: text.into(),
+            },
+        )
+        .unwrap();
+    }
+
+    let hits = s
+        .search_documents("Did they share that aurora report?")
+        .unwrap();
+    assert_eq!(hits[0].span_key, "answer");
+    assert_eq!(s.search_documents("they").unwrap()[0].span_key, "decoy");
+}
