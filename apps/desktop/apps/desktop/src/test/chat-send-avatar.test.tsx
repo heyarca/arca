@@ -5,7 +5,8 @@ import { AppearanceProvider } from "../design/appearance";
 import { LanguageProvider } from "../strings/language";
 import { catalogs } from "../strings/catalog";
 import type { ChatActivity, ChatMessage, ChatThread, DesktopData } from "../data/contract";
-import { fixtureData } from "./fixtures";
+import { App } from "../App";
+import { fixtureData, startOnAgent } from "./fixtures";
 
 const labels = catalogs.en;
 const at = "2026-11-30T09:00:00Z";
@@ -176,11 +177,9 @@ it("retains a rejected draft and does not erase text changed while acceptance is
 it("uses the persisted character color for Working and updates on a live color change, independent of chat color", async () => {
   localStorage.setItem("arcaCharacterColor", "cream");
   localStorage.setItem("arcaChatColor", "blue");
-  const current = thread([{ id: "user", role: "user", markdown: "who are you", createdAt: at }]);
-  current.status = "running";
-  const view = renderChat(fixtureData({ listChatThreads: async () => [current], readChatThread: async () => current }));
-  fireEvent.click(await screen.findByRole("button", { name: "Synthetic" }));
-  // The sidebar card says Working too; this is the chat's own Working row.
+  const current = { ...thread([{ id: "user", role: "user", markdown: "who are you", createdAt: at }]), status: "running", isMain: true };
+  startOnAgent();
+  const view = render(<App data={fixtureData({ listChatThreads: async () => [current], readChatThread: async () => current })} />);
   const working = await waitFor(() => { const row = document.querySelector(".working-row"); if (!row) throw new Error("no Working row"); return row; });
   const workingCharacter = () => working.querySelector<HTMLElement>(".typing-eyes .arca-pet");
   expect(workingCharacter()?.dataset.character).toBe("cream");

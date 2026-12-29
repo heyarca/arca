@@ -1,15 +1,16 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { MeetingPromiseAction } from "../components/MeetingPromiseAction";
 import type { PrintedPdf } from "../data/contract";
 import type { LocalDetail, LocalMeetings } from "../data/localMeetings";
 import { MeetingHandoffContext } from "../data/meetingHandoff";
-import type { HarnessData } from "../data/harness";
 import { LocalLibrary } from "../screens/LocalMeetings";
 import { catalogs } from "../strings/catalog";
 import { fixtureData } from "./fixtures";
 
 const en = catalogs.en;
+// A date leaves out the current year, so these stand still in one.
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-10T09:00:00Z")); });
 const detail: LocalDetail = {
   downloaded: 0, total: 0, actionRevision: "rev1",
   meeting: {
@@ -41,11 +42,10 @@ function mount() {
 
 it("tracks the corrected ledger date and marks it apart from the note's extraction", async () => {
   mount();
-  await screen.findByText(en.meetingDueEdit);
-  const row = document.querySelector<HTMLElement>('[data-note-ref="promise:0"]')!;
+  const row = (await screen.findByText(en.meetingDueCorrected, { exact: false })).closest<HTMLElement>('[data-note-ref="promise:0"]')!;
   // The ledger date is effective; the note keeps the originally extracted one.
-  expect(row.textContent).toContain("2026-12-18");
-  expect(row.textContent).not.toContain("2026-12-04");
+  expect(row.textContent).toContain("Dec 18");
+  expect(row.textContent).not.toContain("Dec 4");
   const marker = row.querySelector<HTMLElement>(".meeting-due-corrected")!;
   expect(marker.textContent).toContain(en.meetingDueCorrected);
   expect(marker.getAttribute("title")).toBe(en.meetingDueOriginal.replace("{date}", "2026-12-04"));
@@ -70,9 +70,9 @@ it("saves a corrected date against the seen ledger head and clears it against th
     import: vi.fn(), retry: vi.fn(), automatic: vi.fn().mockResolvedValue(true), setAutomatic: vi.fn(), editPromiseDue,
   };
   render(<LocalLibrary data={fixtureData()} api={api} chrome={null} query="" />);
-  await screen.findByText(en.meetingDueEdit);
+  await screen.findByRole("button", { name: `${en.meetingDueEdit}: Dec 18` });
   const row = () => document.querySelector<HTMLElement>('[data-note-ref="promise:0"]')!;
-  fireEvent.click(within(row()).getByRole("button", { name: en.meetingDueEdit }));
+  fireEvent.click(within(row()).getByRole("button", { name: new RegExp(en.meetingDueEdit) }));
   const dialog = screen.getByRole("dialog", { name: en.meetingDueEditTitle });
   const date = within(dialog).getByLabelText(en.todoDueLabel) as HTMLInputElement;
   expect(date.value).toBe("2026-12-18");
@@ -80,8 +80,8 @@ it("saves a corrected date against the seen ledger head and clears it against th
   fireEvent.click(within(dialog).getByRole("button", { name: en.meetingSpeakerSave }));
   // The sheet closes once the ledger accepted the edit; the next one opens on the saved head, well before the 1.5 s poll.
   await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: en.meetingDueEditTitle })).toBeNull());
-  await vi.waitFor(() => expect(within(row()).getByRole<HTMLButtonElement>("button", { name: en.meetingDueEdit }).disabled).toBe(false), { timeout: 1000 });
-  fireEvent.click(within(row()).getByRole("button", { name: en.meetingDueEdit }));
+  await vi.waitFor(() => expect(within(row()).getByRole<HTMLButtonElement>("button", { name: new RegExp(en.meetingDueEdit) }).disabled).toBe(false), { timeout: 1000 });
+  fireEvent.click(within(row()).getByRole("button", { name: new RegExp(en.meetingDueEdit) }));
   const second = screen.getByRole("dialog", { name: en.meetingDueEditTitle });
   expect((within(second).getByLabelText(en.todoDueLabel) as HTMLInputElement).value).toBe("2026-12-22");
   fireEvent.click(within(second).getByRole("button", { name: en.meetingDueRemove }));
@@ -129,7 +129,7 @@ it("corrects the due date of a snoozed promise the meeting still lists", async (
     editPromiseDue: vi.fn(async (_id, input) => ({ ...snoozed.promiseStates!["p-1"]!, seq: input.expectedSeq + 1, dueLocalDate: input.due })),
   };
   render(<LocalLibrary data={fixtureData()} api={api} chrome={null} query="" />);
-  fireEvent.click(await screen.findByRole("button", { name: en.meetingDueEdit }));
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(en.meetingDueEdit) }));
   const row = document.querySelector<HTMLElement>('[data-note-ref="promise:0"]')!;
   expect(row.querySelector(".meeting-due-corrected")).not.toBeNull();
   const dialog = screen.getByRole("dialog", { name: en.meetingDueEditTitle });
@@ -138,30 +138,26 @@ it("corrects the due date of a snoozed promise the meeting still lists", async (
   expect(api.editPromiseDue).toHaveBeenCalledWith("m1", expect.objectContaining({ receipt: "p-1", due: "2026-12-22", expectedSeq: 7 }));
 });
 
-it("does not put a cleared deadline back into a worker or calendar draft", () => {
-  const open = vi.fn();
+it("does not put a cleared deadline back into a chat or calendar draft", () => {
+  const draft = vi.fn();
   const openCalendar = vi.fn();
   render(
-    <MeetingHandoffContext.Provider value={{ owner: "owner-id", ownerName: "Riley", open, openCalendar,
-      harness: { getRun: vi.fn() } as unknown as HarnessData }}>
+    <MeetingHandoffContext.Provider value={{ owner: "owner-id", ownerName: "Riley", draft, openCalendar }}>
       <MeetingPromiseAction
         promise={{ receipt: "p-1", who: "Me", what: "Draft the summary email", due: "2026-12-04", segment: 0, beneficiary: null }}
         meetingId="m1" index={0} title="Planning" summary="Report is due." effectiveDue={null} />
     </MeetingHandoffContext.Provider>,
   );
   fireEvent.click(screen.getByRole("button", { name: en.meetingArcaIt }));
-  expect(open).toHaveBeenCalledWith(expect.objectContaining({text: expect.stringContaining(en.meetingNoDue)}));
-  expect(open.mock.calls[0]![0].text).not.toContain("2026-12-04");
+  expect(draft).toHaveBeenCalledWith(expect.stringContaining(en.meetingNoDue));
+  expect(draft.mock.calls[0]![0]).not.toContain("2026-12-04");
   fireEvent.click(screen.getByRole("button", { name: en.meetingAddCalendar }));
   expect(openCalendar).toHaveBeenCalledWith(expect.objectContaining({draft: expect.objectContaining({date: ""})}));
 });
 
 it("hands the corrected deadline to the next draft instead of the note's original", async () => {
-  const open = vi.fn();
-  const context = {
-    owner: "owner-id", ownerName: "Riley", open,
-    harness: { getRun: vi.fn() } as unknown as HarnessData,
-  };
+  const draft = vi.fn();
+  const context = { owner: "owner-id", ownerName: "Riley", draft };
   render(
     <MeetingHandoffContext.Provider value={context}>
       <MeetingPromiseAction
@@ -170,9 +166,7 @@ it("hands the corrected deadline to the next draft instead of the note's origina
     </MeetingHandoffContext.Provider>,
   );
   fireEvent.click(screen.getByRole("button", { name: en.meetingArcaIt }));
-  expect(open).toHaveBeenCalledTimes(1);
-  const target = open.mock.calls[0]![0] as { kind: string; text: string };
-  expect(target.kind).toBe("draft");
-  expect(target.text).toContain("2026-12-18");
-  expect(target.text).not.toContain("2026-12-04");
+  expect(draft).toHaveBeenCalledTimes(1);
+  expect(draft.mock.calls[0]![0]).toContain("2026-12-18");
+  expect(draft.mock.calls[0]![0]).not.toContain("2026-12-04");
 });

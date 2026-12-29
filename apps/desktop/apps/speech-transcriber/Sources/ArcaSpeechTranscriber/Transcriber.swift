@@ -14,17 +14,24 @@ struct Transcriber {
     static func main() {
         let arguments = Array(CommandLine.arguments.dropFirst())
         if arguments == ["--supported"] { exit(supported() ? 0 : 1) }
-        guard arguments.count == 2 else { stop("Usage: arca-speech-transcriber --supported | MODEL WAV | MODEL --live", code: 2) }
+        guard (2...3).contains(arguments.count) else {
+            stop("Usage: arca-speech-transcriber --supported | MODEL (WAV | --live) [LANGUAGE]", code: 2)
+        }
+        let language = arguments.count == 3 ? arguments[2] : "auto"
+        guard language == "auto" || ModelLanguages.cover([language]) else {
+            stop("Unsupported speech language", code: 2)
+        }
         do {
             let engine = try Engine(folder: URL(fileURLWithPath: arguments[0], isDirectory: true))
             guard arguments[1] == "--live" else {
-                let words = try transcribe(AudioLoader.load16kMono(path: arguments[1]), engine)
+                let words = try transcribe(AudioLoader.load16kMono(path: arguments[1]), engine, language: language)
                 return try answer(Reply(words: words))
             }
             try FileHandle.standardOutput.write(contentsOf: Data("ready\n".utf8))
             for window in SpeechWindows(input: STDIN_FILENO) {
-                let words = try transcribe(window, engine)
-                try answer(Reply(words: words, language: ModelLanguages.spoken(in: words.map(\.text).joined())))
+                let words = try transcribe(window, engine, language: language)
+                let spoken = language == "auto" ? ModelLanguages.spoken(in: words.map(\.text).joined()) : language
+                try answer(Reply(words: words, language: spoken))
             }
         } catch {
             // An error that leaves main would end in a trap and a crash report.
@@ -52,11 +59,11 @@ struct Transcriber {
         }
     }
 
-    private static func transcribe(_ recorded: [Float], _ engine: Engine) throws -> [TimedWord] {
+    private static func transcribe(_ recorded: [Float], _ engine: Engine, language: String) throws -> [TimedWord] {
         // The engine skips whatever stays under -60 dBFS. Raise a faint recording first; the text does not depend on the level.
         let peak = recorded.reduce(0) { max($0, abs($1)) }
         let audio = peak > 0 && peak < 0.1 ? recorded.map { $0 * (0.5 / peak) } : recorded
-        let result = try engine.transcribe(audio, mode: .clean, language: "auto", timestamps: true)
+        let result = try engine.transcribe(audio, mode: .clean, language: language, timestamps: true)
         let timed = result.words.map { TimedWord($0.text, $0.start, $0.end) }
         return TimedText.complete(result.text, timed: timed, duration: Double(audio.count) / 16000).flatMap { word in
             let parts = TimedText.sentences(in: word.text)
@@ -64,7 +71,7 @@ struct Transcriber {
             // Time the sentences of an unspaced word by aligning them again with spaces between them.
             let from = min(max(Int(word.start * 16000), 0), audio.count)
             let clip = Array(audio[from..<min(max(Int(word.end * 16000), from), audio.count)])
-            let aligned = (try? engine.align(clip, text: parts.joined(separator: " "), language: "auto").words) ?? []
+            let aligned = (try? engine.align(clip, text: parts.joined(separator: " "), language: language).words) ?? []
             return TimedText.split(word, into: parts, times: aligned.map { (word.start + $0.start, word.start + $0.end) })
         }
     }

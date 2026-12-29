@@ -135,6 +135,9 @@ async function installFixture(home) {
 
 async function measureTurn(send, evaluate, pid, prompt = "local memory benchmark") {
   await evaluate('localStorage.setItem("arcaAiSetupSeen", "dismissed")');
+  // The app opens on the Notetaker; the composer is on the agent.
+  await evaluate('document.querySelector(".composer") || document.querySelectorAll(".primary-nav .nav-button")[1].click()');
+  await until(() => evaluate('!!document.querySelector(".composer textarea:not([hidden]):not(:disabled)")'), "agent composer");
   const press = async (key, code, windowsVirtualKeyCode, modifiers = 0) => {
     for (const type of ["keyDown", "keyUp"]) {
       await send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode, modifiers });
@@ -188,13 +191,13 @@ async function measure(home, mode, pair) {
       return r.result.value;
     };
     const interactive = await until(() => evaluate(`(() => {
-      const e = document.querySelector("#root .composer textarea:not([hidden]):not(:disabled)");
+      const e = document.querySelector("#root .library-split button:not(:disabled)");
       if (!e || !e.getClientRects().length || document.visibilityState !== "visible") return;
       const r = e.getBoundingClientRect();
       if (document.elementFromPoint(r.x+r.width/2, r.y+r.height/2) !== e) return;
       e.focus(); if (document.activeElement !== e) return;
       return new Promise(ok => requestAnimationFrame(() => ok(performance.timeOrigin + performance.now())));
-    })()`), "React composer focus");
+    })()`), "first Notetaker control focus");
     const engineReady = await evaluate(`(async () => {
       const ep = await window.arca.harnessEndpoint();
       const r = await fetch(ep.chatBaseUrl + "/v3/chat/providers");
@@ -213,7 +216,7 @@ async function measure(home, mode, pair) {
     await evaluate('document.activeElement?.blur()');
     if (!turnFixture) await sleep(6000);
     const visible = await evaluate('document.visibilityState === "visible" && !document.querySelector("dialog[open]")');
-    if (!visible) throw new Error("Unattended Home was not visible");
+    if (!visible) throw new Error("The unattended first screen was not visible");
     const row = { pair, mode, startupMs, interactiveMs: Math.round(interactive - start), engineMs: Math.round(engineReady - start) };
     if (idleStop) {
       await measureTurn(send, evaluate, child.pid); // Create the thread before comparing follow-ups.

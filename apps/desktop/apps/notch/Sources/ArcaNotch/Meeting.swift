@@ -81,7 +81,7 @@ final class MeetingAgent {
     private func tick() async {
         let now = Date()
         calls = MeetingWatch.calls(micBundles: MicActivity.bundles())
-        let capture = model.snap.capture
+        let capture = model.capture
         if model.meetingPrompt != nil, capture != nil { model.meetingPrompt = nil }
         if let label = watch.scan(calls: calls, now: now, enabled: asking, recording: capture != nil) {
             offer(label)
@@ -134,7 +134,7 @@ final class MeetingAgent {
         guard listen else { return }
         accepted = label
         // The same path as the Record button: the shell asks for the microphone, the daemon records.
-        model.send(.record(start: true))
+        if model.capture == nil { model.toggleRecording() }
     }
 
     /// Asks macOS for Screen Recording (the system prompt names Arca, the app that started the helper).

@@ -18,7 +18,7 @@ struct BrainPreviewCard: View {
 
     private let fixedDt: Double = 1.0 / 60.0
     private let background = ArcaTheme.bg
-    private let ember = Color(red: 1.0, green: 0.478, blue: 0.102)
+    private let ember = Color(red: 1, green: 0.376, blue: 0)
     private static let maxPreviewNodes = 30
 
     var body: some View {

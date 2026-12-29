@@ -1,9 +1,9 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "../App";
 import { detectStroke, isTapBurst, trimSamples, type StrokeSample } from "../components/petStroke";
 import { catalogs } from "../strings/catalog";
-import { fixtureData } from "./fixtures";
+import { fixtureData, startOnAgent } from "./fixtures";
 
 const labels = catalogs.en;
 const path = (xs: number[], gap = 80): StrokeSample[] => xs.map((x, i) => ({ x, y: 0, t: i * gap }));
@@ -49,10 +49,12 @@ describe("isTapBurst", () => {
 });
 
 describe("the hero character", () => {
+  beforeEach(startOnAgent);
+
   it("is petted by a click or a stroke, and only the pencil opens My Arca", async () => {
     render(<App data={fixtureData()} />);
     const pencil = await screen.findByRole("button", { name: labels.characterEditorOpen });
-    const pet = document.querySelector<HTMLElement>(".chat-hero .arca-pet")!;
+    const pet = document.querySelector<HTMLElement>(".arca-pet--hero")!;
     expect(pet).toBeTruthy();
     expect(pet.closest("button")).toBeNull();
     fireEvent.click(pet);

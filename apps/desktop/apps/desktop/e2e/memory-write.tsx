@@ -1,8 +1,9 @@
-// Visual proof for Memory → Notes: the editor with a table, toggle and to-dos, the slash menu,
+// Visual proof for the Wiki's My notes: the editor with a table, toggle and to-dos, the slash menu,
 // the ✦ sort chips, the note chat, and quick capture. Synthetic notes only, in-memory daemon.
 // Params: scene=editor|slash|chips|chat|capture|wiki, theme=light|dark, lang=en|ko, withoutNotes.
 import { createRoot } from "react-dom/client";
 import type { Editor } from "@tiptap/core";
+import { LibrarySplit } from "../src/components/LibrarySplit";
 import { Library } from "../src/screens/Library";
 import { MemoryWiki } from "../src/screens/MemoryWiki";
 import type { MemorySegment } from "../src/screens/MemoryWiki";
@@ -117,7 +118,7 @@ const segment: MemorySegment = "notes";
 createRoot(document.getElementById("root")!).render(<LanguageProvider><AppearanceProvider>
   <div className="fixture-frame">{scene === "wiki"
     ? <Library data={params.has("withoutNotes") ? { ...data, myNotes: undefined } : data} relay={null} openProfile={() => {}} startWiki />
-    : <MemoryWiki data={data} initialSegment={segment} />}</div>
+    : <LibrarySplit><MemoryWiki data={data} initialSegment={segment} /></LibrarySplit>}</div>
 </AppearanceProvider></LanguageProvider>);
 
 const until = (find: () => Element | null | undefined) => new Promise<Element>((resolve) => {

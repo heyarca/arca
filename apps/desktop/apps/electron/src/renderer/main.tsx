@@ -19,32 +19,25 @@ import "./shell.css";
 const root = document.getElementById("root");
 if (!root) throw new Error("The application root is missing.");
 
+// The Notetaker is what opens first. Its code loads beside the data stack and the empty frame waits for it.
+const notetaker = import("@arca/desktop/src/screens/Library").catch(() => undefined);
+
 let electron: ElectronRuntime | undefined;
 if (isElectronRuntime() && window.arca) {
   electron = await createElectronRuntime();
 }
+await notetaker;
 
-const bootHome = document.getElementById("boot-home");
-function StartupHome() {
-  useLayoutEffect(() => {
-    const previous = bootHome?.querySelector("textarea");
-    const current = root?.querySelector("textarea");
-    if (previous && current) {
-      current.value = previous.value;
-      current.dispatchEvent(new Event("input", { bubbles: true }));
-      if (document.activeElement === previous) {
-        current.focus();
-        current.setSelectionRange(previous.selectionStart, previous.selectionEnd);
-      }
-    }
-    bootHome?.remove();
-  }, []);
-  return <App data={electron?.data} harness={electron?.harness} recording={electron?.recording} />;
+// index.html paints an empty frame before any of this loads; the first render takes its place.
+const bootFrame = document.getElementById("boot-frame");
+function Startup() {
+  useLayoutEffect(() => { bootFrame?.remove(); }, []);
+  return <App data={electron?.data} recording={electron?.recording} />;
 }
 
 const appRoot = createRoot(root);
 appRoot.render(
   <StrictMode>
-    <StartupHome />
+    <Startup />
   </StrictMode>,
 );

@@ -41,6 +41,14 @@ pub(crate) fn write(file: &mut File, samples: &[i16]) -> io::Result<()> {
     Ok(())
 }
 
+/// Cuts the PCM to `frames`, or extends it with silence. The file stays sparse, so even an hour of
+/// silence is written at once and takes no space.
+pub(crate) fn resize(file: &mut File, frames: u64) -> io::Result<()> {
+    file.set_len(HEADER_LEN as u64 + frames * BYTES_PER_FRAME)?;
+    file.seek(SeekFrom::End(0))?;
+    Ok(())
+}
+
 /// Only an empty file or the complete, unchanged header written by this app.
 pub(crate) fn is_empty(mut file: &File) -> io::Result<bool> {
     match file.metadata()?.len() {

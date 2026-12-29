@@ -36,7 +36,6 @@ it("shows imported evidence and user-confirmed corrections apart", async () => {
   mount();
   expect((await screen.findAllByText(en.meetingPeopleFromCalendar)).length).toBe(1);
   expect(screen.getByText(en.meetingPeopleConfirmed)).toBeTruthy();
-  expect(screen.getByText(en.meetingPeopleConfirmed)).toBeTruthy();
 });
 
 it("tells same-name participants apart by email, or by source when there is no email", async () => {
@@ -63,6 +62,9 @@ it("tells same-name participants apart by email, or by source when there is no e
   render(<LocalLibrary data={fixtureData()} api={api} chrome={null} query="" />);
   expect(await screen.findByRole("button", { name: `Edit participant: Kim (${en.meetingPeopleFromCalendar})` })).toBeTruthy();
   expect(screen.getByRole("button", { name: `Edit participant: Kim (${en.meetingPeopleFromTranscript})` })).toBeTruthy();
+  // One Mina needs no word on where the name came from; it is in the tooltip.
+  expect(screen.getByRole("button", { name: "Mina" }).closest("li")!.textContent).toBe("Mina");
+  expect(screen.getByRole("button", { name: "Edit participant: Mina" }).title).toBe(`Edit participant: Mina\n${en.meetingPeopleFromCalendar}`);
   // A unique name stays as it was.
   expect(screen.getByRole("button", { name: "Edit participant: Mina" })).toBeTruthy();
   expect(screen.queryByText("mina@example.com")).toBeNull();

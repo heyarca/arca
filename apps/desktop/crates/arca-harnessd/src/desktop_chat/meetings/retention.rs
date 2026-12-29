@@ -129,6 +129,10 @@ fn eligible(m: &Meeting, days: u32, audio: &Audio, active: Option<Uuid>) -> bool
     if !matches!(m.phase, Phase::Complete | Phase::TranscriptReady) || m.segments.is_empty() {
         return false;
     }
+    // The audio is the only copy of a part that has no transcript.
+    if !m.missing.is_empty() {
+        return false;
+    }
     if m.relay.is_some() || m.is_swift_import() {
         return false;
     }

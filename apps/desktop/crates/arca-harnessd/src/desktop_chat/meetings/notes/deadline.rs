@@ -96,6 +96,17 @@ fn names_the_topic(after: &str) -> bool {
     TOPIC.is_match(after)
 }
 
+/// "I can't send it by Friday": the refusal, up to a comma or "but", names the
+/// proposed day. Another day in the same clause can still be the deadline.
+fn refuses(local: &str, clause: &str, target: Date) -> bool {
+    static REFUSAL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\b(?:cannot|(?:can|won|couldn)['’]t)\b[^,;]*?(?:\bbut\b|[,;]|$)").unwrap()
+    });
+    REFUSAL
+        .find_iter(clause)
+        .any(|refusal| resolve(local, refusal.as_str(), target, None).is_some())
+}
+
 fn mentions_date(text: &str) -> bool {
     RELATIVE.is_match(text) || NAMED.iter().any(|named| named.is_match(text))
 }
@@ -259,6 +270,9 @@ pub(super) fn ground(local: &str, source: &str, proposed: &str) -> Option<String
         }
         if multiple && !offer && !revised {
             continue;
+        }
+        if refuses(local, clause, target) {
+            return None;
         }
         let prior = marker.and_then(|m| KOREAN.captures_iter(&original[..m.start()]).last());
         let date = resolve(local, clause, target, prior);
@@ -648,6 +662,45 @@ mod tests {
             ("금요일 회의 자료는 오늘 보낼게요.", "2025-11-07"),
         ] {
             assert_eq!(ground(base, line, proposed), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_day_refused_in_english_is_not_the_deadline() {
+        let base = "2025-11-05";
+        for (line, refused) in [
+            ("I can't send it by Friday.", "2025-11-07"),
+            ("I can’t send it by Friday.", "2025-11-07"),
+            ("I cannot finish by November 7.", "2025-11-07"),
+            ("We won't have it by tomorrow.", "2025-11-06"),
+            (
+                "I can't send it by Friday. I'll send it by Monday.",
+                "2025-11-07",
+            ),
+            (
+                "I'll send it by Friday. Sorry, I can't do it by Friday.",
+                "2025-11-07",
+            ),
+        ] {
+            assert_eq!(ground(base, line, refused), None, "{line}");
+        }
+        for (line, date) in [
+            (
+                "I can't send it this week. I'll send it by next Monday.",
+                "2025-11-10",
+            ),
+            (
+                "I can't do today, but I'll send it by Friday.",
+                "2025-11-07",
+            ),
+            ("I'll send it by Friday. I can't talk today.", "2025-11-07"),
+            (
+                "I'll send it by Friday, I can't do it sooner.",
+                "2025-11-07",
+            ),
+            ("I'll send it by Friday, don't worry.", "2025-11-07"),
+        ] {
+            assert_eq!(ground(base, line, date).as_deref(), Some(date), "{line}");
         }
     }
 

@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useLanguage } from "./language";
 
 // The seasonal effect's words. en.json and ko.json are being edited by several slices at once, so
-// these live beside them like connectCopy.ts: `satisfies` makes a key missing in either language a
+// these live beside them: `satisfies` makes a key missing in either language a
 // type error. Korean is short spoken 해요체. Fold into the catalogs when those files are quiet.
 
 const en = {

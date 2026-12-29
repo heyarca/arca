@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { microphone } from "./microphone";
 import { TalkSession, type TalkPhase, type TalkServices, type TalkView } from "./session";
 
@@ -9,37 +9,27 @@ type Execute = (text: string, callbacks: {
   onCompleted(reply: string): void;
 }) => Promise<boolean>;
 
-/** `shortcuts`: ⌥Space and Escape drive this session (the composer's); the notch's has its own controls. */
-export function useTalk(api: TalkServices | undefined, generation: number, execute: Execute, busy: boolean, selection?: ChatSelection, shortcuts = true) {
+export function useTalk(api: TalkServices | undefined, execute: Execute, selection?: ChatSelection) {
   const active = useRef<TalkSession | null>(null);
   const latest = useRef(execute);
   latest.current = execute;
   const [phase, phaseChanged] = useState<TalkPhase | null>(null);
-  const [draft, setDraft] = useState("");
   const [error, setError] = useState<Parameters<TalkView["error"]>[0] | null>(null);
-  const meter = useRef<HTMLSpanElement>(null);
   const stop = useCallback(() => {
     active.current?.close();
     active.current = null;
     phaseChanged(null);
   }, []);
-  useLayoutEffect(() => { setError(null); return stop; }, [api, generation, stop]);
+  useLayoutEffect(() => { setError(null); return stop; }, [api, stop]);
 
   const toggle = useCallback(async () => {
     if (active.current) { stop(); return; }
-    if (!api || busy) return;
+    if (!api) return;
     setError(null);
     phaseChanged("preparing");
-    let lastLevel = -1;
     let voiceId: string | undefined;
     const session: TalkSession = new TalkSession(api, {
       phase: phaseChanged,
-      level: value => {
-        const step = Math.min(12, Math.round(value * 108));
-        if (step !== lastLevel) meter.current?.style.setProperty("--talk-level", String(step / 12));
-        lastLevel = step;
-      },
-      draft: setDraft,
       send: async (text, delta) => {
         if (!voiceId || !api.voiceTurn) return false;
         const turn = session.turnNumber;
@@ -103,18 +93,7 @@ export function useTalk(api: TalkServices | undefined, generation: number, execu
         if (!session.lifetime.signal.aborted) phaseChanged("listening");
       } catch { session.fail("mic"); }
     } finally { clearTimeout(timer); }
-  }, [api, busy, selection, stop]);
+  }, [api, selection, stop]);
 
-  useEffect(() => {
-    if (!api || !shortcuts) return;
-    function key(event: KeyboardEvent) {
-      if (event.repeat || event.isComposing) return;
-      if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.code === "Space") {
-        event.preventDefault(); void toggle();
-      } else if (event.key === "Escape" && active.current) { event.preventDefault(); stop(); }
-    }
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [api, toggle, stop, shortcuts]);
-  return { phase, draft, error, meter, toggle, stop };
+  return { phase, error, toggle, stop };
 }

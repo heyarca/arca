@@ -9,6 +9,10 @@ use std::ptr::{self, NonNull};
 pub(super) struct OutputRoute {
     default: AudioObjectID,
     pub anchor: AudioObjectID,
+    /// What the person hears through, and the clock of the tap, which is another device when the
+    /// first one also has a microphone. A headset whose microphone starts drops its output to a
+    /// lower rate, and a tap opened before that would go on under the old one.
+    rates: [u64; 2],
 }
 
 impl OutputRoute {
@@ -42,8 +46,48 @@ impl OutputRoute {
                 "No output-only clock device for the system tap",
             )
         })?;
-        Ok(Self { default, anchor })
+        Ok(Self {
+            default,
+            anchor,
+            // Only the clock has to have one.
+            rates: [rate(default).unwrap_or_default(), rate(anchor)?],
+        })
     }
+}
+
+fn rate(device: AudioObjectID) -> io::Result<u64> {
+    let mut rate = 0f64;
+    property(device, kAudioDevicePropertyNominalSampleRate, &mut rate)?;
+    Ok(rate.to_bits())
+}
+
+/// The microphone macOS would use now. A Mac without one answers with an unknown object, which
+/// must not be mistaken for a device.
+pub(super) fn default_input() -> io::Result<AudioObjectID> {
+    read_default(kAudioHardwarePropertyDefaultInputDevice)
+}
+
+/// Whether another app holds this device for itself.
+pub(super) fn taken(device: AudioObjectID) -> bool {
+    let mut owner: libc::pid_t = -1;
+    property(device, kAudioDevicePropertyHogMode, &mut owner).is_ok()
+        && owner != -1
+        && owner != std::process::id() as libc::pid_t
+}
+
+/// Whether another process has an output running. It may still be playing silence.
+pub(super) fn another_app_plays() -> bool {
+    let processes = device_list(
+        kAudioObjectSystemObject as AudioObjectID,
+        kAudioHardwarePropertyProcessObjectList,
+    );
+    processes.unwrap_or_default().into_iter().any(|process| {
+        let (mut running, mut pid) = (0u32, -1 as libc::pid_t);
+        property(process, kAudioProcessPropertyIsRunningOutput, &mut running).is_ok()
+            && running == 1
+            && property(process, kAudioProcessPropertyPID, &mut pid).is_ok()
+            && pid != std::process::id() as libc::pid_t
+    })
 }
 
 fn transport_of_builtin(device: AudioObjectID) -> bool {
@@ -73,7 +117,7 @@ fn read_default(selector: AudioObjectPropertySelector) -> io::Result<AudioObject
     if id == kAudioObjectUnknown {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            "No default audio output",
+            "No default audio device",
         ));
     }
     Ok(id)

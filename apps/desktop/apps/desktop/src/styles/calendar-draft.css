@@ -1,22 +1,18 @@
 /* The reviewed calendar event draft, one small dialog over the workspace. */
-.calendar-draft-scrim { position: absolute; inset: 0; z-index: 6; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 40%, transparent); }
-.calendar-draft { position: relative; display: grid; gap: 10px; width: min(420px, calc(100vw - 48px)); padding: 18px; border-radius: 18px; background: var(--bg); border: 1px solid var(--line); box-shadow: 0 1px 2px rgb(0 0 0 / 5%), 0 8px 24px rgb(0 0 0 / 8%); outline: none; }
-.calendar-draft h2 { margin: 0; font-size: 15px; }
-.calendar-draft-close { position: absolute; top: 10px; right: 10px; }
-.calendar-draft p { margin: 0; font-size: 12px; color: var(--mute); overflow-wrap: anywhere; }
-.calendar-draft-access { display: grid; gap: 10px; }
-.calendar-draft-fields { display: grid; gap: 10px; }
-.calendar-draft-fields label, .calendar-draft-fields .select { display: grid; gap: 4px; font-size: 12px; color: var(--mute); }
-.calendar-draft-fields input { min-height: 28px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; padding: 0 8px; }
+.calendar-draft-scrim { position: fixed; inset: 0; z-index: 6; display: grid; place-items: center; background: rgb(0 0 0 / 20%); }
+:root[data-appearance="dark"] .calendar-draft-scrim { background: rgb(0 0 0 / 50%); }
+@media (prefers-color-scheme: dark) { :root:not([data-appearance="light"]) .calendar-draft-scrim { background: rgb(0 0 0 / 50%); } }
+.calendar-draft { position: relative; display: grid; gap: 14px; }
+.calendar-draft p { overflow-wrap: anywhere; }
+.calendar-draft :is(.calendar-draft-access, .calendar-draft-fields, .calendar-draft-result) { display: grid; justify-items: start; gap: 12px; }
+.calendar-draft-fields > * { width: 100%; }
+.calendar-draft-fields .select { display: grid; gap: 4px; color: var(--dim); font: 500 13px/18px var(--font); }
 .calendar-draft-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
-.calendar-draft-fields .calendar-draft-allday { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
-.calendar-draft-allday input { min-height: 0; }
-.calendar-draft-review { color: inherit; }
-.calendar-draft-review strong { display: block; color: var(--mute); }
-.calendar-draft-incomplete { color: var(--mute); }
-.calendar-draft-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.calendar-draft-result { display: grid; gap: 10px; }
+.calendar-draft-allday { display: flex; align-items: center; gap: 8px; min-height: 36px; white-space: nowrap; font: 400 14px/20px var(--font); }
+.calendar-draft-review strong { display: block; color: var(--dim); font-weight: 500; }
 @media (prefers-reduced-motion: no-preference) {
-  .calendar-draft { animation: sheet-in .25s cubic-bezier(.2, .9, .3, 1.15); }
-  .calendar-draft-scrim { animation: scrim-in .2s ease-out; }
+  .calendar-draft { animation: calendar-draft-in .25s cubic-bezier(.2, .9, .3, 1.15); }
+  .calendar-draft-scrim { animation: calendar-draft-scrim-in .2s ease-out; }
 }
+@keyframes calendar-draft-in { from { opacity: 0; transform: translateY(10px) scale(.985); } }
+@keyframes calendar-draft-scrim-in { from { opacity: 0; } }

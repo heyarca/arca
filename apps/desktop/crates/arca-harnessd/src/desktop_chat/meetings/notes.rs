@@ -260,37 +260,187 @@ pub(super) fn subscription_selection(model: Option<&NoteModel>) -> Selection {
     }
 }
 
+/// Why processing stopped: what the person can do, the text for the recording, and the cause
+/// for the log. A provider's own error can repeat private input, so it reaches neither.
+#[derive(Debug)]
+pub(super) struct Unfinished {
+    pub step: NextStep,
+    pub reason: &'static str,
+    pub log: &'static str,
+}
+impl Unfinished {
+    fn new(step: NextStep, reason: &'static str, log: &'static str) -> Self {
+        Self { step, reason, log }
+    }
+}
+/// For this module's own fixed texts. Errors from the engine go through `no_answer`.
+impl From<Failure> for Unfinished {
+    fn from(e: Failure) -> Self {
+        let step = match e.0 {
+            NOTE_MODEL_CHANGED
+            | NOTE_MODEL_NOT_READY
+            | "could not read the AI Gateway setting"
+            | "could not read the AI Gateway token"
+            | "The selected meeting model is not ready on the AI Gateway. Check Settings and try again." => {
+                NextStep::ChooseModel
+            }
+            _ => NextStep::TryAgain,
+        };
+        Self::new(step, e.0, e.0)
+    }
+}
+
+/// The AI was there but wrote nothing usable. Only known texts go to the log.
+fn no_answer(e: Failure) -> Unfinished {
+    const KNOWN: [&str; 14] = [
+        "desktop chat is shutting down",
+        "engine I/O failed",
+        "engine exited before readiness",
+        "engine startup timed out",
+        "engine connection failed",
+        "incompatible engine response",
+        "invalid provider catalog",
+        "restarting to update",
+        "provider run ended without completion",
+        "run ended without an assistant reply",
+        "run completed without an assistant message",
+        "assistant returned an invalid meeting note",
+        "assistant returned an unsupported promise or citation",
+        "the engine stream ended before this run finished; the run was stopped",
+    ];
+    let known = KNOWN.into_iter().find(|text| *text == e.0);
+    let log = known.unwrap_or("the AI provider reported an error");
+    Unfinished::new(NextStep::TryAgain, NOTES_NOT_WRITTEN, log)
+}
+
+/// Every model a connected subscription can write notes with now, in the engine's order, and
+/// whether it is the one its provider prefers.
+fn connected(catalog: &Value) -> Vec<(NoteModel, bool)> {
+    use super::super::picker;
+    let mut found = vec![];
+    for provider in catalog["providers"].as_array().into_iter().flatten() {
+        // Notes run with every tool request declined, so that mode has to exist.
+        if !picker::can_run(provider)
+            || !picker::meeting_subscription(provider)
+            || picker::runtime_mode(provider, Some("approval-required"), None).is_err()
+        {
+            continue;
+        }
+        for model in provider["models"].as_array().into_iter().flatten() {
+            if let (Some(id), Some(slug)) =
+                (provider["instanceId"].as_str(), model["slug"].as_str())
+                && !picker::metered_model(model)
+            {
+                let model_choice = NoteModel {
+                    provider: id.to_owned(),
+                    model: slug.to_owned(),
+                    allow_metered: false,
+                };
+                found.push((model_choice, model["isDefault"] == true));
+            }
+        }
+    }
+    found
+}
+
+/// True while the engine still finds out who is signed in.
+fn checking(catalog: &Value) -> bool {
+    let mut providers = catalog["providers"].as_array().into_iter().flatten();
+    providers.any(|p| {
+        p["enabled"] == true
+            && p["auth"]["status"] == "unknown"
+            && (p["status"] == "checking" || p["installed"] != true && p["status"] == "warning")
+    })
+}
+
+/// The model to use now. A saved choice is used as it is or not at all. Without one it is
+/// the default model where that is connected, otherwise another subscription's own default.
+async fn route<Fut: Future<Output = Result<Value>> + Send>(
+    saved: Option<&NoteModel>,
+    read_catalog: impl Fn() -> Fut,
+) -> std::result::Result<NoteModel, Unfinished> {
+    // A freshly started engine still checks the sign-ins: 3 seconds as a chat waits, and up
+    // to 10 while it says it is not done, before settling for less than what was wanted.
+    const WAIT: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 250 });
+    let mut round = 0;
+    loop {
+        let catalog = read_catalog().await.map_err(no_answer)?;
+        let models = connected(&catalog);
+        let wanted = models.iter().find(|(model, _)| match saved {
+            Some(saved) => model == saved,
+            None => model.model == DEFAULT_NOTE_MODEL,
+        });
+        if let Some((model, _)) = wanted {
+            return Ok(model.clone());
+        }
+        if round >= if checking(&catalog) { 40 } else { 12 } {
+            let other = models.iter().find(|(_, own)| *own).or(models.first());
+            return match (saved, other) {
+                (Some(_), _) => Err(Unfinished::new(
+                    NextStep::ChooseModel,
+                    NOTE_MODEL_NOT_READY,
+                    "the saved meeting model is not connected",
+                )),
+                (None, Some((model, _))) => Ok(model.clone()),
+                (None, None) => Err(Unfinished::new(
+                    NextStep::ConnectAi,
+                    NOTES_NEED_AI,
+                    "no AI subscription is connected",
+                )),
+            };
+        }
+        round += 1;
+        tokio::time::sleep(WAIT).await;
+    }
+}
+
+async fn note_catalog(s: &Meetings) -> Result<Value> {
+    #[cfg(test)]
+    if let Some(catalog) = s.note_catalog.lock().unwrap().clone() {
+        return Ok(catalog);
+    }
+    super::super::catalog(&s.chat.rpc().await?).await
+}
+
+async fn start_thread(s: &Meetings, model: &NoteModel) -> Result<String> {
+    #[cfg(test)]
+    if s.model_call.get().is_some() {
+        return Ok("fixture-thread".into());
+    }
+    let pick = subscription_selection(Some(model));
+    let Json(thread) = super::super::create(State(s.chat.clone()), Json(pick)).await?;
+    if thread["provider"] != model.provider || thread["model"] != model.model {
+        return Err(Failure("the engine started another model"));
+    }
+    let id = thread["id"].as_str();
+    id.map(str::to_owned)
+        .ok_or(Failure("engine did not return a thread"))
+}
+
+async fn write_part(s: &Meetings, thread: &str, text: String, model: &NoteModel) -> Result<Value> {
+    #[cfg(test)]
+    if let Some(call) = s.model_call.get() {
+        return Ok(json!({"markdown": call(text)?}));
+    }
+    let selection = subscription_selection(Some(model));
+    super::super::turns::background(&s.chat, thread, text, selection).await
+}
+
 pub(super) async fn generate(
     s: &MeetingsApp,
     m: &mut Meeting,
-    model: Option<&NoteModel>,
+    saved: Option<&NoteModel>,
     context: &Context,
-) -> Result<()> {
+) -> std::result::Result<(), Unfinished> {
     let _turn = s.chat.admit_turn()?;
-    if let Some(model) = model.filter(|m| m.allow_metered) {
-        return generate_metered(s, m, model, context).await;
+    if let Some(model) = saved.filter(|m| m.allow_metered) {
+        return Ok(generate_metered(s, m, model, context).await?);
     }
-    let pick = subscription_selection(model);
-    let Json(thread) = super::super::create(State(s.chat.clone()), Json(pick))
-        .await
-        .map_err(|_| Failure(NOTE_MODEL_NOT_READY))?;
-    let id = thread["id"]
-        .as_str()
-        .ok_or(Failure("engine did not return a thread"))?;
-    let provider = thread["provider"]
-        .as_str()
-        .ok_or(Failure(NOTE_MODEL_NOT_READY))?;
-    let slug = thread["model"]
-        .as_str()
-        .ok_or(Failure(NOTE_MODEL_NOT_READY))?;
-    if model.map_or(slug != DEFAULT_NOTE_MODEL, |m| {
-        m.provider != provider || m.model != slug
-    }) {
-        return Err(Failure(NOTE_MODEL_NOT_READY));
-    }
-    m.thread = Some(id.into());
-    m.model = Some(slug.into());
-    m.provider = Some(provider.into());
+    let model = &route(saved, || note_catalog(s)).await?;
+    let thread = &start_thread(s, model).await.map_err(no_answer)?;
+    m.thread = Some(thread.clone());
+    m.model = Some(model.model.clone());
+    m.provider = Some(model.provider.clone());
     s.save(m)?;
     let screens = super::snapshots::prompt_text(s, m.id);
     let event = context.prompt();
@@ -302,16 +452,14 @@ pub(super) async fn generate(
         &typed,
         128 * 1024,
         |text, indices| async move {
-            let mut selection = subscription_selection(model);
-            selection.provider = Some(provider.into());
-            let reply = super::super::turns::background(&s.chat, id, text, selection)
+            let reply = write_part(s, thread, text, model)
                 .await
-                .map_err(|_| Failure(NOTE_MODEL_NOT_READY))?;
-            parse_notes(&reply, indices)
+                .map_err(no_answer)?;
+            parse_notes(&reply, indices).map_err(no_answer)
         },
     )
     .await?;
-    keep(s, m, context, draft)
+    Ok(keep(s, m, context, draft)?)
 }
 
 async fn generate_metered(
@@ -355,7 +503,11 @@ async fn generate_metered(
 fn keep(s: &MeetingsApp, m: &mut Meeting, context: &Context, draft: Draft) -> Result<()> {
     context.collect(m, draft.participants);
     participants::apply_user_overrides(m, &participants::load_overrides(s, m.id)?);
-    m.notes = Some(draft.notes);
+    let mut notes = draft.notes;
+    if let Some(title) = sync::given_title(m) {
+        notes.title = title.to_owned();
+    }
+    m.notes = Some(notes);
     Ok(())
 }
 
@@ -377,14 +529,17 @@ pub(super) async fn call_metered(s: &Meetings, model: &NoteModel, text: &str) ->
     .await
 }
 
-pub(super) async fn collect<Fut: Future<Output = Result<Draft>> + Send>(
+pub(super) async fn collect<
+    E: From<Failure>,
+    Fut: Future<Output = std::result::Result<Draft, E>> + Send,
+>(
     s: &Meetings,
     m: &Meeting,
     context: (&str, &str),
     typed: &str,
     limit: usize,
     mut run: impl FnMut(String, std::ops::Range<usize>) -> Fut,
-) -> Result<Draft> {
+) -> std::result::Result<Draft, E> {
     let voices = speakers::ordinals(s, m);
     let length = length(s);
     let mut offset = 0;
@@ -414,7 +569,7 @@ pub(super) async fn collect<Fut: Future<Output = Result<Draft>> + Send>(
         append(&mut collected, draft);
         offset = end;
     }
-    collected.ok_or(Failure("no saved transcript is available"))
+    collected.ok_or(Failure("no saved transcript is available").into())
 }
 
 /// Prior draft items are quoted for reconciliation in the existing next
@@ -732,6 +887,18 @@ fn person(
     Ok(id)
 }
 
+/// Stands for the other side of a promise that names nobody.
+pub(super) fn participants_topic(brain: &arca_brain::BrainStore, id: Uuid) -> Result<String> {
+    brain
+        .create_entity(
+            &commit(&format!("{id}/participants"), "Meeting participants"),
+            EntityKind::Topic,
+            "Meeting participants",
+        )
+        .map(|topic| topic.value.id)
+        .map_err(brain_error)
+}
+
 fn link(s: &MeetingsApp, id: Uuid, event: &str, entity: &str) -> Result<()> {
     s.brain()
         .link_event_entity(
@@ -842,17 +1009,7 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
         };
         let to = match named.filter(|to| *to != who) {
             Some(to) => to,
-            None => {
-                brain
-                    .create_entity(
-                        &commit(&format!("{id}/participants"), "Meeting participants"),
-                        EntityKind::Topic,
-                        "Meeting participants",
-                    )
-                    .map_err(brain_error)?
-                    .value
-                    .id
-            }
+            None => participants_topic(brain, m.id)?,
         };
         sides.extend([who.clone(), to.clone()]);
         let input = NewPromise {

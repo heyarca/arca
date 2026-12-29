@@ -17,7 +17,11 @@ export function useMemoryIndex(memory: MemoryData | null) {
         const sequence = await memory.memorySequence?.();
         if (!current || (sequence !== undefined && sequence === lastSequence)) return;
         const index = await memory.memoryIndex();
-        if (current) { lastSequence = sequence; setState({ index, failed: false }); }
+        if (!current) return;
+        lastSequence = sequence;
+        // Without a sequence every read brings an index. An equal one stays the same object, so what
+        // depends on it is not read again.
+        setState((prev) => ({ index: sequence === undefined && JSON.stringify(prev.index) === JSON.stringify(index) ? prev.index : index, failed: false }));
       } catch {
         if (current) setState((prev) => ({ index: prev.index, failed: prev.index === null }));
       } finally { reading = false; }

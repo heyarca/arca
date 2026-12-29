@@ -116,7 +116,7 @@ struct ArcaFace: View {
     static let eyeBottom = Color(red: 1.0, green: 0.890, blue: 0.788) // #ffe3c9
     static let zoneViolet = Color(red: 0.725, green: 0.608, blue: 1.0) // #b99bff
     /// Brand accent (kept for existing call sites).
-    static let ember = Color(red: 1.0, green: 0.478, blue: 0.102)
+    static let ember = ArcaTheme.ember
     static let emberSoft = Color(red: 1.0, green: 0.604, blue: 0.235)
     static let emberCore = Color(red: 1.0, green: 0.906, blue: 0.8)
     /// Warm charcoal surface tokens (DESIGN.md) — used by dark cards/sheets.

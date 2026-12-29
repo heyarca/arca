@@ -75,6 +75,8 @@ struct State {
     /// after failures): live text is off, so the panel stops promising it.
     unavailable: bool,
     download_bytes: Option<u64>,
+    /// What the recognizer is told to hear.
+    language: Option<&'static str>,
 }
 
 // The worker may be awaiting an unresponsive local helper. Abort on
@@ -139,6 +141,35 @@ impl State {
             self.lines.drain(..cut);
             self.voices.retain(&self.lines);
         }
+    }
+}
+
+/// Follows the language of one recording the way its transcript will: the saved choice, or
+/// what is heard, asked again as the recording grows and until it is long enough to trust.
+#[derive(Default)]
+struct Listener {
+    language: Option<&'static str>,
+    ask_at: u64,
+}
+const FIRST_QUESTION: u64 = 8 * 1000 * SAMPLES_PER_MS;
+const LAST_QUESTION: u64 = 120 * 1000 * SAMPLES_PER_MS;
+
+impl Listener {
+    async fn hear(&mut self, s: &MeetingsApp, tracks: &[RecordingPcm]) -> &'static str {
+        let prefs = s.prefs().unwrap_or_default();
+        if let Some(saved) = prefs.transcription_language.as_deref() {
+            return language::code(saved).unwrap_or("en");
+        }
+        let usual = language::spoken_here(&prefs);
+        let heard = tracks.iter().map(|pcm| pcm.total_samples()).max();
+        let heard = heard.unwrap_or_default();
+        if heard >= self.ask_at.max(FIRST_QUESTION) && self.ask_at <= LAST_QUESTION {
+            self.ask_at = heard * 2;
+            let audio: Vec<&dyn language::Audio> = tracks.iter().map(|pcm| pcm as _).collect();
+            let answer = language::heard(s, &inference::model_path(s), &audio, &usual).await;
+            self.language = answer.unwrap_or_default().or(self.language);
+        }
+        self.language.unwrap_or(usual[0])
     }
 }
 
@@ -262,8 +293,9 @@ impl Shared {
     }
 
     async fn engine_decode(&self, s: &MeetingsApp, pcm: &[u8]) -> Result<Value> {
+        let language = self.state.lock().ok().and_then(|state| state.language);
         let mut slot = self.worker.lock().await;
-        inference::TalkDecoder::decode(s, &mut slot, pcm, false).await
+        inference::TalkDecoder::decode(s, &mut slot, pcm, language, false).await
     }
 
     #[cfg(test)]
@@ -280,10 +312,11 @@ pub(super) fn spawn(app: MeetingsApp, id: Uuid) {
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut progress = [0u64; 2];
         let mut failures = 0u32;
+        let mut listener = Listener::default();
         loop {
             ticks.tick().await;
             if matches!(
-                round(&s, id, &mut progress, &mut failures).await,
+                round(&s, id, &mut progress, &mut failures, &mut listener).await,
                 Round::Ended
             ) {
                 s.live.clear(id);
@@ -354,7 +387,13 @@ pub(super) async fn prepare(
     Ok(Json(true))
 }
 
-async fn round(s: &MeetingsApp, id: Uuid, progress: &mut [u64; 2], failures: &mut u32) -> Round {
+async fn round(
+    s: &MeetingsApp,
+    id: Uuid,
+    progress: &mut [u64; 2],
+    failures: &mut u32,
+    listener: &mut Listener,
+) -> Round {
     let phase = match watch(s, id) {
         Watch::Busy => return Round::Discarded,
         Watch::Ended => return Round::Ended,
@@ -374,7 +413,18 @@ async fn round(s: &MeetingsApp, id: Uuid, progress: &mut [u64; 2], failures: &mu
         None
     };
     if !unavailable && let Some(session) = session_dir(s, id) {
-        for (channel, files) in tracks(&session) {
+        let tracks = tracks(&session);
+        let pcm: Vec<_> = tracks
+            .iter()
+            .filter_map(|(_, files)| RecordingPcm::on_timeline(files.clone()).ok())
+            .collect();
+        let language = listener.hear(s, &pcm).await;
+        s.live.edit(|state| {
+            if state.id == Some(id) {
+                state.language = Some(language);
+            }
+        });
+        for (channel, files) in tracks {
             if *failures >= MAX_FAILURES {
                 break;
             }
@@ -994,9 +1044,13 @@ pub(super) mod tests {
         let size = (MAX_CATCHUP_CHUNKS + 1) * CHUNK;
         write_caf(&audio, size as usize);
         let mut progress = [0; 2];
+        let mut listener = Listener::default();
         for _ in 0..2 {
             for _ in 0..100 {
-                if matches!(round(&s, id, &mut progress, &mut 0).await, Round::Published) {
+                if matches!(
+                    round(&s, id, &mut progress, &mut 0, &mut listener).await,
+                    Round::Published
+                ) {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -1089,6 +1143,54 @@ pub(super) mod tests {
             assert!(draft.is_empty());
             assert_eq!(lines.len(), usize::from(paused));
         }
+    }
+
+    #[tokio::test]
+    async fn captions_follow_the_language_the_transcript_will_have() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        fs::create_dir(&state).unwrap();
+        let s = service(&state);
+        let whisper = tmp.path().join("whisper");
+        fs::create_dir(&whisper).unwrap();
+        let cli = whisper.join("whisper-cli");
+        let script = "#!/bin/sh\necho asked >> \"${0%/*}/log\"\ncat \"${0%/*}/heard\" >&2\n";
+        fs::write(&cli, script).unwrap();
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
+        let answer = |language: &str| {
+            let line = format!("auto-detected language: {language} (p = 0.9)\n");
+            fs::write(whisper.join("heard"), line).unwrap();
+        };
+        let asked = || fs::read_to_string(whisper.join("log")).map_or(0, |log| log.lines().count());
+        let track = tmp.path().join("microphone.caf");
+        let spoken = |seconds: usize| {
+            let mut bytes = caf_header();
+            bytes.extend((0..seconds * 16_000).flat_map(|_| 900i16.to_le_bytes()));
+            fs::write(&track, bytes).unwrap();
+            vec![RecordingPcm::open(std::slice::from_ref(&track)).unwrap()]
+        };
+        let mut listener = Listener::default();
+        answer("ko");
+        // Too short to tell: Arca's language.
+        assert_eq!(listener.hear(&s, &spoken(4)).await, "en");
+        assert_eq!(asked(), 0);
+        assert_eq!(listener.hear(&s, &spoken(10)).await, "ko");
+        assert_eq!(listener.hear(&s, &spoken(15)).await, "ko");
+        assert_eq!(asked(), 1);
+        // More speech can correct a first impression, and no answer keeps it.
+        answer("en");
+        assert_eq!(listener.hear(&s, &spoken(20)).await, "en");
+        fs::write(whisper.join("heard"), "").unwrap();
+        assert_eq!(listener.hear(&s, &spoken(40)).await, "en");
+        assert_eq!(asked(), 3);
+        let saved = Preferences {
+            transcription_language: Some("ja".into()),
+            ..Default::default()
+        };
+        write(&s.dir.join("preferences.json"), &saved).unwrap();
+        assert_eq!(listener.hear(&s, &spoken(80)).await, "ja");
+        assert_eq!(asked(), 3);
     }
 
     #[tokio::test]
@@ -1429,7 +1531,15 @@ pub(super) mod tests {
         let mut failures = 0u32;
         // A round that meets the frame loop on the capture slot is discarded.
         loop {
-            match round(&s, id, &mut progress, &mut failures).await {
+            match round(
+                &s,
+                id,
+                &mut progress,
+                &mut failures,
+                &mut Listener::default(),
+            )
+            .await
+            {
                 Round::Published => break,
                 Round::Discarded => tokio::time::sleep(Duration::from_millis(10)).await,
                 Round::Ended => panic!("the recording is still running"),

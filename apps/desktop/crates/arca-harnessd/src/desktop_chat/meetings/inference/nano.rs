@@ -48,10 +48,10 @@ pub(super) enum Engine {
 
 impl Engine {
     /// Nano where it runs and its files are here or can be fetched. Whisper everywhere else.
-    pub(super) async fn choose(s: &MeetingsApp) -> Result<Self> {
-        if let Some(helper) = helper(s).await {
+    pub(super) async fn choose(s: &MeetingsApp, language: Option<&'static str>) -> Result<Self> {
+        if let Some(helper) = helper(s, language).await {
             match install(&s.model_dir, &FILES).await {
-                Ok(model) => return Ok(Self::Nano(Nano::new(helper, model))),
+                Ok(model) => return Ok(Self::Nano(Nano::new(helper, model, language))),
                 Err(e) => eprintln!("Arca meetings: using Whisper ({})", e.0),
             }
         }
@@ -59,12 +59,12 @@ impl Engine {
     }
 
     /// What dictation and captions can use right away.
-    pub(super) async fn installed(s: &MeetingsApp) -> Option<Self> {
+    pub(super) async fn installed(s: &MeetingsApp, language: Option<&'static str>) -> Option<Self> {
         let model = s.model_dir.join(FOLDER);
-        if let Some(helper) = helper(s).await
+        if let Some(helper) = helper(s, language).await
             && complete(&model, &FILES)
         {
-            return Some(Self::Nano(Nano::new(helper, model)));
+            return Some(Self::Nano(Nano::new(helper, model, language)));
         }
         decoder(s)?;
         installed_model(s).map(Self::Whisper)
@@ -74,14 +74,16 @@ impl Engine {
 pub(super) struct Nano {
     helper: PathBuf,
     model: PathBuf,
+    language: Option<&'static str>,
     limit: Duration,
 }
 
 impl Nano {
-    fn new(helper: PathBuf, model: PathBuf) -> Self {
+    fn new(helper: PathBuf, model: PathBuf, language: Option<&'static str>) -> Self {
         Self {
             helper,
             model,
+            language,
             // Five minutes of speech take about a second. The first run on a
             // Mac also compiles the shaders.
             limit: Duration::from_secs(120),
@@ -91,7 +93,7 @@ impl Nano {
     /// Stays running and answers one speech window after another.
     pub(super) fn live(&self) -> Command {
         let mut command = Command::new(&self.helper);
-        command.arg(&self.model).arg("--live");
+        command.arg(&self.model).arg("--live").args(self.language);
         command
     }
 
@@ -99,6 +101,7 @@ impl Nano {
         let run = Command::new(&self.helper)
             .arg(&self.model)
             .arg(audio)
+            .args(self.language)
             .kill_on_drop(true)
             .stdin(Stdio::null())
             .output();
@@ -121,9 +124,10 @@ impl Nano {
 
 /// Turns the helper's timed words into the phrases Whisper's decoder answers with.
 pub(super) fn phrases(mut reply: Value) -> Result<Value> {
-    let Some(words) = reply.get_mut("words").map(Value::take) else {
-        return Ok(reply);
-    };
+    let words = reply
+        .get_mut("words")
+        .map(Value::take)
+        .ok_or(Failure("invalid speech result"))?;
     let words = serde_json::from_value(words).map_err(|_| Failure("invalid speech result"))?;
     let rows = scribe_segments(ScribeResponse { words }, None, 0);
     let text: Vec<_> = rows.iter().map(|row| row.text.as_str()).collect();
@@ -138,7 +142,27 @@ pub(super) fn phrases(mut reply: Value) -> Result<Value> {
 
 /// The helper, when this build ships it and it says that this Mac can run the model.
 /// A helper that is missing, crashes or hangs means no until the daemon starts again.
-pub(super) async fn helper(s: &MeetingsApp) -> Option<PathBuf> {
+pub(super) async fn helper(s: &MeetingsApp, language: Option<&str>) -> Option<PathBuf> {
+    if language.is_some_and(|code| {
+        !matches!(
+            code,
+            "ar" | "de"
+                | "el"
+                | "en"
+                | "es"
+                | "fr"
+                | "it"
+                | "ja"
+                | "ko"
+                | "nl"
+                | "pl"
+                | "pt"
+                | "vi"
+                | "zh"
+        )
+    }) {
+        return None;
+    }
     let helper = s
         .chat
         .binary
@@ -157,6 +181,14 @@ pub(super) async fn helper(s: &MeetingsApp) -> Option<PathBuf> {
         matches!(answer, Ok(Ok(status)) if status.success())
     });
     supported.await.then_some(helper)
+}
+
+pub(super) fn requested_language(s: &Meetings) -> Option<&'static str> {
+    s.prefs()
+        .ok()?
+        .transcription_language
+        .as_deref()
+        .and_then(language::code)
 }
 
 fn complete(folder: &FsPath, files: &[File]) -> bool {

@@ -1,10 +1,10 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { App } from "../App";
 import { SEASONAL_KEY } from "../data/season";
 import { CHARACTER_NAME_KEY, cleanName } from "../design/characterPrefs";
 import { catalogs } from "../strings/catalog";
-import { fixtureData } from "./fixtures";
+import { fixtureData, startOnAgent } from "./fixtures";
 import { selectTrigger } from "./select";
 
 const labels = catalogs.en;
@@ -16,6 +16,8 @@ async function openSheet() {
 }
 
 describe("My Arca sheet", () => {
+  beforeEach(startOnAgent);
+
   it("trims the name to 24 characters and treats empty as the default", () => {
     expect(cleanName("  Pixel  ")).toBe("Pixel");
     expect(cleanName("x".repeat(40))).toHaveLength(24);
@@ -37,11 +39,12 @@ describe("My Arca sheet", () => {
   it("flips the same seasonal preference Settings uses", async () => {
     const sheet = await openSheet();
     const toggle = sheet.getByRole("switch", { name: "Seasonal effects" });
-    expect((toggle as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(toggle);
-    expect(JSON.parse(localStorage.getItem(SEASONAL_KEY)!).on).toBe(false);
+    expect((toggle as HTMLInputElement).checked).toBe(false);
     expect(selectTrigger("Season", sheet).disabled).toBe(true);
     fireEvent.click(toggle);
     expect(JSON.parse(localStorage.getItem(SEASONAL_KEY)!).on).toBe(true);
+    expect(selectTrigger("Season", sheet).disabled).toBe(false);
+    fireEvent.click(toggle);
+    expect(JSON.parse(localStorage.getItem(SEASONAL_KEY)!).on).toBe(false);
   });
 });

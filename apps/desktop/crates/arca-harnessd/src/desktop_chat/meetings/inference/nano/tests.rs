@@ -63,6 +63,27 @@ printf '{"transcription":[{"offsets":{"from":0,"to":900},"text":" from whisper"}
         fs::read_to_string(self.root.path().join("runs")).map_or(0, |log| log.lines().count())
     }
 
+    fn capture(&self, channel: &str, level: i16, tail: i16) {
+        let sessions = OwnerSessions::open(&self.s.chat.state, "desktop").unwrap();
+        let capture = sessions
+            .open_prepared(&self.m.id.to_string())
+            .or_else(|_| sessions.create(&self.m.id.to_string()))
+            .unwrap();
+        let mut caf = super::super::super::live::tests::caf_header();
+        for sample in [level, tail, tail, tail] {
+            for _ in 0..8000 {
+                caf.extend_from_slice(&sample.to_le_bytes());
+                caf.extend_from_slice(&(-sample).to_le_bytes());
+            }
+        }
+        fs::write(capture.path().join(channel), caf).unwrap();
+        fs::write(capture.path().join("finished"), b"arca-audio-v1\n").unwrap();
+        let import = self.s.folder(self.m.id).join("import.wav");
+        if import.exists() {
+            fs::remove_file(import).unwrap();
+        }
+    }
+
     async fn transcribe(&mut self) -> Result<Vec<(i64, i64, String)>> {
         transcribe(&self.s, &mut self.m, &scribe::Approval::Local).await?;
         let row = |row: &Segment| (row.start_ms, row.end_ms, row.text.clone());
@@ -135,30 +156,90 @@ async fn whisper_finishes_a_recording_that_nano_cannot() {
             "[ $(wc -l < \"$(dirname \"$0\")/../runs\") -lt 2 ] && {{ {WORDS}; exit 0; }}\n{failure}"
         );
         let mut mac = Mac::new(Some(&helper(&body))).with_nano().with_whisper();
-        let audio = mac.s.folder(mac.m.id).join("import.wav");
-        let mut local = None;
-        let mut texts = Vec::new();
-        for part in 0..4 {
-            let chunk = Chunk {
-                audio: &audio,
-                channel: None,
-                offset: part * 300_000,
-            };
-            let rows = run(&mac.s, &mut mac.m, &mut local, chunk).await.unwrap();
-            texts.push(rows[0].text.clone());
+        let mut samples = vec![0; 3 * CHUNK_SAMPLES + 16_000];
+        for start in (0..samples.len()).step_by(CHUNK_SAMPLES) {
+            let seconds = if start == 0 { 4 } else { 1 };
+            for (i, sample) in samples[start..start + seconds * 16_000]
+                .iter_mut()
+                .enumerate()
+            {
+                *sample = if i % 2 == 0 { 900 } else { -900 };
+            }
         }
+        // Keep the original four-part assertion, now through the recording worker.
+        let audio = mac.s.folder(mac.m.id).join("import.wav");
+        fs::write(audio, encode_wav(&samples).unwrap()).unwrap();
+        let rows = mac.transcribe().await.unwrap();
+        let texts: Vec<_> = rows.iter().map(|row| row.2.as_str()).collect();
         assert_eq!(
             texts,
             [
                 "네, 좋아요.",
+                "다음 안건은요?",
                 "from whisper",
                 "from whisper",
                 "from whisper"
             ],
             "{failure}"
         );
+        assert_eq!(
+            rows.iter().map(|row| row.0).collect::<Vec<_>>(),
+            [200, 1200, 300_000, 600_000, 900_000],
+            "{failure}"
+        );
+        assert!(mac.m.missing.is_empty(), "{failure}");
         // Nano is not asked again after it failed.
         assert_eq!(mac.nano_runs(), 2, "{failure}");
+    }
+}
+
+#[tokio::test]
+async fn nano_drops_invented_words_on_recorded_silence() {
+    let reply = r#"printf '{"words":[{"text":"Hello.","start":0.1,"end":0.8},{"text":" Okay.","start":2.5,"end":3.5}]}'"#;
+    for tail in [0, 10] {
+        let mut mac = Mac::new(Some(&helper(reply))).with_nano();
+        mac.capture("microphone.caf", 900, tail);
+        mac.capture("systemAudio.caf", tail, tail);
+        assert_eq!(
+            mac.transcribe().await.unwrap(),
+            [(100, 800, "Hello.".into())]
+        );
+        assert_eq!(mac.m.segments[0].channel.as_deref(), Some("mic"));
+        assert_eq!(mac.nano_runs(), 1);
+        assert!(mac.m.missing.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_saved_language_is_passed_to_nano_or_uses_whisper_if_unsupported() {
+    let mac = Mac::new(Some(&helper(&format!(
+        r#"echo "$3" > "$0.language"
+{WORDS}"#
+    ))))
+    .with_nano();
+    let mut mac = mac.with_whisper();
+    for requested in ["ja", "ru"] {
+        write(
+            &mac.s.dir.join("preferences.json"),
+            &Preferences {
+                transcription_language: Some(requested.into()),
+                ..Preferences::default()
+            },
+        )
+        .unwrap();
+        let rows = mac.transcribe().await.unwrap();
+        assert_eq!(mac.m.language.as_deref(), Some(requested));
+        if requested == "ja" {
+            assert_eq!(rows.len(), 2);
+            let args = mac
+                .root
+                .path()
+                .join("speech-transcriber/arca-speech-transcriber.language");
+            assert_eq!(fs::read_to_string(args).unwrap().trim(), "ja");
+        } else {
+            assert_eq!(rows, whisper_only());
+        }
+        assert_eq!(mac.nano_runs(), 1);
     }
 }
 
@@ -179,6 +260,7 @@ async fn a_helper_that_hangs_is_stopped() {
             .path()
             .join("speech-transcriber/arca-speech-transcriber"),
         model: mac.s.model_dir.join(FOLDER),
+        language: None,
         limit: Duration::from_millis(200),
     };
     let failure = nano.recognize(FsPath::new("part.wav")).await.err().unwrap();
@@ -279,7 +361,7 @@ async fn captions_and_dictation_use_the_model_of_saved_recordings() {
     let s = &mac.s;
     assert!(local_ready(s).await);
     assert!(live_download(s).await.is_none());
-    let mut decoder = TalkDecoder::open(s, None, false).await.unwrap();
+    let mut decoder = TalkDecoder::open(s, None, None, false).await.unwrap();
     assert_eq!(
         decoder.transcribe(&[5; 2000]).await.unwrap(),
         json!({"text": "네, 좋아요. 다음 안건은요?", "language": "ko", "segments": [
@@ -300,7 +382,7 @@ async fn a_supported_mac_is_offered_the_smaller_download_once() {
     let mac = Mac::new(Some(&helper("exit 1")));
     assert!(!local_ready(&mac.s).await);
     assert_eq!(live_download(&mac.s).await, Some(485_747_865));
-    assert!(TalkDecoder::open(&mac.s, None, false).await.is_err());
+    assert!(TalkDecoder::open(&mac.s, None, None, false).await.is_err());
     // Asking for captions does not download.
     assert!(!mac.s.model_dir.join("model.lock").exists());
     // A Whisper that is already here is enough.
@@ -315,13 +397,13 @@ async fn an_installed_whisper_takes_over_when_the_live_helper_does_not_start() {
     let heard = json!({"text": "from whisper", "segments": [], "language": "en"});
     for failure in ["exit 1", "kill -9 $$", "echo no"] {
         let mac = Mac::new(Some(&helper(failure))).with_nano();
-        assert!(TalkDecoder::open(&mac.s, None, false).await.is_err());
+        assert!(TalkDecoder::open(&mac.s, None, None, false).await.is_err());
         let mac = mac.with_whisper();
         mac.script(
             "whisper/talk-decoder",
             &live("ready", &format!("echo '{heard}'")),
         );
-        let mut decoder = TalkDecoder::open(&mac.s, None, false).await.unwrap();
+        let mut decoder = TalkDecoder::open(&mac.s, None, None, false).await.unwrap();
         assert_eq!(decoder.transcribe(&[5; 2000]).await.unwrap(), heard);
     }
 }

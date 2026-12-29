@@ -19,6 +19,7 @@ import { createLegacyArchiveLibrary } from "./legacyArchive";
 import { createLegacyArchiveIpc } from "./legacyArchiveIpc";
 import { importSwiftRecording } from "./swiftArchiveMigrate";
 import { startBundledChat, chatOwner } from "./bundledChat";
+import { WINDOW_VISIBILITY_PATH } from "./chatWindowVisibilityRoute";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { existsSync, mkdirSync, realpathSync, statSync, readFileSync, writeFileSync } from "node:fs";
@@ -30,6 +31,7 @@ import type { ArcaAppInfo, HarnessEndpointInfo } from "./bridge";
 import { createBrowserManager, guardShellWindow, type BrowserManager } from "./browserWindows";
 import { guardPreviewWindow } from "./devPreview";
 import { windowShower } from "./launchFocus";
+import { watchChatWindowVisibility } from "./chatWindowVisibility";
 import { assertWebUrl } from "./externalLinks";
 import { readDaemonEndpoint, resolveConfigPath, DEFAULT_HARNESS_TARGET, type HarnessTarget } from "./harnessEndpoint";
 import { resolveSidecarBinary, shutdownSidecar, spawnSidecar, waitForEndpoint } from "./sidecar";
@@ -83,6 +85,9 @@ let notchColor: string | null = null;
 // The window's main chat, kept here so a helper that (re)starts learns it at once.
 let notchMain: string | null = null;
 let chatBackend: Awaited<ReturnType<typeof startBundledChat>> | null = null;
+let stopChatWindowVisibility = () => {};
+let syncChatWindowVisibility = () => {};
+
 // A login item starts in the background: the daemon and the phone link run, the window waits for the Dock icon.
 const startHidden = process.argv.includes("--hidden") || (process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
 
@@ -146,15 +151,15 @@ const alerts = chatAlertCoordinator({
   show: (kind, open, meeting) => {
     if (!Notification.isSupported()) return;
     const ko = (alertLanguage ?? app.getLocale()).startsWith("ko");
-    // Briefing and meeting notifications stay a fixed generic copy: never a content preview.
+    // Every notification stays a fixed generic copy: never a content preview.
     const body = kind === "question"
       ? (ko ? "채팅에 답할 질문이 있습니다." : "A question is waiting in your chat.")
       : kind === "approval"
         ? (ko ? "승인이 필요한 작업이 있습니다." : "A chat needs your approval.")
         : kind === "failed"
           ? (ko ? "작업이 실패했습니다." : "Your chat run failed.")
-          : kind === "briefing"
-            ? (ko ? "새 브리핑이 준비됐어요." : "A new briefing is ready.")
+          : kind === "arca"
+            ? (ko ? "Arca가 메시지를 보냈어요." : "Arca sent you a message.")
             : kind === "overdue"
               ? (ko ? "기한이 지났는데 아직 안 끝난 요청이 있어요." : "Something you asked Arca is past due.")
               : kind === "meeting"
@@ -220,17 +225,32 @@ function toWindow(channel: string, payload?: unknown): void {
   if (window.webContents.isLoading()) window.webContents.once("did-finish-load", deliver); else deliver();
 }
 
+/** The notch's start that has no answer yet. Its Stop takes it back, also while macOS still asks for the microphone. */
+let notchStart: AbortController | null = null;
+
 /** Record from the notch: the shell asks for the microphone (only it can show the prompt), then the daemon records. */
 async function notchRecording(action: "start" | "stop"): Promise<void> {
   const backend = chatBackend;
   if (!backend) return;
-  if (action === "start") {
+  notchStart?.abort();
+  notchStart = null;
+  if (action === "stop") {
+    await notchRecord(backend.target, backend.bearer, "stop");
+  } else {
+    const attempt = new AbortController();
+    notchStart = attempt;
     const status = systemPreferences.getMediaAccessStatus("microphone");
     const granted = status === "granted" || (status === "not-determined" && await systemPreferences.askForMediaAccess("microphone"));
-    if (!granted) { notch?.recordFailed(); return; }
+    const refusal = granted ? await notchRecord(backend.target, backend.bearer, "start", attempt.signal) : "microphoneDenied";
+    if (notchStart === attempt) notchStart = null;
+    if (!attempt.signal.aborted) notch?.recordAnswered(refusal);
   }
-  const ok = await notchRecord(backend.target, backend.bearer, action);
-  if (!ok && action === "start") notch?.recordFailed();
+  notch?.refresh();
+}
+
+/** The daemon says that a recording started, paused or ended. The window and the notch read it again now. */
+function recordingChanged(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("arca:recording-changed");
   notch?.refresh();
 }
 
@@ -656,7 +676,16 @@ function createWindow(): BrowserWindow {
     void systemPreferences.askForMediaAccess("microphone").then(callback, () => callback(false));
   });
   window.webContents.on("render-process-gone", (_event, details) => { logs.write("main.log", `window process gone: ${details.reason}`); stopVoice(); });
-  window.on("closed", () => stopVoice());
+  window.on("closed", () => {
+    if (mainWindow === window) mainWindow = null;
+    syncChatWindowVisibility();
+    stopVoice();
+  });
+  const reportVisibility = () => syncChatWindowVisibility();
+  window.on("show", reportVisibility);
+  window.on("hide", reportVisibility);
+  window.on("minimize", reportVisibility);
+  window.on("restore", reportVisibility);
   window.on("focus", () => alerts.clear());
   window.on("blur", () => { leftAt = Date.now(); });
   markStartup("window");
@@ -696,6 +725,7 @@ app.on("activate", () => {
 app.on("before-quit", (event) => {
   if (quitting) return;
   quitting = true;
+  stopChatWindowVisibility();
   screenAsk?.stop();
   stopVoice();
   syncNotch();
@@ -776,12 +806,27 @@ async function startBackend(store: SignInStore): Promise<HarnessEndpointInfo | n
   if (app.isPackaged && !process.env.ARCA_HARNESSD_CONFIG) {
     const owner = chatOwner(await store.load());
     chatOwnerAtStart = owner;
-    const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), owner, (child) => { chatSidecar = child; }, line => { console.log(`[arca] ${line}`); logs.write("daemon.log", line); }, signal => { void deliverChatSignal(signal, store); });
+    const backend = await startBundledChat(process.resourcesPath, app.getPath("userData"), owner, (child) => { chatSidecar = child; }, line => { console.log(`[arca] ${line}`); logs.write("daemon.log", line); }, signal => { void deliverChatSignal(signal, store); }, recordingChanged);
     attachPhoneLink(store, backend);
     chatBackend = backend;
+    stopChatWindowVisibility();
+    const visibility = watchChatWindowVisibility(
+      () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()),
+      async (visible) => {
+        const response = await fetch(`http://127.0.0.1:${backend.target.port}${WINDOW_VISIBILITY_PATH}`, {
+          method: "POST", redirect: "error", signal: AbortSignal.timeout(2_000),
+          headers: { authorization: `Bearer ${backend.bearer}`, "content-type": "application/json" },
+          body: JSON.stringify({ visible }),
+        });
+        if (!response.ok) throw new Error(`daemon returned ${response.status}`);
+      },
+      (error) => log(`chat window visibility: ${describe(error)}`),
+    );
+    stopChatWindowVisibility = visibility.stop;
+    syncChatWindowVisibility = visibility.sync;
     syncNotch();
     chatProxy = await startHarnessProxy({ ...backend, recordingMedia: true });
-    if (!existsSync(configPath)) return { baseUrl: chatProxy.url, chatBaseUrl: chatProxy.url, chatOnly: true };
+    if (!existsSync(configPath)) return { baseUrl: chatProxy.url, chatBaseUrl: chatProxy.url };
   }
   let target: HarnessTarget = { ...DEFAULT_HARNESS_TARGET };
   let bearer: string | null = null;

@@ -9,7 +9,7 @@ const en = catalogs.en;
 async function openOptions() {
   const idle = { phase: "idle" as const, elapsedMs: 0, sessionId: null, recoverable: false, generation: 0 };
   const recording = {
-    start: vi.fn(async () => idle), status: async () => idle, pause: vi.fn(), resume: vi.fn(), stop: vi.fn(),
+    start: vi.fn(async () => ({ ...idle, phase: "recording" as const, sessionId: "synthetic" })), status: async () => idle, pause: vi.fn(), resume: vi.fn(), stop: vi.fn(),
     recover: vi.fn(), subscribe: async () => () => {},
   } satisfies RecordingData;
   const meetings = {

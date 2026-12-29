@@ -32,7 +32,7 @@ struct SkillsView: View {
                   tryPrompt: L("내 기억에서 최근 프로젝트 관련 내용을 찾아서 정리해줘", "Search my memory for recent project notes and organize them")),
             Skill(id: "ears", name: L("회의 요약", "Meeting notes"),
                   blurb: L("녹음을 받아쓰고 요약, 결정, 할 일로 정리해요.", "Transcribes recordings into a summary, decisions and to-dos."),
-                  symbol: "waveform", tint: Color(hex: 0xFF7A1A), event: .meetingSummarized, requirement: .anthropic, tryPrompt: nil),
+                  symbol: "waveform", tint: Color(hex: 0xFF6000), event: .meetingSummarized, requirement: .anthropic, tryPrompt: nil),
             Skill(id: "diarize", name: L("화자 분리", "Speaker separation"),
                   blurb: L("여러 명이 말해도 누가 말했는지 구분해요.", "Tells who said what, even with many people."),
                   symbol: "person.2.wave.2", tint: Color(hex: 0xFF6FA8), event: nil, requirement: .openAI, tryPrompt: nil),
