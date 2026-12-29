@@ -428,12 +428,11 @@ fn find_person(
 ) -> Result<Option<Entity>, BrainError> {
     if let Some(email) = email {
         let ids = active_email_ids(tx, email)?;
-        if let [id] = ids.as_slice() {
-            if let Some(entity) = fetch_entity_tx(tx, id)?
-                && entity.kind == EntityKind::Person
-            {
-                return Ok(Some(entity));
-            }
+        if let [id] = ids.as_slice()
+            && let Some(entity) = fetch_entity_tx(tx, id)?
+            && entity.kind == EntityKind::Person
+        {
+            return Ok(Some(entity));
         }
     }
     if owner.1 && email.is_none() {
