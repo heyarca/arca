@@ -432,7 +432,10 @@ impl Meetings {
                 return;
             }
             let approval = scribe::take(&app, id, meeting.phase, once);
-            let run = NotesRun::Captured { approval, capture };
+            let run = NotesRun::Captured {
+                approval: Box::new(approval),
+                capture,
+            };
             run_job(&app, &mut meeting, run).await;
             diagram::ensure(&app, &meeting, false);
         });
@@ -1107,7 +1110,7 @@ enum NotesRun {
     #[cfg(test)]
     Automatic,
     Captured {
-        approval: scribe::Approval,
+        approval: Box<scribe::Approval>,
         capture: inference::ahead::Capture,
     },
     Retry {
@@ -1152,7 +1155,7 @@ async fn process_notes(
     if !saved_transcript || m.phase == Phase::Transcribing {
         let (approval, labels, cache) = match &mut run {
             NotesRun::Captured { approval, capture } => (
-                &*approval,
+                approval.as_ref(),
                 capture.labels.as_slice(),
                 std::mem::take(&mut capture.transcript),
             ),
