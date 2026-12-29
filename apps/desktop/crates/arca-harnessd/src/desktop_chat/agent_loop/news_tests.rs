@@ -678,7 +678,7 @@ async fn local_promises_return_with_cloud_memory_off_after_missed_deadlines() {
         "Next call",
         json!({
             "participants": [
-                {"name":"Ari Finch","personId":ari,"source":"calendar","confirmed":false,"present":true},
+                {"name":"Ari Finch","personId":ari},
                 {"name":"Max Reed","personId":invited,"source":"calendar","confirmed":false}
             ]
         }),
