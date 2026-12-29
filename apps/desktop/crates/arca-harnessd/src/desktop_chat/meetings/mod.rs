@@ -1280,6 +1280,13 @@ mod tests {
         let (confirmed, confirmed_page) =
             save("Ari Finch", Some("old@example.test"), "calendar", true);
         let (invited, _) = save("Ari Finch", Some("old@example.test"), "calendar", false);
+        let mut conflict = fixture(&s);
+        conflict.phase = Phase::TranscriptReady;
+        conflict.participants = serde_json::from_value(json!([
+            {"name":"Ari Finch","email":"new@example.test","source":"typed","personId":old_page}
+        ]))
+        .unwrap();
+        s.save(&conflict).unwrap();
         assert_ne!(old_page, new_page);
         assert_eq!(transcript_page, old_page);
         assert_eq!(confirmed_page, old_page);
@@ -1295,6 +1302,7 @@ mod tests {
         assert_eq!(before[&confirmed], before[&old_call]);
         assert!(!before.contains_key(&transcript));
         assert!(!before.contains_key(&invited));
+        assert!(!before.contains_key(&conflict.id.to_string()));
 
         let brain = s.brain();
         let source = brain.list_aliases(&old_page).unwrap();
