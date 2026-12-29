@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateEngine } from "./engine-patch-set.mjs";
+import { nemotronChecksums } from "./stage-speaker-diarizer.mjs";
 
 const usage = "Usage: node scripts/qualify-mac.mjs --isolated-offline <release.zip> <release.dmg> <full Git SHA> <Developer ID team> <new-evidence.json>";
 const bundleId = "com.thezone.arca.desktop.electron";
@@ -102,6 +103,21 @@ const arm64 = (execute, path) => {
   return arch;
 };
 
+export async function inspectNemotronResources(resources) {
+  const directory = join(resources, "speaker-diarizer/models/nemotron");
+  const checksums = JSON.parse(await readFile(join(directory, "checksums.json"), "utf8"));
+  for (const [name, expected] of Object.entries(nemotronChecksums)) {
+    requireValue(checksums[name] === expected, `Missing or incorrect Nemotron pin: ${name}`);
+  }
+  for (const name of ["checksums.json", "LICENSE", ...Object.keys(nemotronChecksums)]) {
+    const file = await stat(join(directory, name)).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    requireValue(file?.isFile() && file.size > 0 && (file.mode & 0o004),
+      `Missing or unreadable Nemotron resource: ${name}`);
+  }
+}
+
 export async function inspectRelease({ zip, dmg, commit, team }, { execute = nativeCommand } = {}) {
   const evidence = { schema: 1, collectedAt: new Date().toISOString(), expected: { commit, team }, checks: {}, pass: false };
   const record = async (key, check) => {
@@ -153,6 +169,7 @@ export async function inspectRelease({ zip, dmg, commit, team }, { execute = nat
         return { architecture: arm64(execute, path), ...verifyReleaseCode(path, { execute, team, required }) };
       });
     }
+    await record("nemotron-resources", () => inspectNemotronResources(resources));
     await record("notch-art", async () => {
       requireValue((await stat(join(resources, "notch/arca-character-body.png"))).size > 0, "Missing notch art");
     });
