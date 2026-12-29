@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { URL } from "node:url";
 import { stageNemotronModels } from "./stage-speaker-diarizer.mjs";
 
 const pins = JSON.parse(await readFile(new URL("./speaker-models.json", import.meta.url), "utf8"));
