@@ -43,7 +43,7 @@ const COLUMNS: [(&str, &str, &str); 7] = [
 struct ClaimChange {
     id: String,
     slot: String,
-    winner: Option<String>,
+    closed: bool,
 }
 
 fn reconcile_claim_slots(
@@ -60,6 +60,7 @@ fn reconcile_claim_slots(
     )?;
     let mut winners = std::collections::HashMap::new();
     let mut changes = Vec::new();
+    let prefix = format!("{to}\u{1f}");
     for row in rows
         .query_map(params![from, to], |r| {
             Ok((
@@ -74,7 +75,7 @@ fn reconcile_claim_slots(
         let (id, subject, slot, open) = row;
         let canonical = crate::claims::person_claim_slot(&slot, &subject, to);
         let mut winner = None;
-        if open && canonical.starts_with(&format!("{to}\u{1f}")) {
+        if open && canonical.starts_with(&prefix) {
             match winners.entry(canonical.clone()) {
                 std::collections::hash_map::Entry::Vacant(entry) => {
                     entry.insert(id.clone());
@@ -91,7 +92,11 @@ fn reconcile_claim_slots(
                     superseded_by = coalesce(?2, superseded_by) WHERE id = ?4",
                 params![canonical, winner, seq, id],
             )?;
-            changes.push(ClaimChange { id, slot, winner });
+            changes.push(ClaimChange {
+                id,
+                slot,
+                closed: winner.is_some(),
+            });
         }
     }
     Ok(changes)
@@ -330,7 +335,7 @@ impl BrainStore {
                 for change in serde_json::from_value::<Vec<ClaimChange>>(changes.clone())? {
                     tx.execute("UPDATE claims SET slot_key = ?1 WHERE id = ?2",
                         params![change.slot, change.id])?;
-                    if change.winner.is_some() {
+                    if change.closed {
                         tx.execute(
                             "UPDATE claims SET recorded_to = NULL, superseded_by = NULL
                              WHERE id = ?1 AND recorded_to = ?2",

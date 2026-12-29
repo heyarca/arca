@@ -677,6 +677,24 @@ impl BrainStore {
         })
     }
 
+    /// Person-join history is kept as original rows, with the join receipt closing
+    /// older observations. Expose their earlier validity interval to the page.
+    pub fn person_merge_claim_end(&self, claim: &Claim) -> Result<Option<i64>, BrainError> {
+        let (Some(seq), Some(winner)) = (claim.recorded_to, &claim.superseded_by) else {
+            return Ok(None);
+        };
+        self.with_tx(|tx, _| {
+            Ok(tx
+                .query_row(
+                    "SELECT valid_from FROM claims WHERE id = ?1 AND valid_from > ?2
+                 AND EXISTS (SELECT 1 FROM person_merge_moves_v1 WHERE seq = ?3)",
+                    params![winner, claim.valid_from, seq],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })
+    }
+
     /// The doc's as-of claim read for one subject: valid at `valid_as_of`,
     /// known at commit `known_seq`, with at least one supporting evidence row
     /// recorded by `known_seq` and not revoked.

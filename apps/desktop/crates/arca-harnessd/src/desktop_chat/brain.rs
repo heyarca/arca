@@ -1028,13 +1028,17 @@ TURN>>>"#,
 
     pub fn entity_json(&self, id: &str) -> std::result::Result<Value, BrainError> {
         let d = self.store.get_dossier(id)?;
-        let history: Vec<Value> = self
-            .store
-            .claims_for_subject(id, None)?
-            .iter()
-            .filter(|c| c.recorded_to.is_some() || c.valid_to.is_some())
-            .map(|c| self.claim_json(c))
-            .collect();
+        let mut history = Vec::new();
+        for claim in self.store.claims_for_subject(id, None)? {
+            if claim.recorded_to.is_some() || claim.valid_to.is_some() {
+                let mut row = self.claim_json(&claim);
+                if let Some(end) = self.store.person_merge_claim_end(&claim)? {
+                    row["validTo"] = json!(end);
+                    row["superseded"] = json!(false);
+                }
+                history.push(row);
+            }
+        }
         let events: Vec<Value> = self
             .store
             .entity_episodes(id, 40)?
