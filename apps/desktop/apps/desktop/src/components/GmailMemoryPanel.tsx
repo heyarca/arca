@@ -1,4 +1,5 @@
 import { Select, SelectItem } from "./Select";
+import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { requestSettingsSection } from "../data/settingsNav";
 import type { GmailIssue, GmailMemoryData, GmailMessage, GmailPreview, GmailStatus, GmailSummary, SavedGmailRow } from "../data/gmailMemory";
@@ -28,7 +29,11 @@ function Message({ message }: { message: GmailMessage }) {
   </span>;
 }
 
-export function GmailMemoryPanel({ api, autoYes, connect }: { api: GmailMemoryData; autoYes: boolean; connect?: () => Promise<void> }) {
+export function GmailMemoryPanel({ api, autoYes, connect, connectCard }: {
+  api: GmailMemoryData; autoYes: boolean; connect?: () => Promise<void>;
+  /** The shared connection card, in place of the plain button; `recheck` reads the mailbox again once it is connected. */
+  connectCard?: (recheck: () => void) => ReactNode;
+}) {
   const { t } = useLanguage();
   const [status, setStatus] = useState<GmailStatus>();
   const [scope, setScope] = useState("");
@@ -119,10 +124,12 @@ export function GmailMemoryPanel({ api, autoYes, connect }: { api: GmailMemoryDa
         clearBatch();
         void perform(() => api.status(), setStatus);
       }}>{t("gmailMemory.checkAgain")}</button>}
-      {connect && (status?.issue === "disconnected" || status?.issue === "readDenied" || issue === "readDenied") &&
+      {!connectCard && connect && (status?.issue === "disconnected" || status?.issue === "readDenied" || issue === "readDenied") &&
         <button className="button" type="button" disabled={busy} onClick={() => void perform(connect, () => {})}>{t("gmailMemory.connect")}</button>}
       {filter && autoYes && <button className="button" type="button" onClick={() => requestSettingsSection("autoYes")}>{t("gmailMemory.autoYes")}</button>}
     </div>
+    {connectCard && (status?.issue === "disconnected" || status?.issue === "readDenied" || issue === "readDenied") &&
+      connectCard(() => void perform(() => api.status(), setStatus))}
     {preview && <div>
       {preview.rows.length ? <fieldset disabled={busy}>
         <legend>{t("gmailMemory.select")}</legend>

@@ -53,7 +53,7 @@ impl Authorization {
         })
     }
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::FullAccess => "fullAccess",
             Self::WriteOnly => "writeOnly",

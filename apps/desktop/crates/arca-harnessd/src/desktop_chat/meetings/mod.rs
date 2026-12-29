@@ -32,6 +32,9 @@ mod recording_tools;
 mod retention;
 mod scribe;
 mod share;
+#[cfg(test)]
+pub(super) use share::connections::test_tools;
+pub(super) use share::connections::{CalendarView, chat_calendar};
 mod snapshots;
 mod speakers;
 mod swift_import;
@@ -703,6 +706,18 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             get(share::get_settings).post(share::set_settings),
         )
         .route("/v3/meetings/sharing/connect", post(share::connect))
+        .route(
+            "/v3/connections/connect",
+            post(share::connections::connect_route).layer(DefaultBodyLimit::max(512)),
+        )
+        .route(
+            "/v3/connections/check",
+            post(share::connections::check_route).layer(DefaultBodyLimit::max(512)),
+        )
+        .route(
+            "/v3/connections/disconnect",
+            post(share::connections::disconnect_route).layer(DefaultBodyLimit::max(512)),
+        )
         .route("/v3/meetings/sharing/slack", get(share::slack))
         .route(
             "/v3/meetings/{id}/share",

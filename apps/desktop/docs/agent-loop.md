@@ -101,6 +101,7 @@ The engine writes a message of its own into the thread to go on with a turn. Nob
 - **A message Arca wrote first** is an ordinary reply. It has `reasons`, which become the small line above it.
 - **A task card** stands under the reply with the matching `replyId`. The window reads the cards from `GET /v3/chat/map`. A card shows starting, working with the time and the newest step, needs you, done, failed or stopped. It has no buttons. A click opens the thread.
 - **The iPhone** gets the same texts, and Arca's own messages are in its synced history. A result is also pushed to a phone that is closed. A reply that only hands work off is not.
+- **A connect card** stands under a reply that ends with an `arca-connect` block (`{"app": "GOOGLECALENDAR"}`). Only a message that asks about the calendar looks at it (`agent_loop/agenda.rs`); with no calendar connected the agent is told so, says it needs one, and ends with that block. The window draws it as the same card as Settings → Connections. Once the app is connected in that window, one message in the person's name sends the request on. The iPhone gets the sentence only.
 - **Alerts** on the Mac never contain text of the chat. In the main chat they say that Arca sent a message.
 
 ## Settings
@@ -121,6 +122,7 @@ Paths are below `crates/arca-harnessd/src/desktop_chat`.
 | `agent_loop/news.rs`, `speak.rs`, `draft.rs` | Evidence, writing and cleaning, the throwaway thread |
 | `agent_loop/context.rs`, `recordings.rs` | What the agent reads before the person's words |
 | `agent_loop/blocks.rs`, `tasks.rs`, `models.rs` | The blocks, handing work off, the table of models |
+| `agent_loop/agenda.rs`, `meetings/share/connections.rs` | The calendar for a message about it, and the one read that proves an app is connected |
 | `agent_loop/main_chat.rs` | Which thread is the main chat, and how it is shown |
 | `captain.rs` | The saved work, starting and finishing it, splits, notes between threads |
 | `search.rs` | Search over what the chats show, with Arca's own messages and without the context |

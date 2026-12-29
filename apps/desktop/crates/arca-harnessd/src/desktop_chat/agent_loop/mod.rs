@@ -11,6 +11,8 @@
 //!   `context.rs`; work its reply hands off (`tasks.rs`) comes back here as the next event.
 //!
 //! `docs/agent-loop.md` describes the whole loop, with what the clients show.
+#[cfg(target_os = "macos")]
+mod agenda;
 mod blocks;
 mod context;
 mod draft;
@@ -24,7 +26,7 @@ mod recordings;
 mod speak;
 mod tasks;
 
-pub(super) use blocks::{Kind, choices_as_text, task_blocks, visible};
+pub(super) use blocks::{Kind, choices_as_text, task_blocks, visible, without_connect};
 pub(super) use context::context;
 pub(super) use main_chat::{
     Picked, claim_main, forget, is_main, messages, model as main_model, one_line, open_main,

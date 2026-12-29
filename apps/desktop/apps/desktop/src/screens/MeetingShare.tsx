@@ -6,6 +6,8 @@ import type { Language, StringKey, Translate } from "../strings/catalog";
 import { useLanguage } from "../strings/language";
 import { Icon } from "../components/Icon";
 import { Select, SelectItem } from "../components/Select";
+import { ConnectionCard } from "../components/connections/ConnectionCard";
+import type { ConnectionsData } from "../data/connections";
 import "../styles/meeting-share.css";
 
 /** The text that goes out, built from the notes; the user edits it before approving. */
@@ -186,7 +188,11 @@ function SlackPicker({ targets, value, onChange, label, none, className = "meeti
   );
 }
 
-export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: MeetingSharing; meeting: LocalMeeting; pdf?: MeetingPdf; openLink?: (url: string) => Promise<void> }) {
+export function MeetingShareCard({ api, meeting, pdf, openLink, connections, focusApp }: {
+  api: MeetingSharing; meeting: LocalMeeting; pdf?: MeetingPdf; openLink?: (url: string) => Promise<void>;
+  /** Where the host has them, the same connection cards as the chat and Settings replace this card's own buttons. */
+  connections?: ConnectionsData; focusApp?: () => Promise<void>;
+}) {
   const { t, lang } = useLanguage();
   const words = copy[lang];
   const notes = meeting.notes;
@@ -283,6 +289,8 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
   const connectError = connectFailed && (
     <p role="alert" className="meeting-share-hint">{words.connectFailed} <button type="button" className="text-button" onClick={() => void connect(connectFailed)}>{words.retry}</button></p>
   );
+  const cardFor = (app: "GMAIL" | "SLACK") => connections && openLink
+    ? <ConnectionCard key={app} api={connections} app={app} openLink={openLink} focusApp={focusApp} onConnected={() => setReload((n) => n + 1)} /> : null;
   const connectButtons = (primary: boolean) => (<>
     <button type="button" className={primary ? "button primary" : "button"} onClick={() => void connect("GMAIL")}>{words.connectGmail}</button>
     <button type="button" className="button" onClick={() => void connect("SLACK")}>{words.connectSlack}</button>
@@ -311,7 +319,10 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
     return (
       <section className="swiftLib-card meeting-share" aria-labelledby="meeting-share-title">
         <h3 id="meeting-share-title" className="swiftLib-cardHeading">{t("meetingShareTitle")}</h3>
-        {state.canConnect === false ? (
+        {connections && openLink ? (<>
+          <p className="meeting-share-hint">{t("meetingShareConnect")}</p>
+          {cardFor("GMAIL")}{cardFor("SLACK")}
+        </>) : state.canConnect === false ? (
           <p className="meeting-share-hint">{words.signInToConnect}</p>
         ) : (<>
           <p className="meeting-share-hint">{t("meetingShareConnect")}</p>
@@ -459,10 +470,10 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
             </div>
           )}
         </div>
-      ) : state.canConnect === false ? null : <p className="meeting-share-hint">{t("meetingShareConnectGmail")} <button type="button" className="text-button" onClick={() => void connect("GMAIL")}>{words.connect}</button></p>}
+      ) : cardFor("GMAIL") ?? (state.canConnect === false ? null : <p className="meeting-share-hint">{t("meetingShareConnectGmail")} <button type="button" className="text-button" onClick={() => void connect("GMAIL")}>{words.connect}</button></p>)}
       {state.slack ? (targets
         ? <SlackPicker targets={targets} value={slack} onChange={setSlack} label="meetingShareSlack" none="meetingShareSlackNone" />
-        : null) : state.canConnect === false ? null : <p className="meeting-share-hint">{t("meetingShareConnectSlack")} <button type="button" className="text-button" onClick={() => void connect("SLACK")}>{words.connect}</button></p>}
+        : null) : cardFor("SLACK") ?? (state.canConnect === false ? null : <p className="meeting-share-hint">{t("meetingShareConnectSlack")} <button type="button" className="text-button" onClick={() => void connect("SLACK")}>{words.connect}</button></p>)}
       {connectError}
       {pdfBlock(state.gmail ? (state.slack && slack !== null ? words.pdfAttached : words.pdfAttachedEmail) : null, sendButton)}
       {sendButton}

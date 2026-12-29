@@ -48,7 +48,7 @@ const diagramCopy = {
   en: { title: "At a glance", draw: "Draw diagram", redraw: "Redraw", drawing: "Drawing…", footer: "Meeting notes written by Arca." },
   ko: { title: "한눈에 보기", draw: "그림 만들기", redraw: "다시 그리기", drawing: "그리는 중…", footer: "Arca가 정리한 회의록이에요." },
 };
-type NoteData = Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink" | "printPdf" | "shareText"> & Partial<Pick<DesktopData, "memoryIndex">>;
+type NoteData = Pick<DesktopData, "copyMarkdownCode" | "openMarkdownLink" | "printPdf" | "shareText"> & Partial<Pick<DesktopData, "memoryIndex" | "connections" | "focusApp">>;
 
 /** Scrolls to the part of the note a diagram node points at and marks it briefly. */
 function showNoteRef(ref: string) {
@@ -721,7 +721,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
               <MeetingDraftEditor draft={api.draft} meetingId={m.id} />
             </section>
           )}
-          {notes && !value.localOnly && api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={sent} pdf={pdf} openLink={data.openMarkdownLink} />}
+          {notes && !value.localOnly && api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={sent} pdf={pdf} openLink={data.openMarkdownLink} connections={data.connections} focusApp={data.focusApp} />}
         </>
       )}
       <RecordingOptions api={api} id={id} meeting={m} localOnly={value.localOnly} />

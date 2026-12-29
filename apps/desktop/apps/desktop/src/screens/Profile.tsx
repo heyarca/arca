@@ -17,6 +17,8 @@ import type { useSignIn } from "../data/useSignIn";
 import { useLanguage } from "../strings/language";
 import { MemoryImportPanel } from "../components/MemoryImport";
 import { GmailMemoryPanel } from "../components/GmailMemoryPanel";
+import { ConnectionCard } from "../components/connections/ConnectionCard";
+import { ConnectionsPage } from "../components/connections/ConnectionsPage";
 import { Select, SelectItem } from "../components/Select";
 import { SETTINGS_SECTION_EVENT, takeSettingsSection } from "../data/settingsNav";
 import type { StringKey } from "../strings/catalog";
@@ -40,7 +42,7 @@ const TypographySection = lazy(() => import("../components/settings/TypographySe
 const ProjectSettingsPage = lazy(() => import("../components/settings/ProjectSettingsPage").then(m => ({ default: m.ProjectSettingsPage })));
 const AgentSkillsPage = lazy(() => import("../components/AgentSkills").then(m => ({ default: m.AgentSkillsPage })));
 
-export type SettingsSection = "account" | "general" | "providers" | "projects" | "skills" | "usage" | "storage" | "shortcuts" | "secrets" | "import" | "notifications" | "autoYes" | "briefings" | "recording" | "memory" | "snapshots" | "screenAsk" | "devices" | "appearance" | "about";
+export type SettingsSection = "account" | "general" | "providers" | "projects" | "skills" | "usage" | "storage" | "shortcuts" | "secrets" | "import" | "notifications" | "autoYes" | "briefings" | "recording" | "memory" | "connections" | "snapshots" | "screenAsk" | "devices" | "appearance" | "about";
 
 /** The menu in four groups, set apart by space: the person and the app, what Arca hears and says, the AI and its projects, the rest. */
 const sectionGroups = [
@@ -55,6 +57,7 @@ const sectionGroups = [
     recording: "settingsUi.recording",
     briefings: "settingsUi.briefings",
     memory: "settingsMemoryFolder",
+    connections: "settingsUi.connections",
     autoYes: "autoYes.title",
     snapshots: "snapshots.title",
     screenAsk: "screenAsk.title",
@@ -88,6 +91,7 @@ export function settingsSections(data?: DesktopData): SettingsSection[] {
       : section === "autoYes" ? Boolean(data?.localMeetings?.autoYes)
         : section === "briefings" ? Boolean(data?.briefings)
           : section === "recording" ? Boolean(data?.localMeetings)
+            : section === "connections" ? Boolean(data?.connections)
             : section === "memory" ? Boolean(data?.notes?.openFolder || data?.memoryImport || data?.gmailMemory)
             : section === "snapshots" ? Boolean(data?.snapshots)
               : section === "screenAsk" ? Boolean(data?.screenAsk)
@@ -168,6 +172,7 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
                   {transcriptionOptions}
                   <MeetingPreferences api={data.localMeetings} providers={data.listChatProviders} />
                 </>
+                : section === "connections" && data?.connections ? <ConnectionsPage api={data.connections} openLink={url => data.openMarkdownLink(url)} focusApp={data.focusApp} />
                 : section === "memory" && data && (data.notes?.openFolder || data.memoryImport || data.gmailMemory) ? <MemorySettings key={signIn.ownerGeneration} data={data} />
 
                 : section === "snapshots" && data?.snapshots ? <><ScreenSnapshotSettings api={data.snapshots} /><SnapshotInsights api={data.snapshots} listProjects={data.listProjects} /></>
@@ -191,7 +196,8 @@ function MemorySettings({ data }: { data: DesktopData }) {
       <MemoryImportPanel api={data.memoryImport} openLink={url => data.openMarkdownLink(url)} />
     </section>}
     {data.gmailMemory && <GmailMemoryPanel api={data.gmailMemory} autoYes={Boolean(data.localMeetings?.autoYes)}
-      connect={connect ? async () => data.openMarkdownLink((await connect("GMAIL")).url) : undefined} />}
+      connect={connect ? async () => data.openMarkdownLink((await connect("GMAIL")).url) : undefined}
+      connectCard={data.connections ? recheck => <ConnectionCard api={data.connections!} app="GMAIL" openLink={url => data.openMarkdownLink(url)} focusApp={data.focusApp} onConnected={recheck} /> : undefined} />}
     {folder && <MemoryFolder openFolder={folder} />}
   </>;
 }

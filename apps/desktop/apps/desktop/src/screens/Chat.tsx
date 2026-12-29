@@ -15,6 +15,8 @@ import { billingOf, ModelPicker, rememberMeteredChoice } from "../components/Mod
 import { ArcaReaction } from "../components/ArcaReaction";
 import { useSmoothText, WorkingRow } from "../components/ChatMotion";
 import { ChatChoiceCard } from "../components/ChatChoiceCard";
+import { ChatConnect } from "../components/connections/ChatConnect";
+import { readConnect } from "../data/connections";
 import { readChatChoice } from "../data/chatChoice";
 import { QuestionCard } from "../components/QuestionCard";
 import { ChatApprovalCard } from "../components/ChatApprovalCard";
@@ -674,7 +676,7 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
               onOpenFile={transcriptReady && data.readMarkdownFile ? showMarkdown : undefined} openThread={openThread}
               briefingThread={briefing} onAskAbout={askAboutMessage} onChoose={respondToChoice} choiceDisabled={!transcriptReady}
               savedOnly={Boolean(chat.saved)}
-              main={isMain ? mainChat : undefined} />;
+              main={isMain ? mainChat : undefined} latest={message.id === thread.messages.at(-1)?.id} />;
           })}</ol>
           {chat.running && !workingSince && (!chat.pending || chat.following) && <WorkingRow since={chat.detail?.updatedAt ?? ""} />}
           {!briefing && data.answerQuestion && chat.detail?.id === thread.id && chat.detail.pendingQuestions?.map(q =>
@@ -803,7 +805,9 @@ function useRoom() {
   return { chrome, room };
 }
 
-const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, workingSince, data, onOpenFile, openThread, briefingThread, onAskAbout, onChoose, choiceDisabled, savedOnly, queue, canSteerNow, onFork, forkRun, onOpenNote, main }: {
+const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message, threadId, showTime, work, workingSince, data, onOpenFile, openThread, briefingThread, onAskAbout, onChoose, choiceDisabled, savedOnly, queue, canSteerNow, onFork, forkRun, onOpenNote, main, latest }: {
+  /** The last message of the chat: only it may offer to go on once an app is connected. */
+  latest?: boolean;
   /** Set in the main chat: work its replies hand off or propose shows as cards, and offers stay text. */
   main?: MainChat;
   checkpoint?: ReactNode;
@@ -829,9 +833,11 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
   const split = useMemo(() => message.role === "assistant" && !briefingThread ? readSplit(source, !pendingReply) : null, [message.role, source, briefingThread, pendingReply]);
   const choice = useMemo(() => message.role === "assistant" && !briefingThread && !split && !main
     ? readChatChoice(source, !pendingReply) : null, [message.role, source, briefingThread, pendingReply, split, main]);
-  const markdown = split?.markdown ?? choice?.markdown ?? source;
+  // In the main chat, a reply may end with the card that connects an app Arca needs.
+  const connect = useMemo(() => message.role === "assistant" && main ? readConnect(source, !pendingReply) : null, [message.role, source, main, pendingReply]);
+  const markdown = connect?.markdown ?? split?.markdown ?? choice?.markdown ?? source;
   // Copy and Save take the reply without its hidden blocks; a choice read from a plain list keeps the list.
-  const actionText = useMemo(() => message.role === "assistant" ? (readSplit(source, false) ?? readChatChoice(source, false))?.markdown ?? source : source,
+  const actionText = useMemo(() => message.role === "assistant" ? (readConnect(source, false) ?? readSplit(source, false) ?? readChatChoice(source, false))?.markdown ?? source : source,
     [message.role, source]);
   if (message.note) return <li data-role="note" data-fresh={fresh || undefined}>
     <div className="chat-note" data-kind={message.note.kind}>
@@ -859,6 +865,7 @@ const MessageRow = memo(function MessageRow({ checkpoint, updateQueued, message,
         {!empty && <div className="chat-bubble" data-streaming={pendingReply || undefined}><span className="visually-hidden">{t(message.role === "user" ? "me" : "product")}</span>
           <div data-message-id={message.id} data-thread-id={threadId} data-source-revision={sourceRevision} data-message-text={message.markdown}><MarkdownContent source={markdown} variant="chat" data={data} onOpenFile={onOpenFile} /></div>
         </div>}
+        {connect?.app && <ChatConnect data={data} app={connect.app} messageId={message.id} latest={Boolean(latest)} respond={onChoose} />}
         {choice?.card && <ChatChoiceCard card={choice.card} onChoose={onChoose} disabled={choiceDisabled} />}
         {!savedOnly && main && message.role === "assistant" && !pendingReply && <ReplyWork data={data} replyId={message.id} split={split?.split} chat={main} onOpen={openThread} />}
         {!savedOnly && !briefingThread && message.delivery === "queued" && message.runId && <QueueControls key={message.runId} message={message} run={message.runId} update={updateQueued} queue={queue} sendNow={canSteerNow} />}

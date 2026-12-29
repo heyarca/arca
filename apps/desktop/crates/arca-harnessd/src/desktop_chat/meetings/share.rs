@@ -8,6 +8,8 @@ use axum::extract::Extension;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
+pub(super) mod connections;
+
 const COMPOSIO: &str = "https://backend.composio.dev/api/v3";
 /// Arca's server-side connector proxy: it picks the account from the device sign-in.
 const ARCA_CLOUD: &str = "https://arca-the-zone-bio.vercel.app/api/arca/cloud/composio";
@@ -123,14 +125,45 @@ struct AttachmentRecord {
 pub(super) struct ToolError {
     message: String,
     maybe_sent: bool,
+    cause: Cause,
+}
+/// Why a call failed, for the one place that tells the person what to do next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Cause {
+    #[default]
+    Other,
+    /// This Mac has no Arca sign-in.
+    SignedOut,
+    /// The request never got an answer: no network, or the server was down.
+    Unreached,
+    /// Expired, revoked or declined access, or an account that is no longer linked.
+    Refused,
+    /// The server has no such operation.
+    Unsupported,
 }
 impl ToolError {
     fn not_sent(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             maybe_sent: false,
+            cause: Cause::Other,
         }
     }
+    fn because(mut self, cause: Cause) -> Self {
+        self.cause = cause;
+        self
+    }
+}
+
+/// How one app stands on this account, as the last read of the server has it.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(super) struct Standing {
+    /// A link that works is there.
+    pub active: bool,
+    /// Further active accounts of the same app that Arca does not read.
+    pub others: usize,
+    /// The worst status of a link that is not active: `FAILED`, `EXPIRED`, `INACTIVE`, `INITIATED`.
+    pub stalled: Option<String>,
 }
 
 /// The outside world: Composio tools and the local calendar. Tests swap it.
@@ -156,7 +189,13 @@ pub(super) trait Connections: Send + Sync {
     }
     async fn calendar(&self, start: i64, end: i64) -> Vec<arca_connectors::Item>;
     /// Reads which toolkits are connected when that lives on a server; a no-op for local files.
-    async fn refresh(&self) {}
+    async fn refresh(&self) {
+        let _ = self.reload().await;
+    }
+    /// The same, saying why it could not: no sign-in, or the server did not answer.
+    async fn reload(&self) -> std::result::Result<(), Cause> {
+        Ok(())
+    }
     /// Read-only Gmail import never uses the cached sharing account or local credentials.
     async fn gmail_links(&self) -> std::result::Result<Value, super::gmail::Issue> {
         Err(super::gmail::Issue::Disconnected)
@@ -172,6 +211,25 @@ pub(super) trait Connections: Send + Sync {
     /// means "not here": the UI sends the user to Settings.
     async fn connect(&self, _toolkit: &str) -> std::result::Result<String, ToolError> {
         Err(ToolError::not_sent("connecting is not available"))
+    }
+    /// The calendar for the window: what it holds, or why Arca cannot read one.
+    async fn calendar_view(&self, start: i64, end: i64) -> connections::CalendarView {
+        let events = self.calendar(start, end).await;
+        if events.is_empty() && !self.connected("GOOGLECALENDAR") {
+            return connections::CalendarView::NotConnected;
+        }
+        connections::CalendarView::Events(events)
+    }
+    /// What the last read of the server says about `toolkit`.
+    fn standing(&self, toolkit: &str) -> Standing {
+        Standing {
+            active: self.connected(toolkit),
+            ..Standing::default()
+        }
+    }
+    /// Removes the account Arca reads for `toolkit`, when the server can do that.
+    async fn disconnect(&self, _toolkit: &str) -> std::result::Result<(), ToolError> {
+        Err(ToolError::not_sent("disconnecting is not available").because(Cause::Unsupported))
     }
 }
 
@@ -417,6 +475,9 @@ impl Connections for Composio {
     async fn calendar(&self, start: i64, end: i64) -> Vec<arca_connectors::Item> {
         calendar_via(self, start, end).await
     }
+    async fn calendar_view(&self, start: i64, end: i64) -> connections::CalendarView {
+        connections::calendar_readable(self, start, end).await
+    }
 }
 
 fn unreached(e: reqwest::Error) -> ToolError {
@@ -424,6 +485,7 @@ fn unreached(e: reqwest::Error) -> ToolError {
         // Only a refused connection proves the request never left.
         maybe_sent: !e.is_connect(),
         message: "could not reach Composio".into(),
+        cause: Cause::Unreached,
     }
 }
 /// A tool call's answer, the same from Composio directly and through Arca's server.
@@ -436,6 +498,11 @@ async fn tool_result(
         return Err(ToolError {
             maybe_sent: status.is_server_error(),
             message: format!("Composio refused the request (HTTP {})", status.as_u16()),
+            cause: if matches!(status.as_u16(), 401 | 403 | 404) {
+                Cause::Refused
+            } else {
+                Cause::Other
+            },
         });
     }
     let body: Value = response.json().await.unwrap_or(Value::Null);
@@ -443,7 +510,8 @@ async fn tool_result(
         return Err(ToolError::not_sent(format!(
             "{toolkit} refused the message (HTTP {})",
             status.as_u16()
-        )));
+        ))
+        .because(Cause::Refused));
     }
     let mut data = body["data"].clone();
     if let (Some(fields), Some(log)) = (data.as_object_mut(), body["log_id"].as_str()) {
@@ -503,6 +571,14 @@ async fn calendar_via(c: &dyn Connections, start: i64, end: i64) -> Vec<arca_con
     if !local.is_empty() || !c.connected("GOOGLECALENDAR") {
         return local;
     }
+    google_calendar(c, start, end).await.unwrap_or(local)
+}
+/// The connected Google Calendar's events in the window; None when it could not be read.
+async fn google_calendar(
+    c: &dyn Connections,
+    start: i64,
+    end: i64,
+) -> Option<Vec<arca_connectors::Item>> {
     let rfc = |ms: i64| {
         time::OffsetDateTime::from_unix_timestamp(ms / 1000)
             .ok()
@@ -512,17 +588,13 @@ async fn calendar_via(c: &dyn Connections, start: i64, end: i64) -> Vec<arca_con
             })
     };
     // The Google API ignores milliseconds. Round the upper bound outwards.
-    let (Some(from), Some(to)) = (rfc(start), rfc(end.saturating_add(999))) else {
-        return local;
-    };
+    let (from, to) = (rfc(start)?, rfc(end.saturating_add(999))?);
     let args = json!({"calendarId":"primary","timeMin":from,"timeMax":to,"singleEvents":true,"maxResults":250});
-    match c
+    let data = c
         .tool("GOOGLECALENDAR", "GOOGLECALENDAR_EVENTS_LIST", args)
         .await
-    {
-        Ok(data) => google_events(&data),
-        Err(_) => local,
-    }
+        .ok()?;
+    Some(google_events(&data))
 }
 
 /// Gmail and Slack for a signed-in account, connected on Arca's server: the server decides which
@@ -540,6 +612,8 @@ struct Cloud {
     http: reqwest::Client,
     /// The account's active toolkits (name -> connected account id), and when they were read.
     active: std::sync::Mutex<Option<(std::time::Instant, HashMap<String, String>)>>,
+    /// How each app stands, from the same read.
+    standing: std::sync::Mutex<HashMap<String, Standing>>,
 }
 /// How long a read of the active toolkits is reused: the card polls, the server is shared.
 const CLOUD_FRESH: Duration = Duration::from_secs(3);
@@ -562,13 +636,16 @@ impl Cloud {
                 .build()
                 .unwrap_or_default(),
             active: Default::default(),
+            standing: Default::default(),
         }
     }
     fn authorized(
         &self,
         request: reqwest::RequestBuilder,
     ) -> std::result::Result<reqwest::RequestBuilder, ToolError> {
-        let token = (self.token)().ok_or_else(|| ToolError::not_sent("sign in to Arca first"))?;
+        let token = (self.token)().ok_or_else(|| {
+            ToolError::not_sent("sign in to Arca first").because(Cause::SignedOut)
+        })?;
         Ok(request
             .header("x-arca-device", token)
             .header("x-arca-expected-owner", &self.owner))
@@ -622,9 +699,14 @@ impl Cloud {
             .authorized(request)?
             .send()
             .await
-            .map_err(|_| failed())?;
+            .map_err(|_| failed().because(Cause::Unreached))?;
         if !response.status().is_success() {
-            return Err(failed());
+            let refused = matches!(response.status().as_u16(), 401 | 403);
+            return Err(failed().because(if refused {
+                Cause::Refused
+            } else {
+                Cause::Other
+            }));
         }
         response.json().await.map_err(|_| failed())
     }
@@ -660,7 +742,7 @@ impl Connections for Cloud {
         }
         Ok(data["data"].clone())
     }
-    async fn refresh(&self) {
+    async fn reload(&self) -> std::result::Result<(), Cause> {
         let fresh = self
             .active
             .lock()
@@ -668,23 +750,46 @@ impl Connections for Cloud {
             .and_then(|a| a.as_ref().map(|(at, _)| at.elapsed() < CLOUD_FRESH))
             .unwrap_or(false);
         if fresh {
-            return;
+            return Ok(());
         }
         // Unreachable keeps what was known; a signed-out device clears it.
         let Some(_) = (self.token)() else {
             if let Ok(mut a) = self.active.lock() {
                 *a = None;
             }
-            return;
+            if let Ok(mut s) = self.standing.lock() {
+                s.clear();
+            }
+            return Err(Cause::SignedOut);
         };
-        let Ok(list) = self
+        let list = match self
             .json(self.http.get(format!("{}/connected_accounts", self.base)))
             .await
-        else {
-            return;
+        {
+            Ok(list) => list,
+            Err(e) => return Err(e.cause),
         };
         let mut active = HashMap::new();
+        let mut standing: HashMap<String, Standing> = HashMap::new();
         for item in list["items"].as_array().into_iter().flatten() {
+            if let (Some(slug), Some(status)) =
+                (item["toolkit"]["slug"].as_str(), item["status"].as_str())
+            {
+                let known = standing.entry(slug.to_ascii_uppercase()).or_default();
+                let status = status.to_ascii_uppercase();
+                if status == "ACTIVE" {
+                    if known.active {
+                        known.others += 1;
+                    }
+                    known.active = true;
+                } else if known
+                    .stalled
+                    .as_deref()
+                    .is_none_or(|old| stall(old) < stall(&status))
+                {
+                    known.stalled = Some(status);
+                }
+            }
             if let (Some(id), Some(slug), true) = (
                 item["id"].as_str().filter(|i| !i.is_empty()),
                 item["toolkit"]["slug"].as_str(),
@@ -700,6 +805,57 @@ impl Connections for Cloud {
         if let Ok(mut a) = self.active.lock() {
             *a = Some((std::time::Instant::now(), active));
         }
+        if let Ok(mut s) = self.standing.lock() {
+            *s = standing;
+        }
+        Ok(())
+    }
+    fn standing(&self, toolkit: &str) -> Standing {
+        let known = self
+            .standing
+            .lock()
+            .ok()
+            .and_then(|s| s.get(toolkit).cloned())
+            .unwrap_or_default();
+        Standing {
+            active: self.connected(toolkit),
+            ..known
+        }
+    }
+    async fn disconnect(&self, toolkit: &str) -> std::result::Result<(), ToolError> {
+        let id = self
+            .active
+            .lock()
+            .ok()
+            .and_then(|a| a.as_ref().and_then(|(_, m)| m.get(toolkit).cloned()))
+            .filter(|id| {
+                id.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            })
+            .ok_or_else(|| ToolError::not_sent(format!("{toolkit} is not connected")))?;
+        let response = self
+            .authorized(
+                self.http
+                    .delete(format!("{}/connected_accounts/{id}", self.base)),
+            )?
+            .send()
+            .await
+            .map_err(unreached)?;
+        let status = response.status().as_u16();
+        if (200..300).contains(&status) {
+            // Read again: the account is gone on the server.
+            if let Ok(mut a) = self.active.lock() {
+                *a = None;
+            }
+            return Ok(());
+        }
+        Err(
+            ToolError::not_sent("could not disconnect").because(match status {
+                404 | 405 => Cause::Unsupported,
+                401 | 403 => Cause::Refused,
+                _ => Cause::Other,
+            }),
+        )
     }
     async fn tool(
         &self,
@@ -746,6 +902,9 @@ impl Connections for Cloud {
     async fn calendar(&self, start: i64, end: i64) -> Vec<arca_connectors::Item> {
         calendar_via(self, start, end).await
     }
+    async fn calendar_view(&self, start: i64, end: i64) -> connections::CalendarView {
+        connections::calendar_readable(self, start, end).await
+    }
     async fn connect(&self, toolkit: &str) -> std::result::Result<String, ToolError> {
         let failed = |m: &str| ToolError::not_sent(m.to_owned());
         let slug = toolkit.to_ascii_lowercase();
@@ -758,7 +917,9 @@ impl Connections for Cloud {
         let auth = configs["items"][0]["id"]
             .as_str()
             .filter(|id| !id.is_empty())
-            .ok_or_else(|| failed("this app is not set up for connecting"))?;
+            .ok_or_else(|| {
+                failed("this app is not set up for connecting").because(Cause::Unsupported)
+            })?;
         let link = self
             .json(
                 self.http
@@ -775,6 +936,16 @@ impl Connections for Cloud {
             .filter(|u| u.starts_with("https://"))
             .map(str::to_owned)
             .ok_or_else(|| failed("could not start the connection"))
+    }
+}
+
+/// How much a link that is not active says about what went wrong; the worst one is kept.
+fn stall(status: &str) -> u8 {
+    match status {
+        "FAILED" => 3,
+        "EXPIRED" => 2,
+        "INACTIVE" => 1,
+        _ => 0,
     }
 }
 
@@ -1117,9 +1288,9 @@ pub(super) async fn get_settings(State(s): State<MeetingsApp>) -> Result<Json<Va
 pub(super) struct ConnectBody {
     toolkit: String,
 }
-/// Starts connecting Gmail or Slack for this account on the server (which decides the account
-/// from the device sign-in): the page to open in the browser. The card picks the new link up on
-/// its next read. An Err means "not available here": the UI sends the user to Settings instead.
+/// Starts connecting Gmail, Google Calendar or Slack for this account on the server (which decides
+/// the account from the device sign-in): the page to open in the browser. The card picks the new
+/// link up on its next read. An Err means "not available here".
 pub(super) async fn connect(
     State(s): State<MeetingsApp>,
     phone: Option<Extension<super::super::idle::FromPhone>>,
@@ -1129,7 +1300,7 @@ pub(super) async fn connect(
         return Err(Failure("connecting is available on this Mac only"));
     }
     let toolkit = body.toolkit.to_ascii_uppercase();
-    if !["GMAIL", "SLACK"].contains(&toolkit.as_str()) {
+    if !connections::APPS.contains(&toolkit.as_str()) {
         return Err(Failure("unsupported toolkit"));
     }
     let url = s
@@ -1802,6 +1973,7 @@ mod tests {
                 return Err(ToolError {
                     message: "could not reach Composio".into(),
                     maybe_sent: true,
+                    cause: Cause::Unreached,
                 });
             }
             Ok(json!({"id":format!("msg-{}", self.calls.lock().unwrap().len())}))
