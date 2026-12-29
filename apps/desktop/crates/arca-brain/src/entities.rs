@@ -349,7 +349,7 @@ fn create_entity_tx(
         params![entity_id, kind.as_str(), display_name, receipt.seq],
     )
     .map_err(BrainError::from)?;
-    insert_entity_fts_tx(tx, &entity_id, &display_name)?;
+    insert_entity_fts_tx(tx, &entity_id, display_name)?;
     context.touch(&entity_id);
     Ok(WriteOutcome::fresh(Entity {
         id: entity_id,
