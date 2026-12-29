@@ -186,11 +186,15 @@ impl BrainStore {
                 .prepare(&format!(
                     "SELECT {EVENT_COLUMNS} FROM events WHERE id IN (
                        SELECT event_id FROM event_entities WHERE entity_id = ?1
-                       UNION SELECT ce.event_id FROM claim_evidence ce
+                       UNION SELECT coalesce(json_extract(proof.source_ref, '$.recordingEventId'), ce.event_id)
+                         FROM claim_evidence ce
                          JOIN claims c ON c.id = ce.claim_id
+                         JOIN events proof ON proof.id = ce.event_id
                          WHERE (c.subject_id = ?1 OR c.object_entity_id = ?1) AND ce.polarity = 'supports'
+                           AND NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id = ce.event_id)
                        UNION SELECT source_event_id FROM promises
                          WHERE promisor_id = ?1 OR beneficiary_id = ?1)
+                       AND json_extract(source_ref, '$.recordingEventId') IS NULL
                        AND NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id = events.id)
                      ORDER BY occurred_at DESC, id LIMIT ?2"
                 ))?
@@ -215,7 +219,16 @@ impl BrainStore {
             };
             Ok(ActivityLinks {
                 entities: links("SELECT event_id,entity_id FROM event_entities WHERE event_id IN (SELECT value FROM json_each(?1))")?,
-                claims: links("SELECT event_id,claim_id FROM claim_evidence WHERE event_id IN (SELECT value FROM json_each(?1))")?,
+                // Note revisions are evidence for the parent recording's activity.
+                claims: links("SELECT event_id,claim_id FROM claim_evidence WHERE event_id IN (SELECT value FROM json_each(?1))
+                    UNION ALL
+                    SELECT parent.id, ce.claim_id FROM json_each(?1) requested
+                    JOIN events parent ON parent.id = requested.value
+                    JOIN events proof ON proof.thread_key = parent.thread_key AND proof.channel = 'recording'
+                      AND proof.segment_key = 'note-decisions'
+                      AND json_extract(proof.source_ref, '$.recordingEventId') = parent.id
+                    JOIN claim_evidence ce ON ce.event_id = proof.id
+                    WHERE NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id = proof.id)")?,
             })
         })
     }
@@ -261,6 +274,7 @@ impl BrainStore {
         self.with_tx(|tx, _| {
             let mut stmt = tx.prepare(&format!(
                 "SELECT {EVENT_COLUMNS} FROM events WHERE occurred_at < ?1 AND channel <> 'legacy'
+                 AND json_extract(source_ref, '$.recordingEventId') IS NULL
                  AND NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id=events.id)
                  ORDER BY occurred_at DESC, id"
             ))?;

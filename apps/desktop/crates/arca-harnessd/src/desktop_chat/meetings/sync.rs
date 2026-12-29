@@ -529,6 +529,7 @@ fn apply(
         || decisions.as_ref().is_some_and(|rows| !rows.is_empty());
     // A new title or name on the phone does not make notes for a recording that waits for
     // them here; they would stop this Mac from writing the real ones.
+    let mut decisions_changed = false;
     if fresh || written || m.notes.is_some() {
         let n = m.notes.get_or_insert_with(|| Notes {
             title: String::new(),
@@ -549,6 +550,7 @@ fn apply(
         if changed("decisionsJSON")
             && let Some(decisions) = decisions
         {
+            decisions_changed = n.decisions != decisions;
             n.decisions = decisions;
         }
         if written && m.phase == Phase::TranscriptReady {
@@ -589,6 +591,9 @@ fn apply(
     }
     filing::file(s, &mut m)?;
     fs::create_dir_all(s.folder(id))?;
+    if local_author && decisions_changed {
+        decisions::sync(s, &m, None)?;
+    }
     s.save(&m)?;
     Ok(m)
 }
@@ -812,6 +817,40 @@ pub(super) async fn exchange(
 mod tests {
     use super::*;
     use crate::desktop_chat::meetings::tests::{fixture, service_with};
+
+    #[test]
+    fn relay_edits_update_local_decisions_without_filing_phone_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+        let mut m = fixture(&s);
+        notes::persist(&s, &mut m).unwrap();
+        m.phase = Phase::Complete;
+        s.save(&m).unwrap();
+        let id = m.id;
+        let previous = document(&s, &m);
+        let mut incoming = previous.clone();
+        incoming["decisionsJSON"] = json!(STANDARD.encode(br#"["Use titanium."]"#));
+        apply(
+            &s,
+            id,
+            incoming.clone(),
+            Some(m),
+            Some(&previous),
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            s.chat.memory.index_json().unwrap()["decisions"][0]["value"],
+            "Use titanium."
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let other = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+        apply(&other, id, incoming, None, None, &Default::default()).unwrap();
+        assert_eq!(
+            other.chat.memory.index_json().unwrap()["decisions"],
+            json!([])
+        );
+    }
 
     #[tokio::test]
     async fn native_edit_rights_topics_and_brain_links_survive_relay_and_reopen() {

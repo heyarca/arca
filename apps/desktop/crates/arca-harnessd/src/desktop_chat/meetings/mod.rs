@@ -15,6 +15,7 @@ mod actions;
 mod auto_yes;
 mod capture;
 mod corrections;
+mod decisions;
 mod device;
 mod diagram;
 mod draft;
@@ -562,6 +563,11 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
                     .insert((m.created_at, m.id), IndexedMeeting::new(&app, &m));
                 if m.is_swift_import() {
                     continue;
+                }
+                if m.phase == Phase::Complete
+                    && let Err(e) = decisions::recover(&app, &m)
+                {
+                    eprintln!("Arca meetings: decision recovery pending ({})", e.0);
                 }
                 if m.phase == Phase::Writing {
                     let reason = if m.thread.is_some() {

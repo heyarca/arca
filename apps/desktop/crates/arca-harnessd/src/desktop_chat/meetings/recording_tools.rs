@@ -129,6 +129,7 @@ fn purge(s: &Meetings, id: Uuid) -> Result<()> {
     if read::<Meeting>(&metadata)?.id != id {
         return Err(Failure("invalid local recording identity"));
     }
+    decisions::remove(s, id)?;
     if let Some(sessions) = capture_sessions(s)? {
         sessions.remove_recording(&id.to_string())?;
     }
