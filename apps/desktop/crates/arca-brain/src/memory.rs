@@ -149,7 +149,7 @@ impl BrainStore {
             let entity_id = crate::entities::resolve_redirect_tx(tx, entity_id)?;
             let rows = tx
                 .prepare(&format!(
-                    "SELECT {ENTITY_COLUMNS} FROM entities WHERE id IN (
+                    "SELECT {ENTITY_COLUMNS} FROM entities WHERE id <> ?1 AND id IN (
                        SELECT object_entity_id FROM claims WHERE subject_id = ?1
                          AND object_entity_id IS NOT NULL AND valid_to IS NULL AND {VISIBLE}
                        UNION

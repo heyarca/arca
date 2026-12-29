@@ -271,12 +271,13 @@ function SegmentList({ memory, index, segment, noteRows, snap, selection, onOpen
   const { t } = useLanguage();
   const ownerName = useOwnerName();
   if (segment === "people" || segment === "projects") {
-    const owner = segment === "people" && memory?.reviewPerson
-      ? index.entries.find((entry) => entry.id === index.ownerId) : undefined;
+    const owner: SectionRow | undefined = segment === "people" && memory?.reviewPerson && index.ownerId
+      ? { id: index.ownerId, name: ownerName || t("memoryMe"), kind: "person", lastAt: null, role: null, org: null, promiseCount: 0, overdue: false }
+      : undefined;
     const { needsYou, rest } = buildSection(index, segment === "people" ? "person" : "project", memory?.reviewPerson ? null : ownerName);
     if (!owner && needsYou.length + rest.length + noteRows.length === 0) return <Empty text={t(segment === "people" ? "memoryEmptyPeople" : "memoryEmptyProjects")} />;
     return <>
-      {owner && <Group><EntityRows rows={[{ ...owner, name: ownerName || owner.name, promiseCount: 0, overdue: false }]}
+      {owner && <Group><EntityRows rows={[owner]}
         selection={selection} onOpen={onOpen} /></Group>}
       {needsYou.length > 0 && <Group title={t("memoryNeedsYou")}><EntityRows rows={needsYou} selection={selection} onOpen={onOpen} /></Group>}
       {rest.length > 0 && <Group title={needsYou.length > 0 ? t(segment === "people" ? "memoryEveryoneElse" : "memoryOtherProjects") : undefined}>

@@ -86,20 +86,22 @@ async fn review(
         let store = &s.memory.store;
         let target = match input {
             Review::Join { other, request } => {
-                let other = store.canonical_id(&other)?;
-                let id = store.canonical_id(&id)?;
                 let (old, keep) = if other == s.memory.owner {
                     (id, other)
                 } else {
                     (other, id)
                 };
-                let event = store
-                    .record_event(
-                        &brain::commit("person-review-event", &request),
+                let key = format!("{request}\u{1f}{old}\u{1f}{keep}");
+                store
+                    .merge_people_with_event(
+                        &brain::commit("person-join", &key),
+                        &old,
+                        &keep,
+                        &brain::commit("person-review-event", &key),
                         arca_brain::NewEvent {
                             channel: arca_brain::EventChannel::User,
                             source_account: "local".into(),
-                            source_object: request.clone(),
+                            source_object: key.clone(),
                             source_revision: "1".into(),
                             segment_key: "person-review".into(),
                             thread_key: None,
@@ -109,10 +111,6 @@ async fn review(
                             content_hash: brain::hash(&request),
                         },
                     )?
-                    .value;
-                let key = format!("{request}\u{1f}{old}\u{1f}{keep}");
-                store
-                    .merge_entities(&brain::commit("person-join", &key), &old, &keep, &event.id)?
                     .value
                     .id
             }
@@ -122,11 +120,9 @@ async fn review(
                 id
             }
             Review::Undo { seq, request } => {
-                if store.latest_person_merge(&id)? != Some(seq) {
-                    return Err(BrainError::Conflict("This join has changed.".into()));
-                }
                 store.undo_person_merge(
-                    &brain::commit("person-undo", &format!("{request}/{seq}")),
+                    &brain::commit("person-undo", &format!("{request}/{id}/{seq}")),
+                    &id,
                     seq,
                 )?;
                 id

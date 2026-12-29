@@ -1838,6 +1838,7 @@ fn merge_entities_preserves_the_graph_and_undo_restores_rows() {
     assert_eq!(after.promisor_id, bob.id);
     s.undo_person_merge(
         &commit("undo"),
+        &bob.id,
         s.latest_person_merge(&bob.id).unwrap().unwrap(),
     )
     .unwrap();
@@ -1963,7 +1964,7 @@ fn same_person_review_reattaches_57_of_88_promises_in_a_196_person_store() {
     );
     assert_eq!(after, (192, 88, 57));
     for seq in joins.into_iter().rev() {
-        s.undo_person_merge(&commit(&format!("undo-{seq}")), seq)
+        s.undo_person_merge(&commit(&format!("undo-{seq}")), &owner.id, seq)
             .unwrap();
     }
     assert_eq!(s.list_people().unwrap(), people);

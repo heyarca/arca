@@ -359,14 +359,10 @@ impl BrainStore {
                         "SELECT {ENTITY_COLUMNS} FROM entity_fts
                          JOIN entities ON entities.id = entity_fts.entity_id
                          WHERE entity_fts MATCH ?1
-                         ORDER BY bm25(entity_fts), entities.display_name, entities.id
-                         LIMIT ?2"
+                         ORDER BY bm25(entity_fts), entities.display_name, entities.id"
                     ))
                     .map_err(BrainError::from)?
-                    .query_map(
-                        params![fts_query.clone(), SEARCH_LIMIT as i64],
-                        entity_from_row,
-                    )
+                    .query_map(params![fts_query.clone()], entity_from_row)
                     .map_err(BrainError::from)?
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(BrainError::from)?;
@@ -406,11 +402,10 @@ impl BrainStore {
                           AND (entity_aliases.valid_to IS NULL OR entity_aliases.valid_to > ?2)
                          WHERE (entities.display_name LIKE ?1 ESCAPE '\\'
                                 OR entity_aliases.entity_id IS NOT NULL)
-                         ORDER BY entities.display_name, entities.id
-                         LIMIT ?3",
+                         ORDER BY entities.display_name, entities.id",
                     )
                     .map_err(BrainError::from)?
-                    .query_map(params![pattern, now, SEARCH_LIMIT as i64], entity_from_row)
+                    .query_map(params![pattern, now], entity_from_row)
                     .map_err(BrainError::from)?
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(BrainError::from)?;
@@ -471,6 +466,9 @@ fn canonical_hits(
                 hits.push(entity);
             } else if let Some(target) = crate::entities::fetch_entity_tx(tx, &id)? {
                 hits.push(target);
+            }
+            if hits.len() == SEARCH_LIMIT {
+                break;
             }
         }
     }

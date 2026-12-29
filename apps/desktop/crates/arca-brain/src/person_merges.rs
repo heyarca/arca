@@ -2,8 +2,8 @@ use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::entities::{fetch_entity_tx, resolve_redirect_tx};
 use crate::error::BrainError;
-use crate::model::{Commit, Entity, EntityKind, WriteOutcome};
-use crate::store::BrainStore;
+use crate::model::{Commit, Entity, EntityKind, NewEvent, WriteOutcome};
+use crate::store::{BrainStore, TxContext};
 
 // This independent, additive schema keeps the store readable by version 4 clients.
 pub(crate) const SCHEMA_V1: &str = "
@@ -80,6 +80,36 @@ impl BrainStore {
         to_id: &str,
         source_event_id: &str,
     ) -> Result<WriteOutcome<Entity>, BrainError> {
+        self.merge_with_source(commit, from_id, to_id, |tx, _| {
+            crate::events::fetch_event_tx(tx, source_event_id)?
+                .map(|event| event.id)
+                .ok_or_else(|| BrainError::NotFound(format!("event {source_event_id}")))
+        })
+    }
+
+    pub fn merge_people_with_event(
+        &self,
+        commit: &Commit,
+        from_id: &str,
+        to_id: &str,
+        event_commit: &Commit,
+        event: NewEvent,
+    ) -> Result<WriteOutcome<Entity>, BrainError> {
+        self.merge_with_source(commit, from_id, to_id, |tx, context| {
+            Ok(self
+                .record_event_tx(tx, context, event_commit, event)?
+                .value
+                .id)
+        })
+    }
+
+    fn merge_with_source(
+        &self,
+        commit: &Commit,
+        from_id: &str,
+        to_id: &str,
+        source_event: impl FnOnce(&Transaction<'_>, &mut TxContext) -> Result<String, BrainError>,
+    ) -> Result<WriteOutcome<Entity>, BrainError> {
         if from_id.trim().is_empty() || to_id.trim().is_empty() {
             return Err(BrainError::Invalid(
                 "merge needs two entity ids".to_string(),
@@ -93,9 +123,6 @@ impl BrainStore {
         self.with_tx(|tx, context| {
             if fetch_entity_tx(tx, from_id)?.is_none() {
                 return Err(BrainError::NotFound(format!("entity {from_id}")));
-            }
-            if crate::events::fetch_event_tx(tx, source_event_id)?.is_none() {
-                return Err(BrainError::NotFound(format!("event {source_event_id}")));
             }
             let receipt = self.record_commit_tx(tx, context, commit)?;
             let resolved_to = resolve_redirect_tx(tx, to_id)?;
@@ -153,6 +180,7 @@ impl BrainStore {
             )? {
                 return Err(BrainError::Conflict("These people have overlapping relationship records.".into()));
             }
+            let source_event_id = source_event(tx, context)?;
             record_moves(tx, receipt.seq, from_id, &resolved_to)?;
             tx.execute(
                 "INSERT INTO entity_redirects (from_id, to_id, recorded_from, recorded_to, source_event_id)
@@ -169,11 +197,15 @@ impl BrainStore {
     }
 
     /// Undo one active join. When a survivor was subsequently joined, undo that join first.
-    pub fn undo_person_merge(&self, commit: &Commit, seq: i64) -> Result<(), BrainError> {
+    pub fn undo_person_merge(&self, commit: &Commit, id: &str, seq: i64) -> Result<(), BrainError> {
         self.with_tx(|tx, context| {
             let receipt = self.record_commit_tx(tx, context, commit)?;
             if receipt.replayed {
                 return Ok(());
+            }
+            let id = resolve_redirect_tx(tx, id)?;
+            if crate::person_reviews::latest_person_merge_tx(tx, &id)? != Some(seq) {
+                return Err(BrainError::Conflict("This join has changed.".into()));
             }
             let (from, to, moves): (String, String, String) = tx.query_row(
                 "SELECT from_id, to_id, moves FROM entity_redirects

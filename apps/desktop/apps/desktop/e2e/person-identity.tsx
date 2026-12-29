@@ -19,18 +19,18 @@ const entry = (id: string, name: string): MemoryEntryRow => ({ id, name, kind: "
 const remy = entry("remy", "Remy Cole");
 const short = entry("short", "Remy");
 const jordan = entry("jordan", "Jordan Bell");
-let joined = false;
+let joined: MemoryEntryRow | undefined;
 let dismissed = false;
 let sequence = 1;
 const data = fixtureData({
-  memoryIndex: async () => ({ ownerId: "owner", entries: joined ? [remy, jordan] : [remy, short, jordan], promises: [], decisions: [] }),
+  memoryIndex: async () => ({ ownerId: "owner", entries: [remy, short, jordan].filter((person) => person.id !== joined?.id), promises: [], decisions: [] }),
   memorySequence: async () => sequence,
   memoryEntity: async () => ({ entity: remy, facts: [], history: [], owedBy: [], owedTo: [], events: [], links: [] }),
   memorySearch: async () => ({ claims: [] }),
-  personIdentity: async () => ({ suggestion: joined || dismissed ? null : short, aliases: joined ? [short.name] : [], undo: joined ? 1 : null }),
+  personIdentity: async () => ({ suggestion: joined || dismissed ? null : short, aliases: joined ? [joined.name] : [], undo: joined ? 1 : null }),
   reviewPerson: async (id, review) => {
     if (review.action === "dismiss") dismissed = true;
-    else joined = review.action === "join";
+    else joined = review.action === "join" ? [short, jordan].find((person) => person.id === review.other) : undefined;
     sequence++;
     return { id };
   },

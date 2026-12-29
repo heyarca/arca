@@ -422,10 +422,14 @@ fn find_person(
     if let Some(email) = email {
         let ids = active_email_ids(tx, email)?;
         if let [id] = ids.as_slice() {
-            return fetch_entity_tx(tx, id);
+            if let Some(entity) = fetch_entity_tx(tx, id)?
+                && entity.kind == EntityKind::Person
+            {
+                return Ok(Some(entity));
+            }
         }
     }
-    if owner.1 && compatible_email(tx, owner.0, email)? {
+    if owner.1 && email.is_none() {
         return fetch_entity_tx(tx, owner.0);
     }
     if let Some(saved) = saved.filter(|id| !id.is_empty()) {
@@ -520,15 +524,17 @@ fn compatible_email(
     entity: &str,
     email: Option<&str>,
 ) -> Result<bool, BrainError> {
+    let aliases = active_emails(tx, entity)?;
+    Ok(aliases.is_empty() || email.is_some_and(|email| aliases.iter().any(|a| a == email)))
+}
+
+pub(crate) fn active_emails(tx: &Transaction<'_>, entity: &str) -> Result<Vec<String>, BrainError> {
     let mut stmt = tx.prepare(
         "SELECT lower(lookup_key) FROM entity_aliases a WHERE entity_id = ?1
          AND kind = 'email' AND valid_from <= ?2 AND (valid_to IS NULL OR valid_to > ?2)
          AND NOT EXISTS (SELECT 1 FROM event_revocations r WHERE r.event_id = a.source_event_id)",
     )?;
-    let aliases = stmt
-        .query_map(params![entity, crate::store::now_ms()], |row| {
-            row.get::<_, String>(0)
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(aliases.is_empty() || email.is_some_and(|email| aliases.iter().any(|a| a == email)))
+    Ok(stmt
+        .query_map(params![entity, crate::store::now_ms()], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()?)
 }

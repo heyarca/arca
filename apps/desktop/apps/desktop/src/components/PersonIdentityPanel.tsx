@@ -22,7 +22,12 @@ export function PersonIdentityPanel({ id, index, ownerName, load, review, onChan
 
   useEffect(() => {
     let current = true;
-    load(id).then((result) => { if (current) setIdentity(result); }, () => {
+    load(id).then((result) => {
+      if (current) {
+        setIdentity(result);
+        setError("");
+      }
+    }, () => {
       if (current) setError(t("loadError"));
     });
     return () => { current = false; };
@@ -64,11 +69,13 @@ export function PersonIdentityPanel({ id, index, ownerName, load, review, onChan
       {picking ? <>
         <select ref={picker} aria-label={t("memoryChoosePerson")} value={other} disabled={pending} onChange={(event) => setOther(event.target.value)}>
           <option value="">{t("memoryChoosePerson")}</option>
+          {index.ownerId && index.ownerId !== id && !people.some((entry) => entry.id === index.ownerId)
+            && <option value={index.ownerId}>{ownerName || t("memoryMe")}</option>}
           {people.map((entry) => <option key={entry.id} value={entry.id}>{entry.id === index.ownerId ? ownerName || entry.name : entry.name}</option>)}
         </select>
         <button type="button" className="button" disabled={pending || !other} onClick={() => void submit({ action: "join", other })}>{t("memorySamePerson")}</button>
         <button type="button" className="button" disabled={pending} onClick={() => { setPicking(false); requestAnimationFrame(() => pickButton.current?.focus()); }}>{t("cancel")}</button>
-      </> : people.length > 0 && <button ref={pickButton} type="button" className="button" disabled={pending} onClick={() => setPicking(true)}>{t("memoryJoinPerson")}</button>}
+      </> : (people.length > 0 || (index.ownerId && index.ownerId !== id)) && <button ref={pickButton} type="button" className="button" disabled={pending} onClick={() => setPicking(true)}>{t("memoryJoinPerson")}</button>}
       {identity?.undo != null && <button type="button" className="button" disabled={pending} onClick={() => {
         if (identity?.undo != null) void submit({ action: "undo", seq: identity.undo });
       }}>{t("memoryUndoJoin")}</button>}

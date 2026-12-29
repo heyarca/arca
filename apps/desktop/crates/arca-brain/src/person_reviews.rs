@@ -1,6 +1,6 @@
 use rusqlite::{OptionalExtension, params};
 
-use crate::entities::{person_name_key, resolve_redirect_tx};
+use crate::entities::{active_emails, person_name_key, resolve_redirect_tx};
 use crate::error::BrainError;
 use crate::model::{Commit, Entity, derived_id};
 use crate::store::BrainStore;
@@ -75,19 +75,9 @@ impl BrainStore {
                 };
                 if related {
                     // Do not suggest two known email identities on a name alone.
-                    let distinct_emails: bool = tx.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM entity_aliases a
-                         WHERE a.entity_id = ?1 AND a.kind = 'email' AND a.valid_to IS NULL)
-                         AND EXISTS(SELECT 1 FROM entity_aliases b
-                         WHERE b.entity_id = ?2 AND b.kind = 'email' AND b.valid_to IS NULL)
-                         AND NOT EXISTS(SELECT 1 FROM entity_aliases a JOIN entity_aliases b
-                           ON lower(a.lookup_key) = lower(b.lookup_key)
-                         WHERE a.entity_id = ?1 AND b.entity_id = ?2 AND a.kind = 'email'
-                           AND b.kind = 'email' AND a.valid_to IS NULL AND b.valid_to IS NULL)",
-                        params![person.id, other.id],
-                        |row| row.get(0),
-                    )?;
-                    if distinct_emails {
+                    let a = active_emails(tx, &person.id)?;
+                    let b = active_emails(tx, &other.id)?;
+                    if !a.is_empty() && !b.is_empty() && !a.iter().any(|key| b.contains(key)) {
                         continue;
                     }
                     let (key, _) = pair(&person.id, &other.id);
@@ -133,18 +123,7 @@ impl BrainStore {
     }
 
     pub fn latest_person_merge(&self, id: &str) -> Result<Option<i64>, BrainError> {
-        self.with_tx(|tx, _| {
-            let id = resolve_redirect_tx(tx, id)?;
-            Ok(tx
-                .query_row(
-                    "SELECT recorded_from FROM entity_redirects
-                 JOIN person_merge_moves_v1 ON seq = recorded_from
-                 WHERE to_id = ?1 AND recorded_to IS NULL ORDER BY recorded_from DESC LIMIT 1",
-                    [id],
-                    |r| r.get(0),
-                )
-                .optional()?)
-        })
+        self.with_tx(|tx, _| latest_person_merge_tx(tx, &resolve_redirect_tx(tx, id)?))
     }
 
     pub fn other_person_names(&self, id: &str) -> Result<Vec<String>, BrainError> {
@@ -166,4 +145,19 @@ impl BrainStore {
                 .collect::<Result<Vec<_>, _>>()?)
         })
     }
+}
+
+pub(crate) fn latest_person_merge_tx(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+) -> Result<Option<i64>, BrainError> {
+    Ok(tx
+        .query_row(
+            "SELECT recorded_from FROM entity_redirects
+         JOIN person_merge_moves_v1 ON seq = recorded_from
+         WHERE to_id = ?1 AND recorded_to IS NULL ORDER BY recorded_from DESC LIMIT 1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?)
 }

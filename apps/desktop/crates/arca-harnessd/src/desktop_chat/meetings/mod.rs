@@ -2109,6 +2109,13 @@ mod tests {
         assert_eq!(rows[0].id, saved[0].id);
         assert_eq!(rows[0].promisor_id, saved[0].promisor_id);
         assert_eq!(rows[0].beneficiary_id, saved[0].beneficiary_id);
+        assert!(
+            s.brain()
+                .event_entities(&event)
+                .unwrap()
+                .iter()
+                .any(|person| person.id == saved[0].promisor_id)
+        );
         // The owner, Mina shared across both sources, and Alex.
         assert_eq!(s.brain().list_people().unwrap().len(), 3);
     }
