@@ -173,6 +173,29 @@ fn record_moves(
     Ok(())
 }
 
+pub(crate) fn person_at_seq(
+    tx: &Transaction<'_>,
+    id: &str,
+    seq: i64,
+) -> Result<String, BrainError> {
+    Ok(tx
+        .query_row(
+            "WITH RECURSIVE path(id) AS (
+           SELECT ?1 UNION
+           SELECT r.to_id FROM entity_redirects r JOIN path ON r.from_id = path.id
+            WHERE r.recorded_from <= ?2 AND (r.recorded_to IS NULL OR r.recorded_to > ?2)
+         )
+         SELECT id FROM path WHERE NOT EXISTS (
+           SELECT 1 FROM entity_redirects r WHERE r.from_id = path.id
+             AND r.recorded_from <= ?2 AND (r.recorded_to IS NULL OR r.recorded_to > ?2)
+         ) LIMIT 1",
+            params![id, seq],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or_else(|| id.to_owned()))
+}
+
 impl BrainStore {
     /// Move a person’s records in a transaction and retain the information needed to undo.
     pub fn merge_entities(

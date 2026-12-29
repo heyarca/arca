@@ -1935,6 +1935,12 @@ fn chained_joins_reconcile_roles_and_employers_and_restore_earlier_claims() {
         .unwrap();
     let first = s.latest_person_merge(&b.id).unwrap().unwrap();
     assert_eq!(current(&a.id), original_b.clone().map(|row| row.id));
+    assert!(
+        s.claims_as_of(&a.id, BASE + 1, original_b[1].recorded_from)
+            .unwrap()
+            .is_empty(),
+        "a read made before the join must not include the survivor's unrelated claims"
+    );
     let previous = s.get_claim(&original_a[0].id).unwrap();
     assert_eq!(s.person_merge_claim_end(&previous).unwrap(), Some(BASE + 1));
 

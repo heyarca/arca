@@ -705,7 +705,7 @@ impl BrainStore {
         known_seq: i64,
     ) -> Result<Vec<Claim>, BrainError> {
         self.with_tx(|tx, _| {
-            let subject_id = crate::entities::resolve_redirect_tx(tx, subject_id)?;
+            let subject_id = crate::person_merges::person_at_seq(tx, subject_id, known_seq)?;
             let claims = tx
                 .prepare(&format!(
                     "SELECT {CLAIM_COLUMNS} FROM claims
