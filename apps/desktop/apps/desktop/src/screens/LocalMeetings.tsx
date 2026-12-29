@@ -7,7 +7,6 @@ import {
   type LocalMeetings,
   type MeetingPhase,
   type MeetingRow,
-  type SpeechModelStatus,
 } from "../data/localMeetings";
 import { MarkdownContent } from "../components/MarkdownContent";
 import { MeetingSummary } from "../components/MeetingSummary";
