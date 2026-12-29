@@ -52,17 +52,18 @@ fn reconcile_claim_slots(
     from: &str,
     to: &str,
 ) -> Result<Vec<ClaimChange>, BrainError> {
-    let mut rows = tx.prepare(
+    let mut rows = tx.prepare(&format!(
         "SELECT id, subject_id, slot_key, recorded_to IS NULL AND valid_to IS NULL AND
-             NOT EXISTS (SELECT 1 FROM event_revocations WHERE event_id = source_event_id)
+             {support}
          FROM claims WHERE subject_id IN (?1, ?2)
          ORDER BY valid_from DESC, recorded_from DESC, id",
-    )?;
+        support = crate::claims::VISIBLE_CLAIM_SUPPORT,
+    ))?;
     let mut winners = std::collections::HashMap::new();
     let mut changes = Vec::new();
     let prefix = format!("{to}\u{1f}");
     for row in rows
-        .query_map(params![from, to], |r| {
+        .query_map(params![from, to, seq], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,

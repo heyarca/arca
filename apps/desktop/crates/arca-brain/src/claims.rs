@@ -20,6 +20,13 @@ pub(crate) const CLAIM_COLUMNS: &str = "id, slot_key, subject_id, predicate, obj
      value_json, valid_from, valid_to, recorded_from, recorded_to, superseded_by, confidence, \
      provenance, source_event_id";
 
+pub(crate) const VISIBLE_CLAIM_SUPPORT: &str = "EXISTS (
+    SELECT 1 FROM claim_evidence ce
+    WHERE ce.claim_id = claims.id AND ce.polarity = 'supports'
+      AND ce.recorded_seq <= ?3
+      AND NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id = ce.event_id)
+)";
+
 pub(crate) fn claim_from_row(row: &rusqlite::Row<'_>) -> Result<Claim, rusqlite::Error> {
     let predicate_text: String = row.get("predicate")?;
     let value_text: Option<String> = row.get("value_json")?;
@@ -679,19 +686,28 @@ impl BrainStore {
 
     /// Person-join history is kept as original rows, with the join receipt closing
     /// older observations. Expose their earlier validity interval to the page.
-    pub fn person_merge_claim_end(&self, claim: &Claim) -> Result<Option<i64>, BrainError> {
-        let (Some(seq), Some(winner)) = (claim.recorded_to, &claim.superseded_by) else {
-            return Ok(None);
-        };
+    pub fn claim_history_for_subject(
+        &self,
+        subject_id: &str,
+    ) -> Result<Vec<(Claim, Option<i64>)>, BrainError> {
         self.with_tx(|tx, _| {
-            Ok(tx
-                .query_row(
-                    "SELECT valid_from FROM claims WHERE id = ?1 AND valid_from > ?2
-                 AND EXISTS (SELECT 1 FROM person_merge_moves_v1 WHERE seq = ?3)",
-                    params![winner, claim.valid_from, seq],
-                    |row| row.get(0),
-                )
-                .optional()?)
+            let subject_id = crate::entities::resolve_redirect_tx(tx, subject_id)?;
+            let mut statement = tx.prepare(&format!(
+                "SELECT {CLAIM_COLUMNS}, (
+                    SELECT winner.valid_from FROM claims winner
+                    WHERE winner.id = claims.superseded_by AND winner.valid_from > claims.valid_from
+                      AND EXISTS (
+                        SELECT 1 FROM person_merge_moves_v1 WHERE seq = claims.recorded_to
+                      )
+                 ) AS merge_end
+                 FROM claims WHERE subject_id = ?1
+                   AND (recorded_to IS NOT NULL OR valid_to IS NOT NULL)
+                 ORDER BY recorded_from, valid_from, id"
+            ))?;
+            let rows = statement.query_map([subject_id], |row| {
+                Ok((claim_from_row(row)?, row.get("merge_end")?))
+            })?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
     }
 
@@ -714,15 +730,7 @@ impl BrainStore {
                        AND (valid_to IS NULL OR ?2 < valid_to)
                        AND recorded_from <= ?3
                        AND (recorded_to IS NULL OR ?3 < recorded_to)
-                       AND EXISTS (
-                         SELECT 1 FROM claim_evidence ce
-                         WHERE ce.claim_id = claims.id
-                           AND ce.polarity = 'supports'
-                           AND ce.recorded_seq <= ?3
-                           AND NOT EXISTS (
-                             SELECT 1 FROM event_revocations er WHERE er.event_id = ce.event_id
-                           )
-                       )
+                       AND {VISIBLE_CLAIM_SUPPORT}
                      ORDER BY predicate, valid_from, id"
                 ))
                 .map_err(BrainError::from)?

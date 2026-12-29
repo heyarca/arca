@@ -1938,11 +1938,18 @@ fn chained_joins_reconcile_roles_and_employers_and_restore_earlier_claims() {
     assert!(
         s.claims_as_of(&a.id, BASE + 1, original_b[1].recorded_from)
             .unwrap()
-            .is_empty(),
+            .iter()
+            .all(|claim| original_b.iter().all(|other| other.id != claim.id)),
         "a read made before the join must not include the survivor's unrelated claims"
     );
-    let previous = s.get_claim(&original_a[0].id).unwrap();
-    assert_eq!(s.person_merge_claim_end(&previous).unwrap(), Some(BASE + 1));
+    assert_eq!(
+        s.claim_history_for_subject(&a.id)
+            .unwrap()
+            .into_iter()
+            .map(|(claim, end)| (claim.id, end))
+            .collect::<Vec<_>>(),
+        original_a.clone().map(|claim| (claim.id, Some(BASE + 1))),
+    );
 
     s.merge_entities(&commit("join-b"), &b.id, &c.id, &source.id)
         .unwrap();
@@ -1962,6 +1969,42 @@ fn chained_joins_reconcile_roles_and_employers_and_restore_earlier_claims() {
         .unwrap();
     assert_eq!(s.claims_for_subject(&a.id, None).unwrap(), original_a);
     assert_eq!(s.claims_for_subject(&b.id, None).unwrap(), original_b);
+}
+
+#[test]
+fn a_join_chooses_the_newest_role_with_unrevoked_support() {
+    let s = store();
+    let a = person(&s, "a", "Avery");
+    let b = person(&s, "b", "Avery Bell");
+    let original = event(&s, "original", BASE);
+    let support = event(&s, "support", BASE);
+    let add = |tag: &str, subject: &str, at: i64, source: &str, evidence_id: &str| {
+        s.add_claim(
+            &commit(tag),
+            subject,
+            NewClaim {
+                slot_key: format!("{subject}\u{1f}role"),
+                predicate: ClaimPredicate::Role,
+                object_entity_id: None,
+                value: Some(json!(tag)),
+                valid_from: Some(at),
+                confidence: 1.0,
+                provenance: Provenance::User,
+                source_event_id: source.into(),
+                evidence: vec![evidence(evidence_id)],
+            },
+        )
+        .unwrap()
+        .value
+    };
+    let visible = add("visible", &a.id, BASE, &original.id, &support.id);
+    add("revoked", &b.id, BASE + 1, &support.id, &original.id);
+    s.revoke_event(&commit("revoke"), &original.id).unwrap();
+    s.merge_entities(&commit("join"), &a.id, &b.id, &support.id)
+        .unwrap();
+    let facts = s.get_dossier_as_of(&b.id, BASE + 1).unwrap().facts;
+    assert_eq!(facts.len(), 1);
+    assert_eq!(facts[0].id, visible.id);
 }
 
 #[test]
