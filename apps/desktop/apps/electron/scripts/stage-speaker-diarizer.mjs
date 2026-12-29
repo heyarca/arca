@@ -60,7 +60,7 @@ function fetchModel(url, limit) {
     "--max-time", "180", "--max-filesize", String(limit), url], { maxBuffer: limit });
 }
 
-function verified(bytes, expected) {
+export function verified(bytes, expected) {
   if (!bytes) return false;
   const git = expected.length === 40;
   const hash = createHash(git ? "sha1" : "sha256");
