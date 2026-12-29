@@ -3,7 +3,7 @@
 //! and reads back timed words, which become rows the way the cloud engine's words do.
 
 use super::*;
-use std::{process::Stdio, time::Duration};
+use std::{process::Stdio, time::Instant};
 
 struct File {
     name: &'static str,
@@ -39,35 +39,34 @@ const FILES: [File; 4] = [
     },
 ];
 pub(super) const BYTES: u64 = FILES[0].bytes + FILES[1].bytes + FILES[2].bytes + FILES[3].bytes;
+const RETRY_DELAY: Duration = Duration::from_secs(60 * 60);
 
 /// The on-device engine of one recording.
 pub(super) enum Engine {
     Nano(Nano),
-    Whisper(PathBuf),
+    Whisper,
 }
 
 impl Engine {
     /// Nano where it runs and its files are here or can be fetched. Whisper everywhere else.
     pub(super) async fn choose(s: &MeetingsApp, language: Option<&'static str>) -> Result<Self> {
         if let Some(helper) = helper(s, language).await {
-            match install(&s.model_dir, &FILES).await {
+            match install_model(&s.model_dir, || Ok(())).await {
                 Ok(model) => return Ok(Self::Nano(Nano::new(helper, model, language))),
                 Err(e) => eprintln!("Arca meetings: using Whisper ({})", e.0),
             }
         }
-        Ok(Self::Whisper(model(&s.model_dir).await?))
+        model(&s.model_dir, || Ok(())).await?;
+        Ok(Self::Whisper)
     }
 
     /// What dictation and captions can use right away.
     pub(super) async fn installed(s: &MeetingsApp, language: Option<&'static str>) -> Option<Self> {
-        let model = s.model_dir.join(FOLDER);
-        if let Some(helper) = helper(s, language).await
-            && complete(&model, &FILES)
-        {
-            return Some(Self::Nano(Nano::new(helper, model, language)));
+        if let Some(nano) = Nano::installed(s, language).await {
+            return Some(Self::Nano(nano));
         }
         decoder(s)?;
-        installed_model(s).map(Self::Whisper)
+        installed_model(s).map(|_| Self::Whisper)
     }
 }
 
@@ -79,7 +78,7 @@ pub(super) struct Nano {
 }
 
 impl Nano {
-    fn new(helper: PathBuf, model: PathBuf, language: Option<&'static str>) -> Self {
+    pub(super) fn new(helper: PathBuf, model: PathBuf, language: Option<&'static str>) -> Self {
         Self {
             helper,
             model,
@@ -88,6 +87,14 @@ impl Nano {
             // Mac also compiles the shaders.
             limit: Duration::from_secs(120),
         }
+    }
+
+    pub(super) async fn installed(s: &MeetingsApp, language: Option<&'static str>) -> Option<Self> {
+        let model = s.model_dir.join(FOLDER);
+        if !complete(&model, &FILES) {
+            return None;
+        }
+        Some(Self::new(helper(s, language).await?, model, language))
     }
 
     /// Stays running and answers one speech window after another.
@@ -197,6 +204,42 @@ fn complete(folder: &FsPath, files: &[File]) -> bool {
     })
 }
 
+pub(super) async fn install_model(
+    dir: &FsPath,
+    start: impl FnOnce() -> Result<()>,
+) -> Result<PathBuf> {
+    install(dir, &FILES, start).await
+}
+
+/// An existing Whisper install serves recordings while Nano downloads. Keep
+/// one detached task per daemon profile and back off an hour after a failure.
+pub(super) fn warm(s: &MeetingsApp, language: Option<&'static str>) {
+    if s.nano.get() == Some(&false) {
+        return;
+    }
+    let Ok(mut retry) = s.nano_retry.clone().try_lock_owned() else {
+        return;
+    };
+    if retry.is_some_and(|until| Instant::now() < until) {
+        return;
+    }
+    let s = s.clone();
+    tokio::spawn(async move {
+        if helper(&s, language).await.is_some() {
+            *retry = match install_model(&s.model_dir, || Ok(())).await {
+                Ok(_) => None,
+                Err(e) => {
+                    eprintln!(
+                        "Arca meetings: Nano download will wait before retrying ({})",
+                        e.0
+                    );
+                    Some(Instant::now() + RETRY_DELAY)
+                }
+            };
+        }
+    });
+}
+
 /// Goes away with a failed or cancelled download. The next one removes what a crash left.
 struct Staging(PathBuf);
 
@@ -207,7 +250,11 @@ impl Drop for Staging {
 }
 
 /// The model folder. It gets its name only after every file in it has passed its check.
-async fn install(dir: &FsPath, files: &[File]) -> Result<PathBuf> {
+async fn install(
+    dir: &FsPath,
+    files: &[File],
+    start: impl FnOnce() -> Result<()>,
+) -> Result<PathBuf> {
     let folder = dir.join(FOLDER);
     if complete(&folder, files) {
         return Ok(folder);
@@ -223,6 +270,7 @@ async fn install(dir: &FsPath, files: &[File]) -> Result<PathBuf> {
         }
     }
     fs::create_dir(&staging.0)?;
+    start()?;
     for file in files {
         let path = staging.0.join(file.name);
         // Below 270 kB/s the weights miss curl's 30 minutes, and curl would then start over twice.

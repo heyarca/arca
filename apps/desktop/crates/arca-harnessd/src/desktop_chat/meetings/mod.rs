@@ -252,6 +252,7 @@ struct Meetings {
     speaker_worker: Mutex<()>,
     /// Whether this Mac can run the Nano speech model. Asked once (inference/nano.rs).
     nano: tokio::sync::OnceCell<bool>,
+    nano_retry: Arc<Mutex<Option<std::time::Instant>>>,
     /// Automatic passes that outlived the first summary's waiting budget.
     separating: std::sync::Mutex<std::collections::HashSet<Uuid>>,
     capture: Mutex<Option<capture::Active>>,
@@ -520,6 +521,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         talk_worker: Mutex::new(None),
         speaker_worker: Mutex::new(()),
         nano: Default::default(),
+        nano_retry: Default::default(),
         separating: Default::default(),
         capture: Mutex::new(None),
         scribe_binding: Default::default(),
@@ -1259,6 +1261,7 @@ mod tests {
             talk_worker: Mutex::new(None),
             speaker_worker: Mutex::new(()),
             nano: Default::default(),
+            nano_retry: Default::default(),
             separating: Default::default(),
             capture: Mutex::new(None),
             scribe_binding: Default::default(),

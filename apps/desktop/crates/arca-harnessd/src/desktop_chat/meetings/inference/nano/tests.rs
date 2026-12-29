@@ -137,15 +137,77 @@ async fn an_unsupported_mac_keeps_whisper_and_downloads_nothing_else() {
 }
 
 #[tokio::test]
-async fn an_installed_whisper_works_when_nano_cannot_be_downloaded() {
+async fn both_queued_recordings_use_whisper_while_one_nano_download_waits() {
+    let mac = Mac::new(Some(&helper(WORDS))).with_whisper();
+    let s = &mac.s;
+    write(
+        &s.dir.join("preferences.json"),
+        &Preferences {
+            disabled: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let downloading = lock(&s.model_dir).await.unwrap();
+    let queue = || {
+        let mut m = meetings::fixture(s);
+        fs::copy(
+            s.folder(mac.m.id).join("import.wav"),
+            s.folder(m.id).join("import.wav"),
+        )
+        .unwrap();
+        (m.notes, m.segments, m.phase) = (None, vec![], Phase::Queued);
+        s.save(&m).unwrap();
+        s.queue(m.id, None, vec![]);
+        m.id
+    };
+    for id in [queue(), queue()] {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let m = s.get(id).unwrap();
+                assert!(!matches!(m.phase, Phase::Downloading | Phase::Failed));
+                if m.phase == Phase::TranscriptReady {
+                    assert_eq!(m.segments[0].text, "from whisper");
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    assert_eq!(mac.nano_runs(), 0);
+    assert!(s.nano_retry.try_lock().is_err());
+    // Publish a complete model while holding the file lock, as an installer does.
+    let mut mac = mac.with_nano();
+    drop(downloading);
+    {
+        // Ensure the background task has seen the completed install before
+        // the temporary profile goes away.
+        let retry = mac.s.nano_retry.lock().await;
+        assert!(retry.is_none());
+    }
+    assert_eq!(mac.transcribe().await.unwrap().len(), 2);
+    assert_eq!(mac.nano_runs(), 1);
+    assert!(mac.s.model_dir.join(WHISPER).exists());
+}
+
+#[tokio::test]
+async fn an_installed_whisper_keeps_working_during_nano_download_backoff() {
     let mut mac = Mac::new(Some(&helper(WORDS))).with_whisper();
     assert_eq!(mac.transcribe().await.unwrap(), whisper_only());
     assert_eq!(mac.nano_runs(), 0);
+    let until = mac.s.nano_retry.lock().await.unwrap();
+    assert!(until > Instant::now());
     assert!(downloading(&mac.s.model_dir).is_none());
-    // The next recording tries again.
-    let mut mac = mac.with_nano();
-    assert_eq!(mac.transcribe().await.unwrap().len(), 2);
-    assert!(mac.s.model_dir.join(WHISPER).exists());
+    assert_eq!(mac.transcribe().await.unwrap(), whisper_only());
+    {
+        let mut retry = mac.s.nano_retry.try_lock().unwrap();
+        assert_eq!(*retry, Some(until));
+        *retry = Some(Instant::now());
+    }
+    assert_eq!(mac.transcribe().await.unwrap(), whisper_only());
+    assert!(mac.s.nano_retry.lock().await.unwrap() > Instant::now());
 }
 
 #[tokio::test]
@@ -244,11 +306,61 @@ async fn a_saved_language_is_passed_to_nano_or_uses_whisper_if_unsupported() {
 }
 
 #[tokio::test]
-async fn a_download_that_whisper_needs_to_take_over_is_visible() {
-    let mut mac = Mac::new(Some(&helper("exit 1"))).with_nano();
-    assert!(mac.transcribe().await.is_err());
-    assert!(mac.s.get(mac.m.id).unwrap().phase == Phase::Downloading);
+async fn a_failed_whisper_download_saves_the_partial_transcript_for_speaker_separation() {
+    let body = format!("[ $(wc -l < \"$(dirname \"$0\")/../runs\") -ne 2 ] || exit 1\n{WORDS}");
+    let mut mac = Mac::new(Some(&helper(&body))).with_nano();
+    let mut samples = vec![0; 2 * CHUNK_SAMPLES + 4 * 16_000];
+    for start in (0..samples.len()).step_by(CHUNK_SAMPLES) {
+        for (i, sample) in samples[start..start + 4 * 16_000].iter_mut().enumerate() {
+            *sample = if i % 2 == 0 { 900 } else { -900 };
+        }
+    }
+    let audio = mac.s.folder(mac.m.id).join("import.wav");
+    fs::write(audio, encode_wav(&samples).unwrap()).unwrap();
+    mac.m.notes = None;
+    mac.m.segments.clear();
+    mac.transcribe().await.unwrap();
+    let saved = mac.s.get(mac.m.id).unwrap();
+    assert!(saved.phase == Phase::Transcribing);
+    assert_eq!(
+        saved
+            .segments
+            .iter()
+            .map(|row| row.start_ms)
+            .collect::<Vec<_>>(),
+        [200, 1200, 600_200, 601_200]
+    );
+    assert_eq!(mac.nano_runs(), 3);
+    assert_eq!(saved.missing.len(), 1);
+    assert!(!mac.s.model_dir.join(WHISPER).exists());
     assert_eq!(progress(&mac.s.model_dir), (0, MODEL_BYTES));
+}
+
+#[tokio::test]
+async fn a_whisper_download_sets_the_phase_while_it_is_starting() {
+    let mut mac = Mac::new(None);
+    let s = &mac.s;
+    let id = mac.m.id;
+    let result = model(&s.model_dir, || {
+        start_download(s, &mut mac.m)?;
+        assert!(s.get(id).unwrap().phase == Phase::Downloading);
+        assert_eq!(progress(&s.model_dir), (0, MODEL_BYTES));
+        Ok(())
+    })
+    .await;
+    assert!(result.is_err());
+}
+
+#[tokio::test]
+async fn captions_do_not_download_whisper_after_a_failed_nano_install() {
+    let mac = Mac::new(Some(&helper(WORDS)));
+    mac.script("whisper/talk-decoder", "echo ready");
+    fs::create_dir(mac.s.model_dir.join("served")).unwrap();
+    fs::write(mac.s.model_dir.join("served/index.json"), "corrupt").unwrap();
+    assert_eq!(live_download(&mac.s).await, Some(BYTES));
+    let error = prepare_live(&mac.s).await.unwrap_err();
+    assert_eq!(error.0, "speech model checksum mismatch");
+    assert!(!mac.s.model_dir.join(WHISPER).exists());
 }
 
 #[tokio::test]
@@ -293,7 +405,7 @@ async fn a_model_gets_its_name_only_after_every_file_passed() {
         if let Some(weights) = weights {
             fs::write(dir.join("served/weights.bin"), weights).unwrap();
         }
-        assert!(install(dir, &files).await.is_err());
+        assert!(install(dir, &files, || Ok(())).await.is_err());
         assert!(!folder.exists() && !dir.join(STAGING).exists());
     }
     // A folder that lost a file is fetched again, and so is an interrupted download.
@@ -301,7 +413,7 @@ async fn a_model_gets_its_name_only_after_every_file_passed() {
     for left_over in [&folder, &dir.join(STAGING)] {
         fs::create_dir(left_over).unwrap();
         fs::write(left_over.join("index.json"), "hello").unwrap();
-        assert_eq!(install(dir, &files).await.unwrap(), folder);
+        assert_eq!(install(dir, &files, || Ok(())).await.unwrap(), folder);
         assert!(complete(&folder, &files) && !dir.join(STAGING).exists());
         fs::remove_dir_all(&folder).unwrap();
     }
@@ -314,9 +426,12 @@ async fn an_installed_model_does_not_wait_for_the_download_of_the_other() {
     let dir = &mac.s.model_dir;
     let _downloading = lock(dir).await.unwrap();
     let soon = Duration::from_secs(5);
-    let whisper = tokio::time::timeout(soon, model(dir)).await.unwrap();
+    let whisper = tokio::time::timeout(soon, model(dir, || panic!("Whisper is installed")))
+        .await
+        .unwrap();
     assert_eq!(whisper.unwrap(), dir.join(WHISPER));
-    let nano = tokio::time::timeout(soon, install(dir, &FILES)).await;
+    let nano =
+        tokio::time::timeout(soon, install(dir, &FILES, || panic!("Nano is installed"))).await;
     assert_eq!(nano.unwrap().unwrap(), dir.join(FOLDER));
 }
 
@@ -337,7 +452,7 @@ async fn what_a_crash_left_of_nano_is_not_shown_as_the_progress_of_whisper() {
     let mac = Mac::new(None);
     let dir = &mac.s.model_dir;
     sparse(&dir.join(STAGING).join("weights.bin"), 1000);
-    assert!(model(dir).await.is_err());
+    assert!(model(dir, || Ok(())).await.is_err());
     assert_eq!(progress(dir), (0, MODEL_BYTES));
 }
 

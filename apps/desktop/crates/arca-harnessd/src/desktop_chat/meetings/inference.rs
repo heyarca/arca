@@ -32,7 +32,7 @@ async fn lock(dir: &FsPath) -> Result<fs::File> {
     .map_err(|_| Failure("model lock failed"))??)
 }
 
-async fn model(dir: &FsPath) -> Result<PathBuf> {
+async fn model(dir: &FsPath, start: impl FnOnce() -> Result<()>) -> Result<PathBuf> {
     let path = dir.join("large-v3-turbo-q5_0.bin");
     let installed = || fs::metadata(&path).is_ok_and(|m| m.len() == MODEL_BYTES);
     // An installed model never waits for the download of another one.
@@ -46,6 +46,7 @@ async fn model(dir: &FsPath) -> Result<PathBuf> {
     // With the lock held no other download runs. What a crash left of one
     // would be shown as the progress of this one.
     let _ = fs::remove_dir_all(dir.join(nano::STAGING));
+    start()?;
     #[cfg(test)]
     {
         drop(lock);
@@ -284,7 +285,6 @@ struct Chunk<'a> {
 /// What this Mac transcribes with: the model and the one language of the recording.
 enum Local {
     Nano(nano::Nano),
-    WhisperPending,
     Whisper(WhisperLocal),
 }
 
@@ -477,8 +477,7 @@ impl Transcriber<'_> {
             && let Ok(raw) = track.audio.decoder_audio(start, *count, false).await
         {
             let samples = &raw.samples;
-            let levels = language::levels(samples);
-            if !language::audible(&levels, 0, i64::MAX) {
+            if !language::audible(&language::levels(samples), 0, i64::MAX) {
                 return Ok(vec![]);
             }
             fs::write(
@@ -490,11 +489,7 @@ impl Transcriber<'_> {
                 Ok(Some(mut rows)) if !rows.is_empty() => {
                     scribe::record(s, approval, "completed");
                     scribe::Processing::ElevenLabs.record(m, s)?;
-                    let recorded = chunk.channel.is_some();
-                    align(&mut rows, samples, chunk.offset, recorded);
-                    if recorded {
-                        retain_audible(&mut rows, &levels, chunk.offset);
-                    }
+                    align_speech(&mut rows, samples, chunk.offset);
                     return Ok(rows);
                 }
                 Ok(None) => {
@@ -528,18 +523,33 @@ impl Transcriber<'_> {
     }
 
     async fn prepare_local(&self, m: &mut Meeting) -> Result<Local> {
-        let requested = nano::requested_language(self.s);
-        m.phase = Phase::Downloading;
-        self.s.save(m)?;
-        let engine = Engine::choose(self.s, requested).await?;
-        m.phase = Phase::Transcribing;
-        match engine {
-            Engine::Nano(nano) => {
-                m.language = requested.map(str::to_owned);
-                self.s.save(m)?;
-                Ok(Local::Nano(nano))
+        let s = self.s;
+        let requested = nano::requested_language(s);
+        let nano = if let Some(nano) = nano::Nano::installed(s, requested).await {
+            Some(nano)
+        } else if let Some(model) = installed_model(s) {
+            nano::warm(s, requested);
+            return Ok(Local::Whisper(self.whisper_local(m, model).await?));
+        } else if let Some(helper) = nano::helper(s, requested).await {
+            let result = nano::install_model(&s.model_dir, || start_download(s, m)).await;
+            finish_download(s, m)?;
+            match result {
+                Ok(model) => Some(nano::Nano::new(helper, model, requested)),
+                Err(e) => {
+                    eprintln!("Arca meetings: using Whisper ({})", e.0);
+                    None
+                }
             }
-            Engine::Whisper(model) => Ok(Local::Whisper(self.whisper_local(m, model).await?)),
+        } else {
+            None
+        };
+        if let Some(nano) = nano {
+            m.language = requested.map(str::to_owned);
+            s.save(m)?;
+            Ok(Local::Nano(nano))
+        } else {
+            let model = take_over(s, m).await?;
+            Ok(Local::Whisper(self.whisper_local(m, model).await?))
         }
     }
 
@@ -1083,11 +1093,8 @@ impl Transcriber<'_> {
                 Ok(words) => {
                     return Ok((scribe_segments(words, chunk.channel, chunk.offset), true));
                 }
-                Err(e) => eprintln!("Arca meetings: Whisper finishes this recording ({})", e.0),
+                Err(e) => eprintln!("Arca meetings: trying Whisper ({})", e.0),
             }
-            self.local = Some(Local::WhisperPending);
-        }
-        if matches!(self.local, Some(Local::WhisperPending)) {
             let model = take_over(self.s, m).await?;
             self.local = Some(Local::Whisper(self.whisper_local(m, model).await?));
         }
@@ -1111,15 +1118,22 @@ fn retain_audible(rows: &mut Vec<Segment>, levels: &[f32], offset: i64) {
 
 /// Whisper for the rest of a recording. If it is not here yet, the recording shows its download.
 async fn take_over(s: &MeetingsApp, m: &mut Meeting) -> Result<PathBuf> {
-    if let Some(model) = installed_model(s) {
-        return Ok(model);
-    }
+    let result = model(&s.model_dir, || start_download(s, m)).await;
+    finish_download(s, m)?;
+    result
+}
+
+fn start_download(s: &Meetings, m: &mut Meeting) -> Result<()> {
     m.phase = Phase::Downloading;
-    s.save(m)?;
-    let model = model(&s.model_dir).await?;
-    m.phase = Phase::Transcribing;
-    s.save(m)?;
-    Ok(model)
+    s.save(m)
+}
+
+fn finish_download(s: &Meetings, m: &mut Meeting) -> Result<()> {
+    if m.phase == Phase::Downloading {
+        m.phase = Phase::Transcribing;
+        s.save(m)?;
+    }
+    Ok(())
 }
 
 pub(super) async fn transcribe(
@@ -1322,7 +1336,7 @@ impl TalkDecoder {
     ) -> Result<Self> {
         let exe = decoder(s).ok_or(Failure("missing speech engine"))?;
         let weights = if allow_download {
-            model(&s.model_dir).await?
+            model(&s.model_dir, || Ok(())).await?
         } else {
             installed_model(s).ok_or(Failure("no local speech model"))?
         };
@@ -1411,8 +1425,14 @@ pub(super) async fn live_download(s: &MeetingsApp) -> Option<u64> {
 }
 
 pub(super) async fn prepare_live(s: &MeetingsApp) -> Result<()> {
-    if live_download(s).await.is_some() {
-        Engine::choose(s, nano::requested_language(s)).await?;
+    match live_download(s).await {
+        Some(nano::BYTES) => {
+            nano::install_model(&s.model_dir, || Ok(())).await?;
+        }
+        Some(MODEL_BYTES) => {
+            model(&s.model_dir, || Ok(())).await?;
+        }
+        _ => {}
     }
     if !local_ready(s).await {
         return Err(Failure("no local speech engine"));
@@ -2454,6 +2474,42 @@ cp "$here/reply.json" "$out.json"
         assert!(b.calls().is_empty());
         assert!(m.transcription.is_none());
         assert_eq!(result.unwrap_err().0, "no speech recognized");
+    }
+
+    #[tokio::test]
+    async fn cloud_timestamps_keep_quiet_words_in_a_recorded_track() {
+        let b = bench();
+        let mut m = b.captured("systemAudio.caf", &[(2, 3000), (3, 10)]);
+        *b.s.scribe_test_key.lock().unwrap() = Some("synthetic-key".into());
+        let scope = scribe::scopes(&b.s).await.remove(0);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/speech", listener.local_addr().unwrap());
+        let provider = Router::new().route(
+            "/speech",
+            post(|| async {
+                Json(json!({"words":[
+                    {"text":"First.","start":0.1,"end":1.0,"speaker_id":"speaker_0"},
+                    {"text":"Quiet.","start":2.5,"end":3.5,"speaker_id":"speaker_1"}
+                ]}))
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+        transcribe_with(
+            &b.s,
+            &mut m,
+            &scribe::Approval::Once(scope.id),
+            Some(Scribe::new(url).unwrap()),
+        )
+        .await
+        .unwrap();
+        server.abort();
+        assert!(b.calls().is_empty());
+        assert_eq!(m.segments.len(), 2);
+        let quiet = &m.segments[1];
+        assert_eq!(
+            (quiet.start_ms, quiet.end_ms, quiet.text.as_str()),
+            (2500, 3500, "Quiet.")
+        );
     }
 
     #[tokio::test]

@@ -18,6 +18,8 @@ In **Settings > Auto Yes**, choose a Gmail filter, then select individual action
 
 Use the per-recording **Exclude this recording from Auto Yes** control to stop future Scribe and private-copy requests for that recording. Neither Auto Yes nor that control changes the ordinary meeting-library sync, the notes provider, the automatic-notes switch or a calendar event. Automatic mail sending, sharing, calendar writes, deletion propagation and agent tool approval are not options.
 
+On supported Macs with Whisper already installed, local recordings use Whisper while the 486 MB Nano model downloads in the background. Later recordings can use Nano once it is installed. After a failed background download, a new recording can retry after one hour. Restarting the daemon resets that timer. Opening live captions uses an installed model. The explicit caption download installs the model offered for that recording.
+
 ## Deployment order and compatibility
 
 1. Deploy the web connector handler before rolling out Gmail. The Mac requires verification of the expected organization and user scope, not just the mailbox. The server must support `GMAIL_GET_PROFILE` and `GMAIL_FETCH_EMAILS` on the signed-in account. A send-only grant may need relinking. If multiple active Gmail links are ambiguous, resolve them before importing. A preview is limited to eight messages from two days and expires after five minutes. Background runs check every five minutes with bounded pagination. Missing verified receipt time blocks cursor advancement instead of trusting a sender-supplied date. Remove imported Gmail data locally without modifying Gmail; revoke recurring approval separately.
