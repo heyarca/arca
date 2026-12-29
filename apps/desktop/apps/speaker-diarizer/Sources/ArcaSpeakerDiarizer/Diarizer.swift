@@ -20,14 +20,8 @@ struct Diarizer {
         let useTurns = arguments.count == 4 && arguments[3] == "--turns"
         guard arguments.count == 3 || useTurns else { throw InputError.invalidArguments }
         let directory = URL(fileURLWithPath: arguments[1], isDirectory: true)
-        var config = OfflineDiarizerConfig(minSegmentDuration: 0.25)
-        config.zeroVoteReembed = .init(enabled: true, minDurationSeconds: 0.3)
-        let manager = OfflineDiarizerManager(config: config)
-        // Initialize from the bundled files ourselves. FluidAudio's prepareModels()
-        // can fetch weights on a cache miss and is never called by this helper.
-        let models = try load(directory)
-        manager.initialize(models: models)
         if arguments[2] == "--live" {
+            let (_, manager, _) = try communityModels(directory)
             // One newline-delimited request per caption update. Keep the
             // compiled models warm only while this recording is open.
             var tracks = [TurnRefinement.Memory(), TurnRefinement.Memory()]
@@ -61,9 +55,25 @@ struct Diarizer {
             from: URL(fileURLWithPath: arguments[2]), targetSampleRate: 16_000
         )
         defer { source.cleanup() }
-        let spans = try await separate(source, timing: timing,
-                                       manager: manager, config: config, models: models)
+        let spans = try await NemotronSpans.separate(
+            source, directory: directory.appendingPathComponent("nemotron", isDirectory: true)
+        ) {
+            let (config, manager, models) = try communityModels(directory)
+            return try await separate(source, timing: timing, manager: manager, config: config, models: models)
+        }
         try FileHandle.standardOutput.write(contentsOf: JSONEncoder().encode(spans))
+    }
+
+    private static func communityModels(
+        _ directory: URL
+    ) throws -> (OfflineDiarizerConfig, OfflineDiarizerManager, OfflineDiarizerModels) {
+        var config = OfflineDiarizerConfig(minSegmentDuration: 0.25)
+        config.zeroVoteReembed = .init(enabled: true, minDurationSeconds: 0.3)
+        let manager = OfflineDiarizerManager(config: config)
+        // Initialize from bundled files. prepareModels() can download on a cache miss.
+        let models = try load(directory)
+        manager.initialize(models: models)
+        return (config, manager, models)
     }
 
     private struct Live: Decodable {
