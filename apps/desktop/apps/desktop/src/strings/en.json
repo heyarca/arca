@@ -2051,5 +2051,14 @@
   "liveInvitedRename": "Rename {person}",
   "liveInvitedPrompt": "Who is {email}? Later meetings will show this name.",
   "liveInvitedFailed": "Could not save the name. Try again.",
-  "liveInvitedConnect": "Connect your calendar to see the meeting title and who was invited."
+  "liveInvitedConnect": "Connect your calendar to see the meeting title and who was invited.",
+  "memorySamePersonQuestion": "Is this the same person as {name}?",
+  "memorySamePerson": "Same person",
+  "memoryDifferentPeople": "Different people",
+  "memoryJoinPerson": "Pick someone to join",
+  "memoryChoosePerson": "Choose a person",
+  "memoryOtherNames": "Other names",
+  "memoryUndoJoin": "Undo join",
+  "memoryJoinPromiseConflict": "These people have a promise between them. Their pages are still separate.",
+  "memoryJoinSignalConflict": "These people have overlapping relationship records. Their pages are still separate."
 }

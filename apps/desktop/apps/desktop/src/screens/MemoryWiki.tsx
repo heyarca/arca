@@ -3,6 +3,7 @@ import { parse, toPlainText } from "@arca/markdown/core";
 import { createContext, Fragment, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ContextType, ReactNode } from "react";
 import { Icon } from "../components/Icon";
+import { PersonIdentityPanel } from "../components/PersonIdentityPanel";
 import { SearchField } from "../components/SearchField";
 import { CHANNEL_LABELS, PREDICATE_LABELS } from "../data/brain";
 import type { DesktopData } from "../data/contract";
@@ -270,9 +271,13 @@ function SegmentList({ memory, index, segment, noteRows, snap, selection, onOpen
   const { t } = useLanguage();
   const ownerName = useOwnerName();
   if (segment === "people" || segment === "projects") {
-    const { needsYou, rest } = buildSection(index, segment === "people" ? "person" : "project", ownerName);
-    if (needsYou.length + rest.length + noteRows.length === 0) return <Empty text={t(segment === "people" ? "memoryEmptyPeople" : "memoryEmptyProjects")} />;
+    const owner = segment === "people" && memory?.reviewPerson
+      ? index.entries.find((entry) => entry.id === index.ownerId) : undefined;
+    const { needsYou, rest } = buildSection(index, segment === "people" ? "person" : "project", memory?.reviewPerson ? null : ownerName);
+    if (!owner && needsYou.length + rest.length + noteRows.length === 0) return <Empty text={t(segment === "people" ? "memoryEmptyPeople" : "memoryEmptyProjects")} />;
     return <>
+      {owner && <Group><EntityRows rows={[{ ...owner, name: ownerName || owner.name, promiseCount: 0, overdue: false }]}
+        selection={selection} onOpen={onOpen} /></Group>}
       {needsYou.length > 0 && <Group title={t("memoryNeedsYou")}><EntityRows rows={needsYou} selection={selection} onOpen={onOpen} /></Group>}
       {rest.length > 0 && <Group title={needsYou.length > 0 ? t(segment === "people" ? "memoryEveryoneElse" : "memoryOtherProjects") : undefined}>
         <EntityRows rows={rest} selection={selection} onOpen={onOpen} /></Group>}
@@ -686,6 +691,7 @@ const ELSEWHERE = new Set<string>(["decision", "note", "preference", "works_at",
 function EntityPage({ memory, index, id, onOpen }: { memory: MemoryData; index: MemoryIndex; id: string; onOpen: (s: Selection) => void }) {
   const { t, lang } = useLanguage();
   const line = usePromiseLine(index);
+  const ownerName = useOwnerName();
   const [page, setPage] = useState<MemoryPage | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -701,7 +707,7 @@ function EntityPage({ memory, index, id, onOpen }: { memory: MemoryData; index: 
     {failed && <><p role="alert">{t("loadError")}</p><button type="button" className="button" onClick={() => setAttempt(attempt + 1)}>{t("tryAgain")}</button></>}
   </div>;
   const kind = KIND_NAME[page.entity.kind];
-  const decisions = sortedDecisions({ ...index, decisions: index.decisions.filter((d) => d.subjectId === id) });
+  const decisions = sortedDecisions({ ...index, decisions: index.decisions.filter((d) => d.subjectId === page.entity.id) });
   const facts = page.facts.filter((c) => !ELSEWHERE.has(c.predicate));
   const remembered = page.facts.filter((c) => c.predicate === "note" || c.predicate === "preference");
   const promises = (page.entity.kind === "project" ? index.promises.filter((p) => p.status === "open" && p.projectIds.includes(id)) : [...page.owedBy, ...page.owedTo])
@@ -709,6 +715,10 @@ function EntityPage({ memory, index, id, onOpen }: { memory: MemoryData; index: 
   const empty = [decisions, facts, remembered, promises, page.events, page.links].every((part) => part.length === 0);
   return <div className="memory-page">
     <div className="memory-heading"><h2 className="memory-title">{name}</h2>{kind && <p className="memory-meta">{t(kind)}</p>}</div>
+    {page.entity.kind === "person" && memory.personIdentity && memory.reviewPerson &&
+      <PersonIdentityPanel key={page.entity.id} id={page.entity.id} index={index} ownerName={ownerName}
+        load={memory.personIdentity} review={memory.reviewPerson}
+        onChanged={(next) => { if (next !== id) onOpen({ kind: "entity", id: next }); setAttempt((value) => value + 1); }} />}
     <Links entries={page.links} onOpen={onOpen}>{facts.length > 0 && facts.map((c) => <Fact key={c.id} fact={c} earlier={earlierValues(page, c)} />)}</Links>
     {promises.length > 0 && <Section title={t("memoryOpenPromises")}>{promises.map((p) => <PageRow key={p.id} title={p.action} detail={line(p, id)} overdue={isOverdue(p)}
       onOpen={() => onOpen({ kind: "promise", id: p.id })} />)}</Section>}

@@ -85,3 +85,8 @@ button.memory-plain-row:hover { background: var(--surface); }
 .memory-notes-actions .button { max-width: 100%; overflow-wrap: anywhere; }
 .memory-notes-bar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 48px; padding: 8px 12px 8px 24px; font: 400 13px/18px var(--font); color: var(--mute); }
 .memory-more { margin: 8px 10px 0; }
+
+.person-identity { margin-block: 12px 20px; }
+.person-identity p { margin-block: 0 8px; overflow-wrap: anywhere; }
+.person-identity-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.person-identity select { max-width: 100%; color: inherit; background: var(--surface); }

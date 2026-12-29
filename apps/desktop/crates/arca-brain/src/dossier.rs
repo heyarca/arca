@@ -47,6 +47,8 @@ impl BrainStore {
     pub fn get_dossier_as_of(&self, entity_id: &str, now_ms: i64) -> Result<Dossier, BrainError> {
         let window_start = now_ms.saturating_sub(DOSSIER_SIGNAL_WINDOW_DAYS * DAY_MS);
         self.with_tx(|tx, _| {
+            let canonical = crate::entities::resolve_redirect_tx(tx, entity_id)?;
+            let entity_id = canonical.as_str();
             let entity = fetch_entity_tx(tx, entity_id)?
                 .ok_or_else(|| BrainError::NotFound(format!("entity {entity_id}")))?;
 

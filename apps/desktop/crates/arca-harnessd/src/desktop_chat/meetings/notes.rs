@@ -837,56 +837,6 @@ fn recording_event(s: &MeetingsApp, m: &Meeting) -> Result<arca_brain::Event> {
         .map_err(brain_error)
 }
 
-fn directory(s: &MeetingsApp) -> Result<Vec<(String, String, String)>> {
-    // (normalized name, display name, id) for every person page but the owner,
-    // read once and extended as this meeting creates people.
-    Ok(s.brain()
-        .list_people()
-        .map_err(brain_error)?
-        .into_iter()
-        .filter(|e| e.id != s.chat.memory.owner)
-        .map(|e| (normalized(&e.display_name), e.display_name, e.id))
-        .collect())
-}
-
-// Reuse the page Memory already has for this name (chat or an earlier
-// meeting) so a name written in another case or spacing neither forks
-// the person nor replays the creating commit with a different hash.
-// Only an unambiguous match is reused. When several pages share the
-// name, only an exact spelling match is reused; otherwise a page keyed
-// by the exact spelling is created rather than guessing who it was.
-// The owner is never matched: a promisor written as "Me" in a meeting
-// is not evidence that the account owner made it.
-fn person(
-    brain: &arca_brain::BrainStore,
-    people: &mut Vec<(String, String, String)>,
-    name: &str,
-) -> Result<String> {
-    let wanted = normalized(name);
-    let found: Vec<&(String, String, String)> =
-        people.iter().filter(|(n, _, _)| *n == wanted).collect();
-    let exact: Vec<_> = found.iter().filter(|(_, d, _)| d.trim() == name).collect();
-    let identity = match (found.as_slice(), exact.as_slice()) {
-        ([only], _) => return Ok(only.2.clone()),
-        (_, [only]) => return Ok(only.2.clone()),
-        ([], _) => format!("person/{}", hash(&name.trim().to_lowercase())),
-        _ => format!(
-            "person/{}/{}",
-            hash(&name.trim().to_lowercase()),
-            hash(name.trim())
-        ),
-    };
-    let id = brain
-        .create_entity(&commit(&identity, name), EntityKind::Person, name)
-        .map_err(brain_error)?
-        .value
-        .id;
-    if !people.iter().any(|(_, _, known)| *known == id) {
-        people.push((wanted, name.trim().to_owned(), id.clone()));
-    }
-    Ok(id)
-}
-
 /// Stands for the other side of a promise that names nobody.
 pub(super) fn participants_topic(brain: &arca_brain::BrainStore, id: Uuid) -> Result<String> {
     brain
@@ -916,32 +866,42 @@ pub(super) fn link_participants(s: &MeetingsApp, m: &mut Meeting) -> Result<()> 
         return Ok(());
     }
     let event = recording_event(s, m)?;
-    let mut people = directory(s)?;
-    resolve_participants(s, m, &event.id, &mut people)
+    let owners = super::super::people_identity::owner_names(&s.chat);
+    resolve_participants(s, m, &event.id, &owners)
 }
 
 fn resolve_participants(
     s: &MeetingsApp,
     m: &mut Meeting,
     event: &str,
-    people: &mut Vec<(String, String, String)>,
+    owners: &[String],
 ) -> Result<()> {
-    let mut counts = std::collections::HashMap::new();
-    for p in m.participants.iter().flatten() {
-        *counts.entry(normalized(&p.name)).or_insert(0) += 1;
-    }
     for p in m.participants.iter_mut().flatten() {
-        let name = if counts[&normalized(&p.name)] > 1 {
-            p.email.as_deref().unwrap_or(&p.name)
-        } else {
-            &p.name
-        };
-        let id = match &p.person_id {
-            Some(saved) => saved.clone(),
-            None => person(s.brain(), people, name)?,
-        };
-        link(s, m.id, event, &id)?;
-        p.person_id = Some(id);
+        let id = s
+            .chat
+            .memory
+            .person(
+                owners,
+                &p.name,
+                p.email.as_deref(),
+                Some((
+                    p.person_id.as_deref().unwrap_or_default(),
+                    event,
+                    m.created_at,
+                )),
+            )
+            .map_err(brain_error)?
+            .id;
+        if id != s.chat.memory.owner {
+            link(s, m.id, event, &id)?;
+        }
+        // Preserve the original stored id so undo reopens its page again.
+        if p.person_id
+            .as_ref()
+            .is_none_or(|saved| s.brain().canonical_id(saved).ok().as_deref() != Some(&id))
+        {
+            p.person_id = Some(id);
+        }
     }
     Ok(())
 }
@@ -954,8 +914,8 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     let brain = s.brain();
     let id = m.id.to_string();
     let owner = &s.chat.memory.owner;
-    let mut people = directory(s)?;
-    resolve_participants(s, m, &event.id, &mut people)?;
+    let owners = super::super::people_identity::owner_names(&s.chat);
+    resolve_participants(s, m, &event.id, &owners)?;
     let notes = m.notes.as_mut().ok_or(Failure("missing notes"))?;
     // Promises this meeting already wrote, by commitment key. The ledger is
     // the durable record, so this holds even when the receipt never reached
@@ -999,12 +959,20 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
                 .value
                 .id
         } else {
-            person(brain, &mut people, p.who.trim())?
+            s.chat
+                .memory
+                .person(&owners, p.who.trim(), None, None)
+                .map_err(brain_error)?
+                .id
         };
         let named = match p.beneficiary.as_deref().map(str::trim) {
-            Some(name) if !name.is_empty() && !anonymous(name) => {
-                Some(person(brain, &mut people, name)?)
-            }
+            Some(name) if !name.is_empty() && !anonymous(name) => Some(
+                s.chat
+                    .memory
+                    .person(&owners, name, None, None)
+                    .map_err(brain_error)?
+                    .id,
+            ),
             _ => None,
         };
         let to = match named.filter(|to| *to != who) {
@@ -1046,13 +1014,13 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     // transcript. Only the words spoken count, never the generated notes, and
     // the owner and the participants placeholder are never linked. Links are
     // keyed by meeting and page, so a retry writes nothing twice.
-    // Person pages only: never the participants placeholder or the owner.
-    let persons: std::collections::HashSet<&str> =
-        people.iter().map(|(_, _, id)| id.as_str()).collect();
-    let mut linked: Vec<String> = sides
-        .into_iter()
-        .filter(|id| persons.contains(id.as_str()))
-        .collect();
+    let mut linked = Vec::new();
+    for id in sides {
+        let entity = brain.get_entity(&id).map_err(brain_error)?;
+        if entity.kind == EntityKind::Person && entity.id != *owner {
+            linked.push(entity.id);
+        }
+    }
     let spoken: Vec<String> = m.segments.iter().map(|s| s.text.to_lowercase()).collect();
     let index = brain.memory_index().map_err(brain_error)?;
     linked.extend(

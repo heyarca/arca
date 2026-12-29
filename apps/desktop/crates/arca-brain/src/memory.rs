@@ -146,6 +146,7 @@ impl BrainStore {
     /// Entities joined to this one by an open edge claim, in either direction.
     pub fn linked_entities(&self, entity_id: &str) -> Result<Vec<Entity>, BrainError> {
         self.with_tx(|tx, _| {
+            let entity_id = crate::entities::resolve_redirect_tx(tx, entity_id)?;
             let rows = tx
                 .prepare(&format!(
                     "SELECT {ENTITY_COLUMNS} FROM entities WHERE id IN (
@@ -182,6 +183,7 @@ impl BrainStore {
     /// of promises it owes or is owed.
     pub fn entity_episodes(&self, entity_id: &str, limit: i64) -> Result<Vec<Event>, BrainError> {
         self.with_tx(|tx, _| {
+            let entity_id = crate::entities::resolve_redirect_tx(tx, entity_id)?;
             let rows = tx
                 .prepare(&format!(
                     "SELECT {EVENT_COLUMNS} FROM events WHERE id IN (

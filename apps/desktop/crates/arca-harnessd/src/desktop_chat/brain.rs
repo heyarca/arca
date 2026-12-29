@@ -244,15 +244,48 @@ impl Memory {
         })
     }
 
-    fn entity(&self, kind: EntityKind, name: &str) -> std::result::Result<Entity, BrainError> {
-        let name = clean(name);
-        if kind == EntityKind::Person
-            && matches!(
-                name.to_lowercase().as_str(),
-                "me" | "나" | "i" | "user" | "저"
-            )
-        {
+    pub(super) fn person(
+        &self,
+        owners: &[String],
+        name: &str,
+        email: Option<&str>,
+        observation: Option<(&str, &str, i64)>,
+    ) -> std::result::Result<Entity, BrainError> {
+        let key = arca_brain::person_name_key(name);
+        let exact_owner = owners
+            .iter()
+            .any(|owner| super::people_identity::full_owner_match(&key, owner));
+        if exact_owner && email.is_none() {
             return self.store.get_entity(&self.owner);
+        }
+        let identity = match email {
+            Some(email) => format!("email\u{1f}{}", email.trim().to_lowercase()),
+            None => format!("{key}\u{1f}{}", name.trim()),
+        };
+        self.store.resolve_person(
+            &commit("person", &identity),
+            name,
+            email,
+            (&self.owner, exact_owner),
+            observation,
+        )
+    }
+
+    fn entity(
+        &self,
+        kind: EntityKind,
+        name: &str,
+        owners: &[String],
+    ) -> std::result::Result<Entity, BrainError> {
+        let name = clean(name);
+        if kind == EntityKind::Person {
+            if matches!(
+                name.to_lowercase().as_str(),
+                "me" | "나" | "i" | "user" | "저" | "본인" | "owner"
+            ) {
+                return self.store.get_entity(&self.owner);
+            }
+            return self.person(owners, &name, None, None);
         }
         let key = format!("{}\u{1f}{}", kind.as_str(), name.to_lowercase());
         Ok(self
@@ -361,21 +394,32 @@ impl Memory {
     }
 
     /// Write one extraction result against the turn event it came from.
+    #[cfg(test)]
     pub fn apply(
         &self,
         event: &str,
         body: &str,
         x: Extraction,
     ) -> std::result::Result<(), BrainError> {
+        self.apply_with_owners(event, body, x, &[])
+    }
+
+    pub(super) fn apply_with_owners(
+        &self,
+        event: &str,
+        body: &str,
+        x: Extraction,
+        owners: &[String],
+    ) -> std::result::Result<(), BrainError> {
         let tz = local_timezone();
         for p in x.people.iter().filter(|p| is_person_name(&p.name)) {
-            let person = self.entity(EntityKind::Person, &p.name)?;
+            let person = self.entity(EntityKind::Person, &p.name, owners)?;
             if person.id == self.owner {
                 continue;
             }
             self.mention(event, &person)?;
             if let Some(org) = p.org.as_deref().filter(|o| !clean(o).is_empty()) {
-                let org = self.entity(EntityKind::Org, org)?;
+                let org = self.entity(EntityKind::Org, org, owners)?;
                 self.mention(event, &org)?;
                 self.edge(event, body, &person, ClaimPredicate::WorksAt, &org)?;
             }
@@ -399,10 +443,10 @@ impl Memory {
             }
         }
         for p in x.projects.iter().filter(|p| !clean(&p.name).is_empty()) {
-            let project = self.entity(EntityKind::Project, &p.name)?;
+            let project = self.entity(EntityKind::Project, &p.name, owners)?;
             self.mention(event, &project)?;
             for name in p.people.iter().filter(|n| is_person_name(n)) {
-                let person = self.entity(EntityKind::Person, name)?;
+                let person = self.entity(EntityKind::Person, name, owners)?;
                 if person.id != self.owner {
                     self.mention(event, &person)?;
                     self.edge(event, body, &person, ClaimPredicate::WorksOn, &project)?;
@@ -423,8 +467,8 @@ impl Memory {
             {
                 continue;
             }
-            let from = self.entity(from_kind, &p.from)?;
-            let to = self.entity(to_kind, &p.to)?;
+            let from = self.entity(from_kind, &p.from, owners)?;
+            let to = self.entity(to_kind, &p.to, owners)?;
             if from.id == to.id {
                 continue;
             }
@@ -460,7 +504,7 @@ impl Memory {
         }
         for d in x.decisions.iter().filter(|d| !clean(&d.text).is_empty()) {
             let subject = match d.project.as_deref().filter(|p| !clean(p).is_empty()) {
-                Some(name) => self.entity(EntityKind::Project, name)?,
+                Some(name) => self.entity(EntityKind::Project, name, owners)?,
                 None => self.store.get_entity(&self.owner)?,
             };
             self.mention(event, &subject)?;
@@ -1785,7 +1829,8 @@ async fn extract(s: &App, event: &str, body: &str) -> Result<()> {
     };
     let memory = s.memory.clone();
     let (event, body) = (event.to_owned(), body.to_owned());
-    tokio::task::spawn_blocking(move || memory.apply(&event, &body, x))
+    let owners = super::people_identity::owner_names(s);
+    tokio::task::spawn_blocking(move || memory.apply_with_owners(&event, &body, x, &owners))
         .await
         .map_err(|_| Failure("memory store failed"))?
         .map_err(brain_err)?;

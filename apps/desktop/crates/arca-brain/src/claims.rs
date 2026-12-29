@@ -356,7 +356,7 @@ impl BrainStore {
         &self,
         commit: &Commit,
         subject_id: &str,
-        input: NewClaim,
+        mut input: NewClaim,
     ) -> Result<WriteOutcome<Claim>, BrainError> {
         validate_claim_content(
             input.predicate,
@@ -373,6 +373,9 @@ impl BrainStore {
         );
         let body = claim_index_body(input.value.as_ref());
         self.with_tx(|tx, context| {
+            let canonical = crate::entities::resolve_redirect_tx(tx, subject_id)?;
+            let subject_id = canonical.as_str();
+            canonical_object(tx, &mut input.object_entity_id)?;
             if fetch_entity_tx(tx, subject_id)?.is_none() {
                 return Err(BrainError::NotFound(format!("entity {subject_id}")));
             }
@@ -451,7 +454,7 @@ impl BrainStore {
         &self,
         commit: &Commit,
         claim_id: &str,
-        correction: ClaimCorrection,
+        mut correction: ClaimCorrection,
     ) -> Result<WriteOutcome<Claim>, BrainError> {
         let old = self.with_tx(|tx, _| {
             fetch_claim_tx(tx, claim_id)?
@@ -484,6 +487,7 @@ impl BrainStore {
                     "claim {claim_id} is already superseded"
                 )));
             }
+            canonical_object(tx, &mut correction.object_entity_id)?;
             if let Some(object_id) = &correction.object_entity_id
                 && fetch_entity_tx(tx, object_id)?.is_none()
             {
@@ -621,6 +625,7 @@ impl BrainStore {
         provenance: Option<Provenance>,
     ) -> Result<Vec<Claim>, BrainError> {
         self.with_tx(|tx, _| {
+            let subject_id = crate::entities::resolve_redirect_tx(tx, subject_id)?;
             let claims = match provenance {
                 Some(provenance) => tx
                     .prepare(&format!(
@@ -659,6 +664,7 @@ impl BrainStore {
         known_seq: i64,
     ) -> Result<Vec<Claim>, BrainError> {
         self.with_tx(|tx, _| {
+            let subject_id = crate::entities::resolve_redirect_tx(tx, subject_id)?;
             let claims = tx
                 .prepare(&format!(
                     "SELECT {CLAIM_COLUMNS} FROM claims
@@ -756,4 +762,14 @@ fn fetch_evidence_tx(
     )
     .optional()
     .map_err(BrainError::from)
+}
+
+fn canonical_object(
+    tx: &rusqlite::Transaction<'_>,
+    object: &mut Option<String>,
+) -> Result<(), BrainError> {
+    if let Some(id) = object {
+        *id = crate::entities::resolve_redirect_tx(tx, id)?;
+    }
+    Ok(())
 }

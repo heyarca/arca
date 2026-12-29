@@ -507,7 +507,8 @@ async fn extract(
         };
         if let Some(x) = reading(&reply, row.mtime, now_ms()) {
             let (m, event) = (memory.clone(), row.event.clone());
-            let _ = tokio::task::spawn_blocking(move || m.apply(&event, &body, x)).await;
+            let _ = tokio::task::spawn_blocking(move || m.apply_with_owners(&event, &body, x, &[]))
+                .await;
         }
         imp.ledger.mark_extracted(&row.key);
         imp.set(|s| s.extracted += 1);

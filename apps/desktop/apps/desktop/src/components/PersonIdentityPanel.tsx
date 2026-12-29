@@ -1,0 +1,77 @@
+import { useEffect, useRef, useState } from "react";
+import type { MemoryData, MemoryIndex, PersonIdentity, PersonReview } from "../data/memory";
+import { useLanguage } from "../strings/language";
+
+export function PersonIdentityPanel({ id, index, ownerName, load, review, onChanged }: {
+  id: string;
+  index: MemoryIndex;
+  ownerName: string | null;
+  load: NonNullable<MemoryData["personIdentity"]>;
+  review: NonNullable<MemoryData["reviewPerson"]>;
+  onChanged: (id: string) => void;
+}) {
+  const { t } = useLanguage();
+  const [identity, setIdentity] = useState<PersonIdentity | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [other, setOther] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const picker = useRef<HTMLSelectElement>(null);
+  const pickButton = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    let current = true;
+    load(id).then((result) => { if (current) setIdentity(result); }, () => {
+      if (current) setError(t("loadError"));
+    });
+    return () => { current = false; };
+  }, [id, index, load, revision, t]);
+  useEffect(() => {
+    if (picking) picker.current?.focus();
+  }, [picking]);
+
+  async function submit(input: PersonReview) {
+    setPending(true);
+    setError("");
+    try {
+      const result = await review(id, input);
+      setIdentity(null);
+      setOther("");
+      setPicking(false);
+      setRevision((value) => value + 1);
+      onChanged(result.id);
+    } catch (failure) {
+      const code = (failure as { code?: string } | null)?.code;
+      setError(t(code === "personPromiseConflict" ? "memoryJoinPromiseConflict" :
+        code === "personSignalConflict" ? "memoryJoinSignalConflict" : "loadError"));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const suggestion = identity?.suggestion;
+  const people = index.entries.filter((entry) => entry.kind === "person" && entry.id !== id);
+  return <div className="person-identity">
+    {Boolean(identity?.aliases.length) && <p className="memory-meta">{t("memoryOtherNames")} · {identity?.aliases.join(", ")}</p>}
+    {suggestion && !picking && <p>{t("memorySamePersonQuestion").replace("{name}", suggestion.name)}</p>}
+    {error && <p role="alert">{error}</p>}
+    <div className="person-identity-actions">
+      {suggestion && !picking && <>
+        <button type="button" className="button" disabled={pending} onClick={() => void submit({ action: "join", other: suggestion.id })}>{t("memorySamePerson")}</button>
+        <button type="button" className="button" disabled={pending} onClick={() => void submit({ action: "dismiss", other: suggestion.id })}>{t("memoryDifferentPeople")}</button>
+      </>}
+      {picking ? <>
+        <select ref={picker} aria-label={t("memoryChoosePerson")} value={other} disabled={pending} onChange={(event) => setOther(event.target.value)}>
+          <option value="">{t("memoryChoosePerson")}</option>
+          {people.map((entry) => <option key={entry.id} value={entry.id}>{entry.id === index.ownerId ? ownerName || entry.name : entry.name}</option>)}
+        </select>
+        <button type="button" className="button" disabled={pending || !other} onClick={() => void submit({ action: "join", other })}>{t("memorySamePerson")}</button>
+        <button type="button" className="button" disabled={pending} onClick={() => { setPicking(false); requestAnimationFrame(() => pickButton.current?.focus()); }}>{t("cancel")}</button>
+      </> : people.length > 0 && <button ref={pickButton} type="button" className="button" disabled={pending} onClick={() => setPicking(true)}>{t("memoryJoinPerson")}</button>}
+      {identity?.undo != null && <button type="button" className="button" disabled={pending} onClick={() => {
+        if (identity?.undo != null) void submit({ action: "undo", seq: identity.undo });
+      }}>{t("memoryUndoJoin")}</button>}
+    </div>
+  </div>;
+}
