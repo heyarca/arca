@@ -16,6 +16,7 @@ use crate::model::{
     Citation, Commit, DueSpec, NewPromise, Promise, PromiseHistoryRow, PromiseState, PromiseStatus,
     SourceSpan, WriteOutcome, derived_id,
 };
+use crate::person_views::MEMBERS;
 use crate::store::{BrainStore, bad_stored};
 
 pub(crate) const PROMISE_COLUMNS: &str = "id, commitment_key, promisor_id, beneficiary_id, \
@@ -80,7 +81,7 @@ pub(crate) fn list_promises_tx(
         Some(entity_id) => {
             let statement = format!(
                 "SELECT {PROMISE_COLUMNS} FROM page_promises \
-                 WHERE promisor_id = ?1 OR beneficiary_id = ?1 {order}"
+                 WHERE original_promisor IN {MEMBERS} OR original_beneficiary IN {MEMBERS} {order}"
             );
             tx.prepare(&statement)
                 .map_err(BrainError::from)?
@@ -90,7 +91,8 @@ pub(crate) fn list_promises_tx(
                 .map_err(BrainError::from)?
         }
         None => {
-            let statement = format!("SELECT {PROMISE_COLUMNS} FROM page_promises {order}");
+            let table = crate::person_views::promise_table(crate::person_views::has_joins(tx)?);
+            let statement = format!("SELECT {PROMISE_COLUMNS} FROM {table} {order}");
             tx.prepare(&statement)
                 .map_err(BrainError::from)?
                 .query_map([], promise_from_row)

@@ -420,9 +420,8 @@ impl BrainStore {
                 let claims: Vec<Claim> = tx
                     .prepare(&format!(
                         "SELECT {CLAIM_COLUMNS} FROM claim_fts
-                         JOIN visible_claims AS claims ON claims.id = claim_fts.claim_id
+                         CROSS JOIN visible_claims AS claims ON claims.id = claim_fts.claim_id
                          WHERE claim_fts MATCH ?1
-
                          ORDER BY bm25(claim_fts), claims.id
                          LIMIT ?2"
                     ))

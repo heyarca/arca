@@ -38,10 +38,25 @@ pub fn given_name(full: &str) -> Option<&str> {
     .then_some(first)
 }
 
+/// Full names use the same word order rule in the directory and the meeting roster.
+pub fn same_person_name(a: &str, b: &str) -> bool {
+    let parts = |s: &str| {
+        let mut words = s
+            .split(|c: char| c.is_whitespace() || c == ',')
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>();
+        words.sort_unstable();
+        words
+    };
+    let a = parts(a);
+    !a.is_empty() && a == parts(b)
+}
+
 pub fn compatible_person_names(a: &str, b: &str) -> bool {
     let a = person_name_key(a);
     let b = person_name_key(b);
-    a == b || given_name(&a) == Some(&b) || given_name(&b) == Some(&a)
+    same_person_name(&a, &b) || given_name(&a) == Some(&b) || given_name(&b) == Some(&a)
 }
 
 impl BrainStore {
@@ -149,8 +164,10 @@ pub(crate) fn latest_person_merge_tx(
 ) -> Result<Option<i64>, BrainError> {
     Ok(tx
         .query_row(
-            "SELECT recorded_from FROM entity_redirects
-         WHERE to_id = ?1 AND recorded_to IS NULL ORDER BY recorded_from DESC LIMIT 1",
+            "SELECT recorded_from FROM (
+                 SELECT recorded_from, reversible FROM entity_redirects
+                 WHERE to_id = ?1 AND recorded_to IS NULL ORDER BY recorded_from DESC LIMIT 1
+             ) WHERE reversible = 1",
             [id],
             |r| r.get(0),
         )

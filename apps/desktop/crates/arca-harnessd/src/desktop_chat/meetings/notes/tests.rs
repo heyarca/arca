@@ -1715,3 +1715,55 @@ fn same_name_attendees_require_one_known_canonical_page() {
         Attendee::Ambiguous
     ));
 }
+
+#[test]
+fn roster_name_order_and_given_names_protect_both_promise_sides() {
+    for (owner, mention, present) in [
+        ("Dana Shin", "Shin Dana", true),
+        ("Dana Shin", "Dana", true),
+        ("박서연", "서연", true),
+        ("박 서연", "서연 박", true),
+        ("Dana Shin", "Shin Dana", false),
+        ("박 서연", "서연 박", false),
+    ] {
+        let dir = tempdir().unwrap();
+        let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+        let settings = dir.path().join("meetings");
+        fs::create_dir_all(&settings).unwrap();
+        fs::write(
+            settings.join("preferences.json"),
+            json!({"ownerName":owner}).to_string(),
+        )
+        .unwrap();
+        let mut m = fixture(&s);
+        m.participants = present.then(|| {
+            serde_json::from_value(json!([
+                {"name":owner,"source":"calendar","email":"guest@other.test"}
+            ]))
+            .unwrap()
+        });
+        let promises = &mut m.notes.as_mut().unwrap().promises;
+        promises[0].who = mention.into();
+        promises[0].beneficiary = Some("Alex".into());
+        let mut other = promises[0].clone();
+        other.who = "Alex".into();
+        other.beneficiary = Some(mention.into());
+        other.what = "Confirm delivery".into();
+        promises.push(other);
+        persist(&s, &mut m).unwrap();
+        let id = if present {
+            let guest = m.participants.as_ref().unwrap()[0]
+                .person_id
+                .as_ref()
+                .unwrap();
+            assert_ne!(guest, &s.chat.memory.owner);
+            guest
+        } else {
+            &s.chat.memory.owner
+        };
+        let rows = s.brain().list_promises(Some(id)).unwrap();
+        assert_eq!(rows.len(), 2, "{owner}/{mention}");
+        assert!(rows.iter().any(|p| p.promisor_id == *id));
+        assert!(rows.iter().any(|p| p.beneficiary_id == *id));
+    }
+}

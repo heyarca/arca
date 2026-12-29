@@ -754,3 +754,79 @@ fn joined_signal_windows_ignore_other_pages_dates_and_revoked_events() {
         assert!(change.entity_ids.contains(&id));
     }
 }
+
+#[test]
+fn saved_id_does_not_adopt_another_persons_address_or_an_incompatible_name() {
+    let s = store();
+    let ev = event(&s, "one", BASE).id;
+    let edit = event(&s, "edit", BASE + 1).id;
+    let jordan = person(&s, "lee", "Jordan Lee");
+    let ford = attendee(&s, "ford", "Jordan Ford", "ford@example.test", "", &ev);
+    assert_eq!(
+        attendee(
+            &s,
+            "wrong-address",
+            "Jordan",
+            "ford@example.test",
+            &jordan.id,
+            &edit
+        ),
+        jordan
+    );
+    assert_eq!(
+        attendee(
+            &s,
+            "wrong-name",
+            "Taylor",
+            "new@example.test",
+            &jordan.id,
+            &edit
+        ),
+        jordan
+    );
+    assert!(s.list_aliases(&jordan.id).unwrap().is_empty());
+    let later = event(&s, "later", BASE + 2).id;
+    assert_eq!(
+        attendee(
+            &s,
+            "later-address",
+            "Jordan",
+            "ford@example.test",
+            "",
+            &later
+        ),
+        ford
+    );
+    assert_ne!(
+        attendee(&s, "later-name", "Jordan", "new@example.test", "", &later),
+        jordan
+    );
+}
+
+#[test]
+fn legacy_moves_cannot_be_undone_even_if_the_search_index_is_rebuilt() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy.db");
+    let s = BrainStore::open(&path).unwrap();
+    let a = person(&s, "a", "Dana").id;
+    let b = person(&s, "b", "Dana Shin").id;
+    let ev = event(&s, "event", BASE).id;
+    let old = rusqlite::Connection::open(&path).unwrap();
+    // Main names only these columns when it writes into an upgraded file.
+    old.execute(
+        "INSERT INTO commits (recorded_at, device_id, command_id, request_hash)
+        VALUES (10, 'old', 'move', 'hash')",
+        [],
+    )
+    .unwrap();
+    let seq = old.last_insert_rowid();
+    old.execute(
+        "INSERT INTO entity_redirects (from_id, to_id, recorded_from, recorded_to, source_event_id)
+                 VALUES (?1, ?2, ?3, NULL, ?4)",
+        rusqlite::params![a, b, seq, ev],
+    )
+    .unwrap();
+    assert_eq!(s.latest_person_merge(&b).unwrap(), None);
+    assert!(s.undo_person_merge(&commit("undo"), &b, seq).is_err());
+    assert_eq!(s.canonical_id(&a).unwrap(), b);
+}

@@ -10,6 +10,7 @@ use crate::entities::{ENTITY_COLUMNS, entity_from_row};
 use crate::error::BrainError;
 use crate::events::{EVENT_COLUMNS, event_from_row};
 use crate::model::{Claim, Entity, Event, Promise};
+use crate::person_views::MEMBERS;
 use crate::promises::{PROMISE_COLUMNS, promise_from_row};
 use crate::store::BrainStore;
 
@@ -51,15 +52,23 @@ impl BrainStore {
     /// snoozed promises and the visible decisions (newest first).
     pub fn memory_index(&self) -> Result<MemoryIndex, BrainError> {
         self.with_tx(|tx, _| {
+            let joined = crate::person_views::has_joins(tx)?;
+            let promises_view = crate::person_views::promise_table(joined);
+            let member_filter = if !joined {
+                "= entities.id"
+            } else {
+                "IN (SELECT entities.id UNION ALL SELECT id FROM mapping WHERE page = entities.id)"
+            };
             let mut statement = tx.prepare(&format!(
-                "SELECT {ENTITY_COLUMNS},
-                   (SELECT max(e.occurred_at) FROM page_events ee JOIN events e ON e.id = ee.event_id
-                    WHERE ee.entity_id = entities.id
+                "WITH mapping AS MATERIALIZED (SELECT * FROM redirects)
+                 SELECT {ENTITY_COLUMNS},
+                   (SELECT max(e.occurred_at) FROM event_entities ee JOIN events e ON e.id = ee.event_id
+                    WHERE ee.entity_id {member_filter}
                       AND NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id = e.id)) AS last_at,
-                   (SELECT claims.object_entity_id FROM visible_claims AS claims WHERE claims.subject_id = entities.id
+                   (SELECT claims.object_entity_id FROM supported_claims AS claims WHERE claims.subject_id {member_filter}
                       AND claims.predicate = 'works_at' AND claims.valid_to IS NULL
                     ORDER BY claims.valid_from DESC, claims.recorded_from DESC, claims.id DESC LIMIT 1) AS org_id,
-                   (SELECT json_extract(claims.value_json, '$') FROM visible_claims AS claims WHERE claims.subject_id = entities.id
+                   (SELECT json_extract(claims.value_json, '$') FROM supported_claims AS claims WHERE claims.subject_id {member_filter}
                       AND claims.predicate = 'role' AND claims.valid_to IS NULL
                     ORDER BY claims.valid_from DESC, claims.recorded_from DESC, claims.id DESC LIMIT 1) AS role
                  FROM entities
@@ -97,7 +106,7 @@ impl BrainStore {
             }
             let promises = tx
                 .prepare(&format!(
-                    "SELECT {PROMISE_COLUMNS} FROM page_promises WHERE status IN ('open','snoozed')
+                    "SELECT {PROMISE_COLUMNS} FROM {promises_view} WHERE status IN ('open','snoozed')
                      ORDER BY (due_at IS NULL), due_at, due_local_date, seq, id"
                 ))?
                 .query_map([], promise_from_row)?
@@ -125,7 +134,10 @@ impl BrainStore {
                 decisions.push(Decision { claim, replaced_by });
             }
             let claim_count: i64 = tx.query_row(
-                "SELECT count(*) FROM visible_claims",
+                "SELECT (SELECT count(*) FROM supported_claims WHERE predicate <> 'role')
+                    + (SELECT count(DISTINCT coalesce(r.page, c.subject_id)) FROM supported_claims c
+                       LEFT JOIN redirects r ON r.id = c.subject_id
+                       WHERE c.predicate = 'role' AND c.valid_to IS NULL)",
                 [],
                 |row| row.get(0),
             )?;
@@ -145,10 +157,10 @@ impl BrainStore {
             let rows = tx
                 .prepare(&format!(
                     "SELECT {ENTITY_COLUMNS} FROM entities WHERE id <> ?1 AND id IN (
-                       SELECT object_entity_id FROM visible_claims AS claims WHERE subject_id = ?1
+                       SELECT object_entity_id FROM visible_claims AS claims WHERE original_subject IN {MEMBERS}
                          AND object_entity_id IS NOT NULL AND valid_to IS NULL
                        UNION
-                       SELECT subject_id FROM visible_claims AS claims WHERE object_entity_id = ?1
+                       SELECT subject_id FROM visible_claims AS claims WHERE original_object IN {MEMBERS}
                          AND valid_to IS NULL)
                      ORDER BY kind, display_name, id"
                 ))?
@@ -182,12 +194,12 @@ impl BrainStore {
             let rows = tx
                 .prepare(&format!(
                     "SELECT {EVENT_COLUMNS} FROM events WHERE id IN (
-                       SELECT event_id FROM page_events WHERE entity_id = ?1
+                       SELECT event_id FROM event_entities WHERE entity_id IN {MEMBERS}
                        UNION SELECT ce.event_id FROM claim_evidence ce
-                         JOIN page_claims c ON c.id = ce.claim_id
-                         WHERE (c.subject_id = ?1 OR c.object_entity_id = ?1) AND ce.polarity = 'supports'
-                       UNION SELECT source_event_id FROM page_promises
-                         WHERE promisor_id = ?1 OR beneficiary_id = ?1)
+                         JOIN claims c ON c.id = ce.claim_id
+                         WHERE (c.subject_id IN {MEMBERS} OR c.object_entity_id IN {MEMBERS}) AND ce.polarity = 'supports'
+                       UNION SELECT source_event_id FROM promises
+                         WHERE promisor_id IN {MEMBERS} OR beneficiary_id IN {MEMBERS})
                        AND NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id = events.id)
                      ORDER BY occurred_at DESC, id LIMIT ?2"
                 ))?

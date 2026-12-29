@@ -953,9 +953,11 @@ pub(super) fn attendee_id(
     participants: &[Participant],
     name: &str,
 ) -> Result<Attendee> {
-    let key = normalized(name);
     let mut page = None;
-    for participant in participants.iter().filter(|p| normalized(&p.name) == key) {
+    for participant in participants
+        .iter()
+        .filter(|p| super::super::people_identity::assignment_matches(name, &p.name))
+    {
         let Some(id) = &participant.person_id else {
             return Ok(Attendee::Ambiguous);
         };

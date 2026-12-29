@@ -201,8 +201,8 @@ impl BrainStore {
                 .prepare(&format!(
                     "SELECT kind, weight, occurred_at FROM {} ORDER BY occurred_at, event_id",
                     crate::person_views::signals(
-                        "original_viewer IN (SELECT id FROM pages WHERE page = ?1)
-                        AND original_person IN (SELECT id FROM pages WHERE page = ?2)
+                        "original_viewer IN (SELECT ?1 UNION ALL SELECT id FROM redirects WHERE page = ?1)
+                        AND original_person IN (SELECT ?2 UNION ALL SELECT id FROM redirects WHERE page = ?2)
                         AND kind IN ('give','take') AND occurred_at BETWEEN ?3 AND ?4"
                     )
                 ))
@@ -273,8 +273,8 @@ impl BrainStore {
                 .prepare(&format!(
                     "SELECT occurred_at FROM {}",
                     crate::person_views::signals(
-                        "original_viewer IN (SELECT id FROM pages WHERE page = ?1)
-                        AND original_person IN (SELECT id FROM pages WHERE page = ?2)
+                        "original_viewer IN (SELECT ?1 UNION ALL SELECT id FROM redirects WHERE page = ?1)
+                        AND original_person IN (SELECT ?2 UNION ALL SELECT id FROM redirects WHERE page = ?2)
                         AND kind = 'direct_contact' AND occurred_at BETWEEN ?3 AND ?4"
                     )
                 ))

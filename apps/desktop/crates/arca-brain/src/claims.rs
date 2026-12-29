@@ -14,6 +14,7 @@ use crate::model::{
     Claim, ClaimCorrection, ClaimEvidence, ClaimEvidenceInput, ClaimPredicate, Commit, NewClaim,
     Provenance, WriteOutcome, derived_id,
 };
+use crate::person_views::MEMBERS;
 use crate::store::{BrainStore, bad_stored};
 
 pub(crate) const CLAIM_COLUMNS: &str = "id, slot_key, subject_id, predicate, object_entity_id, \
@@ -84,8 +85,9 @@ pub(crate) fn fetch_open_slot_claim_tx(
         &format!(
             "SELECT {CLAIM_COLUMNS} FROM claims
              WHERE subject_id = ?1 AND slot_key = ?2 AND recorded_to IS NULL
-               AND (valid_to IS NULL OR valid_to > ?3) AND id IN supported
-             ORDER BY valid_from DESC, id LIMIT 1"
+               AND (valid_to IS NULL OR valid_to > ?3) AND {support}
+             ORDER BY valid_from DESC, id LIMIT 1",
+            support = crate::person_views::SUPPORTED
         ),
         params![subject_id, slot_key, starts_before_or_at],
         claim_from_row,
@@ -682,9 +684,16 @@ impl BrainStore {
         self.with_tx(|tx, _| {
             let subject_id = crate::entities::resolve_redirect_tx(tx, subject_id)?;
             let mut statement = tx.prepare(&format!(
-                "SELECT {CLAIM_COLUMNS}, r.next_start, r.next_seq FROM page_claims
-                 LEFT JOIN earlier_roles r USING(id)
-                 WHERE subject_id = ?1 AND (?2 IS NULL OR provenance = ?2)
+                "WITH roles AS (
+                    SELECT id, lead(valid_from) OVER timeline AS next_start,
+                           lead(recorded_from) OVER timeline AS next_seq
+                    FROM supported_claims WHERE subject_id IN {MEMBERS}
+                      AND predicate = 'role' AND valid_to IS NULL
+                    WINDOW timeline AS (ORDER BY valid_from, recorded_from, id)
+                 )
+                 SELECT {CLAIM_COLUMNS}, r.next_start, r.next_seq FROM page_claims
+                 LEFT JOIN roles r USING(id)
+                 WHERE original_subject IN {MEMBERS} AND (?2 IS NULL OR provenance = ?2)
                  ORDER BY recorded_from, valid_from, id"
             ))?;
             let rows = statement.query_map(
@@ -719,11 +728,14 @@ impl BrainStore {
                 "recorded_from <= ?3 AND (recorded_to IS NULL OR recorded_to > ?3)",
             );
             let mut stmt = tx.prepare(&format!(
-                "{members}
-                 SELECT claims.*, s.page AS subject, o.page AS object
-                 FROM claims JOIN members s ON s.id = claims.subject_id
-                             LEFT JOIN members o ON o.id = claims.object_entity_id
-                 WHERE s.page = (SELECT page FROM members WHERE id = ?1)
+                "{members}, target(page) AS (
+                    SELECT coalesce((SELECT page FROM members WHERE id = ?1), ?1)
+                 )
+                 SELECT claims.*, (SELECT page FROM target) AS subject,
+                        coalesce(o.page, claims.object_entity_id) AS object
+                 FROM claims LEFT JOIN members o ON o.id = claims.object_entity_id
+                 WHERE claims.subject_id IN (SELECT page FROM target UNION ALL
+                     SELECT id FROM members WHERE page = (SELECT page FROM target))
                    AND valid_from <= ?2 AND (valid_to IS NULL OR ?2 < valid_to)
                    AND recorded_from <= ?3 AND (recorded_to IS NULL OR ?3 < recorded_to)
                    AND {VISIBLE_CLAIM_SUPPORT}

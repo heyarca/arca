@@ -14,13 +14,60 @@ pub(super) fn full_owner_match(key: &str, owner: &str) -> bool {
     let owner = person_name_key(&owner.replace(',', " "));
     let full = owner.contains(' ')
         || (owner.chars().count() >= 3 && owner.chars().all(|c| ('가'..='힣').contains(&c)));
-    full && (key == owner || {
-        let mut input: Vec<_> = key.split_whitespace().collect();
-        let mut owner: Vec<_> = owner.split_whitespace().collect();
-        input.sort_unstable();
-        owner.sort_unstable();
-        input == owner
-    })
+    full && arca_brain::same_person_name(key, &owner)
+}
+
+pub(super) fn assignment_matches(name: &str, owner: &str) -> bool {
+    let name = person_name_key(name);
+    let owner = person_name_key(owner);
+    let (name, owner) = (name.as_str(), owner.as_str());
+    const TITLES: [&str; 21] = [
+        "님",
+        "씨",
+        "대표",
+        "대표님",
+        "팀장",
+        "팀장님",
+        "매니저",
+        "매니저님",
+        "이사",
+        "이사님",
+        "실장",
+        "실장님",
+        "과장",
+        "과장님",
+        "부장",
+        "부장님",
+        "선배",
+        "선배님",
+        "pm",
+        "ceo",
+        "cto",
+    ];
+    if name == owner {
+        return true;
+    }
+    let mut tokens: Vec<&str> = name.split(' ').collect();
+    while tokens.len() > 1 && tokens.last().is_some_and(|last| TITLES.contains(last)) {
+        tokens.pop();
+    }
+    // The phone only expands a single-word profile to a two-word assignment.
+    if tokens.len() > 2 && !owner.contains(' ') {
+        return false;
+    }
+    if arca_brain::compatible_person_names(&tokens.join(" "), owner)
+        || (tokens.len() == 2 && owner.chars().count() >= 2 && tokens.contains(&owner))
+    {
+        return true;
+    }
+    // "민성님", after the name as written, which may end in 님 or 씨 itself.
+    match tokens.as_slice() {
+        [only] if only.chars().all(|c| ('가'..='힣').contains(&c)) && only.chars().count() >= 3 => {
+            only.strip_suffix(['님', '씨'])
+                .is_some_and(|name| arca_brain::compatible_person_names(name, owner))
+        }
+        _ => false,
+    }
 }
 
 #[derive(Deserialize)]

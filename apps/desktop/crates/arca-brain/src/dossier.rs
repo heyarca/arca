@@ -16,6 +16,7 @@ use crate::model::{
     Claim, DAY_MS, DOSSIER_RECENT_EVENT_LIMIT, DOSSIER_SIGNAL_WINDOW_DAYS, Dossier, EntityEvent,
     EventRole, Promise, Signal,
 };
+use crate::person_views::MEMBERS;
 use crate::promises::{PROMISE_COLUMNS, promise_from_row};
 use crate::signals::{SIGNAL_COLUMNS, signal_from_row};
 use crate::store::BrainStore;
@@ -42,7 +43,7 @@ impl BrainStore {
             let facts: Vec<Claim> = tx
                 .prepare(&format!(
                     "SELECT {CLAIM_COLUMNS} FROM visible_claims
-                     WHERE subject_id = ?1 AND valid_to IS NULL
+                     WHERE original_subject IN {MEMBERS} AND valid_to IS NULL
                      ORDER BY slot_key, predicate, valid_from DESC, id"
                 ))
                 .map_err(BrainError::from)?
@@ -54,7 +55,7 @@ impl BrainStore {
             let open_promises_as_beneficiary: Vec<Promise> = tx
                 .prepare(&format!(
                     "SELECT {PROMISE_COLUMNS} FROM page_promises
-                     WHERE beneficiary_id = ?1 AND status = 'open'
+                     WHERE original_beneficiary IN {MEMBERS} AND status = 'open'
                      ORDER BY (due_at IS NULL), due_at, seq, id"
                 ))
                 .map_err(BrainError::from)?
@@ -66,7 +67,7 @@ impl BrainStore {
             let open_promises_as_promisor: Vec<Promise> = tx
                 .prepare(&format!(
                     "SELECT {PROMISE_COLUMNS} FROM page_promises
-                     WHERE promisor_id = ?1 AND status = 'open'
+                     WHERE original_promisor IN {MEMBERS} AND status = 'open'
                      ORDER BY (due_at IS NULL), due_at, seq, id"
                 ))
                 .map_err(BrainError::from)?
@@ -78,10 +79,9 @@ impl BrainStore {
             let recent_signals: Vec<Signal> = tx
                 .prepare(&format!(
                     "SELECT {SIGNAL_COLUMNS} FROM {} ORDER BY occurred_at DESC, event_id",
-                    crate::person_views::signals(
-                        "original_person IN (SELECT id FROM pages WHERE page = ?1)
-                        AND occurred_at BETWEEN ?2 AND ?3"
-                    )
+                    crate::person_views::signals(&format!(
+                        "original_person IN {MEMBERS} AND occurred_at BETWEEN ?2 AND ?3"
+                    ))
                 ))
                 .map_err(BrainError::from)?
                 .query_map(params![entity_id, window_start, now_ms], signal_from_row)
@@ -92,11 +92,11 @@ impl BrainStore {
             let mut statement = tx
                 .prepare(&format!(
                     "SELECT {EVENT_COLUMNS}, \
-                     (SELECT GROUP_CONCAT(page_events.role) FROM page_events \
-                      WHERE page_events.event_id = events.id AND entity_id = ?1) AS roles
+                     (SELECT GROUP_CONCAT(DISTINCT ee.role) FROM event_entities ee \
+                      WHERE ee.event_id = events.id AND ee.entity_id IN {MEMBERS}) AS roles
                      FROM events
                      WHERE events.id IN (
-                       SELECT event_id FROM page_events WHERE entity_id = ?1
+                       SELECT event_id FROM event_entities WHERE entity_id IN {MEMBERS}
                      )
                        AND NOT EXISTS (
                          SELECT 1 FROM event_revocations er WHERE er.event_id = events.id

@@ -511,3 +511,34 @@ async fn m3_phone_namesake_does_not_become_an_owner_commitment() {
             .any(|p| p.display_name == "Jordan Lee" && p.id != s.chat.memory.owner)
     );
 }
+
+#[tokio::test]
+async fn phone_roster_precedes_reordered_and_given_owner_names() {
+    for (owner, mention, present) in [
+        ("Dana Shin", "Shin Dana", true),
+        ("Dana Shin", "Dana", true),
+        ("박서연", "서연", true),
+        ("박서연", "서연님", true),
+        ("박 서연", "서연 박", true),
+        ("Dana Shin", "Shin Dana", false),
+        ("박 서연", "서연 박", false),
+    ] {
+        let (s, _dir) = mac().await;
+        let _ = set_settings(State(s.clone()), Json(json!({"ownerName":owner})))
+            .await
+            .unwrap();
+        let mut wire = recording(
+            0,
+            &[json!({"id":REPORT,"text":"Send draft","assigneeName":mention})],
+        );
+        if present {
+            wire["participants"] = json!([{"name":owner,"origin":"typed","email":"guest@other.test","emailOrigin":"typed"}]);
+        }
+        put(&s, &wire).await;
+        assert_eq!(
+            ledger_rows(&s).len(),
+            usize::from(!present),
+            "{owner}/{mention}"
+        );
+    }
+}

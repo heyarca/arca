@@ -4,6 +4,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::error::BrainError;
 use crate::model::{Alias, Commit, Entity, EntityKind, NewAlias, WriteOutcome, derived_id};
+use crate::person_views::MEMBERS;
 use crate::store::{BrainStore, bad_stored};
 
 pub(crate) const ENTITY_COLUMNS: &str = "id, kind, display_name, created_seq";
@@ -50,7 +51,7 @@ pub(crate) fn list_aliases_tx(
     entity_id: &str,
 ) -> Result<Vec<Alias>, BrainError> {
     let statement = format!(
-        "SELECT {ALIAS_COLUMNS} FROM page_aliases WHERE entity_id = ?1 \
+        "SELECT {ALIAS_COLUMNS} FROM page_aliases WHERE original_entity IN {MEMBERS} \
          ORDER BY kind, namespace, lookup_key, id"
     );
     let aliases = tx
@@ -74,7 +75,7 @@ pub(crate) fn resolve_redirect_tx(tx: &Transaction<'_>, start: &str) -> Result<S
     {
         return Ok(start.to_owned());
     }
-    tx.query_row("SELECT page FROM pages WHERE id = ?1", [start], |row| {
+    tx.query_row("SELECT page FROM redirects WHERE id = ?1", [start], |row| {
         row.get(0)
     })
     .optional()?
@@ -442,8 +443,17 @@ impl BrainStore {
                 let id = derived_id("entity", &format!("{}\u{1f}{}", commit.device_id, commit.command_id));
                 create_entity_tx(self, tx, context, commit, EntityKind::Person, name.trim(), id)?.value
             };
-            if let (Some(email), Some(MeetingPerson {row, event: source, at: observed_at, ..})) = (&email, observation) {
+            if let (Some(email), Some(MeetingPerson {row, event: source, at: observed_at, saved})) = (&email, observation) {
                 if crate::events::event_revoked_tx(tx, source)? {
+                    return Ok(entity);
+                }
+                // A saved roster id establishes the person, never ownership of a new address.
+                if saved.is_some_and(|id| !id.is_empty()) &&
+                    (!crate::compatible_person_names(name, &entity.display_name) ||
+                     tx.prepare_cached("SELECT 1 FROM page_aliases WHERE kind='email'
+                        AND lower(lookup_key)=?1 AND entity_id<>?2 AND valid_from<=?3
+                        AND (valid_to IS NULL OR valid_to>?3)")?
+                        .exists(params![email,entity.id,crate::store::now_ms()])?) {
                     return Ok(entity);
                 }
                 // Retrying this exact row is not a new observation on the
@@ -603,10 +613,10 @@ fn find_person(
 }
 
 pub(crate) fn active_emails(tx: &Transaction<'_>, entity: &str) -> Result<Vec<String>, BrainError> {
-    let mut stmt = tx.prepare(
-        "SELECT lower(lookup_key) FROM page_aliases a WHERE entity_id = ?1
-         AND kind = 'email' AND valid_from <= ?2 AND (valid_to IS NULL OR valid_to > ?2)",
-    )?;
+    let mut stmt = tx.prepare_cached(&format!(
+        "SELECT lower(lookup_key) FROM page_aliases a WHERE original_entity IN {MEMBERS}
+         AND kind = 'email' AND valid_from <= ?2 AND (valid_to IS NULL OR valid_to > ?2)"
+    ))?;
     Ok(stmt
         .query_map(params![entity, crate::store::now_ms()], |row| row.get(0))?
         .collect::<Result<Vec<_>, _>>()?)
