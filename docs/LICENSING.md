@@ -34,6 +34,11 @@ a license grant. See the [signing procedure](cla-setup.md).
   terms. The [engine staging script](../apps/desktop/apps/electron/scripts/build-engine.sh)
   copies the upstream T3 license. Keep the [desktop font notices](../apps/desktop/apps/desktop/src/assets/fonts/)
   and [Watch font notices](../apps/mobile/ArcaVoiceWatch/Fonts/) with their assets.
+- The desktop app bundles Fluid Inference's Core ML conversion of NVIDIA
+  Nemotron 3 Diarization under the [OpenMDW 1.1 license](https://openmdw.ai/license/1-1/).
+  The license text, upstream model card and conversion notices ship with the
+  pinned model in `speaker-diarizer/models/nemotron`. Community-1 models and
+  their CC BY 4.0 notices ship alongside it.
 - The desktop app removes speaker playback from the microphone with
   `sonora-fft` (BSD-3-Clause). Its [notice](../apps/desktop/apps/electron/resources/LICENSE-sonora)
   ships beside the daemon. Replace it when the pinned version changes.
