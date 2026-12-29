@@ -1,6 +1,6 @@
 use super::super::super::{share, tests as meetings};
 use super::*;
-use std::os::unix::fs::PermissionsExt;
+use std::{os::unix::fs::PermissionsExt, time::Instant};
 
 const WHISPER: &str = "large-v3-turbo-q5_0.bin";
 
@@ -85,7 +85,13 @@ printf '{"transcription":[{"offsets":{"from":0,"to":900},"text":" from whisper"}
     }
 
     async fn transcribe(&mut self) -> Result<Vec<(i64, i64, String)>> {
-        transcribe(&self.s, &mut self.m, &scribe::Approval::Local).await?;
+        transcribe(
+            &self.s,
+            &mut self.m,
+            &scribe::Approval::Local,
+            Default::default(),
+        )
+        .await?;
         let row = |row: &Segment| (row.start_ms, row.end_ms, row.text.clone());
         Ok(self.m.segments.iter().map(row).collect())
     }
@@ -158,7 +164,7 @@ async fn both_queued_recordings_use_whisper_while_one_nano_download_waits() {
         .unwrap();
         (m.notes, m.segments, m.phase) = (None, vec![], Phase::Queued);
         s.save(&m).unwrap();
-        s.queue(m.id, None, vec![]);
+        s.queue(m.id, None, Default::default());
         m.id
     };
     for id in [queue(), queue()] {
@@ -199,7 +205,7 @@ async fn an_installed_whisper_keeps_working_during_nano_download_backoff() {
     assert_eq!(mac.nano_runs(), 0);
     let until = mac.s.nano_retry.lock().await.unwrap();
     assert!(until > Instant::now());
-    assert!(downloading(&mac.s.model_dir).is_none());
+    assert_eq!(downloading(&mac.s.model_dir), Some((0, BYTES)));
     assert_eq!(mac.transcribe().await.unwrap(), whisper_only());
     {
         let mut retry = mac.s.nano_retry.try_lock().unwrap();
@@ -406,17 +412,20 @@ async fn a_model_gets_its_name_only_after_every_file_passed() {
             fs::write(dir.join("served/weights.bin"), weights).unwrap();
         }
         assert!(install(dir, &files, || Ok(())).await.is_err());
-        assert!(!folder.exists() && !dir.join(STAGING).exists());
+        assert!(!folder.exists());
+        assert_eq!(
+            fs::read(dir.join(STAGING).join("index.json")).unwrap(),
+            b"hello"
+        );
     }
-    // A folder that lost a file is fetched again, and so is an interrupted download.
+    // A folder that lost a file is fetched again. A partial transfer resumes.
     fs::write(dir.join("served/weights.bin"), "abc").unwrap();
-    for left_over in [&folder, &dir.join(STAGING)] {
-        fs::create_dir(left_over).unwrap();
-        fs::write(left_over.join("index.json"), "hello").unwrap();
-        assert_eq!(install(dir, &files, || Ok(())).await.unwrap(), folder);
-        assert!(complete(&folder, &files) && !dir.join(STAGING).exists());
-        fs::remove_dir_all(&folder).unwrap();
-    }
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("index.json"), "hello").unwrap();
+    fs::write(dir.join(STAGING).join("weights.bin"), "ab").unwrap();
+    assert_eq!(install(dir, &files, || Ok(())).await.unwrap(), folder);
+    assert_eq!(fs::read(folder.join("weights.bin")).unwrap(), b"abc");
+    assert!(complete(&folder, &files) && !dir.join(STAGING).exists());
     assert_eq!(fs::read(dir.join(WHISPER)).unwrap(), b"kept");
 }
 
@@ -444,16 +453,16 @@ fn the_total_belongs_to_the_model_that_is_downloading() {
     assert_eq!(progress(dir), (70, MODEL_BYTES));
     sparse(&dir.join(STAGING).join("index.json"), FILES[0].bytes);
     sparse(&dir.join(STAGING).join("weights.bin"), 1000);
-    assert_eq!(progress(dir), (94_690, 485_747_865));
+    assert_eq!(downloading(dir), Some((94_690, 485_747_865)));
 }
 
 #[tokio::test]
-async fn what_a_crash_left_of_nano_is_not_shown_as_the_progress_of_whisper() {
+async fn a_whisper_attempt_preserves_the_nano_partial() {
     let mac = Mac::new(None);
     let dir = &mac.s.model_dir;
     sparse(&dir.join(STAGING).join("weights.bin"), 1000);
     assert!(model(dir, || Ok(())).await.is_err());
-    assert_eq!(progress(dir), (0, MODEL_BYTES));
+    assert_eq!(downloading(dir), Some((1000, BYTES)));
 }
 
 #[tokio::test]

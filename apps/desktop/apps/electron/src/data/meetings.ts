@@ -84,6 +84,8 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
     setLanguage: async (choice) =>
       (await client.json<{ transcriptionLanguage?: string }>("POST", base + "/settings", { transcriptionLanguage: choice }))
         .transcriptionLanguage ?? null,
+    speechModel: () => client.json("GET", base + "/speech-model"),
+    pauseSpeechModel: paused => client.json("POST", base + "/speech-model", { paused }),
     scribe: async () =>
       (await client.json<{ scribe?: ScribeSettings }>("GET", base + "/settings")).scribe ?? { scope: null, automatic: false },
     audioStorage: () => client.json("GET", base + "/storage"),

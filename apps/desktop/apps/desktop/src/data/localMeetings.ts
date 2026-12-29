@@ -92,6 +92,7 @@ export type LocalMeetingAudio = {
 };
 export type ScribeSettings = { scope: string | null; automatic: boolean };
 /** `choice` is a language code, or null for Automatic. */
+export interface SpeechModelStatus { paused: boolean; downloading: boolean; downloaded: number; total: number; ready: boolean }
 export type TranscriptionLanguage = { choice: string | null; languages: string[] };
 export type RecordingTranscription = { transcription: "local" } | { transcription: "allowOnce"; scribeScope: string };
 
@@ -169,6 +170,8 @@ export interface LocalMeetings {
   /** The language recordings are transcribed in, and the ones on offer. */
   language?(): Promise<TranscriptionLanguage>;
   setLanguage?(choice: string | null): Promise<string | null>;
+  speechModel?(): Promise<SpeechModelStatus>;
+  pauseSpeechModel?(paused: boolean): Promise<SpeechModelStatus>;
   /** Configured Scribe scope and whether Auto Yes currently approves new recordings. */
   scribe?(): Promise<ScribeSettings>;
   /** Recording audio on disk for the active profile and what the saved policy can reclaim. */

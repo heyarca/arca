@@ -8,7 +8,10 @@ use reqwest::multipart;
 use sha2::{Digest, Sha256};
 use tokio::process::Command;
 
+pub(super) mod ahead;
 mod nano;
+pub(super) mod prefetch;
+mod resources;
 use nano::Engine;
 pub(super) const MODEL_BYTES: u64 = 574041195;
 #[cfg(not(test))]
@@ -39,39 +42,33 @@ async fn model(dir: &FsPath, start: impl FnOnce() -> Result<()>) -> Result<PathB
     if installed() {
         return Ok(path);
     }
+    start()?;
     let lock = lock(dir).await?;
     if installed() {
         return Ok(path);
     }
-    // With the lock held no other download runs. What a crash left of one
-    // would be shown as the progress of this one.
-    let _ = fs::remove_dir_all(dir.join(nano::STAGING));
-    start()?;
     #[cfg(test)]
     {
         drop(lock);
         Err(Failure("missing synthetic speech model"))
     }
-    // The download can outlive the request. The next caller waits on the same lock.
     #[cfg(not(test))]
     {
-        let dir = dir.to_owned();
-        tokio::spawn(async move {
-            let _lock = lock;
-            let tmp = dir.join("download.part");
-            fetch(URL, &tmp, MODEL_BYTES, &[]).await?;
-            verify(&tmp, MODEL_BYTES, HASH).await?;
-            fs::rename(tmp, &path)?;
-            Ok(path)
-        })
-        .await
-        .map_err(|_| Failure("speech model download failed"))?
+        let _lock = lock;
+        let tmp = dir.join("download.part");
+        fetch_verified(URL, &tmp, MODEL_BYTES, HASH, &[]).await?;
+        fs::rename(tmp, &path)?;
+        Ok(path)
     }
 }
 
 #[cfg(not(test))]
-async fn fetch(url: &str, path: &FsPath, bytes: u64, limits: &[&str]) -> Result<()> {
-    let output = Command::new("/usr/bin/curl")
+async fn fetch(url: &str, path: &FsPath, bytes: u64, limits: &[&str], resume: bool) -> Result<()> {
+    let mut command = Command::new("/usr/bin/curl");
+    if resume {
+        command.args(["--continue-at", "-"]);
+    }
+    let output = command
         .kill_on_drop(true)
         .args([
             "-q",
@@ -82,8 +79,6 @@ async fn fetch(url: &str, path: &FsPath, bytes: u64, limits: &[&str]) -> Result<
             "=https",
             "--proto-redir",
             "=https",
-            "--retry",
-            "2",
             "--connect-timeout",
             "20",
             "--max-time",
@@ -97,22 +92,75 @@ async fn fetch(url: &str, path: &FsPath, bytes: u64, limits: &[&str]) -> Result<
         .arg(url)
         .status()
         .await?;
-    if !output.success() {
-        return Err(Failure("speech model download failed"));
+    match output.code() {
+        Some(0) => {}
+        Some(33 | 36) => return Err(NO_RANGE),
+        _ => return Err(Failure("speech model download failed")),
     }
     Ok(())
 }
 
 /// Tests never use the network. They put what should arrive in a `served` folder beside the models.
 #[cfg(test)]
-async fn fetch(url: &str, path: &FsPath, _bytes: u64, _limits: &[&str]) -> Result<()> {
+async fn fetch(
+    url: &str,
+    path: &FsPath,
+    _bytes: u64,
+    _limits: &[&str],
+    resume: bool,
+) -> Result<()> {
+    use std::io::{Seek, SeekFrom};
     let name = url.rsplit('/').next().unwrap();
     let served = path
         .ancestors()
         .map(|dir| dir.join("served").join(name))
         .find(|file| file.is_file())
         .ok_or(Failure("missing synthetic speech model"))?;
-    fs::copy(served, path)?;
+    if resume {
+        let mut source = fs::File::open(served)?;
+        let mut partial = fs::OpenOptions::new().append(true).open(path)?;
+        source.seek(SeekFrom::Start(partial.metadata()?.len()))?;
+        std::io::copy(&mut source, &mut partial)?;
+    } else {
+        fs::copy(served, path)?;
+    }
+    Ok(())
+}
+
+const NO_RANGE: Failure = Failure("server does not resume this model download");
+
+async fn fetch_verified(
+    url: &str,
+    path: &FsPath,
+    bytes: u64,
+    hash: &'static str,
+    limits: &[&str],
+) -> Result<()> {
+    let mut existing = path.metadata().map_or(0, |m| m.len());
+    if existing == bytes && verify(path, bytes, hash).await.is_ok() {
+        return Ok(());
+    }
+    if existing >= bytes {
+        fs::remove_file(path)?;
+        existing = 0;
+    }
+    let dir = path.parent().ok_or(Failure("missing model folder"))?;
+    resources::check_space(dir, bytes - existing)?;
+    match fetch(url, path, bytes, limits, existing > 0).await {
+        Err(e) if e.0 == NO_RANGE.0 && existing > 0 => {
+            resources::check_space(dir, bytes - existing)?;
+            fs::remove_file(path)?;
+            fetch(url, path, bytes, limits, false).await?;
+        }
+        outcome => outcome?,
+    }
+    if let Err(e) = verify(path, bytes, hash).await {
+        // A short partial transfer can resume. A complete but corrupt file cannot.
+        if path.metadata().is_ok_and(|m| m.len() >= bytes) {
+            fs::remove_file(path)?;
+        }
+        return Err(e);
+    }
     Ok(())
 }
 
@@ -134,10 +182,16 @@ async fn verify(path: &FsPath, bytes: u64, sha256: &'static str) -> Result<()> {
 
 /// Bytes so far and in total of the speech model that is being downloaded.
 pub(super) fn progress(dir: &FsPath) -> (u64, u64) {
-    nano::downloading(dir).unwrap_or_else(|| {
-        let done = fs::metadata(dir.join("download.part")).map_or(0, |m| m.len());
-        (done, MODEL_BYTES)
-    })
+    let whisper = whisper_progress(dir);
+    if whisper.0 > 0 {
+        whisper
+    } else {
+        nano::downloading(dir).unwrap_or(whisper)
+    }
+}
+fn whisper_progress(dir: &FsPath) -> (u64, u64) {
+    let done = fs::metadata(dir.join("download.part")).map_or(0, |m| m.len());
+    (done.min(MODEL_BYTES), MODEL_BYTES)
 }
 pub(super) fn wav_duration(bytes: &[u8]) -> Result<u64> {
     Ok(wav_pcm(bytes)?.len() as u64 / 32)
@@ -298,6 +352,7 @@ struct Track<'a> {
     channel: Option<&'static str>,
     offset: u64,
     audio: Audio<'a>,
+    path: Option<PathBuf>,
 }
 
 enum Audio<'a> {
@@ -425,6 +480,7 @@ struct Transcriber<'a> {
     tracks: &'a [Track<'a>],
     client: Option<Scribe>,
     local: Option<Local>,
+    ahead: ahead::Cache,
 }
 
 impl Transcriber<'_> {
@@ -436,8 +492,27 @@ impl Transcriber<'_> {
         let mut segments = vec![];
         let mut missing = vec![];
         let mut failed = None;
+        let requested = nano::requested_language(self.s);
         for track in self.tracks {
             let mut start = 0;
+            if self.client.is_none()
+                && let Some(path) = &track.path
+                && nano::Nano::installed(self.s, requested).await.is_some()
+            {
+                for (at, count, rows) in
+                    self.ahead
+                        .take(path, track.offset, self.local.as_ref(), requested)
+                {
+                    if at != start || at + count > track.audio.samples() {
+                        break;
+                    }
+                    if !rows.is_empty() {
+                        m.language = requested.map(str::to_owned);
+                    }
+                    start += count;
+                    segments.extend(rows);
+                }
+            }
             while start < track.audio.samples() {
                 let mut count = (track.audio.samples() - start).min(CHUNK_SAMPLES as u64);
                 let chunk = Chunk {
@@ -504,13 +579,9 @@ impl Transcriber<'_> {
         }
         // A rejected upload was prepared from raw audio. Read this part again on
         // the local path and advance by exactly what the local decoder consumed.
-        let mut audio = match track.audio.decoder_audio(start, *count, true).await {
-            Ok(audio) => audio,
-            Err(_) => track.audio.decoder_audio(start, *count, true).await?,
-        };
-        let len = chunk_length(&audio.samples, true, start + *count < track.audio.samples());
-        *count = len as u64;
-        audio.samples.truncate(len);
+        let (audio, len) =
+            local_audio(track, start, *count, start + *count < track.audio.samples()).await?;
+        *count = len;
         let levels = language::levels(&audio.samples);
         if !language::audible(&levels, 0, i64::MAX) {
             return Ok(vec![]);
@@ -528,7 +599,7 @@ impl Transcriber<'_> {
         let nano = if let Some(nano) = nano::Nano::installed(s, requested).await {
             Some(nano)
         } else if let Some(model) = installed_model(s) {
-            nano::warm(s, requested);
+            prefetch::Prefetch::warm(s, false);
             return Ok(Local::Whisper(self.whisper_local(m, model).await?));
         } else if let Some(helper) = nano::helper(s, requested).await {
             let result = nano::install_model(&s.model_dir, || start_download(s, m)).await;
@@ -564,6 +635,28 @@ impl Transcriber<'_> {
         m.language = Some(language.to_owned());
         self.s.save(m)?;
         Ok(WhisperLocal { model, language })
+    }
+}
+
+async fn local_audio(
+    track: &Track<'_>,
+    start: u64,
+    count: u64,
+    more: bool,
+) -> Result<(DecoderAudio, u64)> {
+    let mut audio = match track.audio.decoder_audio(start, count, true).await {
+        Ok(audio) => audio,
+        Err(_) => track.audio.decoder_audio(start, count, true).await?,
+    };
+    let len = chunk_length(&audio.samples, true, more);
+    audio.samples.truncate(len);
+    Ok((audio, len as u64))
+}
+
+fn channel_name(channel: Channel) -> &'static str {
+    match channel {
+        Channel::Microphone => "mic",
+        Channel::SystemAudio => "system",
     }
 }
 
@@ -1029,18 +1122,19 @@ fn rms(frame: &[i16]) -> f32 {
     (frame.iter().map(|&v| f32::from(v).powi(2)).sum::<f32>() / frame.len() as f32).sqrt()
 }
 
-impl Transcriber<'_> {
-    async fn transcribe_chunk(
-        &mut self,
-        m: &mut Meeting,
-        chunk: &Chunk<'_>,
-        capture: DecoderAudio,
-        levels: &[f32],
-    ) -> Result<Vec<Segment>> {
+struct PreparedChunk {
+    samples: Vec<i16>,
+    sparse: Option<SpeechTrack>,
+    playback_rms: Vec<f32>,
+}
+
+impl PreparedChunk {
+    async fn new(chunk: &Chunk<'_>, capture: DecoderAudio) -> Result<Self> {
         let compact = chunk.channel.is_some();
         let mic = chunk.channel == Some("mic");
         // Only the owning task writes the temporary WAV, so cancellation cannot
         // recreate it after the workspace has been removed.
+        let playback_rms = capture.playback_rms;
         let (samples, sparse, wav) = tokio::task::spawn_blocking(move || {
             let samples = capture.samples;
             let mut sparse = compact.then(|| SpeechTrack::shorten(&samples)).flatten();
@@ -1056,13 +1150,26 @@ impl Transcriber<'_> {
         })
         .await
         .map_err(|_| Failure("audio preparation failed"))??;
-        // Imported WAVs have no capture clock to realign. Check their original
-        // levels so a decoder line over silence stays out of the transcript.
-        let decoder_levels = if compact { &[] } else { levels };
         fs::write(chunk.audio, wav)?;
-        // Retry the on-device decoder. The cloud attempt above may already have
-        // been billed even if it did not return usable words.
-        let (mut rows, nano) = self.decode(m, chunk, decoder_levels).await?;
+        Ok(Self {
+            samples,
+            sparse,
+            playback_rms,
+        })
+    }
+
+    fn finish(
+        self,
+        chunk: &Chunk<'_>,
+        levels: &[f32],
+        mut rows: Vec<Segment>,
+        nano: bool,
+    ) -> Vec<Segment> {
+        let Self {
+            samples, sparse, ..
+        } = &self;
+        let compact = chunk.channel.is_some();
+        let mic = chunk.channel == Some("mic");
         if let Some(track) = sparse {
             track.restore(&mut rows, chunk.offset);
         }
@@ -1071,15 +1178,31 @@ impl Transcriber<'_> {
         if nano {
             retain_audible(&mut rows, levels, chunk.offset);
         }
-        split_introductions(&mut rows, &samples, chunk.offset);
-        align(&mut rows, &samples, chunk.offset, compact);
+        split_introductions(&mut rows, samples, chunk.offset);
+        align(&mut rows, samples, chunk.offset, compact);
         if mic {
-            trim_mic_edges(&mut rows, &samples, chunk.offset, &capture.playback_rms);
+            trim_mic_edges(&mut rows, samples, chunk.offset, &self.playback_rms);
         }
         if compact {
             retain_audible(&mut rows, levels, chunk.offset);
         }
-        Ok(rows)
+        rows
+    }
+}
+
+impl Transcriber<'_> {
+    async fn transcribe_chunk(
+        &mut self,
+        m: &mut Meeting,
+        chunk: &Chunk<'_>,
+        capture: DecoderAudio,
+        levels: &[f32],
+    ) -> Result<Vec<Segment>> {
+        let prepared = PreparedChunk::new(chunk, capture).await?;
+        // Imported WAVs have no capture clock. Filter against their original levels.
+        let decoder_levels = if chunk.channel.is_some() { &[] } else { levels };
+        let (rows, nano) = self.decode(m, chunk, decoder_levels).await?;
+        Ok(prepared.finish(chunk, levels, rows, nano))
     }
 
     async fn decode(
@@ -1140,20 +1263,32 @@ pub(super) async fn transcribe(
     s: &MeetingsApp,
     m: &mut Meeting,
     approval: &scribe::Approval,
+    ahead: ahead::Cache,
 ) -> Result<()> {
     let client = if matches!(approval, scribe::Approval::Local) {
         None
     } else {
         Scribe::new(scribe::ENDPOINT.into()).ok()
     };
-    transcribe_with(s, m, approval, client).await
+    transcribe_with_cache(s, m, approval, client, ahead).await
 }
 
+#[cfg(test)]
 async fn transcribe_with(
     s: &MeetingsApp,
     m: &mut Meeting,
     approval: &scribe::Approval,
     client: Option<Scribe>,
+) -> Result<()> {
+    transcribe_with_cache(s, m, approval, client, ahead::Cache::default()).await
+}
+
+async fn transcribe_with_cache(
+    s: &MeetingsApp,
+    m: &mut Meeting,
+    approval: &scribe::Approval,
+    client: Option<Scribe>,
+    ahead: ahead::Cache,
 ) -> Result<()> {
     m.phase = Phase::Transcribing;
     if client.is_none() {
@@ -1175,6 +1310,7 @@ async fn transcribe_with(
             channel: None,
             offset: 0,
             audio: Audio::Imported(ImportedPcm(pcm)),
+            path: None,
         });
     } else {
         let sessions = OwnerSessions::open_existing(&s.chat.state, "desktop")?;
@@ -1183,15 +1319,13 @@ async fn transcribe_with(
         m.duration_ms = artifacts.elapsed().as_millis() as u64;
         for (offset, part) in artifacts.timeline() {
             for file in part.iter().filter(|f| f.frames > 0) {
-                let channel = Some(match file.channel {
-                    Channel::Microphone => "mic",
-                    Channel::SystemAudio => "system",
-                });
+                let channel = Some(channel_name(file.channel));
                 match RecordingPcm::open(std::slice::from_ref(&file.path)) {
                     Ok(pcm) => tracks.push(Track {
                         channel,
                         offset,
                         audio: Audio::Captured(pcm),
+                        path: Some(file.path.clone()),
                     }),
                     Err(_) => {
                         eprintln!("Arca meetings: {} has an unreadable audio file", m.id);
@@ -1210,6 +1344,7 @@ async fn transcribe_with(
         tracks: &tracks,
         client,
         local: None,
+        ahead,
     };
     let (mut segments, gaps) = transcriber.every_part(m).await?;
     if segments.is_empty() {
@@ -2251,7 +2386,7 @@ cp "$here/reply.json" "$out.json"
             m
         }
         async fn transcribe(&self, m: &mut Meeting) -> Result<()> {
-            transcribe(&self.s, m, &scribe::Approval::Local).await
+            transcribe(&self.s, m, &scribe::Approval::Local, Default::default()).await
         }
         fn calls(&self) -> Vec<String> {
             let log = fs::read_to_string(self.whisper.join("log")).unwrap_or_default();

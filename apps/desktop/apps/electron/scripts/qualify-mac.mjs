@@ -20,6 +20,7 @@ const nativeResources = {
   "harnessd/arca-harnessd": [audio, appleEvents],
   "harnessd/arca-calendar-helper": [calendar],
   "harnessd/arca-talk-model": [],
+  "harnessd/arca-recording-resources": [],
   "notch/arca-notch": [],
   "screen-snapshot": [],
   "speaker-diarizer/arca-speaker-diarizer": [],
