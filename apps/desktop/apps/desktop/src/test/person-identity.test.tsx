@@ -38,13 +38,13 @@ it("refreshes the sidebar and picker immediately after joining and undoing", asy
   }, () => joined);
   fireEvent.click(await screen.findByRole("button", { name: "Same person" }));
   const undo = await screen.findByRole("button", { name: "Undo join" });
-  await vi.waitFor(() => expect(sidebar.queryByRole("button", { name: "Remy", exact: true })).toBeNull(), { timeout: 700 });
+  await vi.waitFor(() => expect(sidebar.queryByRole("button", { name: /^Remy$/ })).toBeNull(), { timeout: 700 });
   fireEvent.click(screen.getByRole("button", { name: "Pick someone to join" }));
-  expect(within(screen.getByRole("combobox")).queryByRole("option", { name: "Remy", exact: true })).toBeNull();
+  expect(within(screen.getByRole("combobox")).queryByRole("option", { name: /^Remy$/ })).toBeNull();
   fireEvent.click(undo);
-  await sidebar.findByRole("button", { name: "Remy", exact: true }, { timeout: 700 });
+  await sidebar.findByRole("button", { name: /^Remy$/ }, { timeout: 700 });
   fireEvent.click(screen.getByRole("button", { name: "Pick someone to join" }));
-  expect(within(screen.getByRole("combobox")).getByRole("option", { name: "Remy", exact: true })).toBeTruthy();
+  expect(within(screen.getByRole("combobox")).getByRole("option", { name: /^Remy$/ })).toBeTruthy();
 });
 
 it("does not navigate after a join finishes on a page the user left", async () => {
