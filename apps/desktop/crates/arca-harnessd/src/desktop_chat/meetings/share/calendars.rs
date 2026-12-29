@@ -132,7 +132,7 @@ pub(super) async fn events(s: &Service, id: &str, start: i64, end: i64) -> Resul
     rows(&c,id,"EVENTS_LIST",json!({"calendarId":"primary","timeMin":time(start)?,"timeMax":time(end)?,"singleEvents":true,"maxResults":250})).await
 }
 #[derive(Deserialize)]
-pub(in crate::desktop_chat) struct Request {
+pub(in crate::desktop_chat::meetings) struct Request {
     toolkit: String,
     attempt: Option<String>,
     card: Option<String>,
@@ -348,7 +348,7 @@ async fn handle(s: &Service, action: &str, b: &Request) -> Result<Value> {
     a.at = Instant::now();
     Ok(answer)
 }
-pub(in crate::desktop_chat) async fn route(
+pub(in crate::desktop_chat::meetings) async fn route(
     State(s): State<MeetingsApp>,
     Path(action): Path<String>,
     phone: Option<Extension<FromPhone>>,
