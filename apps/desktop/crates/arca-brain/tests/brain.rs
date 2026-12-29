@@ -2787,3 +2787,83 @@ fn a_legacy_collection_with_foreign_reactions_is_not_claimed() {
     assert!(BrainStore::open_for_owner(&path, "other").is_err());
     assert!(BrainStore::open_for_owner(&path, "first").is_ok());
 }
+
+#[test]
+fn document_questions_prioritize_matching_content_terms() {
+    let s = store();
+    let meeting = event(&s, "ranking-event", BASE);
+    let spans = [
+        ("decoy", "Did they file that? They said that they did."),
+        (
+            "answer",
+            "The observatory team studied several designs before sharing the aurora report.",
+        ),
+    ];
+    for (key, text) in spans {
+        s.add_search_doc(
+            &commit(&format!("ranking-{key}")),
+            NewSearchDoc {
+                event_id: meeting.id.clone(),
+                span_key: key.into(),
+                normalized_text: text.into(),
+            },
+        )
+        .unwrap();
+    }
+
+    let hits = s
+        .search_documents("Did they share that aurora report?")
+        .unwrap();
+    assert_eq!(hits[0].span_key, "answer");
+    assert_eq!(s.search_documents("they").unwrap()[0].span_key, "decoy");
+}
+
+#[test]
+fn short_hangul_terms_rank_documents_by_coverage() {
+    let s = store();
+    let meeting = event(&s, "short-hangul-event", BASE);
+    for (span, text) in [
+        ("name", "다온"),
+        ("topic", "회의"),
+        ("both", "회의 일정 담당은 다온"),
+    ] {
+        s.add_search_doc(
+            &commit(&format!("short-hangul-{span}")),
+            NewSearchDoc {
+                event_id: meeting.id.clone(),
+                span_key: span.into(),
+                normalized_text: text.into(),
+            },
+        )
+        .unwrap();
+    }
+
+    let hits = s.search_documents("다온이 회의를").unwrap();
+    let spans: Vec<_> = hits.iter().map(|hit| hit.span_key.as_str()).collect();
+    assert_eq!(spans, ["both", "name", "topic"]);
+}
+
+#[test]
+fn short_hangul_gets_coverage_in_a_mixed_query() {
+    let s = store();
+    let meeting = event(&s, "mixed-hangul-event", BASE);
+    for (span, text) in [
+        ("decoy", "QA staging"),
+        ("both", "누리가 인수인계한 서비스의 staging"),
+        ("unrelated", "QA"),
+    ] {
+        s.add_search_doc(
+            &commit(&format!("mixed-hangul-{span}")),
+            NewSearchDoc {
+                event_id: meeting.id.clone(),
+                span_key: span.into(),
+                normalized_text: text.into(),
+            },
+        )
+        .unwrap();
+    }
+
+    let hits = s.search_documents("누리의 staging QA").unwrap();
+    let spans: Vec<_> = hits.iter().map(|hit| hit.span_key.as_str()).collect();
+    assert_eq!(spans, ["both", "decoy"]);
+}
