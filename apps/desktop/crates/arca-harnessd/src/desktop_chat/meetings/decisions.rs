@@ -428,6 +428,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_note_memory_refused_from_the_start_files_its_decisions_at_the_next_start() {
+        let tmp = tempdir().unwrap();
+        let s = service(tmp.path());
+        let mut m = fixture(&s);
+        refuse_writes(&s);
+        assert!(notes::persist(&s, &mut m).is_err());
+        m.phase = Phase::Failed;
+        s.save(&m).unwrap();
+        allow_writes(&s);
+        let _router = router(s.chat.clone()).unwrap();
+        assert_eq!(text(&s), ["We decided to ship."]);
+    }
+
+    #[tokio::test]
     async fn a_first_decision_memory_missed_is_filed_at_the_next_start() {
         let tmp = tempdir().unwrap();
         let s = service(tmp.path());

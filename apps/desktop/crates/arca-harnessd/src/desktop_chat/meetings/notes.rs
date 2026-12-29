@@ -950,13 +950,14 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     if m.is_swift_import() {
         return Err(Failure("the imported recording is already saved"));
     }
+    // Before anything here can fail: the caller saves the note either way.
+    m.decisions_filed = true;
     let event = recording_event(s, m)?;
     let brain = s.brain();
     let id = m.id.to_string();
     let owner = &s.chat.memory.owner;
     let mut people = directory(s)?;
     resolve_participants(s, m, &event.id, &mut people)?;
-    m.decisions_filed = true;
     let notes = m.notes.as_mut().ok_or(Failure("missing notes"))?;
     // Promises this meeting already wrote, by commitment key. The ledger is
     // the durable record, so this holds even when the receipt never reached
