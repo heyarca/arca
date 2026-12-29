@@ -1836,12 +1836,9 @@ fn merge_entities_preserves_the_graph_and_undo_restores_rows() {
         None,
     );
     assert_eq!(after.promisor_id, bob.id);
-    s.undo_person_merge(
-        &commit("undo"),
-        &bob.id,
-        s.latest_person_merge(&bob.id).unwrap().unwrap(),
-    )
-    .unwrap();
+    let seq = s.latest_person_merge(&bob.id).unwrap().unwrap();
+    s.undo_person_merge(&commit("undo"), &bob.id, seq).unwrap();
+    s.undo_person_merge(&commit("undo"), &bob.id, seq).unwrap();
     assert_eq!(s.get_entity(&alice.id).unwrap(), alice);
     assert_eq!(s.search("Alice A").unwrap().entities, vec![alice.clone()]);
     assert_eq!(
@@ -1878,6 +1875,47 @@ fn a_promise_between_the_pair_blocks_the_join_without_losing_history() {
     ));
     assert_eq!(s.list_promises(None).unwrap(), vec![cross.clone()]);
     assert_eq!(s.promise_history(&cross.id).unwrap(), history);
+    assert_eq!(s.get_entity(&b.id).unwrap(), b);
+}
+
+#[test]
+fn cross_person_signal_blocks_join_without_recording_the_review_event() {
+    let s = store();
+    let a = person(&s, "a", "Remy Cole");
+    let b = person(&s, "b", "Remy");
+    let source = event(&s, "source", BASE);
+    s.add_signal(SignalInput {
+        viewer_id: a.id.clone(),
+        person_id: b.id.clone(),
+        kind: SignalKind::Give,
+        event_id: source.id,
+        occurred_at: BASE,
+        reply_to_event_id: None,
+        reply_ms: None,
+        weight: Some(2),
+    })
+    .unwrap();
+    let review = NewEvent {
+        channel: EventChannel::User,
+        source_account: "local".into(),
+        source_object: "blocked-join".into(),
+        source_revision: "1".into(),
+        segment_key: "person-review".into(),
+        thread_key: None,
+        occurred_at: BASE,
+        trust: EventTrust::Direct,
+        source_ref: serde_json::Value::Null,
+        content_hash: "blocked-join".into(),
+    };
+    assert!(matches!(
+        s.merge_people_with_event(&commit("join"), &b.id, &a.id, &commit("join-event"), review),
+        Err(arca_brain::BrainError::Conflict(_))
+    ));
+    assert!(
+        s.import_events(EventChannel::User, "local", Some("blocked-join"), false, 1)
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(s.get_entity(&b.id).unwrap(), b);
 }
 

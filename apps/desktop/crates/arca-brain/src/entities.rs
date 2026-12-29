@@ -170,19 +170,23 @@ impl BrainStore {
         source_event_id: &str,
     ) -> Result<WriteOutcome<Alias>, BrainError> {
         validate_alias_input(&alias)?;
-        let alias_id = derived_id(
-            "alias",
-            &format!(
-                "{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}",
-                entity_id,
-                alias.kind.as_str(),
-                alias.namespace,
-                alias.lookup_key,
-                source_event_id
-            ),
-        );
+        let alias_id_for = |id: &str| {
+            derived_id(
+                "alias",
+                &format!(
+                    "{}\u{1f}{}\u{1f}{}\u{1f}{}\u{1f}{}",
+                    id,
+                    alias.kind.as_str(),
+                    alias.namespace,
+                    alias.lookup_key,
+                    source_event_id
+                ),
+            )
+        };
         self.with_tx(|tx, context| {
             let canonical = resolve_redirect_tx(tx, entity_id)?;
+            let alias_id = alias_id_for(&canonical);
+            let original_alias_id = alias_id_for(entity_id);
             let entity_id = canonical.as_str();
             if fetch_entity_tx(tx, entity_id)?.is_none() {
                 return Err(BrainError::NotFound(format!("entity {entity_id}")));
@@ -191,17 +195,20 @@ impl BrainStore {
                 return Err(BrainError::NotFound(format!("event {source_event_id}")));
             }
             let receipt = self.record_commit_tx(tx, context, commit)?;
-            if receipt.replayed {
-                return match fetch_alias_tx(tx, &alias_id)? {
-                    Some(existing) => Ok(WriteOutcome::existing(existing)),
-                    None => Err(BrainError::Internal(format!(
-                        "commit {} replayed but its alias is missing",
-                        commit.command_id
-                    ))),
-                };
-            }
             if let Some(existing) = fetch_alias_tx(tx, &alias_id)? {
                 return Ok(WriteOutcome::existing(existing));
+            }
+            if original_alias_id != alias_id
+                && let Some(existing) = fetch_alias_tx(tx, &original_alias_id)?
+                && existing.entity_id == entity_id
+            {
+                return Ok(WriteOutcome::existing(existing));
+            }
+            if receipt.replayed {
+                return Err(BrainError::Internal(format!(
+                    "commit {} replayed but its alias is missing",
+                    commit.command_id
+                )));
             }
             if alias.verified && alias.valid_to.is_none() {
                 let holder: Option<String> = tx
