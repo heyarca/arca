@@ -11,6 +11,9 @@ CREATE TABLE IF NOT EXISTS person_alias_receipts_v1 (
   seq INTEGER PRIMARY KEY REFERENCES commits(seq),
   alias_id TEXT NOT NULL
 ) STRICT;
+CREATE INDEX IF NOT EXISTS aliases_by_event ON entity_aliases(source_event_id, entity_id);
+CREATE INDEX IF NOT EXISTS signals_by_event ON relationship_signals(event_id, viewer_id, person_id);
+CREATE INDEX IF NOT EXISTS claims_by_event ON claims(source_event_id);
 ";
 
 pub(crate) fn promise_between(tx: &Transaction<'_>, a: &str, b: &str) -> Result<bool, BrainError> {

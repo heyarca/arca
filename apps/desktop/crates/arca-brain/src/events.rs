@@ -8,6 +8,18 @@ use crate::model::derived_id;
 use crate::model::{Event, EventChannel, EventRole, EventTrust, NewEvent, WriteOutcome};
 use crate::store::{BrainStore, bad_stored};
 
+const AFFECTED_BY_REVOCATION: &str = "WITH affected_claims AS (
+    SELECT subject_id, object_entity_id FROM claims
+    WHERE source_event_id = ?1 OR id IN (
+        SELECT claim_id FROM claim_evidence WHERE event_id = ?1)
+)
+SELECT entity_id FROM event_entities WHERE event_id = ?1
+UNION SELECT entity_id FROM entity_aliases WHERE source_event_id = ?1
+UNION SELECT viewer_id FROM relationship_signals WHERE event_id = ?1
+UNION SELECT person_id FROM relationship_signals WHERE event_id = ?1
+UNION SELECT subject_id FROM affected_claims
+UNION SELECT object_entity_id FROM affected_claims WHERE object_entity_id IS NOT NULL";
+
 pub(crate) const EVENT_COLUMNS: &str = "id, channel, source_account, source_object, source_revision, \
      segment_key, thread_key, occurred_at, recorded_seq, trust, source_ref, content_hash";
 
@@ -254,20 +266,8 @@ impl BrainStore {
                 params![event_id, receipt.seq],
             )
             .map_err(BrainError::from)?;
-            let mut affected = tx.prepare(
-                "WITH affected_claims AS (
-                     SELECT subject_id, object_entity_id FROM claims
-                     WHERE source_event_id = ?1 OR id IN (
-                         SELECT claim_id FROM claim_evidence WHERE event_id = ?1)
-                 )
-                 SELECT entity_id FROM event_entities WHERE event_id = ?1
-                 UNION SELECT entity_id FROM entity_aliases WHERE source_event_id = ?1
-                 UNION SELECT viewer_id FROM relationship_signals WHERE event_id = ?1
-                 UNION SELECT person_id FROM relationship_signals WHERE event_id = ?1
-                 UNION SELECT subject_id FROM affected_claims
-                 UNION SELECT object_entity_id FROM affected_claims WHERE object_entity_id IS NOT NULL"
-            )?;
-            for entity in affected.query_map([event_id], |row| row.get::<_,String>(0))? {
+            let mut affected = tx.prepare(AFFECTED_BY_REVOCATION)?;
+            for entity in affected.query_map([event_id], |row| row.get::<_, String>(0))? {
                 context.touch(&entity?);
             }
             Ok(WriteOutcome::fresh(()))
@@ -330,4 +330,37 @@ pub(crate) fn event_revoked_tx(tx: &Transaction<'_>, event_id: &str) -> Result<b
         .optional()
         .map_err(BrainError::from)?;
     Ok(revoked.is_some())
+}
+
+#[test]
+fn revocation_looks_up_evidence_by_event_without_table_scans() {
+    let store = BrainStore::open_in_memory().unwrap();
+    let conn = store.lock_conn().unwrap();
+    let mut stmt = conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {AFFECTED_BY_REVOCATION}"))
+        .unwrap();
+    let plan = stmt
+        .query_map(["source"], |row| row.get::<_, String>(3))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    for table in [
+        "entity_aliases",
+        "relationship_signals",
+        "claims",
+        "claim_evidence",
+        "event_entities",
+    ] {
+        assert!(
+            plan.iter()
+                .any(|step| step.starts_with(&format!("SEARCH {table} "))),
+            "{plan:?}"
+        );
+        assert!(
+            !plan
+                .iter()
+                .any(|step| step.starts_with(&format!("SCAN {table} "))),
+            "{plan:?}"
+        );
+    }
 }
