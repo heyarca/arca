@@ -118,6 +118,7 @@ final class OfferAgent {
 
     func toggleAll() { model.offerShowAll.toggle() }
 
+    #if DEBUG
     /// Dev only: the Studio proof presses a control by id, through the call its button makes.
     func press(_ id: String) {
         switch id {
@@ -131,6 +132,7 @@ final class OfferAgent {
             if id.hasPrefix("offer.slack.") { chooseSlack(String(id.dropFirst("offer.slack.".count))) }
         }
     }
+    #endif
 
     // MARK: The hold and the send
 

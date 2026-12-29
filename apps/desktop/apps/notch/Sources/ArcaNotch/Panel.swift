@@ -35,9 +35,11 @@ final class NotchPanel {
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         // Dev only (the Studio proof): draw in one appearance whatever the system is set to.
+        #if DEBUG
         if let name = ProcessInfo.processInfo.environment["ARCA_NOTCH_APPEARANCE"] {
             panel.appearance = NSAppearance(named: name == "dark" ? .darkAqua : .aqua)
         }
+        #endif
 
         let root = DropView(frame: NSRect(origin: .zero, size: Self.size))
         root.panel = self

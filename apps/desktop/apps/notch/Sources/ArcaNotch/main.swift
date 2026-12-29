@@ -81,7 +81,10 @@ func send(_ message: Outbound) {
             if !on { offers?.dismiss() }
         case .press(let id):
             // Dev only, for the Studio proof: a control pressed by id, through the call its button makes.
+            // Not compiled into release builds, so no message can press a button there.
+            #if DEBUG
             if ProcessInfo.processInfo.environment["ARCA_NOTCH_PROOF"] != nil { offers?.press(id) }
+            #endif
         case .snapshot(let path, _, true):
             if talk == nil { toggleTalk() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in

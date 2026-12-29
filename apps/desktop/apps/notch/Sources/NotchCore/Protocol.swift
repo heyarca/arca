@@ -39,7 +39,7 @@ public enum Inbound: Equatable, Sendable {
     case askMeetings(Bool)
     /// The send-offer setting changed.
     case offerSend(Bool)
-    /// Dev only (honored when ARCA_NOTCH_PROOF is set): press the control with this id, through
+    /// Dev only (honored in debug builds when ARCA_NOTCH_PROOF is set; release builds ignore it): press the control with this id, through
     /// the same call its button makes. The Studio proof runs have no Accessibility permission to click.
     case press(id: String)
 }
