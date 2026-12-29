@@ -60,6 +60,24 @@ it("names the parts without a transcript once per stretch, also with finished no
   expect(await screen.findByText(en.meetingMissingPart.replace("{times}", `5:00${en.rangeSeparator}10:00`))).toBeTruthy();
 });
 
+it.each([undefined, "claude-opus-5-5", "claude-sonnet-5-6", "gpt-6-luna"])(
+  "shows a byline for a substitute notes writer %s", async (writerModel) => {
+    open({ phase: "complete", notes: {
+      title: "Review", tldr: "Synthetic summary.", topics: [], decisions: [], promises: [], writerModel,
+    } });
+    await screen.findByText("Synthetic summary.");
+    if (writerModel === "claude-sonnet-5-6") {
+      expect(screen.getByText("Written by Sonnet 5.6")).toBeTruthy();
+    } else if (writerModel === "gpt-6-luna") {
+      expect(screen.getByText(/Written by GPT-6 Luna/)).toBeTruthy();
+      await userEvent.click(screen.getByRole("button", { name: en.meetingNotesConnectClaude }));
+      expect(takeSettingsSection()).toBe("providers");
+    } else {
+      expect(screen.queryByText(/Written by/)).toBeNull();
+    }
+  },
+);
+
 it("says when a recording holds no speech", async () => {
   open({ phase: "failed", segments: [], error: "no speech recognized" });
   expect(await screen.findByText(en.meetingNoSpeech)).toBeTruthy();

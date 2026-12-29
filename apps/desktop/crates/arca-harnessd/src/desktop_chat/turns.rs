@@ -487,7 +487,7 @@ const TOOLLESS_RPC: &str = "orchestration.toollessTurn";
 
 pub(super) fn require_toolless(binary: &std::path::Path) -> Result<()> {
     let version = std::fs::read_to_string(binary.with_file_name("ARCA_TOOLLESS"));
-    if version.is_ok_and(|v| v.trim() == "2") {
+    if version.is_ok_and(|v| matches!(v.trim(), "2" | "3")) {
         Ok(())
     } else {
         Err(Failure(
@@ -593,6 +593,33 @@ pub(super) async fn checked_subscription<F: Future<Output = Result<()>> + std::m
     run_toolless_rpc(&rpc, text, &model).await
 }
 
+/// First-note regeneration is still stateless and cannot send text via an agent thread.
+#[cfg(target_os = "macos")]
+pub(super) async fn toolless_ranked_note(
+    s: &App,
+    text: &str,
+    mut selection: Selection,
+) -> Result<String> {
+    let _turn = s.admit_turn()?;
+    require_toolless(&s.binary)?;
+    if selection.reasoning.is_some()
+        && !std::fs::read_to_string(s.binary.with_file_name("ARCA_TOOLLESS"))
+            .is_ok_and(|v| v.trim() == "3")
+    {
+        return Err(Failure(
+            "this engine cannot apply the meeting model's reasoning level",
+        ));
+    }
+    selection.toolless = true;
+    let rpc = s.rpc().await?;
+    let (model, _) = choose(&rpc, &selection).await?;
+    let mut request = toolless_request(&model, text);
+    if let Some(effort) = selection.reasoning {
+        request["effort"] = json!(effort);
+    }
+    read_toolless_reply(&rpc, &request).await
+}
+
 async fn run_toolless(rpc: &T3Client, text: &str, selection: &Selection) -> Result<String> {
     let (model, _) = choose(rpc, selection).await?;
     if gateway_provider(rpc, &model).await? {
@@ -602,9 +629,11 @@ async fn run_toolless(rpc: &T3Client, text: &str, selection: &Selection) -> Resu
 }
 
 async fn run_toolless_rpc(rpc: &T3Client, text: &str, model: &Value) -> Result<String> {
-    let reply = rpc
-        .unary(TOOLLESS_RPC, &toolless_request(model, text))
-        .await?;
+    read_toolless_reply(rpc, &toolless_request(model, text)).await
+}
+
+async fn read_toolless_reply(rpc: &T3Client, request: &Value) -> Result<String> {
+    let reply = rpc.unary(TOOLLESS_RPC, request).await?;
     reply["text"]
         .as_str()
         .map(str::trim)
@@ -1211,8 +1240,10 @@ mod toolless_tests {
         let binary = dir.path().join("t3");
         let marker = dir.path().join("ARCA_TOOLLESS");
         assert!(require_toolless(&binary).is_err());
-        std::fs::write(&marker, "3").unwrap();
+        std::fs::write(&marker, "4").unwrap();
         assert!(require_toolless(&binary).is_err());
+        std::fs::write(&marker, "3").unwrap();
+        assert!(require_toolless(&binary).is_ok());
         std::fs::write(&marker, "1").unwrap();
         assert!(require_toolless(&binary).is_err());
         std::fs::write(&marker, "2\n").unwrap();

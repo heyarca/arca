@@ -131,6 +131,12 @@ struct Promise {
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Notes {
+    #[serde(
+        default,
+        rename = "writerModel",
+        skip_serializing_if = "Option::is_none"
+    )]
+    writer_model: Option<String>,
     title: String,
     tldr: String,
     topics: Vec<Topic>,
@@ -494,6 +500,14 @@ impl Meetings {
     }
     #[cfg(test)]
     fn set_model_call(&self, call: impl Fn(String) -> Result<String> + Send + Sync + 'static) {
+        let mut catalog = self.note_catalog.lock().unwrap();
+        if catalog.is_none() {
+            *catalog = Some(json!({"providers": [{
+                "instanceId":"claudeAgent","driver":"claudeAgent","enabled":true,"installed":true,"status":"ready",
+                "auth":{"status":"authenticated","type":"max"},
+                "models":[{"slug":DEFAULT_NOTE_MODEL,"isDefault":true}]
+            }]}));
+        }
         let _ = self.model_call.set(Arc::new(call));
     }
 }
@@ -1301,6 +1315,7 @@ mod tests {
             model: Some("example".into()),
             thread: None,
             notes: Some(Notes {
+                writer_model: None,
                 title: "Review".into(),
                 tldr: "Release this week.".into(),
                 topics: vec![],

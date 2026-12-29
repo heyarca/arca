@@ -531,6 +531,7 @@ fn apply(
     // them here; they would stop this Mac from writing the real ones.
     if fresh || written || m.notes.is_some() {
         let n = m.notes.get_or_insert_with(|| Notes {
+            writer_model: None,
             title: String::new(),
             tldr: String::new(),
             topics: vec![],

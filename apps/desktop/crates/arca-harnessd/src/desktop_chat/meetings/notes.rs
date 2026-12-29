@@ -313,34 +313,84 @@ fn no_answer(e: Failure) -> Unfinished {
     Unfinished::new(NextStep::TryAgain, NOTES_NOT_WRITTEN, log)
 }
 
-/// Every model a connected subscription can write notes with now, in the engine's order, and
-/// whether it is the one its provider prefers.
-fn connected(catalog: &Value) -> Vec<(NoteModel, bool)> {
-    use super::super::picker;
-    let mut found = vec![];
-    for provider in catalog["providers"].as_array().into_iter().flatten() {
-        // Notes run with every tool request declined, so that mode has to exist.
-        if !picker::can_run(provider)
-            || !picker::meeting_subscription(provider)
-            || picker::runtime_mode(provider, Some("approval-required"), None).is_err()
-        {
-            continue;
+#[derive(Clone, Debug)]
+struct Route {
+    model: NoteModel,
+    effort: Option<&'static str>,
+}
+
+impl Route {
+    fn selection(&self) -> Selection {
+        let mut selection = subscription_selection(Some(&self.model));
+        if let Some(effort) = self.effort {
+            selection.reasoning = Some(effort.into());
         }
-        for model in provider["models"].as_array().into_iter().flatten() {
-            if let (Some(id), Some(slug)) =
-                (provider["instanceId"].as_str(), model["slug"].as_str())
-                && !picker::metered_model(model)
-            {
-                let model_choice = NoteModel {
-                    provider: id.to_owned(),
-                    model: slug.to_owned(),
-                    allow_metered: false,
-                };
-                found.push((model_choice, model["isDefault"] == true));
-            }
-        }
+        selection
     }
-    found
+}
+
+fn routes(catalog: &Value, saved: Option<&NoteModel>) -> Vec<Route> {
+    use super::super::picker;
+    const ORDER: [(&str, Option<&str>); 6] = [
+        (DEFAULT_NOTE_MODEL, None),
+        ("claude-sonnet-5-6", None),
+        ("gpt-6.2-sol", None),
+        ("gpt-6.2-sol", Some("low")),
+        ("gpt-6.1-terra", None),
+        ("gpt-6-luna", None),
+    ];
+    let providers = catalog["providers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| {
+            picker::can_run(p)
+                && picker::meeting_subscription(p)
+                && picker::runtime_mode(p, Some("approval-required"), None).is_ok()
+        });
+    let models: Vec<_> = providers
+        .filter_map(|p| Some((p, p["instanceId"].as_str()?)))
+        .flat_map(|(provider, id)| {
+            provider["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|m| !picker::metered_model(m))
+                .filter_map(move |m| {
+                    Some((
+                        provider,
+                        m,
+                        NoteModel {
+                            provider: id.into(),
+                            model: m["slug"].as_str()?.into(),
+                            allow_metered: false,
+                        },
+                    ))
+                })
+        })
+        .collect();
+    let find = |slug, effort| {
+        models.iter().find_map(|(provider, entry, model)| {
+            if model.model != slug || saved.is_some_and(|saved| saved != model) {
+                return None;
+            }
+            let route = Route {
+                model: model.clone(),
+                effort,
+            };
+            if saved.is_none() && route.model.model != DEFAULT_NOTE_MODEL {
+                picker::selection(provider, entry, &route.selection()).ok()?;
+            }
+            Some(route)
+        })
+    };
+    match saved {
+        Some(model) => find(model.model.as_str(), None).into_iter().collect(),
+        None => ORDER
+            .into_iter()
+            .filter_map(|(slug, effort)| find(slug, effort))
+            .collect(),
+    }
 }
 
 /// True while the engine still finds out who is signed in.
@@ -353,41 +403,35 @@ fn checking(catalog: &Value) -> bool {
     })
 }
 
-/// The model to use now. A saved choice is used as it is or not at all. Without one it is
-/// the default model where that is connected, otherwise another subscription's own default.
+/// A saved choice is used as it is. Automatic notes can move to the next available route.
 async fn route<Fut: Future<Output = Result<Value>> + Send>(
     saved: Option<&NoteModel>,
     read_catalog: impl Fn() -> Fut,
-) -> std::result::Result<NoteModel, Unfinished> {
-    // A freshly started engine still checks the sign-ins: 3 seconds as a chat waits, and up
-    // to 10 while it says it is not done, before settling for less than what was wanted.
+) -> std::result::Result<Vec<Route>, Unfinished> {
     const WAIT: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 250 });
     let mut round = 0;
     loop {
         let catalog = read_catalog().await.map_err(no_answer)?;
-        let models = connected(&catalog);
-        let wanted = models.iter().find(|(model, _)| match saved {
-            Some(saved) => model == saved,
-            None => model.model == DEFAULT_NOTE_MODEL,
-        });
-        if let Some((model, _)) = wanted {
-            return Ok(model.clone());
-        }
-        if round >= if checking(&catalog) { 40 } else { 12 } {
-            let other = models.iter().find(|(_, own)| *own).or(models.first());
-            return match (saved, other) {
-                (Some(_), _) => Err(Unfinished::new(
+        let available = routes(&catalog, saved);
+        let preferred = available
+            .first()
+            .is_some_and(|route| saved.is_some() || route.model.model == DEFAULT_NOTE_MODEL);
+        if preferred || round >= if checking(&catalog) { 40 } else { 12 } {
+            if !available.is_empty() {
+                return Ok(available);
+            }
+            return Err(match saved {
+                Some(_) => Unfinished::new(
                     NextStep::ChooseModel,
                     NOTE_MODEL_NOT_READY,
                     "the saved meeting model is not connected",
-                )),
-                (None, Some((model, _))) => Ok(model.clone()),
-                (None, None) => Err(Unfinished::new(
+                ),
+                None => Unfinished::new(
                     NextStep::ConnectAi,
                     NOTES_NEED_AI,
-                    "no AI subscription is connected",
-                )),
-            };
+                    "no supported AI subscription model is connected",
+                ),
+            });
         }
         round += 1;
         tokio::time::sleep(WAIT).await;
@@ -402,12 +446,13 @@ async fn note_catalog(s: &Meetings) -> Result<Value> {
     super::super::catalog(&s.chat.rpc().await?).await
 }
 
-async fn start_thread(s: &Meetings, model: &NoteModel) -> Result<String> {
+async fn start_thread(s: &Meetings, route: &Route) -> Result<String> {
     #[cfg(test)]
     if s.model_call.get().is_some() {
         return Ok("fixture-thread".into());
     }
-    let pick = subscription_selection(Some(model));
+    let model = &route.model;
+    let pick = route.selection();
     let Json(thread) = super::super::create(State(s.chat.clone()), Json(pick)).await?;
     if thread["provider"] != model.provider || thread["model"] != model.model {
         return Err(Failure("the engine started another model"));
@@ -417,13 +462,12 @@ async fn start_thread(s: &Meetings, model: &NoteModel) -> Result<String> {
         .ok_or(Failure("engine did not return a thread"))
 }
 
-async fn write_part(s: &Meetings, thread: &str, text: String, model: &NoteModel) -> Result<Value> {
+async fn write_part(s: &Meetings, thread: &str, text: String, route: &Route) -> Result<Value> {
     #[cfg(test)]
     if let Some(call) = s.model_call.get() {
         return Ok(json!({"markdown": call(text)?}));
     }
-    let selection = subscription_selection(Some(model));
-    super::super::turns::background(&s.chat, thread, text, selection).await
+    super::super::turns::background(&s.chat, thread, text, route.selection()).await
 }
 
 pub(super) async fn generate(
@@ -436,30 +480,102 @@ pub(super) async fn generate(
     if let Some(model) = saved.filter(|m| m.allow_metered) {
         return Ok(generate_metered(s, m, model, context).await?);
     }
-    let model = &route(saved, || note_catalog(s)).await?;
-    let thread = &start_thread(s, model).await.map_err(no_answer)?;
-    m.thread = Some(thread.clone());
-    m.model = Some(model.model.clone());
-    m.provider = Some(model.provider.clone());
-    s.save(m)?;
+    let routes = route(saved, || note_catalog(s)).await?;
     let screens = super::snapshots::prompt_text(s, m.id);
     let event = context.prompt();
     let typed = draft::for_notes(s, m.id);
-    let draft = collect(
-        s,
-        m,
-        (&screens, &event),
-        &typed,
-        128 * 1024,
-        |text, indices| async move {
-            let reply = write_part(s, thread, text, model)
-                .await
-                .map_err(no_answer)?;
-            parse_notes(&reply, indices).map_err(no_answer)
-        },
-    )
+    let (route, (thread, draft)) = try_routes(routes, |route| {
+        let screens = &screens;
+        let event = &event;
+        let typed = &typed;
+        let m = &*m;
+        async move {
+            let thread = start_thread(s, &route).await.map_err(no_answer)?;
+            let draft = collect(
+                s,
+                m,
+                (screens, event),
+                typed,
+                128 * 1024,
+                |text, indices| {
+                    let thread = &thread;
+                    let route = &route;
+                    async move {
+                        let reply = write_part(s, thread, text, route)
+                            .await
+                            .map_err(no_answer)?;
+                        parse_notes(&reply, indices).map_err(no_answer)
+                    }
+                },
+            )
+            .await?;
+            Ok::<_, Unfinished>((thread, draft))
+        }
+    })
     .await?;
-    Ok(keep(s, m, context, draft)?)
+    keep(s, m, context, draft)?;
+    m.thread = Some(thread);
+    m.notes.as_mut().unwrap().writer_model = Some(route.model.model.clone());
+    m.model = Some(route.model.model);
+    m.provider = Some(route.model.provider);
+    Ok(())
+}
+
+async fn try_routes<T, F>(
+    routes: Vec<Route>,
+    mut run: impl FnMut(Route) -> F,
+) -> std::result::Result<(Route, T), Unfinished>
+where
+    F: Future<Output = std::result::Result<T, Unfinished>>,
+{
+    let has_fallback = routes.len() > 1;
+    for (attempt, route) in routes.into_iter().take(2).enumerate() {
+        match run(route.clone()).await {
+            Ok(result) => return Ok((route, result)),
+            Err(error) if attempt == 0 && has_fallback => {
+                eprintln!("Meeting note attempt failed: {}", error.log);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    unreachable!("route returns at least one model")
+}
+
+pub(super) async fn manual_first_draft(
+    s: &MeetingsApp,
+    m: &Meeting,
+    saved: Option<&NoteModel>,
+    typed: &str,
+    max_prompt: usize,
+    max_answer: usize,
+) -> Result<(NoteModel, Draft)> {
+    let routes = route(saved, || note_catalog(s))
+        .await
+        .map_err(|err| Failure(err.reason))?;
+    let (route, draft) = try_routes(routes, |route| async move {
+        collect(s, m, ("", ""), typed, max_prompt, |text, indices| {
+            let route = &route;
+            async move {
+                let reply = if let Some(call) = s.model_call.get() {
+                    call(text)
+                } else {
+                    super::super::turns::toolless_ranked_note(&s.chat, &text, route.selection())
+                        .await
+                }
+                .map_err(no_answer)?;
+                if reply.trim().len() > max_answer {
+                    return Err(no_answer(Failure(
+                        "assistant returned an invalid meeting note",
+                    )));
+                }
+                parse_note_text(&reply, indices).map_err(no_answer)
+            }
+        })
+        .await
+    })
+    .await
+    .map_err(|err| Failure(err.reason))?;
+    Ok((route.model, draft))
 }
 
 async fn generate_metered(
@@ -496,6 +612,7 @@ async fn generate_metered(
     m.thread = None;
     m.provider = Some(model.provider.clone());
     m.model = Some(model.model.clone());
+    m.notes.as_mut().unwrap().writer_model = m.model.clone();
     Ok(())
 }
 
@@ -504,6 +621,7 @@ fn keep(s: &MeetingsApp, m: &mut Meeting, context: &Context, draft: Draft) -> Re
     context.collect(m, draft.participants);
     participants::apply_user_overrides(m, &participants::load_overrides(s, m.id)?);
     let mut notes = draft.notes;
+    notes.writer_model = None;
     if let Some(title) = sync::given_title(m) {
         notes.title = title.to_owned();
     }

@@ -1402,7 +1402,7 @@ fn chatgpt() -> Value {
         "supportedRuntimeModes":["approval-required","full-access"],
         "models":[{"slug":"gpt-metered","name":"GPT · API","isDefault":true},
             {"slug":"gpt-small","name":"GPT small"},
-            {"slug":"gpt-everyday","name":"GPT everyday","isDefault":true}]})
+            {"slug":"gpt-6-luna","name":"GPT everyday","isDefault":true}]})
 }
 fn claude() -> Value {
     json!({"instanceId":"claudeAgent","driver":"claudeAgent","enabled":true,"installed":true,"status":"ready",
@@ -1417,7 +1417,7 @@ fn api_key() -> Value {
 }
 fn signed_out() -> Value {
     json!({"instanceId":"codex","driver":"codex","enabled":true,"installed":true,"status":"ready",
-        "auth":{"status":"unauthenticated"},"models":[{"slug":"gpt-everyday","isDefault":true}]})
+        "auth":{"status":"unauthenticated"},"models":[{"slug":"gpt-6-luna","isDefault":true}]})
 }
 
 /// A recording whose transcript is saved, processed with these providers signed in.
@@ -1446,15 +1446,17 @@ fn outcomes(s: &MeetingsApp) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn someone_with_only_chatgpt_gets_notes_from_its_own_default_model() {
+async fn someone_with_only_chatgpt_gets_notes_from_the_supported_subscription() {
     let dir = tempdir().unwrap();
     let s = service(dir.path());
     let m = finish(&s, json!([api_key(), chatgpt()])).await;
     assert!(m.phase == Phase::Complete, "{:?}", m.error);
     assert_eq!(m.provider.as_deref(), Some("codex"));
     // Not the usage-billed row, though the provider prefers that one too.
-    assert_eq!(m.model.as_deref(), Some("gpt-everyday"));
-    assert_eq!(m.notes.unwrap().title, "Report");
+    assert_eq!(m.model.as_deref(), Some("gpt-6-luna"));
+    let note = m.notes.unwrap();
+    assert_eq!(note.title, "Report");
+    assert_eq!(note.writer_model.as_deref(), Some("gpt-6-luna"));
     // Using what is connected is not a choice the person made.
     assert!(s.note_model().unwrap().is_none());
     assert_eq!(outcomes(&s), ["notes"]);
@@ -1467,6 +1469,86 @@ async fn the_usual_model_wins_wherever_it_is_connected() {
     let m = finish(&s, json!([chatgpt(), claude()])).await;
     assert_eq!(m.provider.as_deref(), Some("claudeAgent"));
     assert_eq!(m.model.as_deref(), Some(DEFAULT_NOTE_MODEL));
+}
+
+#[test]
+fn automatic_routes_rank_connected_models_and_explicit_effort() {
+    let mut codex = chatgpt();
+    codex["models"] = json!([
+        {"slug":"gpt-6-luna","isDefault":true},
+        {"slug":"gpt-6.1-terra","capabilities":{"optionDescriptors":[
+            {"id":"effort","type":"select","options":[{"id":"medium"}]}
+        ]}},
+        {"slug":"gpt-6.2-sol","capabilities":{"optionDescriptors":[
+            {"id":"effort","type":"select","options":[{"id":"low"}]}
+        ]}}
+    ]);
+    let mut anthropic = claude();
+    anthropic["models"] = json!([{"slug":"claude-sonnet-5-6"}]);
+    let catalog = json!({"providers":[codex, api_key(), anthropic]});
+    let choices = routes(&catalog, None);
+    assert_eq!(
+        choices
+            .iter()
+            .map(|r| (r.model.model.as_str(), r.selection().reasoning))
+            .collect::<Vec<_>>(),
+        [
+            ("claude-sonnet-5-6", None),
+            ("gpt-6.2-sol", None),
+            ("gpt-6.2-sol", Some("low".into())),
+            ("gpt-6.1-terra", Some("medium".into())),
+            ("gpt-6-luna", None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_failed_later_part_starts_one_fresh_note_on_the_next_model() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let dir = tempdir().unwrap();
+    let s = service(dir.path());
+    *s.note_catalog.lock().unwrap() = Some(json!({"providers":[claude(), chatgpt()]}));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    s.set_model_call(move |prompt| {
+        let attempt = seen.fetch_add(1, Ordering::SeqCst);
+        if attempt == 1 {
+            return Err(Failure("engine I/O failed"));
+        }
+        if attempt == 2 {
+            assert!(!prompt.contains("Discard this summary"));
+        }
+        let title = if attempt == 0 {
+            "Discard this title"
+        } else {
+            "Report"
+        };
+        let tldr = if attempt == 0 {
+            "Discard this summary"
+        } else {
+            "Synthetic summary."
+        };
+        Ok(json!({"title":title,"tldr":tldr,"topics":[],"decisions":[],"promises":[]}).to_string())
+    });
+    let mut m = fixture(&s);
+    m.notes = None;
+    m.phase = Phase::Writing;
+    m.segments[0].text = "Synthetic first part. ".repeat(3500);
+    let mut second = m.segments[0].clone();
+    second.start_ms = 2_000;
+    second.end_ms = 3_000;
+    second.text = "Synthetic second part. ".repeat(3500);
+    m.segments.push(second);
+    s.save(&m).unwrap();
+    run_job(&s, &mut m, NotesRun::Automatic).await;
+    let saved = s.get(m.id).unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
+    assert_eq!(outcomes(&s), ["notes"]);
+    assert_eq!(saved.model.as_deref(), Some("gpt-6-luna"));
+    let note = saved.notes.unwrap();
+    assert_eq!(note.title, "Report");
+    assert_eq!(note.writer_model.as_deref(), Some("gpt-6-luna"));
 }
 
 #[tokio::test]
@@ -1490,7 +1572,7 @@ async fn a_saved_choice_that_is_unavailable_is_never_replaced() {
         let dir = tempdir().unwrap();
         let s = service(dir.path());
         let path = s.dir.join("note-model.json");
-        let choice = br#"{"provider":"codex","model":"gpt-everyday"}"#;
+        let choice = br#"{"provider":"codex","model":"gpt-6-luna"}"#;
         fs::write(&path, choice).unwrap();
         let m = finish(&s, providers).await;
         assert!(m.phase == Phase::TranscriptReady);
@@ -1532,10 +1614,16 @@ async fn sign_ins_the_engine_still_checks_are_waited_for() {
         };
         async move { Ok(json!({"providers": providers})) }
     };
-    assert_eq!(route(None, read).await.unwrap().model, DEFAULT_NOTE_MODEL);
+    assert_eq!(
+        route(None, read).await.unwrap()[0].model.model,
+        DEFAULT_NOTE_MODEL
+    );
     // One that never answers does not hold the notes back for good.
     let read = || async { Ok(json!({"providers":[starting, chatgpt()]})) };
-    assert_eq!(route(None, read).await.unwrap().model, "gpt-everyday");
+    assert_eq!(
+        route(None, read).await.unwrap()[0].model.model,
+        "gpt-6-luna"
+    );
 }
 
 #[tokio::test]

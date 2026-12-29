@@ -137,6 +137,7 @@ fn save(s: &Meetings, input: Import) -> Result<Imported> {
         model: None,
         thread: None,
         notes: Some(Notes {
+            writer_model: None,
             title: input.title,
             tldr: input.summary,
             topics: input.topics,
