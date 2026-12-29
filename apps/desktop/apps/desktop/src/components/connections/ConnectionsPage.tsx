@@ -122,7 +122,7 @@ function CalendarCard(props: Props & { app: AppId }) {
     : v.reason ? reasons[v.reason] ?? (ko ? "연결하지 못했어요." : "Couldn’t connect.")
     : on ? v.choice?.name || (ko ? "사용 중" : "On")
     : v.state === "off" ? ko ? "채팅과 회의에서 사용 안 함" : "Off for chat and meetings"
-    : v.state === "unchecked" ? card ? ko ? "질문한 날짜의 일정만 확인해요." : "Only the day you ask about." : ko ? "채팅에서 사용 안 함 · 회의 설정 유지" : "Off for chat · Meetings unchanged"
+    : v.state === "unchecked" ? card ? ko ? "질문한 기간의 일정만 확인해요." : "Only the dates you ask about." : ko ? "채팅에서 사용 안 함 · 회의 설정 유지" : "Off for chat · Meetings unchanged"
     : ko ? "설정 확인 중…" : "Checking settings…";
   const button = secondary ? ko ? "이 Mac의 캘린더 사용" : "Use this Mac’s Calendar"
     : v.reason === "refused" && !local ? ko ? "다시 로그인" : "Sign in again"
@@ -150,8 +150,8 @@ function Details() {
   const ko = useLanguage().lang === "ko";
   return <details className="connection-note">
     <summary>{ko ? "Arca가 읽는 정보" : "What Arca reads"}</summary>
-    <p>{ko ? "질문한 날짜의 일정 시간과 제목, 참석자 이름을 이 채팅의 모델에 보내요. 대화에는 남지만 기억에는 저장하지 않아요. 답하지 않은 초대는 시간만 보내요."
-      : "Event times, titles and guest names for the requested day go to this chat’s model. They stay in the chat and aren’t saved to memory. Unanswered invitations show only the time."}</p>
+    <p>{ko ? "질문한 기간의 일정 시간과 제목, 참석자 이름을 이 채팅의 모델에 보내요. 대화에는 남지만 기억에는 저장하지 않아요. 답하지 않은 초대는 시간만 보내요."
+      : "Event times, titles and guest names for the requested dates go to this chat’s model. They stay in the chat and aren’t saved to memory. Unanswered invitations show only the time."}</p>
     <p>{ko ? "Google은 더 넓은 권한을 요청할 수 있어요. Mac은 캘린더 전체 접근 권한이 필요해요. 회의록에는 초대 명단을 참고해요. 여기서 끄면 이 Mac의 채팅과 회의에서 사용을 멈춰요. 계정 권한은 그대로예요."
       : "Google may request broader permissions. macOS requires Full Calendar Access. Meeting notes use invitees. Disconnect stops use in chat and meetings on this Mac. Provider permissions remain."}</p>
   </details>;
@@ -162,8 +162,7 @@ export function ChatConnect(props: Props) {
   </section>;
 }
 export function ConnectionsPage(props: Props) {
-  const { t } = useLanguage();
-  return <div className="connections-page"><h2>{t("settingsUi.connections")}</h2>
+  return <div className="connections-page">
     {[google, mac].map(app => <section className="connection" key={app}><CalendarCard {...props} app={app as AppId} /></section>)}
     <Details />
   </div>;

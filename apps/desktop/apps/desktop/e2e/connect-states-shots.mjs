@@ -57,6 +57,7 @@ try {
     });
     const rows = settings.locator(".connections-page");
     await rows.getByText("alex@example.com").waitFor();
+    if (await settings.locator(".settings-pane h2").count() !== 1) throw new Error("Expected one settings heading");
     await snap("settings-" + lang, settings, null, width);
     await rows.locator("section").first().locator(".text-button").click();
     await snap("confirm-" + lang, settings, ".connections-page", width);

@@ -1028,7 +1028,7 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
                 && let Some((key, _)) = agent_loop::agenda::offer(
                     &s.owner,
                     &id,
-                    &book.notes,
+                    &book,
                     &p,
                     m["id"].as_str().unwrap_or_default(),
                 )

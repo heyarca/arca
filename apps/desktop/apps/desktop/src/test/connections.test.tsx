@@ -28,7 +28,7 @@ describe("calendar in chat", () => {
   it("has one primary action, a secondary Mac link and details about the model and memory", async () => {
     const api = vi.fn<ConnectionsData>(async action => action === "connect" ? on : empty);
     const { container, respond, openMarkdownLink } = renderChat(api);
-    await screen.findByText("Only the day you ask about.");
+    await screen.findByText("Only the dates you ask about.");
     expect(container.querySelectorAll(".connection")).toHaveLength(1);
     expect(container.querySelectorAll(".primary")).toHaveLength(1);
     expect(screen.getByText(/aren’t saved to memory/)).toBeTruthy();
@@ -100,6 +100,7 @@ describe("calendar in chat", () => {
     const { container } = render(<LanguageProvider><ConnectionsPage data={fixtureData({ connections: api })} /></LanguageProvider>);
     await screen.findByText("alex@example.com");
     expect(container.querySelectorAll(".connection")).toHaveLength(2);
+    expect(container.querySelector("h2")).toBeNull();
     fireEvent.click(screen.getAllByRole("button", { name: "Disconnect" })[0]!);
     await click("Turn off for chat and meetings");
     expect(api.mock.calls.at(-1)?.[1].shown).toEqual(on.choice);

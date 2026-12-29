@@ -231,19 +231,6 @@ pub(super) async fn send(
     s.require_visible(&id)?;
     // From here on the person has the word in the main chat: what Arca was about to say waits.
     let main = agent_loop::is_main(&s.state, &id);
-    #[cfg(target_os = "macos")]
-    let question = if main
-        && !input.from_arca
-        && input.attachments.is_empty()
-        && input.dispatch_mode == DispatchMode::StartImmediately
-    {
-        agent_loop::agenda::requested(&s, &input.text)
-    } else {
-        None
-    };
-    #[cfg(not(target_os = "macos"))]
-    let question = None;
-    let protected = question.is_some() || resume;
     let person = main.then(|| agent_loop::person_turn(&s.briefing));
     chat_sync::prepare_continuation(&s, &id, input.selection.as_ref()).await?;
     let follow_up = input.dispatch_mode != DispatchMode::StartImmediately;
@@ -252,6 +239,20 @@ pub(super) async fn send(
     if (follow_up || from_phone || resume) && stored(&s.detail(&id).await?, &input.message_id) {
         return Ok((StatusCode::ACCEPTED, Json(Value::Null)).into_response());
     }
+    #[cfg(target_os = "macos")]
+    let question = if main
+        && !resume
+        && !input.from_arca
+        && input.attachments.is_empty()
+        && input.dispatch_mode == DispatchMode::StartImmediately
+    {
+        agent_loop::agenda::requested(&s, &id, input.selection.as_ref(), &input.text).await
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "macos"))]
+    let question = None;
+    let protected = matches!(question, Some(Ok(_))) || resume;
     let desktop_alert = !input.selection.as_ref().is_some_and(|s| s.talk_turn);
     let text = input.text.clone();
     if main {
@@ -371,7 +372,7 @@ async fn dispatch(
     s: &App,
     id: &str,
     input: Send,
-    _question: Option<(i64, i64, String)>,
+    _question: Option<Result<(i64, i64, String)>>,
 ) -> Result<(T3Client, ThreadStream, String)> {
     if (input.text.trim().is_empty() && input.attachments.is_empty())
         || input.text.len() > 128 * 1024
@@ -470,8 +471,9 @@ async fn dispatch(
     // Notes from other threads (and, in the main chat, everything it knows) ride in front of the text.
     let (text, carried) = super::captain::with_context(s, id, &input.text, p).await;
     #[cfg(target_os = "macos")]
-    let text = {
+    let (text, receipt) = {
         let mut text = text;
+        let receipt = main && matches!(_question, Some(Ok(_)));
         let window = if mid.starts_with("acace001-") {
             if !main
                 || !immediate
@@ -482,13 +484,23 @@ async fn dispatch(
                 return Err(Failure("connection question changed"));
             }
             Some(
-                agent_loop::agenda::original(&s.owner, id, &captain::load(&s.state).notes, p, &mid)
+                agent_loop::agenda::original(&s.owner, id, &captain::load(&s.state), p, &mid)
                     .ok_or(Failure("connection question changed"))?,
             )
         } else {
-            _question
+            match _question {
+                Some(Ok(w)) => Some(w),
+                Some(Err(_)) => {
+                    agent_loop::agenda::unchecked(&mut text);
+                    None
+                }
+                None => None,
+            }
         };
         if let Some(w) = window {
+            if !main {
+                return Err(Failure("connection question changed"));
+            }
             let choices = meetings::calendars::choices(s);
             agent_loop::agenda::attach(s, w.clone(), &mut text).await?;
             if mid.starts_with("acace001-") {
@@ -497,7 +509,7 @@ async fn dispatch(
                     || agent_loop::agenda::original(
                         &s.owner,
                         id,
-                        &captain::load(&s.state).notes,
+                        &captain::load(&s.state),
                         &latest,
                         &mid,
                     ) != Some(w)
@@ -509,7 +521,7 @@ async fn dispatch(
                 return Err(Failure("disconnected while working"));
             }
         }
-        text
+        (text, receipt)
     };
     let mut command = json!({"type":"message.dispatch","commandId":format!("send-{mid}"),"messageId":mid,"threadId":id,"text":text,"modelSelection":selection,"attachments":input.attachments,"dispatchMode":dispatch_mode,"createdBy":"user","creationSource":"web"});
     if input.from_arca {
@@ -538,6 +550,16 @@ async fn dispatch(
         result?
     }
     rpc.unary("orchestration.dispatchCommand", &command).await?;
+    #[cfg(target_os = "macos")]
+    if receipt {
+        captain::edit(&s.state, |book| {
+            book.calendar_questions
+                .push(agent_loop::agenda::receipt(id, &mid, &text));
+            if book.calendar_questions.len() > 256 {
+                book.calendar_questions.remove(0);
+            }
+        });
+    }
     super::captain::mark_delivered(s, &carried, &mid);
     eprintln!(
         "Arca chat dispatched via {}",
@@ -677,6 +699,16 @@ async fn run_toolless(rpc: &T3Client, text: &str, selection: &Selection) -> Resu
         return gateway_toolless(&model, text).await;
     }
     run_toolless_rpc(rpc, text, &model).await
+}
+
+#[cfg(target_os = "macos")]
+pub(super) async fn classify_calendar(s: &App, provider: &str, text: &str) -> Result<String> {
+    require_toolless(&s.binary)?;
+    let rpc = s.rpc().await?;
+    let providers = catalog(&rpc).await?;
+    let model = agent_loop::agenda::classifier(&providers, provider)
+        .ok_or(Failure("no subscription classifier"))?;
+    run_toolless_rpc(&rpc, text, &json!({"instanceId":provider,"model":model})).await
 }
 
 async fn run_toolless_rpc(rpc: &T3Client, text: &str, model: &Value) -> Result<String> {
