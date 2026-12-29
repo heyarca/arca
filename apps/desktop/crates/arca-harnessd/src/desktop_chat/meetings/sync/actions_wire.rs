@@ -446,6 +446,9 @@ pub(super) fn effective(m: &Meeting, items: Vec<Value>) -> Vec<Promise> {
             Some(Promise {
                 who,
                 what,
+                due_segment: original
+                    .filter(|p| p.due == due)
+                    .and_then(|p| p.due_segment),
                 due,
                 segment,
                 receipt: id(&item)

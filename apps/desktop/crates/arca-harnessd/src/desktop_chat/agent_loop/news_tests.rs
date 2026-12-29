@@ -607,6 +607,91 @@ async fn a_date_long_past_is_asked_about_once_and_ancient_promises_stay_quiet() 
 }
 
 #[tokio::test]
+async fn local_promises_return_with_cloud_memory_off_after_missed_deadlines() {
+    let f = Fixture::new(json!([codex()]));
+    let cloud = super::super::super::cloud_memory::router(&f.s).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, cloud).await.unwrap() });
+    let status: Value = reqwest::get(format!("http://{address}/v3/memory/cloud"))
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    server.abort();
+    assert_eq!(status["on"], false);
+
+    let me = &f.s.memory.owner;
+    let ari = person(&f, "Ari Finch");
+    let invited = person(&f, "Max Reed");
+    let old = NOW - 21 * DAY;
+    owed(
+        &f,
+        me,
+        &ari,
+        "send diagrams",
+        old,
+        Some(NOW - 8 * DAY),
+        chat("Planning"),
+    );
+    owed(
+        &f,
+        &ari,
+        me,
+        "send figures",
+        old,
+        Some(NOW - 10 * DAY),
+        chat("Planning"),
+    );
+    owed(
+        &f,
+        &ari,
+        me,
+        "send agenda",
+        old + DAY,
+        None,
+        chat("Planning"),
+    );
+
+    let morning = morning_at(&f, NOW).await;
+    assert_eq!(
+        actions(&morning.data[0], "waitingFor"),
+        ["send figures", "send agenda"]
+    );
+    assert_eq!(actions(&morning.data[0], "maybeDone"), ["send diagrams"]);
+    note_told(&f, &morning, "morning message", NOW);
+    assert!(morning_at(&f, NOW + 1).await.data.is_empty());
+
+    owed(
+        &f,
+        me,
+        &invited,
+        "send invitee a draft",
+        NOW - DAY,
+        None,
+        chat("Planning"),
+    );
+    let id = f.recording(
+        "Next call",
+        json!({
+            "participants": [
+                {"name":"Ari Finch","personId":ari},
+                {"name":"Max Reed","personId":invited,"source":"calendar","confirmed":false}
+            ]
+        }),
+    );
+    super::super::recording_finished(&f.s, id.parse().unwrap(), "notes");
+    let news = evidence(&f, &[f.event(&format!("recording:{id}:notes"))], NOW).await;
+    assert_eq!(
+        actions(&news.data[0], "stillOpenWithThem"),
+        ["send figures", "send diagrams", "send agenda"]
+    );
+}
+
+#[tokio::test]
 async fn a_new_history_commit_or_meeting_restarts_the_clock_and_deadlines_still_work() {
     let f = Fixture::new(json!([codex()]));
     f.main("codex").await;

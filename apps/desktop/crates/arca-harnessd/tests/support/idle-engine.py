@@ -10,6 +10,7 @@ from pathlib import Path
 import struct
 import sys
 from threading import Event
+from time import sleep
 from urllib.parse import parse_qs, urlsplit
 
 bootstrap = json.loads(sys.stdin.readline())
@@ -20,7 +21,11 @@ thread = "a" * 64
 def stall(phase):
     if (profile / ("stall-" + phase)).exists():
         (profile / ("waiting-" + phase)).write_text(str(os.getpid()))
-        Event().wait()
+        if phase == "readiness":
+            while (profile / "stall-readiness").exists():
+                sleep(0.01)
+        else:
+            Event().wait()
 
 
 class Handler(BaseHTTPRequestHandler):

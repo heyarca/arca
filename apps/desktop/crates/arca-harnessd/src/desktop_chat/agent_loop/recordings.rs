@@ -119,6 +119,8 @@ impl Recording {
             actions,
             participants: list(&v["participants"])
                 .iter()
+                // A calendar invitation by itself is not proof that someone attended.
+                .filter(|p| p["source"] != "calendar" || p["confirmed"] == true)
                 .map(|p| (p["personId"].as_str().map(str::to_owned), text(&p["name"])))
                 .collect(),
             said: list(&v["segments"])

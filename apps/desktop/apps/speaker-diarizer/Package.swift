@@ -9,8 +9,11 @@ let package = Package(
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.3", traits: ["Diarizer"]),
     ],
     targets: [
+        .target(name: "SpeakerTurns"),
         .executableTarget(name: "ArcaSpeakerDiarizer", dependencies: [
+            "SpeakerTurns",
             .product(name: "FluidAudio", package: "FluidAudio"),
         ]),
+        .testTarget(name: "ArcaSpeakerDiarizerTests", dependencies: ["SpeakerTurns"]),
     ]
 )

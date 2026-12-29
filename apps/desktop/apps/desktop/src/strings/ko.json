@@ -520,6 +520,7 @@
   "attachNeedsAi": "AI를 먼저 연결한 다음 첨부 파일을 보내 주세요.",
   "modelPicker": "모델",
   "chatPickBilling": "구독을 연결하거나 사용량 과금 모델을 직접 고른 뒤 보내세요.",
+  "chatEngineStarting": "채팅 엔진을 켜는 중입니다.",
   "modelPickerNone": "모델 없음",
   "modelPickerEmpty": "이 Mac에 로그인된 제공자가 없어요",
   "modelPickerEmptyDetail": "이 Mac에서 Claude Code, Codex 같은 에이전트 CLI에 로그인하면 여기에 모델이 보여요.",
@@ -2107,5 +2108,12 @@
   "calendarDraftConflict": "이 항목에 답을 기다리는 이전 일정이 있어요. 창을 닫았다가 다시 열어 그 일정을 먼저 확인해 주세요.",
   "calendarDraftReleased": "저장된 일정이 없어요. 내용을 고쳐 다시 추가할 수 있어요.",
   "calendarDraftRelease": "캘린더에 없어요",
-  "calendarDraftRecheck": "다시 확인"
+  "calendarDraftRecheck": "다시 확인",
+  "liveInvited": "초대된 사람",
+  "liveInvitedWho": "이름 알려주기",
+  "liveInvitedName": "{person} 이름 알려주기",
+  "liveInvitedRename": "{person} 이름 바꾸기",
+  "liveInvitedPrompt": "{email}의 이름을 알려주세요. 다음 회의부터 이 이름으로 보여요.",
+  "liveInvitedFailed": "이름을 저장하지 못했어요. 다시 시도해 주세요.",
+  "liveInvitedConnect": "캘린더를 연결하면 회의 제목과 초대된 사람이 여기에 보여요."
 }

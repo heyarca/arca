@@ -413,7 +413,7 @@ struct ConnectorsView: View {
 }
 
 enum ConnectorPalette {
-    static let ember = Color(red: 1.0, green: 0.478, blue: 0.102)
+    static let ember = ArcaTheme.ember
     static let green = Color(red: 0.32, green: 0.86, blue: 0.45)
 }
 

@@ -16,6 +16,8 @@ extraResources:
     to: release-build.json
   - from: resources/whisper
     to: whisper
+  - from: resources/LICENSE-sonora
+    to: harnessd/LICENSE-sonora
   - from: resources/harnessd
     to: harnessd
     filter:

@@ -236,7 +236,7 @@ mod tests {
             assert!(prompt.contains("2026-12-18"), "{prompt}");
             assert!(!prompt.contains("2026-12-04"), "{prompt}");
         }
-        let Json(text) = recording_tools::text(State(s.clone()), AxumPath(m.id))
+        let Json(text) = recording_tools::text(State(s.clone()), AxumPath(m.id), None)
             .await
             .unwrap();
         assert_eq!(text["notes"]["promises"][0]["due"], "2026-12-18");
@@ -248,7 +248,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let Json(text) = recording_tools::text(State(s.clone()), AxumPath(m.id))
+        let Json(text) = recording_tools::text(State(s.clone()), AxumPath(m.id), None)
             .await
             .unwrap();
         assert!(text["notes"]["promises"][0]["due"].is_null());

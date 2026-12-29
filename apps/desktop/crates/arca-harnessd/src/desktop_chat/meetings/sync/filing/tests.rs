@@ -552,7 +552,7 @@ async fn phone_answers_survive_resync_restart_and_yield_to_reassignment() {
     let (s, dir) = mac().await;
     let wire = put(&s, &recording(0, &items())).await;
     let id = Uuid::parse_str(wire["uid"].as_str().unwrap()).unwrap();
-    let view = detail(State(s.clone()), Path(id)).await.unwrap().0;
+    let view = detail(State(s.clone()), Path(id), None).await.unwrap().0;
     let questions = view["ownership"].as_array().unwrap();
     assert_eq!(questions.len(), 2);
     for (i, choice) in ["mine", "notTodo"].iter().enumerate() {

@@ -370,8 +370,8 @@ export function CoreEgg({ size = 160, cracking = false }: { size?: number; crack
           <stop offset="1" stopColor="#150c07" />
         </linearGradient>
         <radialGradient id={`eggGlow${uid}`} cx="0.5" cy="0.5" r="0.5">
-          <stop offset="0" stopColor="#ff7a1a" stopOpacity="0.45" />
-          <stop offset="1" stopColor="#ff7a1a" stopOpacity="0" />
+          <stop offset="0" stopColor="#ff6000" stopOpacity="0.45" />
+          <stop offset="1" stopColor="#ff6000" stopOpacity="0" />
         </radialGradient>
       </defs>
       <ellipse cx="80" cy="96" rx="76" ry="80" fill={`url(#eggGlow${uid})`} />
@@ -381,7 +381,7 @@ export function CoreEgg({ size = 160, cracking = false }: { size?: number; crack
         stroke="#7a4a2a"
         strokeWidth="2.5"
       />
-      <circle className="egg-light" cx="80" cy="92" r="10" fill="#ff7a1a" />
+      <circle className="egg-light" cx="80" cy="92" r="10" fill="#ff6000" />
       {cracking && (
         <g stroke="#ff9a3c" strokeWidth="2.4" strokeLinecap="round" fill="none" className="egg-cracks">
           <path d="M62 58 L74 74 L64 90" />

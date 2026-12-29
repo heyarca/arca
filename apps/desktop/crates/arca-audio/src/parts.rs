@@ -48,14 +48,25 @@ impl SessionDir {
         })
     }
 
+    /// When the capture sources started. Known before any sound has been saved.
+    pub fn capture_started(&self) -> io::Result<Option<i64>> {
+        Ok(self.capture_time()?.map(|timing| timing.start))
+    }
+
+    fn capture_time(&self) -> io::Result<Option<CaptureTime>> {
+        let Some(file) = session_fs::open_file(&self.root, CAPTURE_TIME, false)? else {
+            return Ok(None);
+        };
+        Ok(Some(serde_json::from_reader(file.take(1024))?))
+    }
+
     /// Track files are append-only during capture. An empty part after resume
     /// contributes no end time, and a paused part's PCM mtime stays unchanged.
     /// Freeze before orphan repair, which can otherwise change track mtimes.
     pub fn recording_window(&self, freeze: bool) -> io::Result<Option<RecordingWindow>> {
-        let Some(file) = session_fs::open_file(&self.root, CAPTURE_TIME, false)? else {
+        let Some(mut timing) = self.capture_time()? else {
             return Ok(None);
         };
-        let mut timing: CaptureTime = serde_json::from_reader(file.take(1024))?;
         let end = if timing.frozen {
             timing.frozen_end
         } else {
@@ -147,7 +158,7 @@ pub fn label_utterance<T>(
         })
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PartFile {
     pub part: usize,
     pub channel: Channel,
@@ -162,6 +173,12 @@ pub struct RecordingArtifacts {
 }
 
 impl RecordingArtifacts {
+    /// Read-only snapshot for live captions. A partial write can be retried
+    /// on the next poll. Never repair or finalize a recording in progress.
+    pub fn open_growing(directory: &Path) -> io::Result<Self> {
+        PartStore(SessionDir::open(directory, false)?).scan(false, |_, _| Ok(()))
+    }
+
     pub fn open_finished(directory: &Path) -> io::Result<Self> {
         let store = PartStore(SessionDir::open(directory, false)?);
         if !store.is_finished()? {
@@ -173,6 +190,22 @@ impl RecordingArtifacts {
         let artifacts = store.scan(false, |_, _| Ok(()))?;
         artifacts.require_audio()?;
         Ok(artifacts)
+    }
+
+    /// Sample offsets on the playback clock. Round to milliseconds only
+    /// after accumulating complete parts to avoid drift across short pauses.
+    pub fn timeline(&self) -> impl Iterator<Item = (u64, &[PartFile])> {
+        self.files
+            .chunk_by(|a, b| a.part == b.part)
+            .scan(0u64, |cursor, part| {
+                let start = *cursor;
+                *cursor += part
+                    .iter()
+                    .map(|file| file.frames)
+                    .max()
+                    .unwrap_or_default();
+                Some((start, part))
+            })
     }
 
     pub fn duration(&self, channel: Channel) -> Duration {
@@ -595,7 +628,7 @@ fn is_canonical_uuid(name: &str) -> bool {
         })
 }
 
-fn is_part_dir(name: &str) -> bool {
+pub(crate) fn is_part_dir(name: &str) -> bool {
     name.strip_prefix(PART_PREFIX)
         .and_then(|index| index.parse::<usize>().ok())
         .is_some_and(|index| index > 0 && name == format!("{PART_PREFIX}{index}"))

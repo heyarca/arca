@@ -12,7 +12,7 @@
   position: fixed; inset: 0; z-index: 0;
   background:
     radial-gradient(circle at 50% 28%, rgba(220,80,0,.22), transparent 55%),
-    radial-gradient(circle at 82% 8%,  rgba(255,122,26,.14), transparent 30%),
+    radial-gradient(circle at 82% 8%,  rgba(255,96,0,.14), transparent 30%),
     radial-gradient(circle at 14% 92%, rgba(180,60,0,.10),   transparent 30%),
     #050201;
 }
