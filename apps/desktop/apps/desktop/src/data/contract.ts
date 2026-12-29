@@ -423,6 +423,8 @@ export interface DesktopData {
   memorySequence?(): Promise<number>;
   memoryIndex?(): Promise<MemoryIndex>;
   memoryEntity?(id: string): Promise<MemoryPage>;
+  personIdentity?: import("./memory").MemoryData["personIdentity"];
+  reviewPerson?: import("./memory").MemoryData["reviewPerson"];
   memorySearch?(query: string): Promise<{ claims: MemoryClaim[] }>;
   memoryWritings?(): Promise<{ writings: MemoryClaim[]; highlights?: MemoryClaim[] }>;
   /** Forgets one saved writing by revoking its highlight evidence event; a stale revision fails. */

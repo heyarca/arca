@@ -66,6 +66,9 @@ mod gestures;
 mod memory;
 mod model;
 mod notes;
+mod person_merges;
+mod person_reviews;
+
 mod promises;
 mod reviews;
 mod schema;
@@ -92,3 +95,7 @@ pub use model::{
 pub use notes::{NOTE_MAX_BYTES, Note, note_search_text, note_title};
 pub use reviews::ReviewCandidate;
 pub use store::{BrainStore, ChangeSubscription};
+
+pub use entities::person_name_key;
+
+pub use person_reviews::given_name;

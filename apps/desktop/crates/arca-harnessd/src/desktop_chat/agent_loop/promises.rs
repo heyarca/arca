@@ -3,7 +3,6 @@ use super::super::brain::Memory;
 use super::super::briefing::{records, records::Commitment, store::Store};
 use super::context::due;
 use super::news::{DAY, News};
-use super::owner::normalize;
 use super::recordings::{Recording, when};
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
@@ -36,30 +35,27 @@ impl Signals {
         let Ok(people) = memory.store.list_people() else {
             return signals;
         };
-        let mut unique = HashMap::new();
         for person in people {
-            unique
-                .entry(normalize(&person.display_name))
-                .and_modify(|id| *id = None)
-                .or_insert_with(|| Some(person.id.clone()));
             signals.people.insert(person.id, person.display_name);
         }
         let owner = |name: &str| records::mine(name, names) == Some(true);
+        let mut emails = HashMap::new();
         for r in rows {
-            for (id, name) in r.participants.iter().filter(|(_, name)| !owner(name)) {
-                let canonical = id
+            for participant in r.participants.iter().filter(|p| !owner(&p.name)) {
+                let Some(id) = emails
+                    .entry(&participant.email)
+                    .or_insert_with(|| {
+                        memory
+                            .store
+                            .person_id_by_email(&participant.email)
+                            .ok()
+                            .flatten()
+                    })
                     .as_ref()
-                    .filter(|id| !signals.people.contains_key(*id))
-                    .and_then(|id| memory.store.canonical_id(id).ok());
-                let Some(id) = canonical
-                    .as_ref()
-                    .or(id.as_ref())
-                    .filter(|id| signals.people.contains_key(*id))
-                    .or_else(|| unique.get(&normalize(name)).and_then(Option::as_ref))
                 else {
                     continue;
                 };
-                if *id == memory.owner || owner(&signals.people[id]) {
+                if *id == memory.owner || !signals.people.get(id).is_some_and(|name| !owner(name)) {
                     continue;
                 }
                 signals

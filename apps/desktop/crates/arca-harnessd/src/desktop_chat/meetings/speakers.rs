@@ -420,23 +420,6 @@ fn resolved(m: &Meeting, keys: &[String], annotations: &Annotations) -> Vec<Spea
         .collect()
 }
 
-/// Only explicit edits that still apply to a turn in this transcript.
-pub(in crate::desktop_chat) fn confirmed_names(meeting: &Value, path: &FsPath) -> Vec<String> {
-    let Ok(annotations) = read::<Annotations>(path) else {
-        return vec![];
-    };
-    let Ok(m) = Meeting::deserialize(meeting) else {
-        return vec![];
-    };
-    resolved(&m, &keys(&m), &annotations)
-        .into_iter()
-        .filter(|speaker| speaker.edited)
-        .filter_map(|speaker| speaker.name)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
-}
-
 fn editable(m: &Meeting) -> bool {
     !m.segments.is_empty()
         && matches!(

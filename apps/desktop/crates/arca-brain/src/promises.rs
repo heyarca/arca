@@ -221,7 +221,7 @@ impl BrainStore {
     pub fn add_promise(
         &self,
         commit: &Commit,
-        input: NewPromise,
+        mut input: NewPromise,
         snooze_until: Option<i64>,
     ) -> Result<WriteOutcome<Promise>, BrainError> {
         if input.commitment_key.trim().is_empty() {
@@ -260,6 +260,8 @@ impl BrainStore {
         );
         let source_span_json = serde_json::to_string(&input.source_span)?;
         self.with_tx(|tx, context| {
+            input.promisor_id = crate::entities::resolve_redirect_tx(tx, &input.promisor_id)?;
+            input.beneficiary_id = crate::entities::resolve_redirect_tx(tx, &input.beneficiary_id)?;
             if fetch_entity_tx(tx, &input.promisor_id)?.is_none() {
                 return Err(BrainError::NotFound(format!(
                     "entity {}",
@@ -291,6 +293,11 @@ impl BrainStore {
                 let promise = fetch_promise_tx(tx, &id)?
                     .ok_or_else(|| BrainError::Internal("promise row is missing".to_string()))?;
                 return Ok(WriteOutcome::existing(promise));
+            }
+            if input.promisor_id == input.beneficiary_id {
+                return Err(BrainError::Invalid(
+                    "a promise cannot have the same promisor and beneficiary".into(),
+                ));
             }
             let receipt = self.record_commit_tx(tx, context, commit)?;
             if receipt.replayed {
@@ -672,7 +679,12 @@ impl BrainStore {
     /// otherwise the promises where the entity is promisor or beneficiary.
     /// Open rows come first, then snoozed, then closed ones.
     pub fn list_promises(&self, entity_id: Option<&str>) -> Result<Vec<Promise>, BrainError> {
-        self.with_tx(|tx, _| list_promises_tx(tx, entity_id))
+        self.with_tx(|tx, _| {
+            let canonical = entity_id
+                .map(|id| crate::entities::resolve_redirect_tx(tx, id))
+                .transpose()?;
+            list_promises_tx(tx, canonical.as_deref())
+        })
     }
 
     /// Read selected promise heads and whether they ever had a deadline, in

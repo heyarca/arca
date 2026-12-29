@@ -359,14 +359,10 @@ impl BrainStore {
                         "SELECT {ENTITY_COLUMNS} FROM entity_fts
                          JOIN entities ON entities.id = entity_fts.entity_id
                          WHERE entity_fts MATCH ?1
-                         ORDER BY bm25(entity_fts), entities.display_name, entities.id
-                         LIMIT ?2"
+                         ORDER BY bm25(entity_fts), entities.display_name, entities.id"
                     ))
                     .map_err(BrainError::from)?
-                    .query_map(
-                        params![fts_query.clone(), SEARCH_LIMIT as i64],
-                        entity_from_row,
-                    )
+                    .query_map(params![fts_query.clone()], entity_from_row)
                     .map_err(BrainError::from)?
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(BrainError::from)?;
@@ -388,13 +384,16 @@ impl BrainStore {
                     .map_err(BrainError::from)?
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(BrainError::from)?;
-                Ok(SearchResults { entities, claims })
+                Ok(SearchResults {
+                    entities: canonical_hits(tx, entities)?,
+                    claims,
+                })
             } else {
                 let pattern = like_prefix(query);
                 let now = now_ms();
                 let entities: Vec<Entity> = tx
                     .prepare(
-                        "SELECT entities.id AS id, entities.kind AS kind, \
+                        "SELECT DISTINCT entities.id AS id, entities.kind AS kind, \
                          entities.display_name AS display_name, entities.created_seq AS created_seq
                          FROM entities
                          LEFT JOIN entity_aliases
@@ -403,15 +402,10 @@ impl BrainStore {
                           AND (entity_aliases.valid_to IS NULL OR entity_aliases.valid_to > ?2)
                          WHERE (entities.display_name LIKE ?1 ESCAPE '\\'
                                 OR entity_aliases.entity_id IS NOT NULL)
-                           AND NOT EXISTS (
-                             SELECT 1 FROM entity_redirects r
-                             WHERE r.from_id = entities.id AND r.recorded_to IS NULL
-                           )
-                         ORDER BY entities.display_name, entities.id
-                         LIMIT ?3",
+                         ORDER BY entities.display_name, entities.id",
                     )
                     .map_err(BrainError::from)?
-                    .query_map(params![pattern, now, SEARCH_LIMIT as i64], entity_from_row)
+                    .query_map(params![pattern, now], entity_from_row)
                     .map_err(BrainError::from)?
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(BrainError::from)?;
@@ -450,8 +444,33 @@ impl BrainStore {
                 } else {
                     Vec::new()
                 };
-                Ok(SearchResults { entities, claims })
+                Ok(SearchResults {
+                    entities: canonical_hits(tx, entities)?,
+                    claims,
+                })
             }
         })
     }
+}
+
+fn canonical_hits(
+    tx: &rusqlite::Transaction<'_>,
+    entities: Vec<Entity>,
+) -> Result<Vec<Entity>, BrainError> {
+    let mut seen = std::collections::HashSet::new();
+    let mut hits = Vec::new();
+    for entity in entities {
+        let id = crate::entities::resolve_redirect_tx(tx, &entity.id)?;
+        if seen.insert(id.clone()) {
+            if id == entity.id {
+                hits.push(entity);
+            } else if let Some(target) = crate::entities::fetch_entity_tx(tx, &id)? {
+                hits.push(target);
+            }
+            if hits.len() == SEARCH_LIMIT {
+                break;
+            }
+        }
+    }
+    Ok(hits)
 }

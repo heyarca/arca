@@ -228,6 +228,8 @@ impl BrainStore {
         }
         // Tables added after schema v3 that need no migration: created when missing.
         conn.execute_batch(crate::notes::NOTES_TABLE)?;
+        conn.execute_batch(crate::person_merges::SCHEMA_V1)?;
+        conn.execute_batch(crate::person_merges::LINK_SCHEMA_V1)?;
         Ok(BrainStore {
             conn: Mutex::new(conn),
             subscribers: Mutex::new(Vec::new()),
@@ -391,11 +393,14 @@ impl BrainStore {
         Ok(version)
     }
 
-    /// Fetch one entity by id, following no redirects.
+    /// Fetch one entity by id, following open redirects.
     pub fn get_entity(&self, entity_id: &str) -> Result<Entity, BrainError> {
         self.with_tx(|tx, _| {
-            crate::entities::fetch_entity_tx(tx, entity_id)?
-                .ok_or_else(|| BrainError::NotFound(format!("entity {entity_id}")))
+            crate::entities::fetch_entity_tx(
+                tx,
+                &crate::entities::resolve_redirect_tx(tx, entity_id)?,
+            )?
+            .ok_or_else(|| BrainError::NotFound(format!("entity {entity_id}")))
         })
     }
 }

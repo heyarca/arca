@@ -157,7 +157,13 @@ fn a_missing_diarizer_never_turns_invented_names_into_people() {
     m.notes = Some(draft.notes);
     persist(&s, &mut m).unwrap();
     persist(&s, &mut m).unwrap();
-    assert!(directory(&s).unwrap().is_empty());
+    assert!(
+        s.brain()
+            .list_people()
+            .unwrap()
+            .iter()
+            .all(|person| person.id == s.chat.memory.owner)
+    );
     let saved = s.brain().list_promises(None).unwrap();
     assert_eq!(saved.len(), 1);
     assert_ne!(saved[0].promisor_id, s.chat.memory.owner);
@@ -486,7 +492,13 @@ fn an_anonymous_promise_stays_in_the_note_without_creating_a_person() {
     p.beneficiary = None;
     persist(&s, &mut m).unwrap();
     persist(&s, &mut m).unwrap();
-    assert!(directory(&s).unwrap().is_empty());
+    assert!(
+        s.brain()
+            .list_people()
+            .unwrap()
+            .iter()
+            .all(|person| person.id == s.chat.memory.owner)
+    );
     assert!(s.brain().list_promises(None).unwrap().is_empty());
     let item = &m.notes.unwrap().promises[0];
     assert!(item.receipt.is_none());

@@ -63,7 +63,7 @@ impl BrainStore {
     /// same signal from the same event returns the stored row. Replies carry
     /// the replied-to event and the observed latency; give/take rows carry a
     /// weight of 1 to 3; direct contacts carry neither.
-    pub fn add_signal(&self, input: SignalInput) -> Result<WriteOutcome<Signal>, BrainError> {
+    pub fn add_signal(&self, mut input: SignalInput) -> Result<WriteOutcome<Signal>, BrainError> {
         if input.viewer_id == input.person_id {
             return Err(BrainError::Invalid(
                 "a signal cannot pair an entity with itself".to_string(),
@@ -112,6 +112,13 @@ impl BrainStore {
             }
         }
         self.with_tx(|tx, context| {
+            input.viewer_id = crate::entities::resolve_redirect_tx(tx, &input.viewer_id)?;
+            input.person_id = crate::entities::resolve_redirect_tx(tx, &input.person_id)?;
+            if input.viewer_id == input.person_id {
+                return Err(BrainError::Invalid(
+                    "a signal cannot pair an entity with itself".into(),
+                ));
+            }
             if fetch_entity_tx(tx, &input.viewer_id)?.is_none() {
                 return Err(BrainError::NotFound(format!("entity {}", input.viewer_id)));
             }
@@ -188,6 +195,8 @@ impl BrainStore {
     ) -> Result<RelationshipTemperature, BrainError> {
         let window_start = now_ms.saturating_sub(TEMPERATURE_WINDOW_DAYS * DAY_MS);
         self.with_tx(|tx, _| {
+            let viewer_id = crate::entities::resolve_redirect_tx(tx, viewer_id)?;
+            let person_id = crate::entities::resolve_redirect_tx(tx, person_id)?;
             let rows = tx
                 .prepare(
                     "SELECT kind, weight, occurred_at FROM relationship_signals
@@ -256,6 +265,8 @@ impl BrainStore {
     ) -> Result<ContactHeat, BrainError> {
         let window_start = now_ms.saturating_sub(CONTACT_WINDOW_DAYS * DAY_MS);
         self.with_tx(|tx, _| {
+            let viewer_id = crate::entities::resolve_redirect_tx(tx, viewer_id)?;
+            let person_id = crate::entities::resolve_redirect_tx(tx, person_id)?;
             let occurred: Vec<i64> = tx
                 .prepare(
                     "SELECT occurred_at FROM relationship_signals

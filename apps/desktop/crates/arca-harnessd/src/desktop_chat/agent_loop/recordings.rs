@@ -29,10 +29,15 @@ pub(in crate::desktop_chat) struct Recording {
     pub tldr: String,
     pub decisions: Vec<String>,
     pub actions: Vec<Action>,
-    /// Saved roster and explicitly named speakers, never mentions in the text.
-    pub participants: Vec<(Option<String>, String)>,
+    pub participants: Vec<Participant>,
     /// What was said, in order, each with its start in milliseconds.
     pub said: Vec<(i64, String)>,
+}
+
+#[derive(Debug)]
+pub(in crate::desktop_chat) struct Participant {
+    pub name: String,
+    pub email: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -121,7 +126,13 @@ impl Recording {
                 .iter()
                 // A calendar invitation by itself is not proof that someone attended.
                 .filter(|p| p["source"] != "calendar" || p["confirmed"] == true)
-                .map(|p| (p["personId"].as_str().map(str::to_owned), text(&p["name"])))
+                .filter_map(|p| {
+                    let email = text(&p["email"]);
+                    (!email.is_empty()).then(|| Participant {
+                        name: text(&p["name"]),
+                        email,
+                    })
+                })
                 .collect(),
             said: list(&v["segments"])
                 .iter()
@@ -158,18 +169,12 @@ pub(super) fn phone_since(state: &Path) -> Option<i64> {
     serde_json::from_slice(&saved).ok()
 }
 
-type Cached = ((SystemTime, Option<SystemTime>), Arc<Recording>);
+type Cached = (SystemTime, Arc<Recording>);
 /// Parsed once per saved version: a transcript is large and most turns read the same few.
 static CACHE: LazyLock<Mutex<HashMap<PathBuf, Cached>>> = LazyLock::new(Default::default);
 
 fn read(path: &Path, id: &str) -> Option<Arc<Recording>> {
-    #[cfg(target_os = "macos")]
-    let speakers = path.with_file_name(super::super::meetings::SPEAKERS_FILE);
-    #[cfg(target_os = "macos")]
-    let edited = speakers.metadata().and_then(|m| m.modified()).ok();
-    #[cfg(not(target_os = "macos"))]
-    let edited = None;
-    let changed = (path.metadata().ok()?.modified().ok()?, edited);
+    let changed = path.metadata().ok()?.modified().ok()?;
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((at, found)) = cache.get(path)
         && *at == changed
@@ -177,15 +182,7 @@ fn read(path: &Path, id: &str) -> Option<Arc<Recording>> {
         return Some(found.clone());
     }
     let v: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    let mut recording = Recording::parse(id, &v)?;
-    #[cfg(target_os = "macos")]
-    if edited.is_some() {
-        let names = super::super::meetings::confirmed_names(&v, &speakers);
-        recording
-            .participants
-            .extend(names.into_iter().map(|name| (None, name)));
-    }
-    let found = Arc::new(recording);
+    let found = Arc::new(Recording::parse(id, &v)?);
     cache.insert(path.to_owned(), (changed, found.clone()));
     Some(found)
 }

@@ -8,7 +8,6 @@ use axum::{
     Extension, Json,
     extract::{Path, State},
 };
-use notes::{directory, person};
 use serde::{Deserialize, Serialize};
 
 pub(in crate::desktop_chat) const KIND: &str = "promise_owner";
@@ -86,11 +85,12 @@ pub(super) async fn answer(
             Some(person_id)
         }
         Answer::Named { person_name } => {
+            let owners = names(&s);
             let name = person_name.trim();
             if name.is_empty()
                 || name.chars().count() > 160
                 || name.contains(char::is_control)
-                || candidate(name, &names(&s))
+                || candidate(name, &owners)
             {
                 return Err(super::Failure("enter another person's name"));
             }
@@ -114,8 +114,13 @@ pub(super) async fn answer(
             }) {
                 return Err(super::Failure("ownership question is closed"));
             }
-            let mut people = directory(&s)?;
-            Some(person(brain, &mut people, name)?)
+            Some(
+                s.chat
+                    .memory
+                    .person(&owners, name, None, None)
+                    .map_err(notes::brain_error)?
+                    .id,
+            )
         }
     };
     // The note may have the two sides the wrong way round. Whoever owes it cannot also be the one

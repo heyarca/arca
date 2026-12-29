@@ -46,7 +46,7 @@ pub(super) fn is_reserved(id: &str) -> bool {
 /// turns it off; there is no location and no public source until they add one.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
-pub(super) struct BriefingSettings {
+pub(in crate::desktop_chat) struct BriefingSettings {
     /// Arca starts conversations itself. Results of work the person asked for arrive either way.
     pub(super) enabled: bool,
     /// None follows the language of the conversation.

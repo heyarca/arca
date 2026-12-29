@@ -257,6 +257,43 @@ fn person(f: &Fixture, name: &str) -> String {
         .id
 }
 
+fn bind_email(f: &Fixture, id: &str, email: &str) {
+    let store = &f.s.memory.store;
+    let source = store
+        .record_event(
+            &brain::commit("participant-source", email),
+            arca_brain::NewEvent {
+                channel: arca_brain::EventChannel::Recording,
+                source_account: "local".into(),
+                source_object: email.into(),
+                source_revision: "1".into(),
+                segment_key: "roster".into(),
+                thread_key: None,
+                occurred_at: NOW - DAY,
+                trust: arca_brain::EventTrust::Direct,
+                source_ref: json!({}),
+                content_hash: hash(email),
+            },
+        )
+        .unwrap()
+        .value;
+    store
+        .add_alias(
+            &brain::commit("participant-email", email),
+            id,
+            arca_brain::NewAlias {
+                kind: arca_brain::AliasKind::Email,
+                namespace: "meeting".into(),
+                lookup_key: email.into(),
+                verified: false,
+                valid_from: NOW - DAY,
+                valid_to: None,
+            },
+            &source.id,
+        )
+        .unwrap();
+}
+
 fn owed(
     f: &Fixture,
     who: &str,
@@ -346,7 +383,9 @@ async fn only_people_present_bring_earlier_promises_in_both_directions() {
     let other = person(&f, "Alex");
     let lee = person(&f, "Lee");
     let pat = person(&f, "Pat");
-    let id = f.recording("Pat",json!({"participants":[{"name":"  DANA   lee "},{"name":"Alex"}],
+    bind_email(&f, &dana, "dana@example.test");
+    bind_email(&f, &alex, "alex@example.test");
+    let id = f.recording("Pat",json!({"participants":[{"name":"  DANA   lee ","email":"DANA@example.test"},{"name":"Alex"}],
         "segments":[{"text":"Pat and Lee will send this"}],"notes":{"title":"Pat","tldr":"Pat sent the quote."}}));
     let old = f.recording("Kickoff", json!({"createdAt":NOW-20*DAY}));
     let from = json!({"meetingId":old});
@@ -403,7 +442,7 @@ async fn only_people_present_bring_earlier_promises_in_both_directions() {
     assert!(list[0]["due"].is_string());
     let next = f.recording(
         "Next",
-        json!({"participants":[{"name":"Alex","personId":alex}]}),
+        json!({"participants":[{"name":"Alex","email":"alex@example.test","personId":alex}]}),
     );
     for (n, days, due) in [
         ("first", 10, Some(NOW)),
@@ -423,7 +462,7 @@ async fn only_people_present_bring_earlier_promises_in_both_directions() {
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
-async fn only_confirmed_speakers_on_current_turns_count_and_edits_refresh_the_cache() {
+async fn speaker_edits_without_an_email_do_not_establish_identity() {
     let f = Fixture::new(json!([codex()]));
     let dana = person(&f, "Dana");
     owed(
@@ -446,10 +485,7 @@ async fn only_confirmed_speakers_on_current_turns_count_and_edits_refresh_the_ca
     assert!(actions(&evidence(&f, &events, NOW).await.data[0], key).is_empty());
     let path = f.dir.path().join("meetings").join(id).join("speakers.json");
     std::fs::write(path,json!({"names":{"source:system":"Dana","source:mic":"Someone else"},"voices":{},"turns":{}}).to_string()).unwrap();
-    assert_eq!(
-        actions(&evidence(&f, &events, NOW).await.data[0], key),
-        ["quote"]
-    );
+    assert!(actions(&evidence(&f, &events, NOW).await.data[0], key).is_empty());
 }
 
 #[tokio::test]
@@ -627,6 +663,8 @@ async fn local_promises_return_with_cloud_memory_off_after_missed_deadlines() {
     let me = &f.s.memory.owner;
     let ari = person(&f, "Ari Finch");
     let invited = person(&f, "Max Reed");
+    bind_email(&f, &ari, "ari@example.test");
+    bind_email(&f, &invited, "max@example.test");
     let old = NOW - 21 * DAY;
     owed(
         &f,
@@ -678,8 +716,8 @@ async fn local_promises_return_with_cloud_memory_off_after_missed_deadlines() {
         "Next call",
         json!({
             "participants": [
-                {"name":"Ari Finch","personId":ari},
-                {"name":"Max Reed","personId":invited,"source":"calendar","confirmed":false}
+                {"name":"Ari Finch","email":"ari@example.test","personId":ari},
+                {"name":"Max Reed","email":"max@example.test","personId":invited,"source":"calendar","confirmed":false}
             ]
         }),
     );
@@ -698,6 +736,7 @@ async fn a_new_history_commit_or_meeting_restarts_the_clock_and_deadlines_still_
     f.rules(json!([{"when":"colleague of","reply":"Still needed?"}]));
     let me = &f.s.memory.owner;
     let alex = person(&f, "Alex");
+    bind_email(&f, &alex, "alex@example.test");
     let mine = owed(&f, me, &alex, "outline", NOW - 21 * DAY, None, chat("A"));
     let theirs = owed(&f, &alex, me, "report", NOW - 17 * DAY, None, chat("B"));
     super::super::ask_morning(&f.s.briefing, "first").unwrap();
@@ -727,7 +766,7 @@ async fn a_new_history_commit_or_meeting_restarts_the_clock_and_deadlines_still_
     let met = NOW + 2 * DAY;
     f.recording(
         "Met",
-        json!({"createdAt":met,"participants":[{"name":"Alex"}]}),
+        json!({"createdAt":met,"participants":[{"name":"Alex","email":"alex@example.test"}]}),
     );
     f.recording(
         "Mention",
@@ -791,6 +830,7 @@ async fn a_fade_question_folds_only_after_a_week_and_new_contact_unfolds_it() {
     let main = f.main("codex").await;
     let me = &f.s.memory.owner;
     let alex = person(&f, "Alex");
+    bind_email(&f, &alex, "alex@example.test");
     let other = person(&f, "Other");
     let p = owed(&f, me, &alex, "first", NOW - 20 * DAY, None, chat("A"));
     changed_at(&f, &p, NOW - 21 * DAY);
@@ -835,7 +875,10 @@ async fn a_fade_question_folds_only_after_a_week_and_new_contact_unfolds_it() {
         order(NOW + 7 * DAY + 1).await,
         ["second", "overdue", "first"]
     );
-    f.recording("Call", json!({"participants":[{"name":"Alex"}]}));
+    f.recording(
+        "Call",
+        json!({"participants":[{"name":"Alex","email":"alex@example.test"}]}),
+    );
     assert_eq!(order(NOW + 8 * DAY).await, normal);
     assert_eq!(
         records::commitments(&f.s.memory, &[], NOW + 8 * DAY)
@@ -905,7 +948,9 @@ async fn a_page_with_the_owners_name_is_the_owner_and_not_somebody_they_met() {
     f.settings(|s| s.display_name = "Dana Lee".into());
     let me = &f.s.memory.owner;
     let twin = person(&f, "Dana Lee");
+    bind_email(&f, &twin, "dana@example.test");
     let alex = person(&f, "Alex");
+    bind_email(&f, &alex, "alex@example.test");
     // Their own promise under the second page keeps its reminder and is nobody else's.
     let soon = Some(NOW + HOUR);
     owed(&f, &twin, me, "own", NOW - 20 * DAY, soon, chat("A"));
@@ -918,9 +963,12 @@ async fn a_page_with_the_owners_name_is_the_owner_and_not_somebody_they_met() {
     owed(&f, me, &twin, "to the twin", NOW - 5 * DAY, None, chat("A"));
     let first = f.recording(
         "One",
-        json!({"participants":[{"name":"Dana Lee"},{"name":"Alex"}]}),
+        json!({"participants":[{"name":"Dana Lee","email":"dana@example.test"},{"name":"Alex","email":"alex@example.test"}]}),
     );
-    let second = f.recording("Two", json!({"participants":[{"name":"Alex"}]}));
+    let second = f.recording(
+        "Two",
+        json!({"participants":[{"name":"Alex","email":"alex@example.test"}]}),
+    );
     // Said in the second one: it is that recording's own item, not an old promise in the first.
     let from = json!({"meetingId":second.to_uppercase()});
     owed(&f, me, &alex, "just said", NOW - HOUR, None, from);
@@ -940,6 +988,7 @@ async fn due_and_waiting_win_over_the_same_items_in_a_recording() {
     let f = Fixture::new(json!([codex()]));
     let me = &f.s.memory.owner;
     let alex = person(&f, "Alex");
+    bind_email(&f, &alex, "alex@example.test");
     let due = owed(
         &f,
         me,
@@ -963,7 +1012,7 @@ async fn due_and_waiting_win_over_the_same_items_in_a_recording() {
     owed(&f, me, &pat, "slides", NOW - 20 * DAY, None, chat("First"));
     let id = f.recording(
         "Next",
-        json!({"participants":[{"name":"Alex"}],
+        json!({"participants":[{"name":"Alex","email":"alex@example.test"}],
         "notes":{"title":"Next","promises":[{"what":"estimate","receipt":due.id}]}}),
     );
     super::super::recording_finished(&f.s, id.parse().unwrap(), "notes");

@@ -167,7 +167,12 @@ export async function createElectronRuntime(
         return profile;
       } } : {}),
       // The Settings and saved-chat routes belong to the bundled private daemon.
-      ...(local ? {} : { admin: undefined, readSavedChatThread: undefined }),
+      ...(local ? {
+        personIdentity: (id) => local.json("GET", "/v3/memory/people/" + encodeURIComponent(id) + "/identity"),
+        reviewPerson: (id, review) => local.json("POST", "/v3/memory/people/" + encodeURIComponent(id) + "/identity", {
+          ...review, request: crypto.randomUUID(),
+        }),
+      } : { admin: undefined, readSavedChatThread: undefined }),
       ...(appInfo ? { appInfo } : {}),
       ...(snapshots && await snapshotStatus ? { snapshots } : {}),
       async dispatchGesture(request) {

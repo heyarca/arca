@@ -100,51 +100,59 @@ impl BrainStore {
         commit: &crate::model::Commit,
         input: NewEvent,
     ) -> Result<WriteOutcome<Event>, BrainError> {
+        self.with_tx(|tx, context| self.record_event_tx(tx, context, commit, input))
+    }
+
+    pub(crate) fn record_event_tx(
+        &self,
+        tx: &Transaction<'_>,
+        context: &mut crate::store::TxContext,
+        commit: &crate::model::Commit,
+        input: NewEvent,
+    ) -> Result<WriteOutcome<Event>, BrainError> {
         validate_event_input(&input)?;
         let event_id = derived_id(
             "event",
             &format!("{}\u{1f}{}", commit.device_id, commit.command_id),
         );
         let source_ref_text = serde_json::to_string(&input.source_ref)?;
-        self.with_tx(|tx, context| {
-            let receipt = self.record_commit_tx(tx, context, commit)?;
-            if receipt.replayed {
-                return match fetch_event_tx(tx, &event_id)? {
-                    Some(existing) => Ok(WriteOutcome::existing(existing)),
-                    None => Err(BrainError::Internal(format!(
-                        "commit {} replayed but its event is missing",
-                        commit.command_id
-                    ))),
-                };
-            }
-            if let Some(existing) = fetch_event_by_natural_key_tx(tx, &input)? {
-                return Ok(WriteOutcome::existing(existing));
-            }
-            tx.execute(
-                &format!(
-                    "INSERT INTO events ({EVENT_COLUMNS}) VALUES \
+        let receipt = self.record_commit_tx(tx, context, commit)?;
+        if receipt.replayed {
+            return match fetch_event_tx(tx, &event_id)? {
+                Some(existing) => Ok(WriteOutcome::existing(existing)),
+                None => Err(BrainError::Internal(format!(
+                    "commit {} replayed but its event is missing",
+                    commit.command_id
+                ))),
+            };
+        }
+        if let Some(existing) = fetch_event_by_natural_key_tx(tx, &input)? {
+            return Ok(WriteOutcome::existing(existing));
+        }
+        tx.execute(
+            &format!(
+                "INSERT INTO events ({EVENT_COLUMNS}) VALUES \
                      (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
-                ),
-                params![
-                    event_id,
-                    input.channel.as_str(),
-                    input.source_account,
-                    input.source_object,
-                    input.source_revision,
-                    input.segment_key,
-                    input.thread_key,
-                    input.occurred_at,
-                    receipt.seq,
-                    input.trust.as_str(),
-                    source_ref_text,
-                    input.content_hash
-                ],
-            )
-            .map_err(BrainError::from)?;
-            let stored = fetch_event_tx(tx, &event_id)?
-                .ok_or_else(|| BrainError::Internal("inserted event is missing".to_string()))?;
-            Ok(WriteOutcome::fresh(stored))
-        })
+            ),
+            params![
+                event_id,
+                input.channel.as_str(),
+                input.source_account,
+                input.source_object,
+                input.source_revision,
+                input.segment_key,
+                input.thread_key,
+                input.occurred_at,
+                receipt.seq,
+                input.trust.as_str(),
+                source_ref_text,
+                input.content_hash
+            ],
+        )
+        .map_err(BrainError::from)?;
+        let stored = fetch_event_tx(tx, &event_id)?
+            .ok_or_else(|| BrainError::Internal("inserted event is missing".to_string()))?;
+        Ok(WriteOutcome::fresh(stored))
     }
 
     /// Recent import revisions for one exact source or one exact imported object.
@@ -286,6 +294,8 @@ impl BrainStore {
             if fetch_event_tx(tx, event_id)?.is_none() {
                 return Err(BrainError::NotFound(format!("event {event_id}")));
             }
+            let canonical = crate::entities::resolve_redirect_tx(tx, entity_id)?;
+            let entity_id = canonical.as_str();
             if crate::entities::fetch_entity_tx(tx, entity_id)?.is_none() {
                 return Err(BrainError::NotFound(format!("entity {entity_id}")));
             }
@@ -302,6 +312,13 @@ impl BrainStore {
                 .optional()
                 .map_err(BrainError::from)?;
             if linked.is_some() {
+                tx.execute(
+                    "INSERT INTO person_merge_link_observations_v1 (entity_id, event_id, role, seq)
+                     SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (
+                        SELECT 1 FROM entity_redirects WHERE to_id = ?1 AND recorded_to IS NULL
+                     ) ON CONFLICT(entity_id, event_id, role) DO UPDATE SET seq = excluded.seq",
+                    params![entity_id, event_id, role.as_str(), receipt.seq],
+                )?;
                 return Ok(WriteOutcome::existing(()));
             }
             tx.execute(

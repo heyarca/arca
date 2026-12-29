@@ -56,6 +56,22 @@ pub(crate) fn fetch_claim_tx(
         .map_err(BrainError::from)
 }
 
+/// Chat's entity-scoped slots use a unit separator after the subject ID.
+pub(crate) fn person_claim_slot(key: &str, subject: &str, canonical: &str) -> String {
+    let Some((prefix, tail)) = key.split_once('\u{1f}') else {
+        return key.to_owned();
+    };
+    if prefix != subject {
+        return key.to_owned();
+    }
+    let tail = if tail.starts_with("works_at\u{1f}") {
+        "works_at"
+    } else {
+        tail
+    };
+    format!("{canonical}\u{1f}{tail}")
+}
+
 pub(crate) fn fetch_open_slot_claim_tx(
     tx: &Transaction<'_>,
     subject_id: &str,
@@ -356,7 +372,7 @@ impl BrainStore {
         &self,
         commit: &Commit,
         subject_id: &str,
-        input: NewClaim,
+        mut input: NewClaim,
     ) -> Result<WriteOutcome<Claim>, BrainError> {
         validate_claim_content(
             input.predicate,
@@ -373,6 +389,16 @@ impl BrainStore {
         );
         let body = claim_index_body(input.value.as_ref());
         self.with_tx(|tx, context| {
+            let canonical = crate::entities::resolve_redirect_tx(tx, subject_id)?;
+            if canonical != subject_id || tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM entity_redirects WHERE to_id = ?1 AND recorded_to IS NULL)
+                 OR EXISTS(SELECT 1 FROM claims WHERE subject_id = ?1 AND slot_key = ?2)",
+                params![canonical, format!("{canonical}\u{1f}works_at")], |row| row.get::<_, bool>(0),
+            )? {
+                input.slot_key = person_claim_slot(&input.slot_key, subject_id, &canonical);
+            }
+            let subject_id = canonical.as_str();
+            canonical_object(tx, &mut input.object_entity_id)?;
             if fetch_entity_tx(tx, subject_id)?.is_none() {
                 return Err(BrainError::NotFound(format!("entity {subject_id}")));
             }
@@ -451,7 +477,7 @@ impl BrainStore {
         &self,
         commit: &Commit,
         claim_id: &str,
-        correction: ClaimCorrection,
+        mut correction: ClaimCorrection,
     ) -> Result<WriteOutcome<Claim>, BrainError> {
         let old = self.with_tx(|tx, _| {
             fetch_claim_tx(tx, claim_id)?
@@ -484,6 +510,7 @@ impl BrainStore {
                     "claim {claim_id} is already superseded"
                 )));
             }
+            canonical_object(tx, &mut correction.object_entity_id)?;
             if let Some(object_id) = &correction.object_entity_id
                 && fetch_entity_tx(tx, object_id)?.is_none()
             {
@@ -621,6 +648,7 @@ impl BrainStore {
         provenance: Option<Provenance>,
     ) -> Result<Vec<Claim>, BrainError> {
         self.with_tx(|tx, _| {
+            let subject_id = crate::entities::resolve_redirect_tx(tx, subject_id)?;
             let claims = match provenance {
                 Some(provenance) => tx
                     .prepare(&format!(
@@ -649,6 +677,24 @@ impl BrainStore {
         })
     }
 
+    /// Person-join history is kept as original rows, with the join receipt closing
+    /// older observations. Expose their earlier validity interval to the page.
+    pub fn person_merge_claim_end(&self, claim: &Claim) -> Result<Option<i64>, BrainError> {
+        let (Some(seq), Some(winner)) = (claim.recorded_to, &claim.superseded_by) else {
+            return Ok(None);
+        };
+        self.with_tx(|tx, _| {
+            Ok(tx
+                .query_row(
+                    "SELECT valid_from FROM claims WHERE id = ?1 AND valid_from > ?2
+                 AND EXISTS (SELECT 1 FROM person_merge_moves_v1 WHERE seq = ?3)",
+                    params![winner, claim.valid_from, seq],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })
+    }
+
     /// The doc's as-of claim read for one subject: valid at `valid_as_of`,
     /// known at commit `known_seq`, with at least one supporting evidence row
     /// recorded by `known_seq` and not revoked.
@@ -659,6 +705,7 @@ impl BrainStore {
         known_seq: i64,
     ) -> Result<Vec<Claim>, BrainError> {
         self.with_tx(|tx, _| {
+            let subject_id = crate::person_merges::person_at_seq(tx, subject_id, known_seq)?;
             let claims = tx
                 .prepare(&format!(
                     "SELECT {CLAIM_COLUMNS} FROM claims
@@ -756,4 +803,14 @@ fn fetch_evidence_tx(
     )
     .optional()
     .map_err(BrainError::from)
+}
+
+fn canonical_object(
+    tx: &rusqlite::Transaction<'_>,
+    object: &mut Option<String>,
+) -> Result<(), BrainError> {
+    if let Some(id) = object {
+        *id = crate::entities::resolve_redirect_tx(tx, id)?;
+    }
+    Ok(())
 }
