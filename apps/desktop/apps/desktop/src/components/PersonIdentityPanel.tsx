@@ -17,6 +17,7 @@ export function PersonIdentityPanel({ id, index, ownerName, load, review, onChan
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
+  const [joinedId, setJoinedId] = useState<string | null>(null);
   const picker = useRef<HTMLSelectElement>(null);
   const pickButton = useRef<HTMLButtonElement>(null);
 
@@ -52,6 +53,7 @@ export function PersonIdentityPanel({ id, index, ownerName, load, review, onChan
       const result = await review(id, input);
       if (!active.current) return;
       setIdentity(null);
+      setJoinedId(input.action === "join" ? (result.id === id ? input.other : id) : null);
       setOther("");
       setPicking(false);
       setRevision((value) => value + 1);
@@ -69,7 +71,7 @@ export function PersonIdentityPanel({ id, index, ownerName, load, review, onChan
   }
 
   const suggestion = identity?.suggestion;
-  const people = index.entries.filter((entry) => entry.kind === "person" && entry.id !== id);
+  const people = index.entries.filter((entry) => entry.kind === "person" && entry.id !== id && entry.id !== joinedId);
   return <div className="person-identity">
     {Boolean(identity?.aliases.length) && <p className="memory-meta">{t("memoryOtherNames").replace("{names}", identity?.aliases.join(", ") ?? "")}</p>}
     {suggestion && !picking && <p>{t("memorySamePersonQuestion").replace("{name}", suggestion.name)}</p>}
