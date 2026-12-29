@@ -35,7 +35,7 @@ const base = (app: AppId): Verdict => ({ toolkit: app, state: "notConnected", ot
 const connections: ConnectionsData = {
   check: async app => { const v = window.__world[app]; if (v === "throw") throw new Error("offline"); if (v === "hang") return new Promise<Verdict>(() => {}); return v ?? base(app); },
   connect: async () => ({ url: "https://accounts.example/sign-in" }),
-  disconnect: async () => { window.__world = {}; return { disconnected: true }; },
+  disconnect: async () => { window.__world = {}; return { disconnected: true, atProvider: false }; },
   allowMacCalendar: async () => { window.__world.GOOGLECALENDAR = { ...base("GOOGLECALENDAR"), state: "connected", via: "mac", mac: "fullAccess" }; },
 };
 const openLink = async (url: string) => { window.__opened.push(url); };

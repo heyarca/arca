@@ -34,14 +34,15 @@ export function ConnectionCard({ api, app, openLink, focusApp, variant = "row", 
   const name = text.app[app];
   const { card, busy, connect, cancel, recheck, removed, allowMac } = useConnection(api, app, { openLink, focusApp, onConnected });
   const [asking, setAsking] = useState(false);
-  const [removing, setRemoving] = useState<null | "busy" | "failed" | "unsupported">(null);
+  /** `stayed`: this Mac stopped, but the link still stands at the provider. */
+  const [removing, setRemoving] = useState<null | "busy" | "failed" | "stayed">(null);
   const reason = (why: Reason) => fill(text.reason[why], { app: name });
   const disconnect = async () => {
     setRemoving("busy");
     try {
       const result = await api.disconnect(app);
-      if (result.disconnected) { setRemoving(null); setAsking(false); removed(); return; }
-      setRemoving(result.reason === "unsupported" ? "unsupported" : "failed");
+      if (result.disconnected) { setRemoving(result.atProvider === false ? "stayed" : null); setAsking(false); removed(); return; }
+      setRemoving("failed");
     } catch { setRemoving("failed"); }
   };
   const connected = card.phase === "connected";
@@ -60,11 +61,14 @@ export function ConnectionCard({ api, app, openLink, focusApp, variant = "row", 
       <AppMark app={app} />
       <div className="connection-text">
         <strong>{name}</strong>
-        {(card.phase === "notConnected" || card.phase === "failed" || card.phase === "attention") && <span className="connection-promise">{text.promise[app]}</span>}
+        {(card.phase === "notConnected" || card.phase === "failed" || card.phase === "attention") && <>
+          <span className="connection-promise">{text.promise[app]}</span>
+          <span className="connection-note">{text.wider}</span>
+        </>}
         {status && <span className="connection-status" role={live ? "status" : "alert"} data-tone={connected ? "good" : card.phase === "waiting" || card.phase === "checking" ? "quiet" : "warn"}>{status}</span>}
         {connected && card.otherAccounts > 0 && <span className="connection-note">{fill(card.otherAccounts === 1 ? text.others : text.othersMany, { count: card.otherAccounts })}</span>}
         {removing === "failed" && <span className="connection-status" role="alert" data-tone="warn">{text.disconnectFailed}</span>}
-        {removing === "unsupported" && <span className="connection-status" role="alert" data-tone="warn">{fill(text.disconnectUnsupported, { app: name })}</span>}
+        {removing === "stayed" && card.phase === "notConnected" && <span className="connection-note" role="status">{fill(text.disconnectStayed, { app: name })}</span>}
       </div>
       <div className="connection-actions">
         {card.phase === "waiting" && <button type="button" className="text-button" onClick={cancel}>{text.cancel}</button>}

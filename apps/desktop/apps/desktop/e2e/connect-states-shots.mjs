@@ -52,6 +52,11 @@ const states = [
   ["failed-signed-out", "SLACK", verdict("SLACK", { canConnect: false, reason: "signedOut" }), async () => {}],
   ["failed-calendar-denied-on-mac", "GOOGLECALENDAR", verdict("GOOGLECALENDAR", { mac: "denied" }), async () => {}],
   ["disconnect-confirm", "SLACK", verdict("SLACK", { state: "connected", account: "Pilot team" }), async page => { await page.getByRole("button", { name: /Disconnect Slack|연결 끊기 Slack/ }).click(); }],
+  ["disconnected-link-stays", "SLACK", verdict("SLACK", { state: "connected", account: "Pilot team" }), async page => {
+    await page.getByRole("button", { name: /Disconnect Slack|연결 끊기 Slack/ }).click();
+    await page.getByRole("group").getByRole("button", { name: /Disconnect Slack|Slack 연결 끊기/ }).click();
+    await page.waitForSelector("[data-phase='notConnected'] .connection-note >> text=/still in your|계정에 남아/");
+  }],
 ];
 const q = (value) => encodeURIComponent(JSON.stringify(value));
 for (const [theme, lang] of looks) {

@@ -78,7 +78,7 @@ describe("one card", () => {
     const data = api();
     shown(<ConnectionCard api={data} app="GOOGLECALENDAR" openLink={openLink} />);
     expect(await screen.findByText(en.promise.GOOGLECALENDAR)).toBeTruthy();
-    expect(en.promise.GOOGLECALENDAR).toMatch(/without your OK/);
+    expect(en.promise.GOOGLECALENDAR).toMatch(/only after you review and confirm it/);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Connect Google Calendar" })); });
     expect(data.connect).toHaveBeenCalledWith("GOOGLECALENDAR");
     expect(openLink).toHaveBeenCalledWith("https://accounts.example/sign-in");
@@ -170,18 +170,35 @@ describe("one card", () => {
     expect(screen.getByRole("button", { name: en.tryAgain })).toBeTruthy();
   });
 
-  it("disconnect asks first, removes the account, and says when the server cannot yet", async () => {
-    const disconnect = vi.fn<ConnectionsData["disconnect"]>().mockResolvedValueOnce({ disconnected: false, reason: "unsupported" }).mockResolvedValue({ disconnected: true });
-    shown(<ConnectionCard api={api({ check: async () => verdict({ toolkit: "SLACK", state: "connected", account: "Studio team" }), disconnect })} app="SLACK" openLink={async () => undefined} />);
+  it("disconnect asks first, stops this Mac at once, and says when the link still stands at the provider", async () => {
+    const disconnect = vi.fn<ConnectionsData["disconnect"]>().mockResolvedValue({ disconnected: true, atProvider: false });
+    let connected = true;
+    const check = vi.fn<ConnectionsData["check"]>(async () => connected ? verdict({ toolkit: "SLACK", state: "connected", account: "Studio team" }) : verdict({ toolkit: "SLACK" }));
+    disconnect.mockImplementation(async () => { connected = false; return { disconnected: true, atProvider: false }; });
+    shown(<ConnectionCard api={api({ check, disconnect })} app="SLACK" openLink={async () => undefined} />);
     const open = await screen.findByRole("button", { name: "Disconnect Slack" });
     await act(async () => { fireEvent.click(open); });
     expect(disconnect).not.toHaveBeenCalled();
     const ask = screen.getByRole("group", { name: "Disconnect Slack" });
+    expect(within(ask).getByText(en.disconnectAsk.replace(/\{app\}/g, "Slack"))).toBeTruthy();
     await act(async () => { fireEvent.click(within(ask).getByRole("button", { name: "Disconnect Slack" })); });
-    expect((await screen.findAllByRole("alert"))[0]!.textContent).toBe(en.disconnectUnsupported.replace("{app}", "Slack"));
-    await act(async () => { fireEvent.click(within(screen.getByRole("group", { name: "Disconnect Slack" })).getByRole("button", { name: "Disconnect Slack" })); });
+    expect(disconnect).toHaveBeenCalledWith("SLACK");
+    // Not connected at once, with the extra step spelled out, and the person can connect again.
     await waitFor(() => expect(screen.getByRole("button", { name: "Connect Slack" })).toBeTruthy());
-    expect(disconnect).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(en.disconnectStayed.replace(/\{app\}/g, "Slack"))).toBeTruthy();
+    expect(screen.queryByText(en.connectedAs.replace("{account}", "Studio team"))).toBeNull();
+  });
+
+  it("when the server removed the link too, there is nothing more to do; when nothing could be saved, the card says so", async () => {
+    const disconnect = vi.fn<ConnectionsData["disconnect"]>().mockResolvedValueOnce({ disconnected: false, reason: "unavailable" }).mockResolvedValue({ disconnected: true, atProvider: true });
+    shown(<ConnectionCard api={api({ check: async () => verdict({ toolkit: "GMAIL", state: "connected", account: "owner@example.com" }), disconnect })} app="GMAIL" openLink={async () => undefined} />);
+    const open = await screen.findByRole("button", { name: "Disconnect Gmail" });
+    await act(async () => { fireEvent.click(open); });
+    await act(async () => { fireEvent.click(within(screen.getByRole("group", { name: "Disconnect Gmail" })).getByRole("button", { name: "Disconnect Gmail" })); });
+    expect((await screen.findAllByRole("alert"))[0]!.textContent).toBe(en.disconnectFailed);
+    await act(async () => { fireEvent.click(within(screen.getByRole("group", { name: "Disconnect Gmail" })).getByRole("button", { name: "Disconnect Gmail" })); });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Connect Gmail" })).toBeTruthy());
+    expect(screen.queryByText(en.disconnectStayed.replace(/\{app\}/g, "Gmail"))).toBeNull();
   });
 
   it("this Mac's own calendar is offered when Google is not connected, and says so once it works", async () => {
@@ -201,12 +218,39 @@ describe("one card", () => {
     expect(screen.queryByRole("button", { name: en.useMac })).toBeNull();
   });
 
+  it("what a card promises is what the code does: Gmail names Auto Yes, Slack does not read messages, the calendar changes nothing", () => {
+    expect(en.promise.GMAIL).toMatch(/only when you ask/);
+    expect(en.promise.GMAIL).toMatch(/Auto Yes/);
+    expect(en.promise.GMAIL).toMatch(/sends only what you approve/);
+    expect(en.promise.SLACK).toMatch(/does not read your messages on its own/);
+    expect(en.promise.SLACK).not.toMatch(/remember|decided/);
+    expect(en.promise.GOOGLECALENDAR).toMatch(/only after you review and confirm it/);
+    expect(words.ko.promise.GMAIL).toMatch(/Auto Yes/);
+    expect(words.ko.promise.SLACK).toMatch(/메시지는 스스로 읽지 않아요/);
+  });
+
+  it("the sign-in page's wider permissions are named before the sign-in", async () => {
+    shown(<ConnectionCard api={api()} app="GMAIL" openLink={async () => undefined} />);
+    expect(await screen.findByText(en.wider)).toBeTruthy();
+  });
+
+  it("no Korean or English line asks the reader to pick a particle: no 을(를), 이(가), 을/를 and the like", () => {
+    const lines: string[] = [];
+    const walk = (value: unknown) => typeof value === "string" ? lines.push(value) : value && typeof value === "object" && Object.values(value).forEach(walk);
+    walk(words);
+    expect(lines.length).toBeGreaterThan(40);
+    for (const line of lines) expect(line).not.toMatch(/[은는이가을를와과로으]\s*[(/]\s*[은는이가을를와과로으]|\(으\)|\(이\)|\(가\)|\(를\)/);
+    // The message sent in the person's name, for every app, reads whole.
+    for (const app of ["Gmail", "Google 캘린더", "Slack"]) expect(words.ko.resumeText.replace("{app}", app)).toBe(`${app} 연결을 마쳤어요. 아까 부탁한 것을 이어서 해 주세요.`);
+    for (const why of Object.values(words.ko.reason)) expect(why.replace(/\{app\}/g, "Google 캘린더")).not.toMatch(/\{|\(/);
+  });
+
   it("speaks Korean in 해요 style", async () => {
     localStorage.setItem("appLanguage", "ko");
     shown(<ConnectionCard api={api()} app="GMAIL" openLink={async () => undefined} />);
     expect(await screen.findByText(words.ko.promise.GMAIL)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Gmail 연결하기" })).toBeTruthy();
-    for (const line of [...Object.values(words.ko.reason), ...Object.values(words.ko.promise), words.ko.waiting, words.ko.intro]) expect(line).toMatch(/(요|요\.|다)\.?$/);
+    for (const line of [...Object.values(words.ko.reason), ...Object.values(words.ko.promise), words.ko.waiting, words.ko.intro, words.ko.wider, words.ko.disconnectAsk, words.ko.disconnectStayed]) expect(line).toMatch(/(요|요\.|다)\.?$/);
   });
 
   it("the Connections page lists every app", async () => {

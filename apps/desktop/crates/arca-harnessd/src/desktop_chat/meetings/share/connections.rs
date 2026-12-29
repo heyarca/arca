@@ -213,13 +213,13 @@ pub(in crate::desktop_chat) async fn connect_route(
             Cause::SignedOut => "signedOut",
             Cause::Unreached => "offline",
             Cause::Unsupported => "unavailable",
-            Cause::Refused | Cause::Other => "failed",
+            Cause::Refused | Cause::Other => "unavailable",
         }}),
     }))
 }
 
-/// `POST /v3/connections/disconnect`: removes the account Arca reads. `reason` tells the window
-/// what to say when the server cannot do it.
+/// `POST /v3/connections/disconnect`: this Mac stops reading and using the account at once, and
+/// the server is asked to remove it. `reason` says why nothing was disconnected.
 pub(in crate::desktop_chat) async fn disconnect_route(
     State(s): State<MeetingsApp>,
     phone: Option<Extension<super::super::super::idle::FromPhone>>,
@@ -230,12 +230,13 @@ pub(in crate::desktop_chat) async fn disconnect_route(
     let tools = s.share.tools(&s);
     tools.refresh().await;
     Ok(Json(match tools.disconnect(&toolkit).await {
-        Ok(()) => json!({"disconnected": true}),
+        // `atProvider` is false when only this Mac stopped: the link still stands at the provider.
+        Ok(removed) => json!({"disconnected": true, "atProvider": removed}),
         Err(e) => json!({"disconnected": false, "reason": match e.cause {
             Cause::Unsupported => "unsupported",
             Cause::Unreached => "offline",
             Cause::SignedOut => "signedOut",
-            Cause::Refused | Cause::Other => "failed",
+            Cause::Refused | Cause::Other => "unavailable",
         }}),
     }))
 }
@@ -328,6 +329,7 @@ mod tests {
     /// A server that lists what it was given, answers tool calls as scripted and records deletes.
     #[derive(Default, Clone)]
     struct Server {
+        link_id: Arc<Mutex<String>>,
         list: Arc<Mutex<Value>>,
         tool: Arc<Mutex<(u16, Value)>>,
         deleted: Deleted,
@@ -337,6 +339,7 @@ mod tests {
         use axum::extract::Path;
         use axum::http::{HeaderMap, StatusCode};
         use axum::routing::{delete, get, post};
+        let link_id = server.link_id.clone();
         let (list, tool, deleted, status) = (
             server.list.clone(),
             server.tool.clone(),
@@ -356,6 +359,19 @@ mod tests {
                 post(move |Path(_): Path<String>| {
                     let (code, body) = tool.lock().unwrap().clone();
                     async move { (StatusCode::from_u16(code).unwrap(), Json(body)) }
+                }),
+            )
+            .route(
+                "/auth_configs",
+                get(|| async { Json(json!({"items": [{"id": "ac_1"}]})) }),
+            )
+            .route(
+                "/connected_accounts/link",
+                post(move || {
+                    let id = link_id.lock().unwrap().clone();
+                    async move {
+                        Json(json!({"redirect_url": "https://connect.example/slack", "connected_account_id": id}))
+                    }
                 }),
             )
             .route(
@@ -464,30 +480,183 @@ mod tests {
         );
     }
 
+    fn cloud_in(base: &str, dir: &FsPath) -> Cloud {
+        cloud(base, true).remembering(dir)
+    }
+
     #[tokio::test]
-    async fn disconnect_removes_only_the_account_arca_reads_and_says_when_the_server_cannot() {
+    async fn disconnect_asks_the_server_to_remove_the_account_it_reads() {
         let server = Server::default();
         *server.list.lock().unwrap() = json!({"items": [account("ca_1", "ACTIVE", "slack")]});
         *server.delete_status.lock().unwrap() = 200;
-        let c = cloud(&serve(server.clone()).await, true);
+        let dir = tempfile::tempdir().unwrap();
+        let c = cloud_in(&serve(server.clone()).await, dir.path());
         c.refresh().await;
-        c.disconnect("SLACK").await.unwrap();
+        assert!(
+            c.disconnect("SLACK").await.unwrap(),
+            "the server removed it"
+        );
         assert_eq!(
             *server.deleted.lock().unwrap(),
             vec![("ca_1".to_owned(), Some("d1.dev.sig".to_owned()))]
         );
         assert!(
             c.disconnect("GMAIL").await.is_err(),
-            "nothing linked, nothing deleted"
+            "nothing linked, nothing disconnected"
         );
         assert_eq!(server.deleted.lock().unwrap().len(), 1);
-        // The server of today has no delete: the window is told to send the person to the web page.
+    }
+
+    /// The server of today has no delete route. The Mac must still stop at once, and keep
+    /// stopping after a restart, until the person connects again.
+    #[tokio::test]
+    async fn without_a_delete_route_this_mac_stops_reading_at_once_and_after_a_restart() {
+        let server = Server::default();
+        *server.list.lock().unwrap() = json!({"items": [
+            account("ca_1", "ACTIVE", "gmail"), account("ca_2", "ACTIVE", "gmail"),
+            account("ca_3", "ACTIVE", "slack")]});
+        *server.tool.lock().unwrap() =
+            read_ok(json!({"response_data": {"emailAddress": "owner@example.com"}}));
         *server.delete_status.lock().unwrap() = 404;
+        let base = serve(server.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let c = cloud_in(&base, dir.path());
+        assert_eq!(check(&c, true, "GMAIL").await.state, "connected");
+
+        // Only this Mac stopped: the answer says the link still stands at the provider.
+        assert!(!c.disconnect("GMAIL").await.unwrap());
+        assert!(!c.connected("GMAIL"));
+        assert!(
+            c.tool("GMAIL", "GMAIL_GET_PROFILE", json!({}))
+                .await
+                .is_err()
+        );
+        let calls = server.deleted.lock().unwrap().len();
+        assert_eq!(calls, 1, "the server was asked once");
+
+        // The provider still lists both accounts as ACTIVE; neither is read, not even the second.
+        tokio::time::sleep(CLOUD_FRESH).await;
+        let after = check(&c, true, "GMAIL").await;
+        assert_eq!(
+            (after.state, after.reason, after.account.as_deref()),
+            ("notConnected", None, None)
+        );
+        // The background mail import and the Gmail panel read the links the same way.
+        let mut links = server.list.lock().unwrap().clone();
+        c.ignored.hide(&mut links);
+        assert_eq!(
+            links["items"].as_array().unwrap().len(),
+            1,
+            "only Slack is left: {links}"
+        );
+        assert!(
+            c.gmail_read("ca_2", crate::desktop_chat::meetings::gmail::Read::Profile)
+                .await
+                .is_err()
+        );
+        // Slack, which was not disconnected, is untouched.
+        assert!(c.connected("SLACK"));
+
+        // A new process: same folder, nothing in memory.
+        let restarted = cloud_in(&base, dir.path());
+        assert_eq!(check(&restarted, true, "GMAIL").await.state, "notConnected");
+        assert!(!restarted.connected("GMAIL"));
+        // Memory's Slack import reads the same list from the profile folder.
+        assert_eq!(
+            crate::desktop_chat::memory_import::ignored_in(dir.path()),
+            vec!["ca_1".to_owned(), "ca_2".to_owned()]
+        );
+    }
+
+    #[tokio::test]
+    async fn connecting_again_brings_the_account_back_and_a_new_one_needs_no_permission() {
+        let server = Server::default();
+        *server.list.lock().unwrap() = json!({"items": [account("ca_1", "ACTIVE", "slack")]});
+        *server.delete_status.lock().unwrap() = 404;
+        *server.tool.lock().unwrap() = read_ok(json!({"team": {"name": "Pilot team"}}));
+        let dir = tempfile::tempdir().unwrap();
+        let c = cloud_in(&serve(server.clone()).await, dir.path());
+        c.refresh().await;
+        c.disconnect("SLACK").await.unwrap();
+        assert!(!c.connected("SLACK"));
+        // The person connects again: the server hands back the same account.
+        *server.link_id.lock().unwrap() = "ca_1".into();
+        assert_eq!(
+            c.connect("SLACK").await.unwrap(),
+            "https://connect.example/slack"
+        );
+        tokio::time::sleep(CLOUD_FRESH).await;
+        let back = check(&c, true, "SLACK").await;
+        assert_eq!(
+            (back.state, back.account.as_deref()),
+            ("connected", Some("Pilot team"))
+        );
+        // Or a different account: it was never disconnected.
+        c.disconnect("SLACK").await.unwrap();
+        *server.list.lock().unwrap() = json!({"items": [account("ca_1", "ACTIVE", "slack"), account("ca_9", "ACTIVE", "slack")]});
         tokio::time::sleep(CLOUD_FRESH).await;
         c.refresh().await;
+        assert!(c.connected("SLACK"));
+        assert_eq!(c.standing("SLACK").ids, vec!["ca_9".to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn the_route_answers_not_connected_after_a_disconnect_and_names_what_stayed() {
+        let server = Server::default();
+        *server.list.lock().unwrap() = json!({"items": [account("ca_1", "ACTIVE", "gmail")]});
+        *server.tool.lock().unwrap() = read_ok(json!({"emailAddress": "owner@example.com"}));
+        *server.delete_status.lock().unwrap() = 404;
+        let dir = tempfile::tempdir().unwrap();
+        let cloud = cloud_in(&serve(server).await, dir.path());
+        let app = super::super::super::tests::service_with(dir.path(), Share::new(Arc::new(cloud)));
+        let body = || {
+            Json(AppBody {
+                toolkit: "gmail".into(),
+            })
+        };
+        let Json(seen) = check_route(State(app.clone()), None, body()).await.unwrap();
+        assert_eq!(seen.state, "connected");
+        let Json(reply) = disconnect_route(State(app.clone()), None, body())
+            .await
+            .unwrap();
+        assert_eq!(reply, json!({"disconnected": true, "atProvider": false}));
+        let Json(seen) = check_route(State(app), None, body()).await.unwrap();
+        assert_eq!((seen.state, seen.account), ("notConnected", None));
+    }
+
+    /// The signed-out Mac user's links are the Swift app's file: Arca leaves the file alone and
+    /// simply stops using the account.
+    #[tokio::test]
+    async fn a_signed_out_mac_stops_using_a_disconnected_account_and_leaves_the_file_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("connections.json");
+        let body = r#"{"composioApiKey":"k","userId":"u","connectedAccounts":{"SLACK":"ca_s","GMAIL":"ca_g"}}"#;
+        std::fs::write(&file, body).unwrap();
+        let composio = || Composio {
+            path: std::sync::OnceLock::from(Some(file.clone())),
+            base: COMPOSIO.into(),
+            http: reqwest::Client::new(),
+            ignored: Ignored::saved_in(dir.path()),
+        };
+        let c = composio();
+        assert!(c.connected("SLACK"));
+        assert!(!c.disconnect("SLACK").await.unwrap());
+        assert!(!c.connected("SLACK"));
+        assert!(c.connected("GMAIL"));
+        assert!(
+            c.tool("SLACK", "SLACK_FETCH_TEAM_INFO", json!({}))
+                .await
+                .is_err()
+        );
         assert_eq!(
-            c.disconnect("SLACK").await.unwrap_err().cause,
-            Cause::Unsupported
+            std::fs::read_to_string(&file).unwrap(),
+            body,
+            "the Swift app's file is untouched"
+        );
+        assert!(!composio().connected("SLACK"), "also after a restart");
+        assert!(
+            c.disconnect("SLACK").await.is_err(),
+            "nothing left to disconnect"
         );
     }
 

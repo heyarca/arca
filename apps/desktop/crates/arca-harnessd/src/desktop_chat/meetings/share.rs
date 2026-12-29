@@ -162,8 +162,78 @@ pub(super) struct Standing {
     pub active: bool,
     /// Further active accounts of the same app that Arca does not read.
     pub others: usize,
+    /// Every active account of this app, the one Arca reads first.
+    pub ids: Vec<String>,
     /// The worst status of a link that is not active: `FAILED`, `EXPIRED`, `INACTIVE`, `INITIATED`.
     pub stalled: Option<String>,
+}
+
+/// Accounts the person disconnected on this Mac. They are never read or used again, even while the
+/// link still stands at the provider. A later link is a new account and counts; a link that comes
+/// back under the same id counts when the person connects it again.
+#[derive(Default)]
+pub(super) struct Ignored {
+    file: std::sync::OnceLock<PathBuf>,
+    /// Where nothing was saved (tests).
+    memory: std::sync::Mutex<Vec<String>>,
+}
+const IGNORED_KEPT: usize = 100;
+impl Ignored {
+    #[cfg(test)]
+    pub(super) fn saved_in(state: &FsPath) -> Self {
+        let this = Self::default();
+        this.at(state);
+        this
+    }
+    fn at(&self, state: &FsPath) {
+        let _ = self.file.set(state.join("connections-ignored.json"));
+    }
+    fn list(&self) -> Vec<String> {
+        match self.file.get() {
+            Some(file) => read(file).unwrap_or_default(),
+            None => self.memory.lock().map(|m| m.clone()).unwrap_or_default(),
+        }
+    }
+    fn has(&self, id: &str) -> bool {
+        self.list().iter().any(|known| known == id)
+    }
+    fn save(&self, ids: Vec<String>) -> Result<()> {
+        match self.file.get() {
+            Some(file) => write(file, &ids),
+            None => {
+                *self.memory.lock().map_err(|_| Failure("could not save"))? = ids;
+                Ok(())
+            }
+        }
+    }
+    fn add(&self, new: &[String]) -> Result<()> {
+        let mut ids = self.list();
+        for id in new {
+            if !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+        let extra = ids.len().saturating_sub(IGNORED_KEPT);
+        ids.drain(..extra);
+        self.save(ids)
+    }
+    /// Takes the disconnected accounts out of a list of linked accounts.
+    fn hide(&self, list: &mut Value) {
+        let ignored = self.list();
+        if let Some(items) = list["items"].as_array_mut() {
+            items.retain(|item| {
+                !item["id"]
+                    .as_str()
+                    .is_some_and(|id| ignored.iter().any(|known| known == id))
+            });
+        }
+    }
+    fn allow(&self, id: &str) {
+        let ids = self.list();
+        if ids.iter().any(|known| known == id) {
+            let _ = self.save(ids.into_iter().filter(|known| known != id).collect());
+        }
+    }
 }
 
 /// The outside world: Composio tools and the local calendar. Tests swap it.
@@ -227,8 +297,10 @@ pub(super) trait Connections: Send + Sync {
             ..Standing::default()
         }
     }
-    /// Removes the account Arca reads for `toolkit`, when the server can do that.
-    async fn disconnect(&self, _toolkit: &str) -> std::result::Result<(), ToolError> {
+    /// Stops this Mac from reading or using every account of `toolkit`, at once and for good (it
+    /// survives a restart), and asks the server to remove the one Arca read. True when the server
+    /// did; false when only this Mac stopped, and the link still stands at the provider.
+    async fn disconnect(&self, _toolkit: &str) -> std::result::Result<bool, ToolError> {
         Err(ToolError::not_sent("disconnecting is not available").because(Cause::Unsupported))
     }
 }
@@ -304,6 +376,7 @@ impl Share {
                 .timeout(Duration::from_secs(60))
                 .build()
                 .unwrap_or_default(),
+            ignored: Default::default(),
         }))
     }
     /// A signed-in account sends through Arca's server; the signed-out Mac user, through the
@@ -312,15 +385,18 @@ impl Share {
         if owner == "local" {
             return Self::composio();
         }
-        Self::new(Arc::new(Cloud::new(
-            ARCA_CLOUD,
-            owner,
-            state
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default(),
-            Box::new(arca_relay_link::device_credential),
-        )))
+        Self::new(Arc::new(
+            Cloud::new(
+                ARCA_CLOUD,
+                owner,
+                state
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default(),
+                Box::new(arca_relay_link::device_credential),
+            )
+            .remembering(state),
+        ))
     }
     /// The tools, bound to this daemon's owner and profile.
     fn tools(&self, s: &Meetings) -> &dyn Connections {
@@ -382,6 +458,7 @@ struct Composio {
     path: std::sync::OnceLock<Option<PathBuf>>,
     base: String,
     http: reqwest::Client,
+    ignored: Ignored,
 }
 /// Where the signed-out Mac user's Composio links live: the Swift app keeps them in
 /// ~/.arca/connections.json. A signed-in owner never reads any file on this Mac: its Gmail and
@@ -398,14 +475,43 @@ impl Composio {
     /// Read on every call so connecting a toolkit later needs no restart.
     fn config(&self) -> Option<Config> {
         let path = self.path.get()?.as_ref()?;
-        serde_json::from_slice(&fs::read(path).ok()?).ok()
+        let mut config: Config = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+        // An account the person disconnected here is as good as not linked.
+        let ignored = self.ignored.list();
+        config
+            .connected_accounts
+            .retain(|_, id| !ignored.contains(id));
+        Some(config)
     }
 }
 #[async_trait]
 impl Connections for Composio {
-    fn bind(&self, owner: &str, _state: &FsPath) {
+    fn bind(&self, owner: &str, state: &FsPath) {
         self.path
             .get_or_init(|| connections_path(owner, std::env::home_dir()));
+        self.ignored.at(state);
+    }
+    fn standing(&self, toolkit: &str) -> Standing {
+        let id = self
+            .config()
+            .and_then(|c| c.connected_accounts.get(toolkit).cloned())
+            .filter(|id| !id.is_empty());
+        Standing {
+            active: self.connected(toolkit),
+            ids: id.into_iter().collect(),
+            ..Standing::default()
+        }
+    }
+    async fn disconnect(&self, toolkit: &str) -> std::result::Result<bool, ToolError> {
+        let ids = self.standing(toolkit).ids;
+        if ids.is_empty() {
+            return Err(ToolError::not_sent(format!("{toolkit} is not connected")));
+        }
+        self.ignored
+            .add(&ids)
+            .map_err(|_| ToolError::not_sent("could not save the disconnect"))?;
+        // The Swift app owns these links: the link itself stays where it is.
+        Ok(false)
     }
     fn connected(&self, toolkit: &str) -> bool {
         self.config().is_some_and(|c| {
@@ -614,6 +720,7 @@ struct Cloud {
     active: std::sync::Mutex<Option<(std::time::Instant, HashMap<String, String>)>>,
     /// How each app stands, from the same read.
     standing: std::sync::Mutex<HashMap<String, Standing>>,
+    ignored: Ignored,
 }
 /// How long a read of the active toolkits is reused: the card polls, the server is shared.
 const CLOUD_FRESH: Duration = Duration::from_secs(3);
@@ -637,7 +744,13 @@ impl Cloud {
                 .unwrap_or_default(),
             active: Default::default(),
             standing: Default::default(),
+            ignored: Default::default(),
         }
+    }
+    /// Remembers disconnected accounts in this profile's folder.
+    fn remembering(self, state: &FsPath) -> Self {
+        self.ignored.at(state);
+        self
     }
     fn authorized(
         &self,
@@ -721,14 +834,21 @@ impl Connections for Cloud {
             .unwrap_or(false)
     }
     async fn gmail_links(&self) -> std::result::Result<Value, super::gmail::Issue> {
-        self.gmail_json(self.http.get(format!("{}/connected_accounts", self.base)))
-            .await
+        let mut list = self
+            .gmail_json(self.http.get(format!("{}/connected_accounts", self.base)))
+            .await?;
+        // A disconnected account is not Arca's to read, here or in the background import.
+        self.ignored.hide(&mut list);
+        Ok(list)
     }
     async fn gmail_read(
         &self,
         account: &str,
         read: super::gmail::Read,
     ) -> std::result::Result<Value, super::gmail::Issue> {
+        if self.ignored.has(account) {
+            return Err(super::gmail::Issue::Disconnected);
+        }
         let (slug, arguments) = read.request();
         let data = self
             .gmail_json(
@@ -771,7 +891,15 @@ impl Connections for Cloud {
         };
         let mut active = HashMap::new();
         let mut standing: HashMap<String, Standing> = HashMap::new();
+        let ignored = self.ignored.list();
         for item in list["items"].as_array().into_iter().flatten() {
+            // Disconnected here: as if the link were not there.
+            if item["id"]
+                .as_str()
+                .is_some_and(|id| ignored.iter().any(|known| known == id))
+            {
+                continue;
+            }
             if let (Some(slug), Some(status)) =
                 (item["toolkit"]["slug"].as_str(), item["status"].as_str())
             {
@@ -782,6 +910,7 @@ impl Connections for Cloud {
                         known.others += 1;
                     }
                     known.active = true;
+                    known.ids.extend(item["id"].as_str().map(str::to_owned));
                 } else if known
                     .stalled
                     .as_deref()
@@ -822,40 +951,40 @@ impl Connections for Cloud {
             ..known
         }
     }
-    async fn disconnect(&self, toolkit: &str) -> std::result::Result<(), ToolError> {
-        let id = self
-            .active
-            .lock()
-            .ok()
-            .and_then(|a| a.as_ref().and_then(|(_, m)| m.get(toolkit).cloned()))
+    async fn disconnect(&self, toolkit: &str) -> std::result::Result<bool, ToolError> {
+        let known = self.standing(toolkit);
+        let ids: Vec<String> = known
+            .ids
+            .into_iter()
             .filter(|id| {
                 id.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
             })
-            .ok_or_else(|| ToolError::not_sent(format!("{toolkit} is not connected")))?;
-        let response = self
+            .collect();
+        let Some(first) = ids.first().cloned() else {
+            return Err(ToolError::not_sent(format!("{toolkit} is not connected")));
+        };
+        // First, and whatever the server says: this Mac stops. If that cannot be saved, nothing
+        // was disconnected and the person is told so.
+        self.ignored
+            .add(&ids)
+            .map_err(|_| ToolError::not_sent("could not save the disconnect"))?;
+        if let Ok(mut a) = self.active.lock() {
+            *a = None;
+        }
+        let removed = match self
             .authorized(
                 self.http
-                    .delete(format!("{}/connected_accounts/{id}", self.base)),
-            )?
-            .send()
-            .await
-            .map_err(unreached)?;
-        let status = response.status().as_u16();
-        if (200..300).contains(&status) {
-            // Read again: the account is gone on the server.
-            if let Ok(mut a) = self.active.lock() {
-                *a = None;
-            }
-            return Ok(());
-        }
-        Err(
-            ToolError::not_sent("could not disconnect").because(match status {
-                404 | 405 => Cause::Unsupported,
-                401 | 403 => Cause::Refused,
-                _ => Cause::Other,
-            }),
-        )
+                    .delete(format!("{}/connected_accounts/{first}", self.base)),
+            )
+            .map(|request| request.send())
+        {
+            Ok(sent) => sent
+                .await
+                .is_ok_and(|response| response.status().is_success()),
+            Err(_) => false,
+        };
+        Ok(removed)
     }
     async fn tool(
         &self,
@@ -927,6 +1056,10 @@ impl Connections for Cloud {
                     .json(&json!({"auth_config_id": auth})),
             )
             .await?;
+        // The person asked for this link: if it comes back under an id they disconnected, it counts.
+        if let Some(id) = link["connected_account_id"].as_str() {
+            self.ignored.allow(id);
+        }
         // Read again soon: the link becomes active once the page is done.
         if let Ok(mut a) = self.active.lock() {
             *a = None;
@@ -2635,6 +2768,7 @@ mod tests {
         )
         .unwrap();
         let at = |path: Option<PathBuf>| Composio {
+            ignored: Default::default(),
             path: std::sync::OnceLock::from(path),
             base: COMPOSIO.into(),
             http: reqwest::Client::new(),
@@ -2649,6 +2783,7 @@ mod tests {
         assert_eq!(connections_path("local", None), None);
         // Never bound: not connected.
         let unbound = Composio {
+            ignored: Default::default(),
             path: Default::default(),
             base: COMPOSIO.into(),
             http: reqwest::Client::new(),
@@ -2828,6 +2963,7 @@ mod tests {
                 path: Default::default(),
                 base: COMPOSIO.into(),
                 http: reqwest::Client::new(),
+                ignored: Default::default(),
             }
             .connect("GMAIL")
             .await
@@ -2873,6 +3009,7 @@ mod tests {
             path: std::sync::OnceLock::from(Some(path)),
             base: format!("http://{addr}"),
             http: reqwest::Client::new(),
+            ignored: Default::default(),
         };
         let bad = c.tool("GMAIL", "BAD", json!({})).await.err().unwrap();
         assert_eq!(bad.message, "Composio refused the request (HTTP 400)");

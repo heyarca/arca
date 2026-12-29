@@ -49,6 +49,15 @@ fn base() -> String {
         .unwrap_or_else(|| "https://backend.composio.dev/api/v3".into())
 }
 
+/// Accounts the person disconnected in Settings → Connections: never read again. The list lives in
+/// the profile folder and is written by the connection card.
+pub fn ignored(state: &Path) -> Vec<String> {
+    std::fs::read(state.join("connections-ignored.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
 pub fn config(home: &Path) -> Option<Config> {
     let j: Value =
         serde_json::from_slice(&std::fs::read(home.join(".arca/connections.json")).ok()?).ok()?;
@@ -102,14 +111,15 @@ impl Config {
 
 /// Whether Slack is connected, asking Composio for the active accounts and falling back to the
 /// account `connections.json` names when Composio cannot be reached.
-pub async fn state(home: &Path) -> State {
-    let Some(cfg) = config(home) else {
+pub async fn state(home: &Path, ignored: &[String]) -> State {
+    let Some(mut cfg) = config(home) else {
         return State::Unavailable;
     };
+    cfg.known_account = cfg.known_account.filter(|id| !ignored.contains(id));
     if let Some(list) = cfg
         .get("connected_accounts", &[("user_ids", cfg.user.as_str())])
         .await
-        && let Some(id) = active_slack(&list)
+        && let Some(id) = active_slack(&list, ignored)
     {
         return State::Ready(Account { cfg, id });
     }
@@ -119,8 +129,14 @@ pub async fn state(home: &Path) -> State {
     }
 }
 
-pub fn active_slack(list: &Value) -> Option<String> {
+pub fn active_slack(list: &Value, ignored: &[String]) -> Option<String> {
     list["items"].as_array()?.iter().find_map(|i| {
+        if i["id"]
+            .as_str()
+            .is_some_and(|id| ignored.iter().any(|known| known == id))
+        {
+            return None;
+        }
         let ok = i["status"].as_str()?.eq_ignore_ascii_case("ACTIVE");
         let slack = i["toolkit"]["slug"].as_str()?.eq_ignore_ascii_case("slack");
         (ok && slack)
@@ -264,8 +280,10 @@ mod tests {
             {"id": "ca_gmail", "status": "ACTIVE", "toolkit": {"slug": "gmail"}},
             {"id": "ca_old", "status": "EXPIRED", "toolkit": {"slug": "slack"}},
             {"id": "ca_slack", "status": "ACTIVE", "toolkit": {"slug": "slack"}}]});
-        assert_eq!(active_slack(&list).as_deref(), Some("ca_slack"));
-        assert!(active_slack(&json!({"items": []})).is_none());
+        assert_eq!(active_slack(&list, &[]).as_deref(), Some("ca_slack"));
+        assert!(active_slack(&json!({"items": []}), &[]).is_none());
+        // A Slack account the person disconnected here is not used, whatever the provider says.
+        assert!(active_slack(&list, &["ca_slack".to_owned()]).is_none());
     }
 
     #[tokio::test]
@@ -300,7 +318,7 @@ mod tests {
             .await
             .unwrap();
         let account = Account {
-            id: active_slack(&listed).unwrap(),
+            id: active_slack(&listed, &[]).unwrap(),
             cfg,
         };
         let msgs = account.messages().await.unwrap();

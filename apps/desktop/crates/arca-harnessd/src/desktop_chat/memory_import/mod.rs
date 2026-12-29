@@ -196,6 +196,12 @@ pub struct Listed {
     pub notice: Option<&'static str>,
 }
 
+/// The accounts disconnected in Settings → Connections, as the Slack import reads them.
+#[cfg(test)]
+pub(super) fn ignored_in(state: &Path) -> Vec<String> {
+    slack::ignored(state)
+}
+
 fn home() -> PathBuf {
     std::env::home_dir().unwrap_or_default()
 }
@@ -263,14 +269,14 @@ fn list_local(home: &Path, id: &str) -> Listed {
     }
 }
 
-async fn list_slack(home: &Path) -> Listed {
+async fn list_slack(home: &Path, ignored: &[String]) -> Listed {
     let none = |notice| Listed {
         entries: vec![],
         reader: Reader::Inline,
         trust: EventTrust::External,
         notice: Some(notice),
     };
-    let slack::State::Ready(account) = slack::state(home).await else {
+    let slack::State::Ready(account) = slack::state(home, ignored).await else {
         return none("unavailable");
     };
     let Ok(messages) = account.messages().await else {
@@ -542,8 +548,9 @@ async fn run(
             break;
         }
         imp.set(|s| s.current = Some(id.clone()));
+        let ignored = imp.dir.parent().map(slack::ignored).unwrap_or_default();
         let listed = if id == "slack" {
-            list_slack(&home).await
+            list_slack(&home, &ignored).await
         } else {
             let (h, i) = (home.clone(), id.clone());
             tokio::task::spawn_blocking(move || list_local(&h, &i))
@@ -623,7 +630,7 @@ fn mac_only(phone: &Phone) -> Option<Response> {
         .then(|| refuse(FROM_PHONE, StatusCode::FORBIDDEN))
 }
 
-async fn scan_one(home: PathBuf, id: String, ask: bool) -> Value {
+async fn scan_one(home: PathBuf, ignored: Vec<String>, id: String, ask: bool) -> Value {
     let done = |state: &str,
                 count: Option<usize>,
                 bytes: Option<u64>,
@@ -633,7 +640,7 @@ async fn scan_one(home: PathBuf, id: String, ask: bool) -> Value {
         json!({"id": id, "state": state, "count": count, "bytes": bytes, "labels": labels, "truncated": truncated, "cloudOnly": cloud})
     };
     match id.as_str() {
-        "slack" => match slack::state(&home).await {
+        "slack" => match slack::state(&home, &ignored).await {
             slack::State::Ready(_) => done("ready", None, None, vec![], false, 0),
             slack::State::Connect(_) => done("connect", None, None, vec![], false, 0),
             slack::State::Unavailable => done("unavailable", None, None, vec![], false, 0),
@@ -695,7 +702,7 @@ async fn scan_one(home: PathBuf, id: String, ask: bool) -> Value {
 /// What is on this Mac, one source at a time (`?source=`) so a slow one, like the Notes
 /// permission dialog, never holds the others back. Counts and names only: no text leaves disk.
 pub(super) async fn scan(
-    State(_s): State<App>,
+    State(s): State<App>,
     phone: Phone,
     axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>,
 ) -> Response {
@@ -705,7 +712,17 @@ pub(super) async fn scan(
     let Some(id) = q.get("source").filter(|id| SOURCES.contains(&id.as_str())) else {
         return refuse("unknown source", StatusCode::BAD_REQUEST);
     };
-    Json(scan_one(home(), id.clone(), q.get("ask").is_some_and(|v| v == "1")).await).into_response()
+    let ignored = slack::ignored(&s.state);
+    Json(
+        scan_one(
+            home(),
+            ignored,
+            id.clone(),
+            q.get("ask").is_some_and(|v| v == "1"),
+        )
+        .await,
+    )
+    .into_response()
 }
 
 pub(super) async fn status(State(s): State<App>) -> Response {
@@ -789,11 +806,11 @@ pub(super) async fn cancel(State(s): State<App>, phone: Phone) -> Response {
 }
 
 /// The page to open so the person can connect Slack.
-pub(super) async fn connect_slack(State(_s): State<App>, phone: Phone) -> Response {
+pub(super) async fn connect_slack(State(s): State<App>, phone: Phone) -> Response {
     if let Some(refused) = mac_only(&phone) {
         return refused;
     }
-    match slack::state(&home()).await {
+    match slack::state(&home(), &slack::ignored(&s.state)).await {
         slack::State::Connect(cfg) => match slack::connect_url(&cfg).await {
             Some(url) => Json(json!({"url": url})).into_response(),
             None => refuse("Slack could not be reached", StatusCode::BAD_GATEWAY),

@@ -37,7 +37,8 @@ export interface ConnectionsData {
   check(app: AppId): Promise<Verdict>;
   /** The page to open, or why there is none. */
   connect(app: AppId): Promise<{ url?: string; reason?: Reason }>;
-  disconnect(app: AppId): Promise<{ disconnected: boolean; reason?: "unsupported" | Reason }>;
+  /** This Mac stops using the account at once. `atProvider` is false when the link itself still stands at the provider. */
+  disconnect(app: AppId): Promise<{ disconnected: boolean; atProvider?: boolean; reason?: Reason }>;
   /** Asks macOS for this Mac's Calendar, the way for a signed-out Mac to read its calendar. */
   allowMacCalendar?(): Promise<void>;
 }
