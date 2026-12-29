@@ -233,6 +233,7 @@ pub(super) async fn send(
     let main = agent_loop::is_main(&s.state, &id);
     #[cfg(target_os = "macos")]
     let question = if main
+        && !input.from_arca
         && input.attachments.is_empty()
         && input.dispatch_mode == DispatchMode::StartImmediately
     {
@@ -488,7 +489,25 @@ async fn dispatch(
             _question
         };
         if let Some(w) = window {
-            agent_loop::agenda::attach(s, w, &mut text).await?;
+            let choices = meetings::calendars::choices(s);
+            agent_loop::agenda::attach(s, w.clone(), &mut text).await?;
+            if mid.starts_with("acace001-") {
+                let latest = s.detail(id).await?;
+                if !meetings::calendars::completed(s, &mid)
+                    || agent_loop::agenda::original(
+                        &s.owner,
+                        id,
+                        &captain::load(&s.state).notes,
+                        &latest,
+                        &mid,
+                    ) != Some(w)
+                {
+                    return Err(Failure("connection question changed"));
+                }
+            }
+            if choices != meetings::calendars::choices(s) {
+                return Err(Failure("disconnected while working"));
+            }
         }
         text
     };

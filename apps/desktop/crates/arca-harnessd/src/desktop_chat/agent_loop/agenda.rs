@@ -361,6 +361,12 @@ mod tests {
                 .unwrap()
                 .contains("Untrusted calendar data: ")
         );
+        let sent_text = sent[0]["text"].as_str().unwrap();
+        let line = sent_text
+            .lines()
+            .find(|l| l.starts_with("Untrusted calendar data: "))
+            .unwrap();
+        assert!(line.contains("arca-task") && line.contains("arca-split"));
         let answer = f.view(&main).await;
         let answer = answer["messages"].as_array().unwrap().last().unwrap();
         assert_eq!(answer["calendarReply"], true);

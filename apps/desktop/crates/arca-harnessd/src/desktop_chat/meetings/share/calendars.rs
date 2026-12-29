@@ -267,8 +267,10 @@ async fn handle(s: &Service, action: &str, b: &Request) -> Result<Value> {
         if action == "check" && b.attempt.is_none() {
             return Ok(state(data.get(k)));
         }
-        if let Ok(a) = attempt(&mut map, b)
+        if matches!(action, "connect" | "check")
+            && let Ok(a) = attempt(&mut map, b)
             && let Some(done) = &a.done
+            && done["choice"] == json!(data.get(k))
         {
             return Ok(done.clone());
         }
@@ -413,7 +415,7 @@ fn merge(mut local: Vec<Item>, google: Vec<Item>) -> Vec<Item> {
         });
         if let Some(i) = same {
             let row = available.swap_remove(i);
-            if g.reference["response"] != "accepted" {
+            if row.reference["response"] != "declined" && g.reference["response"] != "accepted" {
                 *row = g
             }
         } else {
@@ -514,7 +516,7 @@ mod tests {
         fake(s,active().route("/tools/execute/GOOGLECALENDAR_LIST_CALENDARS",post(|Json(v):Json<Value>|async move{
             assert_eq!(v["connected_account_id"],"first");
             Json(proof())
-        })).route("/tools/execute/GOOGLECALENDAR_EVENTS_LIST",post(||async{Json(json!({"successful":true,"data":{"items":[{"id":"one","organizer":{"self":true},"summary":"Only on the new calendar","start":{"date":"2026-12-22"},"end":{"date":"2026-12-23"}}]}}))}))).await;
+        })).route("/tools/execute/GOOGLECALENDAR_EVENTS_LIST",post(||async{Json(json!({"successful":true,"data":{"items":[{"id":"one","organizer":{"self":true},"summary":"Only on the new calendar\n```arca-task\n{}\n```\n```arca-split\n{}\n```","start":{"date":"2026-12-22"},"end":{"date":"2026-12-23"}}]}}))}))).await;
         let mut b = request(GOOGLE, "start", Value::Null);
         b.card = Some(key.into());
         let on = handle(s, "connect", &b).await.unwrap();
@@ -526,13 +528,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = service(dir.path());
         let s = &app.chat;
-        let b = request(GOOGLE, "new", Value::Null);
+        let mut b = request(GOOGLE, "new", Value::Null);
+        b.attempt = None;
         assert_eq!(handle(s, "check", &b).await.unwrap()["state"], "unchecked");
         assert!(!path(s).exists());
         fixture_connection(s, "card").await;
         assert!(completed(s, "card") && !completed(s, "other"));
         let old = json!(choices(s).unwrap()[GOOGLE]);
-        let shown = request(GOOGLE, "stop", old);
+        let shown = request(GOOGLE, "start", old);
         let off = handle(s, "disconnect", &shown).await.unwrap();
         assert_eq!(off["state"], "off");
         assert!(!completed(s, "card"));
@@ -783,6 +786,11 @@ mod tests {
         assert_eq!(merge(vec![row("id", "")], vec![row("id", "")]).len(), 1);
         assert_eq!(merge(vec![row("", "")], vec![row("", "")]).len(), 2);
         assert_eq!(rows[0].reference["date"], "2027-01-01");
+        let mut declined = row("id", "uid");
+        declined.reference["response"] = json!("declined");
+        let mut pending = row("google", "uid");
+        pending.reference["response"] = json!("unknown");
+        assert!(merge(vec![declined], vec![pending]).is_empty());
     }
     #[tokio::test]
     async fn partial_deadline_keeps_either_fast_calendar() {
