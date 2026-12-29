@@ -6,7 +6,11 @@ import { URL, fileURLToPath } from "node:url";
 
 const source = fileURLToPath(new URL("../../speaker-diarizer", import.meta.url));
 const pins = JSON.parse(await readFile(new URL("./speaker-models.json", import.meta.url), "utf8"));
-const modelBase = `https://huggingface.co/${pins.repository}/resolve/${pins.revision}`;
+
+const modelRelativePath = remote => remote.replace(/^split\//, "");
+export const nemotronChecksums = Object.fromEntries(
+  Object.entries(pins.nemotron.files).map(([remote, hash]) => [modelRelativePath(remote), hash]),
+);
 
 export async function stageSpeakerDiarizer(destination) {
   const args = ["swift", "build", "--package-path", source, "--configuration", "release", "--arch", "arm64", "--disable-automatic-resolution"];
@@ -18,23 +22,42 @@ export async function stageSpeakerDiarizer(destination) {
   await copyFile(path.join(built, "arca-speaker-diarizer"), helper);
   await chmod(helper, 0o755);
   const upstream = path.join(source, ".build", "checkouts", "FluidAudio");
-  await copyFile(path.join(upstream, "LICENSE"), path.join(destination, "FluidAudio-LICENSE"));
-  for (const license of ["fastcluster-LICENSE.md", "vbx-LICENSE.md"]) {
-    await copyFile(path.join(upstream, "ThirdPartyLicenses", license), path.join(destination, license));
+  for (const [name, from] of [
+    ["FluidAudio-LICENSE", "LICENSE"],
+    ["fastcluster-LICENSE.md", "ThirdPartyLicenses/fastcluster-LICENSE.md"],
+    ["vbx-LICENSE.md", "ThirdPartyLicenses/vbx-LICENSE.md"],
+  ]) {
+    const license = path.join(destination, name);
+    await copyFile(path.join(upstream, from), license);
+    await chmod(license, 0o644);
   }
 
-  // Only the redistributable Community-1 files. LFS files use their SHA-256;
-  // small git-tracked files use the pinned git blob hash.
-  for (const [relative, expected] of Object.entries(pins.files)) {
-    const target = path.join(models, relative);
+  await stageFiles(models, pins, 15_000_000, fetchModel);
+  await stageNemotronModels(path.join(models, "nemotron"));
+}
+
+export async function stageNemotronModels(nemotron, download = fetchModel) {
+  await stageFiles(nemotron, pins.nemotron, 105_000_000, download);
+  await copyFile(new URL("./speaker-nemotron-LICENSE", import.meta.url), path.join(nemotron, "LICENSE"));
+  await writeFile(path.join(nemotron, "checksums.json"), JSON.stringify(nemotronChecksums));
+}
+
+async function stageFiles(directory, { repository, revision, files }, limit, download) {
+  const base = `https://huggingface.co/${repository}/resolve/${revision}`;
+  for (const [remote, expected] of Object.entries(files)) {
+    const target = path.join(directory, modelRelativePath(remote));
     if (verified(await readFile(target).catch(() => null), expected)) continue;
-    const bytes = execFileSync("/usr/bin/curl", ["-q", "--fail", "--silent", "--show-error", "--location",
-      "--proto", "=https", "--proto-redir", "=https", "--retry", "2", "--connect-timeout", "20",
-      "--max-time", "180", "--max-filesize", "15000000", `${modelBase}/${relative}`], { maxBuffer: 15_000_000 });
-    if (!verified(bytes, expected)) throw new Error(`Speaker model checksum mismatch: ${relative}`);
+    const bytes = download(`${base}/${remote}`, limit);
+    if (!verified(bytes, expected)) throw new Error(`Speaker model checksum mismatch: ${remote}`);
     await mkdir(path.dirname(target), { recursive: true });
     await writeFile(target, bytes);
   }
+}
+
+function fetchModel(url, limit) {
+  return execFileSync("/usr/bin/curl", ["-q", "--fail", "--silent", "--show-error", "--location",
+    "--proto", "=https", "--proto-redir", "=https", "--retry", "2", "--connect-timeout", "20",
+    "--max-time", "180", "--max-filesize", String(limit), url], { maxBuffer: limit });
 }
 
 function verified(bytes, expected) {

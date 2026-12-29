@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
+import { nemotronChecksums } from "./stage-speaker-diarizer.mjs";
 import { inspectRelease, parseArgs, verifySignature } from "./qualify-mac.mjs";
 
 const commit = "a".repeat(40);
@@ -25,8 +26,11 @@ const info = {
   NSAppleEventsUsageDescription: "Fixture",
 };
 
+const nemotron = "speaker-diarizer/models/nemotron/";
+const shader = name => `speech-transcriber/cohere-metal_CohereMetal.bundle/${name}.metal`;
+
 async function fixture(t, { revision = commit, missingCalendarEntitlement = false, refusedTicket = false,
-  missingSpeech = false, gatekeeperSource = "Notarized Developer ID" } = {}) {
+  missingSpeech = false, missingNemotron = false, shaderMode = 0o644, gatekeeperSource = "Notarized Developer ID" } = {}) {
   const temp = await mkdtemp(join(tmpdir(), "arca-qualification-test-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const zip = join(temp, "release.zip");
@@ -50,13 +54,19 @@ async function fixture(t, { revision = commit, missingCalendarEntitlement = fals
         "harnessd/arca-harnessd": "", "harnessd/arca-calendar-helper": "", "harnessd/arca-talk-model": "",
         "notch/arca-notch": "", "notch/arca-character-body.png": "fixture", "screen-snapshot": "",
         "speaker-diarizer/arca-speaker-diarizer": "", "talk-voice": "", "whisper/talk-decoder": "", "engine/t3": "",
-        ...(missingSpeech ? {} : { "whisper/whisper-cli": "" }),
+        [nemotron + "checksums.json"]: JSON.stringify(nemotronChecksums),
+        [nemotron + "LICENSE"]: "fixture",
+        ...Object.fromEntries(Object.keys(nemotronChecksums)
+          .filter(name => !(missingNemotron && name.endsWith("/weight.bin")))
+          .map(name => [nemotron + name, "fixture"])),
+        "speech-transcriber/arca-speech-transcriber": "", [shader("Kernels")]: "fixture",
+        ...(missingSpeech ? {} : { "whisper/whisper-cli": "", [shader("Alignment")]: "fixture" }),
       };
       return Promise.all(Object.entries(files).map(async ([name, body]) => {
         const file = join(resources, name);
         await mkdir(join(file, ".."), { recursive: true });
         await writeFile(file, body);
-        await chmod(file, 0o700);
+        await chmod(file, file.endsWith(".metal") ? shaderMode : name.startsWith(nemotron) ? 0o644 : 0o700);
       }));
     }
     if (cmd === "sw_vers") return args[0] === "-productVersion" ? "15.0\n" : "24A335\n";
@@ -118,6 +128,21 @@ test("fails the release with missing signed resources, stale commit, or weak not
   assert.match(result.checks["app-build"].reason, /commit/);
   assert.match(result.checks["harnessd/arca-calendar-helper"].reason, /Missing entitlement/);
   assert.match(result.checks["whisper/whisper-cli"].reason, /ENOENT/);
+  assert.match(result.checks["speech-shaders"].reason, /ENOENT/);
   assert.equal(result.checks["dmg-ticket"].status, "failed");
   assert.equal(result.checks["app-gatekeeper"].status, "failed");
+});
+
+test("fails the release when only the builder can read the speech shaders", async t => {
+  const { release, execute } = await fixture(t, { shaderMode: 0o400 });
+  const result = await inspectRelease(release, { execute });
+  assert.equal(result.pass, false);
+  assert.match(result.checks["speech-shaders"].reason, /unreadable speech shader/);
+});
+
+test("fails a release with missing Nemotron weights", async t => {
+  const { release, execute } = await fixture(t, { missingNemotron: true });
+  const result = await inspectRelease(release, { execute });
+  assert.equal(result.pass, false);
+  assert.match(result.checks["nemotron-resources"].reason, /weight\.bin/);
 });

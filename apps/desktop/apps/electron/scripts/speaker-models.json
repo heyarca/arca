@@ -28,5 +28,19 @@
     "Segmentation.mlmodelc/weights/weight.bin": "c3189a64946c75bc24fcb98afe89ad78c52bdbadfdf65e857fb1b81e2cc9fbb2",
     "plda-parameters.json": "104dc2572aec3eb7d606a619fa738cdc43824cff",
     "provenance.json": "738c0ec5b83cde499afe7baebfc0ddf1d658ecaa"
+  },
+  "nemotron": {
+    "repository": "FluidInference/nemotron-3-diarization-coreml",
+    "revision": "25a90f97f254428d4b30374b76af9c74fdee8327",
+    "files": {
+      "learnable_sil_emb.bin": "d4417b3c0eabdf7c47032fac2b5b5a7ee83d819a6ddda8fd8eaf74e2b5cc4ac7",
+      "pre_encode_proj_t.bin": "eb15b89e7af9813331a7d8db02e83e30bf97463d272c748e72086bafd4e81c60",
+      "split/Nemotron3Diarizer_c128_split_w8a8.mlmodelc/analytics/coremldata.bin": "9522ac23edf90deb9bc4d3ef97ca435a90df499d346c4806351784b5a8decb60",
+      "split/Nemotron3Diarizer_c128_split_w8a8.mlmodelc/coremldata.bin": "777c6c6240baef5973b99b6984e9bb3a1f6a4812de28d3c65317be8911491421",
+      "split/Nemotron3Diarizer_c128_split_w8a8.mlmodelc/model.mil": "fdc429dae043fd0e10c9c91408a6002df6b90c71ef5c30877c56f7796abb6c53",
+      "split/Nemotron3Diarizer_c128_split_w8a8.mlmodelc/weights/weight.bin": "9a4c5de6ba011560713206b76c357d99ee596d1f1a58c66368b82834f9e12f95",
+      "README.md": "a091d8d252882018a82593cafdd8020b924102b2d9b8d38a0db0c57413e84115",
+      "CONVERSION_NOTES.md": "2caef2025f0cadee7a7cce1643f9f2af17c6293418bd3d016c377cbeb947dfa1"
+    }
   }
 }
