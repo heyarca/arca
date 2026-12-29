@@ -304,11 +304,6 @@ impl BrainStore {
         self.with_tx(|tx, _| list_aliases_tx(tx, &resolve_redirect_tx(tx, entity_id)?))
     }
 
-    /// Follow open redirects to the surviving id.
-    pub fn canonical_id(&self, id: &str) -> Result<String, BrainError> {
-        self.with_tx(|tx, _| resolve_redirect_tx(tx, id))
-    }
-
     /// Resolve saved participant IDs that predate a merge.
     pub fn canonical_id(&self, id: &str) -> Result<String, BrainError> {
         self.with_tx(|tx, _| resolve_redirect_tx(tx, id))
