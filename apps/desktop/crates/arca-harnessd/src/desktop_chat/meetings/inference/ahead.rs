@@ -4,6 +4,9 @@ use super::*;
 use arca_audio::PartFile;
 use std::collections::HashMap;
 
+// Echo reduction can read past the end of the microphone window.
+const ECHO_LOOKAHEAD_FRAMES: u64 = arca_audio::SAMPLE_RATE as u64 * 64 / 1_000;
+
 #[derive(Default)]
 pub(in super::super) struct Capture {
     pub(in super::super) labels: Vec<live::Label>,
@@ -227,7 +230,9 @@ fn window(
             return None;
         }
         if file.channel == Channel::Microphone
-            && reference.is_some_and(|reference| reference.frames < start + count)
+            && reference.is_some_and(|reference| {
+                reference.frames.saturating_sub(start + count) < ECHO_LOOKAHEAD_FRAMES
+            })
         {
             // A growing reference could change echo reduction for this window.
             return None;
@@ -255,10 +260,25 @@ mod tests {
         let mic = file(Channel::Microphone, size + 1);
         let system = file(Channel::SystemAudio, size);
         assert_eq!(window(None, &mic, 0, false), Some((size, true)));
-        assert_eq!(window(Some(&system), &mic, 0, false), Some((size, true)));
         assert_eq!(window(None, &system, 0, false), None);
         assert_eq!(window(None, &system, 0, true), Some((size, false)));
         assert_eq!(window(None, &mic, size, true), Some((1, false)));
+    }
+
+    #[test]
+    fn microphone_window_waits_for_echo_lookahead() {
+        let size = CHUNK_SAMPLES as u64;
+        let start = size;
+        let mic = file(Channel::Microphone, start + size + 1);
+        let ready = start + size + u64::from(arca_audio::SAMPLE_RATE) * 64 / 1_000;
+        let short = file(Channel::SystemAudio, ready - 1);
+        let complete = file(Channel::SystemAudio, ready);
+        assert_eq!(window(Some(&short), &mic, start, false), None);
+        assert_eq!(
+            window(Some(&complete), &mic, start, false),
+            Some((size, true))
+        );
+        assert_eq!(window(Some(&short), &mic, start, true), Some((size, true)));
     }
 
     fn test_app() -> (MeetingsApp, tempfile::TempDir) {
