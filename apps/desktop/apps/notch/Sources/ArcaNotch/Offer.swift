@@ -183,7 +183,7 @@ final class OfferAgent {
         if let capture, capture.active, !capture.starting, capture.phase != "stopping" {
             recordingStarted()
         } else if model.offer.holding {
-            explainCancellation(recording: false)
+            explainCancellation(recording: capture?.active == true)
         } else if let card = currentCard {
             pending.insert(card, at: 0)
             hideOffer()

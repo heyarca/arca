@@ -680,22 +680,14 @@ it.each(["gmailAddress", "slackTeam"])("blocks legacy approval until a missing %
   expect(sharing.approve).not.toHaveBeenCalled();
 });
 
-it("quietly refreshes the version saved here but warns about the next outside edit", async () => {
+it("keeps warning about changed notes when the re-read after an edit fails", async () => {
   const sharing = api(fresh);
-  sharing.state = vi.fn().mockResolvedValueOnce({ ...fresh, notesVersion: "v1", text: "old" })
-    .mockResolvedValueOnce({ ...fresh, notesVersion: "v2", text: "mine" })
-    .mockResolvedValue({ ...fresh, notesVersion: "v3", text: "outside" });
-  const card = (version: string, revision: number) =>
-    <MeetingShareCard api={sharing} meeting={meeting} notesVersion={version} editRevision={revision} />;
-  const view = render(card("v1", 0));
+  sharing.state = vi.fn().mockResolvedValueOnce({ ...fresh, notesVersion: "v1", text: "old" }).mockRejectedValue(Error("offline"));
+  const card = (version: string) => <MeetingShareCard api={sharing} meeting={meeting} notesVersion={version} />;
+  const view = render(card("v1"));
   await screen.findByDisplayValue("old");
-  view.rerender(card("v2", 1));
+  await act(async () => { view.rerender(card("v2")); });
   expect(sendButton().disabled).toBe(true);
-  expect(screen.queryByRole("alert")).toBeNull();
-  await screen.findByDisplayValue("mine");
-  expect(screen.queryByRole("alert")).toBeNull();
-  view.rerender(card("v3", 1));
-  await screen.findByDisplayValue("outside");
   expect(screen.getByRole("alert").textContent).toMatch(/notes changed/i);
 });
 

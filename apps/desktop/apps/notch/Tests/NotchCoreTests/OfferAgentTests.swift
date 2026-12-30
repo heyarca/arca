@@ -287,7 +287,7 @@ final class OfferAgentTests: XCTestCase {
     }
 
     @MainActor func testInterruptedHoldExplainsWhyNothingWasSent() async {
-        for reason in ["recording", "unavailable", "listen"] {
+        for reason in ["recording", "starting", "stopping", "unavailable", "listen"] {
             var messages: [Outbound] = []
             let f = OfferFixture { messages.append($0) }
             await f.poller.tick(urgent: true)
@@ -296,8 +296,9 @@ final class OfferAgentTests: XCTestCase {
                 f.model.toggleRecording()
                 XCTAssertFalse(f.model.offer.visible)
                 f.model.recordAnswered(nil)
-            } else if reason == "recording" {
-                f.capture = #"{"phase":"recording","elapsedMs":1}"#
+            } else if reason != "unavailable" {
+                // Started in another window: the hold can meet any phase of that recording.
+                f.capture = #"{"phase":"\#(reason)","elapsedMs":1}"#
                 await f.poller.tick(urgent: true)
             } else {
                 f.capture = "bad"
