@@ -505,7 +505,8 @@ fn apply(
     let r: Record =
         serde_json::from_value(wire.clone()).map_err(|_| Failure("invalid meeting record"))?;
     let changed = |k: &str| fresh || prev.get(k) != wire.get(k);
-    let speaker_edits = if changed("segments") {
+    let segments_changed = changed("segments");
+    let speaker_edits = if segments_changed {
         let labels = speakers::apply_wire_labels(s, &m, &wire, &prev)?;
         m.segments = r
             .segments
@@ -576,7 +577,6 @@ fn apply(
     if let Some(edits) = speaker_edits {
         speakers::save(s, id, &edits)?;
     }
-    let segments_changed = changed("segments");
     let previous = m.relay.take();
     m.relay = Some(Replica {
         local_author: recorded_origin,
