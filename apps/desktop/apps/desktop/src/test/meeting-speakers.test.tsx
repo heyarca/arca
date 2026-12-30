@@ -77,18 +77,31 @@ it("reports no matched voices without claiming a split or changing identities", 
   expect(screen.getByRole("button", { name: "Edit speaker: Microphone" })).toBeTruthy();
 });
 
-it("edits the original source of an uncertain line without renaming the suggested voice", async () => {
+it("names only the uncertain line and can put it back", async () => {
   const voice: MeetingSpeaker = { id: "voice:1", name: "Alex", edited: true, fallback: "numbered", number: 1 };
-  const api = makeApi({ turns: [voice, { ...turns[1], name: "Alex", number: 1, uncertain: true }], revision: "v1", editable: true, resplit: "ready" });
+  const guess: MeetingSpeaker = { ...turns[1], name: "Alex", number: 1, uncertain: true };
+  const speakers: MeetingSpeakers = { turns: [voice, guess], revision: "v1", editable: true, resplit: "ready" };
+  const api = makeApi(speakers);
+  api.correctSpeakerLine = vi.fn(async (_id, _revision, _segment, _speakerId, name) => {
+    speakers.turns = [voice, name === null ? guess
+      : { id: "turn:1", name, edited: false, fallback: "mixed", number: null, correctedFrom: { number: null } }];
+    speakers.revision += "+";
+  });
   mount(api);
   fireEvent.click(await screen.findByRole("tab", { name: en.transcript }));
   fireEvent.click(screen.getByRole("button", { name: "Edit speaker: Alex (uncertain)" }));
-  const dialog = await screen.findByRole("dialog", { name: en.meetingSpeakerEditTitle });
-  const input = within(dialog).getByRole<HTMLInputElement>("textbox", { name: en.meetingSpeakerName });
-  expect(input.value).toBe("");
-  expect(input.placeholder).toBe("Computer audio");
-  fireEvent.change(input, { target: { value: "Rae" } });
+  let dialog = await screen.findByRole("dialog", { name: en.meetingSpeakerEditTitle });
+  expect(within(dialog).getByText(en.meetingSpeakerLineOnly)).toBeTruthy();
+  expect(within(dialog).queryByRole("button", { name: en.meetingSpeakerReset })).toBeNull();
+  fireEvent.change(within(dialog).getByRole("textbox", { name: en.meetingSpeakerName }), { target: { value: "Rae" } });
   fireEvent.click(within(dialog).getByRole("button", { name: en.meetingSpeakerSave }));
-  await vi.waitFor(() => expect(api.renameSpeaker).toHaveBeenCalledWith("m1", "v1", "source:system", "Rae"));
-  expect(screen.getByRole("button", { name: "Edit speaker: Alex" })).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit speaker: Rae" }));
+  expect(api.correctSpeakerLine).toHaveBeenCalledWith("m1", "v1", 1, "source:system", "Rae");
+  // One confirmed voice: a line named by hand is not counted as another speaker.
+  expect(screen.getByText(en.libraryUiSpeakerCountOne.replace("{count}", "1"))).toBeTruthy();
+  dialog = await screen.findByRole("dialog", { name: en.meetingSpeakerEditTitle });
+  fireEvent.click(within(dialog).getByRole("button", { name: en.meetingSpeakerReset }));
+  expect(await screen.findByRole("button", { name: "Edit speaker: Alex (uncertain)" })).toBeTruthy();
+  expect(api.correctSpeakerLine).toHaveBeenLastCalledWith("m1", "v1+", 1, "turn:1", null);
+  expect(api.renameSpeaker).not.toHaveBeenCalled();
 });

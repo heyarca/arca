@@ -1699,6 +1699,31 @@ mod tests {
             "Unknown"
         );
 
+        // Correcting the guess names this line only and can be undone.
+        let wire = project(&s, &m);
+        for (choice, name, uncertain) in [
+            (json!({"name":"Rae"}), Some("Rae"), false),
+            (Value::Null, local.turns[1].name.as_deref(), true),
+        ] {
+            let shown = display(&s, &m, true).unwrap();
+            let Json(()) = correct_turn(
+                State(s.clone()),
+                Path(m.id),
+                None,
+                Json(serde_json::from_value(json!({
+                    "revision":shown.revision, "segment":1, "speakerId":shown.turns[1].id, "choice":choice
+                })).unwrap()),
+            )
+            .await
+            .unwrap();
+            let shown = display(&s, &m, true).unwrap();
+            assert_eq!(shown.turns[1].name.as_deref(), name);
+            assert_eq!(shown.turns[1].uncertain, uncertain);
+            assert_eq!(shown.turns[0], local.turns[0]);
+            assert_eq!(project(&s, &m), wire);
+            assert_eq!(ordinals(&s, &m), [Some(1), None, Some(2)]);
+        }
+
         let _ = rename(
             State(s.clone()),
             Path(m.id),
@@ -1723,6 +1748,7 @@ mod tests {
             Assignment::Split(2)
         ));
         assert!(!annotations.uncertain_turns.contains_key(&keys[1]));
+        save(&s, m.id, &annotations).unwrap();
         assert_eq!(ordinals(&s, &m), [Some(1), None, Some(2)]);
     }
 

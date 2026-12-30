@@ -740,6 +740,7 @@
   "meetingSpeakerEdit": "Edit speaker: {name}",
   "meetingSpeakerEditTitle": "Edit speaker",
   "meetingSpeakerName": "Name",
+  "meetingSpeakerLineOnly": "This changes only this line.",
   "meetingSpeakerSave": "Save",
   "meetingSpeakerReset": "Reset name",
   "meetingSpeakerSaveFailed": "Could not save the speaker name. Refresh the meeting and try again.",

@@ -51,6 +51,8 @@ export type MeetingSpeaker = {
   fallback: "microphone" | "system" | "mixed" | "numbered";
   number: number | null;
   uncertain?: boolean;
+  /** Set when this one line was corrected by hand. */
+  correctedFrom?: { number: number | null };
 };
 export type MeetingSpeakers = {
   revision: string;
@@ -159,6 +161,8 @@ export interface LocalMeetings {
   /** Correct or clear one receipted promise's due date in the Brain ledger. */
   editPromiseDue?(id: string, input: { receipt: string; due: string | null; expectedSeq: number; editId: string }): Promise<PromiseStateHead>;
   renameSpeaker?(id: string, revision: string, speakerId: string, name: string): Promise<MeetingSpeakers>;
+  /** Names one transcript line, or puts it back with null. Other lines keep their speaker. */
+  correctSpeakerLine?(id: string, revision: string, segment: number, speakerId: string, name: string | null): Promise<void>;
   resplitSpeakers?(id: string, revision: string): Promise<SpeakerSplit>;
   /** Draw this meeting's diagram again (it is otherwise drawn once and kept). */
   redrawDiagram?(id: string): Promise<void>;

@@ -25,21 +25,22 @@ export function SpeakerLabel({ speaker, channel, onEdit }: {
     : <span className="swiftLib-segmentName">{label}</span>;
 }
 
-type Editor = { speaker: MeetingSpeaker; revision: string };
+type Editor = { speaker: MeetingSpeaker; revision: string; line?: number };
 
 export function useSpeakerControls(api: LocalMeetings, id: string, view: MeetingSpeakers | null | undefined, refresh: () => void) {
   const { t } = useLanguage();
   const [editing, setEditing] = useState<Editor | null>(null);
   const [splitting, setSplitting] = useState(false);
   const [notice, setNotice] = useState<{ key: StringKey; count?: number; error?: boolean }>();
-  const count = new Set(view?.turns.filter((speaker) => !speaker.uncertain && (!speaker.id.startsWith("source:") || speaker.name)).map((speaker) => speaker.id)).size;
+  const count = new Set(view?.turns.filter((speaker) => !speaker.uncertain && !speaker.correctedFrom && (!speaker.id.startsWith("source:") || speaker.name)).map((speaker) => speaker.id)).size;
   const missing = view?.resplit === "noAudio" ? "meetingSpeakerNoAudio"
     : view?.resplit === "noEngine" ? "meetingSpeakerNoEngine"
     : view?.resplit === "processing" ? "meetingSpeakerProcessing" : null;
-  const edit = (speaker: MeetingSpeaker) => {
-    if (view?.editable && api.renameSpeaker && !splitting) {
-      const target = speaker.uncertain ? { ...speaker, name: null, number: null, uncertain: false } : speaker;
-      setEditing({ speaker: target, revision: view.revision });
+  const edit = (speaker: MeetingSpeaker, line: number) => {
+    // A guess belongs to its own line. Renaming its source would also name every other unassigned line.
+    const single = speaker.uncertain || speaker.correctedFrom;
+    if (view?.editable && !splitting && (single ? api.correctSpeakerLine : api.renameSpeaker)) {
+      setEditing({ speaker, revision: view.revision, line: single ? line : undefined });
     }
   };
   async function split() {
@@ -85,7 +86,9 @@ export function useSpeakerControls(api: LocalMeetings, id: string, view: Meeting
     </> : null,
     dialog: editing && api.renameSpeaker ? <SpeakerDialog editor={editing} onClose={() => setEditing(null)}
       save={async (name) => {
-        await api.renameSpeaker!(id, editing.revision, editing.speaker.id, name);
+        const { speaker, revision, line } = editing;
+        if (line === undefined) await api.renameSpeaker!(id, revision, speaker.id, name);
+        else await api.correctSpeakerLine!(id, revision, line, speaker.id, name || null);
         refresh();
       }} /> : null,
   };
@@ -119,9 +122,10 @@ function SpeakerDialog({ editor, onClose, save }: { editor: Editor; onClose: () 
         <input ref={input} value={name} placeholder={speakerLabel(editor.speaker, null, t)} autoComplete="off" maxLength={120}
           onChange={(event) => setName(event.currentTarget.value)} disabled={busy} />
       </label>
+      {editor.line !== undefined && <p>{t("meetingSpeakerLineOnly")}</p>}
       {failed && <p role="alert">{t("meetingSpeakerSaveFailed")}</p>}
       <div className="dialog-actions">
-        {editor.speaker.edited && <button type="button" className="button" disabled={busy} onClick={() => void submit("")}>{t("meetingSpeakerReset")}</button>}
+        {(editor.line === undefined ? editor.speaker.edited : editor.speaker.correctedFrom) && <button type="button" className="button" disabled={busy} onClick={() => void submit("")}>{t("meetingSpeakerReset")}</button>}
         <button type="button" className="button" disabled={busy} onClick={() => modal.current?.close()}>{t("cancel")}</button>
         <button type="submit" className="button primary" disabled={busy || !name.trim()}>{t("meetingSpeakerSave")}</button>
       </div>
