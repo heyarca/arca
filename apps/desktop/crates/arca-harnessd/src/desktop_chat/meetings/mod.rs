@@ -2116,7 +2116,7 @@ mod tests {
     }
 
     #[test]
-    fn a_retry_after_chat_adds_a_same_name_page_keeps_the_saved_promise() {
+    fn a_retry_after_chat_uses_the_same_person_and_keeps_the_saved_promise() {
         let dir = tempdir().unwrap();
         let s = service(dir.path());
         let mut m = fixture(&s);
@@ -2140,8 +2140,15 @@ mod tests {
         assert_eq!(rows[0].id, saved[0].id);
         assert_eq!(rows[0].promisor_id, saved[0].promisor_id);
         assert_eq!(rows[0].beneficiary_id, saved[0].beneficiary_id);
-        // The retry adds no page: the owner, both Mina pages and Alex.
-        assert_eq!(s.brain().list_people().unwrap().len(), 4);
+        assert!(
+            s.brain()
+                .event_entities(&event)
+                .unwrap()
+                .iter()
+                .any(|person| person.id == saved[0].promisor_id)
+        );
+        // The owner, Mina shared across both sources, and Alex.
+        assert_eq!(s.brain().list_people().unwrap().len(), 3);
     }
 
     /// A chat that already built the project Pilot; returns its page id.

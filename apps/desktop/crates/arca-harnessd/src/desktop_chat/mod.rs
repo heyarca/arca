@@ -21,6 +21,7 @@ mod memory_import;
 mod notes;
 mod ops;
 mod overlap;
+mod people_identity;
 mod picker;
 mod projects;
 mod questions;
@@ -255,6 +256,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     #[cfg(target_os = "macos")]
     let routes = routes.merge(meeting_media::router(&state));
     // Desktop-only routes stay off the phone relay's copy of the router.
+    let routes = routes.merge(people_identity::router(app.clone()));
     let routes = routes
         .route(
             "/v3/chat/threads/{id}/saved",
