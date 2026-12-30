@@ -109,7 +109,7 @@ pub(super) fn transcript_evidences(m: &Meeting, name: &str) -> bool {
 }
 
 pub(super) struct Context {
-    event: Option<Value>,
+    pub(super) event: Option<Value>,
     owner: HashSet<String>,
 }
 
@@ -139,7 +139,17 @@ impl Context {
             owner.extend(s.share.owner(s).await.map(|e| normalized(&e)));
         }
         owner.remove("");
-        Ok(Self { event, owner })
+        let mut result = Self { event, owner };
+        if result.check(&s.chat).is_err() {
+            result.event = None;
+        }
+        Ok(result)
+    }
+    pub fn check(&self, s: &Service) -> Result<()> {
+        if let Some(e) = &self.event {
+            calendars::validate(s, e)?
+        }
+        Ok(())
     }
 
     pub fn prompt(&self) -> String {

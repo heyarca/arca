@@ -17,6 +17,7 @@ import { DaemonClient, createSseParser } from "./daemon";
 import { electronBrowserData } from "./electronBrowser";
 import { electronCloudMemory } from "./electronCloudMemory";
 import { electronGmailMemory } from "./electronGmailMemory";
+import { electronConnections } from "./electronConnections";
 import { electronAgentSkillLinks, electronBriefings, electronCalendarEvents, electronDesktopData, electronRecordingData } from "./electronData";
 import { DEFAULT_ARCA_ORIGIN, createElectronSignIn } from "./electronSignIn";
 import type { ElectronSignIn } from "./electronSignIn";
@@ -232,6 +233,7 @@ export async function createElectronRuntime(
       // helper beside the daemon; never advertised on a configured-only daemon.
       ...(local ? { calendarEvents: electronCalendarEvents(local) } : {}),
       ...(local ? { gmailMemory: electronGmailMemory(local), cloudMemory: electronCloudMemory(local, resolved.saveRecordingTranscript) } : {}),
+      ...(local ? { connections: electronConnections(local) } : {}),
 
     },
     recording: local ? localCapture(local, () => signIn.ownerGeneration(), resolved.microphoneAccess, resolved.onRecordingChanged) : electronRecordingData,

@@ -362,6 +362,8 @@ fn helper_path() -> Option<PathBuf> {
 }
 
 pub(crate) struct Calendar {
+    #[cfg(target_os = "macos")]
+    pub(super) links: super::meetings::calendars::Links,
     provider: Arc<dyn CalendarProvider>,
     ledger_path: PathBuf,
     /// Serializes claims, rechecks and provider writes, so a retried key
@@ -378,6 +380,8 @@ impl Calendar {
         Self {
             provider,
             ledger_path,
+            #[cfg(target_os = "macos")]
+            links: Default::default(),
             writes: tokio::sync::Mutex::new(()),
         }
     }

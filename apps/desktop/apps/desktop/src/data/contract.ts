@@ -88,7 +88,7 @@ export type SplitTaskInput = { title: string; task: string; projectId: string; k
 export type ArcaReason = { kind: "recording" | "morning" | "deadline" | "task"; title?: string; outcome?: "notes" | "transcript" | "done" | "failed" };
 /** A thread whose message text matches a search (the engine's bounded thread search). */
 export type ThreadSearchHit = { threadId: string; title?: string; snippet: string; source?: "user" | "assistant" };
-export type ChatMessage = NativeChatMessage & { revision?: string; runId?: string | null; delivery?: "sending" | "queued" | "steered"; attachments?: ChatAttachment[]; briefing?: BriefingMessageMeta;
+export type ChatMessage = NativeChatMessage & { calendarReply?: boolean; connectKey?: string; revision?: string; runId?: string | null; delivery?: "sending" | "queued" | "steered"; attachments?: ChatAttachment[]; briefing?: BriefingMessageMeta;
   /** "arca": Arca sent this itself (the follow-up on unfinished asks), not the person. */
   sender?: "arca";
   /** Arca started this message; the reasons make the small line above it. */
@@ -107,6 +107,8 @@ export type ChatAsk = {
 export type AskAction = { action: "done" | "drop" } | { action: "edit"; text: string };
 export type ChatThread = Omit<NativeChatThread, "messages"> & {
   messages: ChatMessage[];
+  /** A send still holds the main chat's storage lock. Missing messages are inconclusive. */
+  sendPending?: boolean;
   nextScheduledAt?: string | null;
   activeRunId?: string | null;
   activeRunStartedAt?: string | null;
@@ -420,6 +422,8 @@ export interface DesktopData {
   memoryImport?: import("./memoryImport").MemoryImportData;
   cloudMemory?: import("./cloudMemory").CloudMemoryData;
   gmailMemory?: import("./gmailMemory").GmailMemoryData;
+  /** Google and Mac calendars for the main chat. */
+  connections?: import("./connections").ConnectionsData;
   memorySequence?(): Promise<number>;
   memoryIndex?(): Promise<MemoryIndex>;
   memoryEntity?(id: string): Promise<MemoryPage>;
