@@ -441,6 +441,7 @@ pub(super) async fn generate(
     }
     let model = &route(saved, || note_catalog(s)).await?;
     let thread = &start_thread(s, model).await.map_err(no_answer)?;
+    context.check(&s.chat)?;
     m.thread = Some(thread.clone());
     m.model = Some(model.model.clone());
     m.provider = Some(model.provider.clone());
@@ -455,7 +456,8 @@ pub(super) async fn generate(
         &typed,
         128 * 1024,
         |text, indices| async move {
-            let reply = write_part(s, thread, text, model)
+            let reply = calendars::INVITATION
+                .scope(context.event.clone(), write_part(s, thread, text, model))
                 .await
                 .map_err(no_answer)?;
             parse_notes(&reply, indices).map_err(no_answer)
@@ -504,6 +506,7 @@ async fn generate_metered(
 
 /// Stores generated notes with their participants; stored roster corrections survive a fresh extraction.
 fn keep(s: &MeetingsApp, m: &mut Meeting, context: &Context, draft: Draft) -> Result<()> {
+    context.check(&s.chat)?;
     context.collect(m, draft.participants);
     participants::apply_user_overrides(m, &participants::load_overrides(s, m.id)?);
     let mut notes = draft.notes;

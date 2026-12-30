@@ -504,6 +504,7 @@ pub(super) async fn resummarize(
             "the recording changed; try again with its latest notes",
         ));
     }
+    context.check(&s.chat)?;
     let Some(notes) = current.notes.as_mut() else {
         let draft = draft.ok_or(Failure("missing generated notes"))?;
         context.collect(&mut current, draft.participants);

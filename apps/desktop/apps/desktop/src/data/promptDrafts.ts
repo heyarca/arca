@@ -31,6 +31,34 @@ export function createDrafts() {
   };
 }
 
+// Before clearing the composer, keep the original id until a server snapshot can
+// prove delivery. This is a draft, never a queue to replay automatically.
+const SENDING = "arca.sending.";
+export const sendingDraft = {
+  list(scope: string): Stashed[] {
+    try {
+      const value = JSON.parse(read(SENDING + scope) ?? "[]");
+      // Older versions kept just one message per chat.
+      return (Array.isArray(value) ? value : [value]).filter(row =>
+        typeof row?.id === "string" && typeof row.text === "string");
+    } catch { return []; }
+  },
+  begin(scope: string, row: Stashed) {
+    try {
+      const other = this.list(scope).filter(item => item.id !== row.id);
+      localStorage.setItem(SENDING + scope, JSON.stringify([...other, row]));
+      // An older debounced copy must not surface alongside an acknowledged message.
+      localStorage.removeItem(PREFIX + scope);
+      return true;
+    } catch { return false; }
+  },
+  finish(scope: string, id: string) {
+    const rows = this.list(scope);
+    const remaining = rows.filter(row => row.id !== id);
+    if (remaining.length !== rows.length) write(SENDING + scope, remaining.length ? JSON.stringify(remaining) : null);
+  },
+};
+
 export type Stashed = { id: string; text: string };
 export const stash = {
   list(): Stashed[] {
