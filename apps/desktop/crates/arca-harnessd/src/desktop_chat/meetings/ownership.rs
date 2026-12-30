@@ -555,6 +555,16 @@ impl Voices<'_> {
         false
     }
 
+    fn has_system_only_name(&self, name: &str) -> bool {
+        self.turns.iter().any(|(id, label)| {
+            !id.starts_with("source:")
+                && label
+                    .as_deref()
+                    .is_some_and(|label| shares_voice_name(name, label))
+                && self.system_only(id)
+        })
+    }
+
     fn system_only(&self, id: &str) -> bool {
         let mut lines = self
             .segments
@@ -641,6 +651,7 @@ pub(super) fn discard_owner_rows(
         let remove = row.transcript_only()
             && is_owner_given(&row.name, owners)
             && !voices.has_namesake(&row.name, None)
+            && !voices.has_system_only_name(&row.name)
             && !competing_person(s, roster, owners, &row.name)?;
         keep.push(!remove);
     }

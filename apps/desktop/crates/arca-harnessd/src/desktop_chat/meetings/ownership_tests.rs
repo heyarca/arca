@@ -1301,3 +1301,26 @@ fn shared_minjun_on_two_distinct_voices_stays_unassigned() {
         assert_eq!(owed_by_name(&s, &m), "Unassigned");
     }
 }
+
+#[test]
+fn system_only_given_voice_keeps_the_guest_on_the_roster() {
+    for (owner, given, other) in [("Dana Lee", "Dana", "Robin"), ("한도윤", "도윤", "지현")]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let s = app(dir.path());
+        write(&s.dir.join("preferences.json"), &json!({"ownerName":owner})).unwrap();
+        let mut m = given_voice_meeting(&s, given, "system", other);
+        m.participants = Some(vec![transcript_roster(given)]);
+        notes::persist(&s, &mut m).unwrap();
+        s.save(&m).unwrap();
+        let saved = s.get(m.id).unwrap();
+        let participants = saved.participants.as_ref().unwrap();
+        assert_eq!(participants.len(), 1);
+        assert_eq!(participants[0].name, given);
+        assert_ne!(
+            participants[0].person_id.as_deref(),
+            Some(s.chat.memory.owner.as_str())
+        );
+        assert_eq!(owed_by_name(&s, &saved), "Unassigned");
+    }
+}
