@@ -207,7 +207,7 @@ fn local(
     }
     if !book.refused.is_empty() {
         out.push(format!(
-            "Your last reply said these promises were closed or postponed, but no open promise has this id and nothing changed: {}. Tell the person, and use an id from the lists if they still want it.",
+            "Your last reply said these promises were closed or postponed. For these promises, nothing changed: {}. Tell the person and check the current promise list before trying again.",
             book.refused.join(", ")
         ));
     }

@@ -247,7 +247,7 @@ function Devices({ relay, signIn }: { relay: ReturnType<typeof useRelay> | null;
 function PhoneLink({ signIn, message }: { signIn: ReturnType<typeof useSignIn>; message: string }) {
   const { t } = useLanguage();
   const { status } = signIn.state;
-  if (status === "loading") return null;
+  if (status === "loading") return <p className="settings-note" role="status">{t("loading")}</p>;
   const waiting = status === "waiting" || status === "starting" || status === "saving";
   return <>
     <p className="settings-note" role="status">{waiting ? t("phoneOfferWaiting") : message}</p>

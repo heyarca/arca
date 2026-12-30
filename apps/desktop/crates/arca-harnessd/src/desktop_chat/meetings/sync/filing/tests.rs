@@ -185,6 +185,45 @@ fn file_again(s: &MeetingsApp, m: &mut Meeting) {
 }
 
 #[tokio::test]
+async fn a_still_filed_phone_item_replaces_a_discarded_receipt() {
+    let (s, _dir) = mac().await;
+    let shown = put(&s, &recording(0, &items()[..1])).await;
+    let id = Uuid::parse_str(shown["uid"].as_str().unwrap()).unwrap();
+    let mut meeting = s.get(id).unwrap();
+    let receipt = meeting.relay.as_ref().unwrap().filed.as_ref().unwrap()
+        [&Uuid::parse_str(REPORT).unwrap()]
+        .receipt
+        .clone();
+    let brain = s.brain();
+    let promise = brain
+        .list_promises(None)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == receipt)
+        .unwrap();
+    brain
+        .discard_promise(
+            &notes::commit("discard-from-mac", &receipt),
+            &receipt,
+            promise.seq,
+        )
+        .unwrap();
+
+    file_again(&s, &mut meeting);
+    let replacement = &meeting.relay.as_ref().unwrap().filed.as_ref().unwrap()
+        [&Uuid::parse_str(REPORT).unwrap()]
+        .receipt;
+    assert_ne!(replacement, &receipt);
+    assert!(
+        brain
+            .list_promises(None)
+            .unwrap()
+            .iter()
+            .any(|row| &row.id == replacement && row.status == PromiseStatus::Open)
+    );
+}
+
+#[tokio::test]
 async fn a_change_on_the_mac_reaches_the_phone_and_a_closed_promise_never_blocks_it() {
     let (s, _dir) = mac().await;
     let shown = put(&s, &recording(0, &items())).await;

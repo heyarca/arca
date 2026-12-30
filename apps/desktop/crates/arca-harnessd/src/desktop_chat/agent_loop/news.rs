@@ -223,7 +223,7 @@ pub(super) const MAX_DATES: usize = 8;
 
 pub(super) fn due_window(c: &Commitment) -> Option<(i64, i64)> {
     let at = c.at?;
-    (c.mine != Some(false)).then(|| {
+    (c.mine == Some(true)).then(|| {
         (
             at.saturating_sub(DAY),
             at.saturating_add(super::promises::LONG_OVERDUE),
@@ -231,7 +231,7 @@ pub(super) fn due_window(c: &Commitment) -> Option<(i64, i64)> {
     })
 }
 
-/// What is due for the morning: theirs or unclear whose, overdue by up to a week or due within a
+/// What is due for the morning: theirs, overdue by up to a week or due within a
 /// day, and not told before with this date.
 fn due_today<'a>(open: &'a [Commitment], store: &Store, now: i64) -> Vec<&'a Commitment> {
     open.iter()
@@ -496,8 +496,17 @@ pub(super) async fn gather(
         let mut news = News::default();
         let (mut heard, mut tasks) = (BTreeSet::new(), 0);
         let mut morning_read = false;
-        let others = events.iter().filter(|e| e.kind != EventKind::Morning);
-        let others = others.count();
+        let mut counted_recordings = BTreeSet::new();
+        let others = events
+            .iter()
+            .filter(|e| match e.kind {
+                EventKind::Morning => false,
+                EventKind::Recording => {
+                    rows.iter().any(|r| r.id == e.subject) && counted_recordings.insert(&e.subject)
+                }
+                _ => true,
+            })
+            .count();
         let fresh: BTreeSet<String> = events
             .iter()
             .filter(|e| e.kind == EventKind::Recording)

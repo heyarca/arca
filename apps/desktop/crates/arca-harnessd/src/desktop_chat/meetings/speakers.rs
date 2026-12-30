@@ -16,6 +16,8 @@ pub(super) struct Annotations {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     analysis: Option<Analysis>,
     names: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_rename_from: Option<String>,
     voices: BTreeMap<String, Speaker>,
     turns: BTreeMap<String, String>,
     // Suggestions use existing voices for display. They never enter `turns`.
@@ -425,12 +427,8 @@ fn resolved(m: &Meeting, keys: &[String], annotations: &Annotations) -> Vec<Spea
                         uncertain: false,
                     }
                 });
-            if let Some(name) = annotations
-                .names
-                .get(&speaker.id)
-                .filter(|name| !name.is_empty())
-            {
-                speaker.name = Some(name.clone());
+            if let Some(name) = annotations.names.get(&speaker.id) {
+                speaker.name = (!name.is_empty()).then(|| name.clone());
                 speaker.edited = true;
             } else if let Some(name) = annotations.turn_names.get(key) {
                 speaker.name = Some(name.clone());
@@ -780,10 +778,33 @@ pub(super) async fn rename(
         .worker
         .try_lock()
         .map_err(|_| Failure("speaker edit busy"))?;
-    let m = s.get(id)?;
+    let mut m = s.get(id)?;
     let mut annotations = load(&s, id)?;
     let before = view(&s, &m, &annotations, separating(&s, id));
-    if !before.editable || before.revision != request.revision {
+    if !before.editable {
+        return Err(Failure("speaker transcript changed"));
+    }
+    if annotations.pending_rename_from.is_some() {
+        let replay = annotations.pending_rename_from.as_deref() == Some(request.revision.as_str())
+            && annotations
+                .names
+                .get(&request.speaker_id)
+                .is_some_and(|name| {
+                    name == if request.mine {
+                        "Me"
+                    } else {
+                        request.name.trim()
+                    }
+                });
+        save_voice_effects(&s, m)?;
+        m = s.get(id)?;
+        annotations.pending_rename_from = None;
+        save(&s, id, &annotations)?;
+        if replay {
+            return Ok(Json(before));
+        }
+    }
+    if before.revision != request.revision {
         return Err(Failure("speaker transcript changed"));
     }
     if !before
@@ -807,12 +828,15 @@ pub(super) async fn rename(
     {
         return Err(Failure("enter a person's name"));
     }
+    annotations.pending_rename_from = Some(request.revision);
     annotations
         .names
         .insert(request.speaker_id, name.to_owned());
     save(&s, id, &annotations)?;
     let updated = view(&s, &m, &annotations, separating(&s, id));
     save_voice_effects(&s, m)?;
+    annotations.pending_rename_from = None;
+    save(&s, id, &annotations)?;
     Ok(Json(updated))
 }
 

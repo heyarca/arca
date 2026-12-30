@@ -685,6 +685,14 @@ fn recovery_fills_recent_skipped_items_once_and_leaves_old_meetings_alone() {
     let before = s.brain().current_seq().unwrap();
     ownership::recover_notes(&s).unwrap();
     assert_eq!(s.brain().current_seq().unwrap(), before);
+    let marker = s.dir.join("promise-note-recovery-v1.json");
+    let read_marker = || super::read::<Value>(&marker).unwrap();
+    assert_eq!(read_marker()["failed"], json!([corrupt.id]));
+    assert_eq!(read_marker()["retries"], 1);
+    for _ in 0..4 {
+        ownership::recover_notes(&s).unwrap();
+    }
+    assert_eq!(read_marker()["retries"], 3);
     let reviews = s.brain().list_open_reviews(Some(ownership::KIND)).unwrap();
     assert_eq!(reviews.len(), 2);
     let recent = s.get(ids[2]).unwrap();
@@ -1444,4 +1452,96 @@ async fn explicitly_named_owner_voice_preserves_a_given_name_guest() {
         let view = detail(State(s.clone()), Path(m.id), None).await.unwrap().0;
         assert_eq!(view["ownership"][0]["meFirst"], true);
     }
+}
+
+#[tokio::test]
+async fn replay_finishes_a_committed_answer_with_a_pending_voice_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = app(dir.path());
+    owner(&s);
+    let mut m = fixture(&s);
+    m.phase = Phase::Complete;
+    let labels = serde_json::from_value(json!([{"key":"voice-1","name":""}])).unwrap();
+    let annotations = speakers::archive_annotations(&m, labels).unwrap();
+    speakers::save(&s, m.id, &annotations).unwrap();
+    m.notes.as_mut().unwrap().promises[0].who = "Speaker 1".into();
+    notes::persist(&s, &mut m).unwrap();
+    s.save(&m).unwrap();
+    let detail = detail(State(s.clone()), Path(m.id), None).await.unwrap().0;
+    let question = detail["ownership"][0]["receiptIds"][0].as_str().unwrap();
+    let raw = json!({"receiptIds":[question],"answer":"mine"});
+    let input: ownership::AnswerRequest = serde_json::from_value(raw).unwrap();
+    let payload = serde_json::to_string(&input).unwrap();
+    let ids = vec![
+        m.notes.as_ref().unwrap().promises[0]
+            .receipt
+            .clone()
+            .unwrap(),
+    ];
+    let command = notes::commit(&format!("{}/ownership/{question}", m.id), &payload);
+    let turns = speakers::ownership_turns(&s, &m).unwrap();
+    let pending = s.folder(m.id).join("pending-ownership-answer.json");
+    super::write(
+        &pending,
+        &json!({
+            "payload":payload,"ids":ids,"person":s.chat.memory.owner,
+            "voice":turns[0].0,"previous_voice":turns[0].1,
+        }),
+    )
+    .unwrap();
+    s.brain()
+        .answer_promise_reviews(&command, &ids, Some(&s.chat.memory.owner), None)
+        .unwrap();
+
+    let _ = ownership::answer(State(s.clone()), Path(m.id), None, Json(input))
+        .await
+        .unwrap();
+    let m = s.get(m.id).unwrap();
+    assert_eq!(
+        speakers::ownership_turns(&s, &m).unwrap()[0].1.as_deref(),
+        Some("Me")
+    );
+    assert_eq!(
+        m.notes.unwrap().promises[0].voice_name.as_deref(),
+        Some("Me")
+    );
+    assert!(!pending.exists());
+}
+
+#[tokio::test]
+async fn retrying_a_rename_finishes_persisting_its_voice_effects() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = app(dir.path());
+    let mut m = fixture(&s);
+    m.phase = Phase::Complete;
+    let labels = serde_json::from_value(json!([{"key":"voice-1","name":""}])).unwrap();
+    let annotations = speakers::archive_annotations(&m, labels).unwrap();
+    speakers::save(&s, m.id, &annotations).unwrap();
+    m.notes.as_mut().unwrap().promises[0].who = "Speaker 1".into();
+    notes::persist(&s, &mut m).unwrap();
+    s.save(&m).unwrap();
+    let shown = detail(State(s.clone()), Path(m.id), None).await.unwrap().0;
+    let revision = &shown["speakers"]["revision"];
+    let speaker = &shown["speakers"]["turns"][0]["id"];
+    let file = s.folder(m.id).join(speakers::FILE_NAME);
+    let mut saved: Value = super::read(&file).unwrap();
+    saved["pending_rename_from"] = revision.clone();
+    saved["names"][speaker.as_str().unwrap()] = json!("Robin");
+    super::write(&file, &saved).unwrap();
+
+    let rename = json!({"revision":revision,"speakerId":speaker,"name":"Robin"});
+    let _ = speakers::rename(
+        State(s.clone()),
+        Path(m.id),
+        Json(serde_json::from_value(rename).unwrap()),
+    )
+    .await
+    .unwrap();
+    let saved: Value = super::read(&file).unwrap();
+    assert!(saved.get("pending_rename_from").is_none());
+    let m = s.get(m.id).unwrap();
+    assert_eq!(
+        speakers::ownership_turns(&s, &m).unwrap()[0].1.as_deref(),
+        Some("Robin")
+    );
 }

@@ -233,10 +233,20 @@ pub(in super::super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
             } else {
                 evidence.clone()
             };
-        let mut promise = match current {
-            Some(promise) => promise.clone(),
-            None => add(s, m, id, item, text, &decision)?,
+        // A resolved ownership question records an explicit "Not a to-do".
+        // Keep that answer on ordinary resync; a ledger discard has no such answer.
+        let keep_discarded = match current {
+            Some(p) if p.status == PromiseStatus::Discarded => s
+                .brain()
+                .ownership_resolved_at(&p.id, p.seq)
+                .map_err(ledger)?,
+            _ => false,
         };
+        let mut promise =
+            match current.filter(|p| p.status != PromiseStatus::Discarded || keep_discarded) {
+                Some(promise) => promise.clone(),
+                None => add(s, m, id, item, text, &decision)?,
+            };
         let mut voice_promisor = before.get(&id).and_then(|item| item.voice_promisor.clone());
         let mut voice_name = before.get(&id).and_then(|item| item.voice_name.clone());
         // A later transcript can reveal a second voice. A resolved review is

@@ -851,8 +851,8 @@ async fn a_fade_question_folds_only_after_a_week_and_new_contact_unfolds_it() {
     );
     assert_eq!(actions(&news.data[0], "maybeDone"), ["overdue", "first"]);
     note_told(&f, &news, "quiet", NOW);
-    // Not worth a message once means not asked again tomorrow, so others get their turn.
-    assert!(morning_at(&f, NOW).await.data.is_empty());
+    // The same signal is not repeated on the next morning.
+    assert!(morning_at(&f, NOW + DAY).await.data.is_empty());
     let thread = f.s.detail(&main).await.unwrap();
     let order = async |at| {
         f.at(at);
@@ -1104,4 +1104,68 @@ async fn cloud_wakes_match_the_actual_morning_for_each_signal_and_respect_quiet_
             assert!(wake().is_none_or(|next| next > at + 7 * DAY));
         }
     }
+}
+
+#[tokio::test]
+async fn a_recent_change_renews_the_reminder_for_an_old_promise() {
+    let f = Fixture::new(json!([codex()]));
+    let other = person(&f, "Robin");
+    let p = owed(
+        &f,
+        &f.s.memory.owner,
+        &other,
+        "Old renewed promise",
+        NOW - 90 * DAY,
+        None,
+        chat("Old"),
+    );
+    changed_at(&f, &p, NOW - 15 * DAY);
+    assert_eq!(
+        actions(&morning_at(&f, NOW).await.data[0], "maybeDone"),
+        ["Old renewed promise"]
+    );
+}
+
+#[tokio::test]
+async fn unidentified_legacy_promise_does_not_generate_a_deadline() {
+    let f = Fixture::new(json!([codex()]));
+    let other = person(&f, "Robin");
+    let p = owed(
+        &f,
+        &other,
+        &f.s.memory.arca,
+        "Unconfirmed legacy task",
+        NOW - DAY,
+        Some(NOW + HOUR),
+        chat("Old"),
+    );
+    let rows = records::commitments(&f.s.memory, &[], NOW).unwrap();
+    let row = rows.iter().find(|row| row.id == p.id).unwrap();
+    assert_eq!(row.mine, None);
+    assert!(due_window(row).is_none());
+}
+
+#[tokio::test]
+async fn the_transcript_and_notes_for_one_recording_reserve_one_morning_slot() {
+    let f = Fixture::new(json!([codex()]));
+    let other = person(&f, "Robin");
+    for what in ["Waiting for a draft", "Waiting for an estimate"] {
+        owed(
+            &f,
+            &other,
+            &f.s.memory.owner,
+            what,
+            NOW - 10 * DAY,
+            None,
+            chat("Planning"),
+        );
+    }
+    let id = f.recording("Planning", json!({}));
+    let mut events = vec![super::super::ask_morning(&f.s.briefing, "a").unwrap()];
+    for stage in ["notes", "transcript"] {
+        super::super::recording_finished(&f.s, id.parse().unwrap(), stage);
+        events.push(f.event(&format!("recording:{id}:{stage}")));
+    }
+    let news = evidence(&f, &events, NOW).await;
+    assert_eq!(news.told.signals.len(), 2);
 }

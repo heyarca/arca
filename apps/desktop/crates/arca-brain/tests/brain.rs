@@ -3394,3 +3394,130 @@ fn short_hangul_gets_coverage_in_a_mixed_query() {
 
 #[path = "same_person/mod.rs"]
 mod same_person;
+
+#[test]
+fn completion_evidence_rolls_back_when_its_search_document_cannot_be_written() {
+    let s = store();
+    let owner = person(&s, "p-owner", "Owner");
+    let other = person(&s, "p-other", "Robin");
+    let source = event(&s, "completion-source", BASE);
+    let p = open_promise(
+        &s,
+        "completion",
+        &owner.id,
+        &other.id,
+        "Send draft",
+        &source.id,
+        None,
+    );
+    let evidence = NewEvent {
+        channel: EventChannel::User,
+        source_account: "test".into(),
+        source_object: p.id.clone(),
+        source_revision: "1".into(),
+        segment_key: "done".into(),
+        thread_key: None,
+        occurred_at: BASE,
+        trust: EventTrust::Derived,
+        source_ref: json!({"promiseId": p.id}),
+        content_hash: "completion evidence".into(),
+    };
+    let before = s.current_seq().unwrap();
+    let result = s.complete_promise(
+        &commit("finish-draft"),
+        &p.id,
+        p.seq,
+        false,
+        (evidence, String::new()),
+    );
+    assert!(result.is_err());
+    assert_eq!(s.current_seq().unwrap(), before);
+    assert_eq!(s.promise_history(&p.id).unwrap().len(), 1);
+}
+
+#[test]
+fn voice_ownership_writes_replay_after_a_promise_is_closed() {
+    let s = store();
+    let owner = person(&s, "p-owner", "Owner");
+    let other = person(&s, "p-other", "Robin");
+    let voice = person(&s, "p-voice", "Quinn");
+    let source = event(&s, "voice-source", BASE);
+    let p = open_promise(
+        &s,
+        "voice",
+        &owner.id,
+        &other.id,
+        "Send draft",
+        &source.id,
+        None,
+    );
+    let changed = commit("change-voice");
+    let reopened = commit("reopen-voice");
+    s.change_voice_promisor(&changed, &p.id, &voice.id, None)
+        .unwrap();
+    s.reopen_promise_owner_review(&reopened, &p.id, &owner.id, "Unclear voice")
+        .unwrap();
+    s.discard_promise(&commit("drop-voice"), &p.id, p.seq)
+        .unwrap();
+    assert_eq!(
+        s.change_voice_promisor(&changed, &p.id, &voice.id, None)
+            .unwrap()
+            .value
+            .status,
+        PromiseStatus::Discarded
+    );
+    s.reopen_promise_owner_review(&reopened, &p.id, &owner.id, "Unclear voice")
+        .unwrap();
+}
+
+#[test]
+fn a_revoked_encounter_is_not_live_namesake_evidence() {
+    let s = store();
+    let owner = person(&s, "p-owner", "Owner");
+    let other = person(&s, "p-other", "Owner");
+    let origin = s
+        .record_event(
+            &commit("origin"),
+            NewEvent {
+                channel: EventChannel::Recording,
+                source_account: "local".into(),
+                source_object: "meeting".into(),
+                source_revision: "1".into(),
+                segment_key: "record".into(),
+                thread_key: None,
+                occurred_at: BASE,
+                trust: EventTrust::Direct,
+                source_ref: json!({}),
+                content_hash: "recording".into(),
+            },
+        )
+        .unwrap()
+        .value;
+    s.link_event_entity(
+        &commit("origin-link"),
+        &origin.id,
+        &other.id,
+        EventRole::Mentioned,
+    )
+    .unwrap();
+    let encounter = event(&s, "encounter", BASE);
+    s.link_event_entity(
+        &commit("encounter-link"),
+        &encounter.id,
+        &other.id,
+        EventRole::Mentioned,
+    )
+    .unwrap();
+    let competing = || {
+        s.other_person_matches_name(
+            &owner.id,
+            |name| name == "Owner",
+            |_, _, _, event, _| event == origin.id,
+        )
+        .unwrap()
+    };
+    assert!(competing());
+    s.revoke_event(&commit("forget-encounter"), &encounter.id)
+        .unwrap();
+    assert!(!competing());
+}

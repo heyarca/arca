@@ -76,6 +76,18 @@ impl BrainStore {
         })
     }
 
+    /// A verdict written by the ownership answer, as opposed to a separate ledger action.
+    pub fn ownership_resolved_at(&self, promise_id: &str, seq: i64) -> Result<bool, BrainError> {
+        self.with_tx(|tx, _| {
+            Ok(tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM review_candidates
+             WHERE kind = 'promise_owner' AND target_id = ?1 AND resolved_seq = ?2)",
+                params![promise_id, seq],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
     pub fn resolve_review(&self, commit: &Commit, review_id: &str) -> Result<bool, BrainError> {
         self.with_tx(|tx, context| {
             let existing: Option<String> = tx
@@ -119,6 +131,10 @@ impl BrainStore {
         self.with_tx(|tx, context| {
             let mut current = fetch_promise_tx(tx, promise_id)?
                 .ok_or_else(|| BrainError::NotFound(format!("promise {promise_id}")))?;
+            let receipt = self.record_commit_tx(tx, context, commit)?;
+            if receipt.replayed {
+                return Ok(WriteOutcome::existing(current));
+            }
             let beneficiary = current.beneficiary_id.clone();
             if beneficiary == promisor_id
                 && let Some(nobody) = nobody
@@ -126,10 +142,6 @@ impl BrainStore {
                 current.beneficiary_id = nobody.to_owned();
             }
             validate_promisor(tx, &current, promisor_id)?;
-            let receipt = self.record_commit_tx(tx, context, commit)?;
-            if receipt.replayed {
-                return Ok(WriteOutcome::existing(current));
-            }
             tx.execute(
                 "UPDATE promises SET promisor_id = ?1, beneficiary_id = ?2 WHERE id = ?3",
                 params![promisor_id, current.beneficiary_id, promise_id],
@@ -157,11 +169,11 @@ impl BrainStore {
         self.with_tx(|tx, context| {
             let current = fetch_promise_tx(tx, promise_id)?
                 .ok_or_else(|| BrainError::NotFound(format!("promise {promise_id}")))?;
-            validate_promisor(tx, &current, promisor)?;
             let receipt = self.record_commit_tx(tx, context, commit)?;
             if receipt.replayed {
                 return Ok(());
             }
+            validate_promisor(tx, &current, promisor)?;
             if promisor != current.promisor_id {
                 tx.execute("UPDATE promises SET promisor_id = ?1 WHERE id = ?2", params![promisor, promise_id])?;
             }

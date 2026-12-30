@@ -16,10 +16,11 @@ export function OwnershipQuestion({ receipts, answer, refresh, memory, settling,
   const title = useId();
   const [editing, edit] = useState<string>();
   const [people, setPeople] = useState<MemoryEntryRow[]>([]);
+  const [loadingPeople, setLoadingPeople] = useState(false);
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
-  const busy = saving || settling;
+  const busy = saving || settling || loadingPeople;
   async function save(input: OwnershipAnswer) {
     if (busy) return;
     setSaving(true);
@@ -33,7 +34,13 @@ export function OwnershipQuestion({ receipts, answer, refresh, memory, settling,
   function choose(id: string) {
     setName("");
     edit(id);
-    void memory?.().then(index => setPeople(index.entries.filter(p => p.kind === "person" && p.id !== index.ownerId)), () => setPeople([]));
+    if (!memory) return;
+    setLoadingPeople(true);
+    setPeople([]);
+    void memory().then(
+      index => setPeople(index.entries.filter(p => p.kind === "person" && p.id !== index.ownerId)),
+      () => setPeople([]),
+    ).finally(() => setLoadingPeople(false));
   }
   const question = receipts[0];
   if (!question) return null;
@@ -52,7 +59,7 @@ export function OwnershipQuestion({ receipts, answer, refresh, memory, settling,
         {editing === id ? <form onSubmit={event => {
           event.preventDefault();
           const personName = name.trim();
-          if (!personName) return;
+          if (busy || !personName) return;
           const matches = people.filter(p => p.name === personName);
           void save(matches.length === 1 ? { receiptIds, answer: "person", personId: matches[0]!.id }
             : { receiptIds, answer: "named", personName });

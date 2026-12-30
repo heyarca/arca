@@ -247,7 +247,7 @@ article.meeting-document {
   border-radius: 16px; padding: 5px 11px; border: 1px solid var(--line2);
   background: transparent; color: var(--ink); font-size: 13px; line-height: 18px;
 }
-.ownership-question button:hover { background: var(--surface2); }
+.ownership-question button:enabled:hover { background: var(--surface2); }
 .ownership-question button:disabled { color: var(--mute); }
 .ownership-row input { flex: 1 1 200px; min-width: 0; border-radius: 10px; }
 .ownership-question .ownership-said {

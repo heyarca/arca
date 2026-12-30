@@ -166,7 +166,7 @@ impl Signals {
             .iter()
             .filter_map(|c| Some((self.last_signal(c)?, c)))
             .collect();
-        candidates.retain(|(_, c)| c.occurred_at.max(c.at.unwrap_or(0)) >= now - MAX_AGE);
+        candidates.retain(|(signal, c)| age_limit(c, *signal) >= now);
         // What others owe comes first, then the longest quiet. The rest waits for another morning.
         candidates.sort_by_key(|(signal, c)| (c.mine != Some(false), *signal));
         let room = PER_MORNING.saturating_sub(news.checked.len() + others);
@@ -200,6 +200,10 @@ impl Signals {
         }
         (waiting, fading)
     }
+}
+
+fn age_limit(c: &Commitment, signal: i64) -> i64 {
+    signal.max(c.at.unwrap_or(0)).saturating_add(MAX_AGE)
 }
 
 fn signal_due(c: &Commitment, signal: i64) -> Option<(i64, String)> {
@@ -253,12 +257,7 @@ impl Signals {
                 && let Some((first, key)) = signal_due(c, signal)
                 && !store.dedup_seen(&c.id, &key).unwrap_or(true)
             {
-                signals.push((
-                    start.max(first),
-                    c.occurred_at.max(c.at.unwrap_or(0)).saturating_add(MAX_AGE),
-                    signal,
-                    c,
-                ));
+                signals.push((start.max(first), age_limit(c, signal), signal, c));
             }
         }
         signals.sort_by_key(|(_, _, signal, c)| (c.mine != Some(false), *signal));

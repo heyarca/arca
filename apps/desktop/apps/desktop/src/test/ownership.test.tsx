@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { App } from "../App";
+import type { MemoryIndex } from "../data/memory";
 import { canCalendar, canHandOff } from "../data/meetingHandoff";
 import { isOwnersPromise, isPromisedToOwner, openOwnerPromises } from "../data/memory";
 import en from "../strings/en.json";
@@ -77,4 +78,24 @@ it("keeps what others promised the owner by name, and not what they promised \"m
   expect(openOwnerPromises(index, new Date(), "Dana Lee").map(p => p.id)).toEqual(["by-name"]);
   expect(isPromisedToOwner(index, index.promises[0]!, "Dana Lee")).toBe(true);
   expect(isOwnersPromise(index, index.promises[2]!, "Dana Lee")).toBe(false);
+});
+
+it("waits for saved people before submitting a typed name", async () => {
+  const { data, api, index } = ownershipFixture();
+  const answer = vi.fn(async () => true);
+  api.answerOwnership = answer;
+  let receive!: (index: MemoryIndex) => void;
+  data.memoryIndex = () => new Promise(resolve => { receive = resolve; });
+  render(<App data={data} />);
+  fireEvent.click((await screen.findAllByText(en.ownershipSomeoneElse))[0]!);
+  const input = screen.getByRole("combobox");
+  fireEvent.change(input, { target: { value: "Casey" } });
+  fireEvent.submit(input.closest("form")!);
+  expect(answer).not.toHaveBeenCalled();
+  receive(index);
+  await waitFor(() => expect(document.querySelector('option[value="Casey"]')).toBeTruthy());
+  fireEvent.submit(input.closest("form")!);
+  expect(answer).toHaveBeenCalledWith("sample-meeting", {
+    receiptIds: ["question-task-0"], answer: "person", personId: "someone",
+  });
 });

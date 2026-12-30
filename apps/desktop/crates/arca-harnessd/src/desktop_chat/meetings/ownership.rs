@@ -35,6 +35,15 @@ enum Answer {
     NotTodo,
 }
 
+#[derive(Deserialize, Serialize)]
+struct PendingAnswer {
+    payload: String,
+    person: Option<String>,
+    ids: Vec<String>,
+    voice: Option<String>,
+    previous_voice: Option<String>,
+}
+
 pub(super) async fn answer(
     State(s): State<super::MeetingsApp>,
     Path(id): Path<super::Uuid>,
@@ -73,11 +82,37 @@ pub(super) async fn answer(
         &format!("{id}/ownership/{}", input.receipt_ids.join(",")),
         &payload,
     );
-    if brain
+    let pending_path = s.folder(id).join("pending-ownership-answer.json");
+    let replayed = brain
         .review_answer_replayed(&command)
-        .map_err(notes::brain_error)?
-    {
+        .map_err(notes::brain_error)?;
+    if replayed {
+        if pending_path.try_exists()? {
+            let pending: PendingAnswer = super::read(&pending_path)?;
+            if pending.payload == payload {
+                finish_answer(&s, &mut m, &ids, &pending)?;
+                std::fs::remove_file(&pending_path)?;
+            }
+        }
         return Ok(Json(true));
+    }
+    if pending_path.try_exists()? {
+        let pending: PendingAnswer = super::read(&pending_path)?;
+        if pending.payload != payload {
+            let prior: AnswerRequest = serde_json::from_str(&pending.payload)
+                .map_err(|_| super::Failure("invalid pending ownership answer"))?;
+            let prior_command = notes::commit(
+                &format!("{id}/ownership/{}", prior.receipt_ids.join(",")),
+                &pending.payload,
+            );
+            if brain
+                .review_answer_replayed(&prior_command)
+                .map_err(notes::brain_error)?
+            {
+                finish_answer(&s, &mut m, &pending.ids, &pending)?;
+            }
+            std::fs::remove_file(&pending_path)?;
+        }
     }
     let rounds = brain
         .promise_owner_review_rounds(&ids)
@@ -162,9 +197,33 @@ pub(super) async fn answer(
     let nobody = swapped
         .then(|| notes::participants_topic(brain, id))
         .transpose()?;
+    let pending = PendingAnswer {
+        payload,
+        person: person_id,
+        ids: ids.clone(),
+        voice: voice.map(str::to_owned),
+        previous_voice: voice
+            .and_then(|voice| turns.iter().find(|turn| turn.0 == voice))
+            .and_then(|turn| turn.1.clone()),
+    };
+    super::write(&pending_path, &pending)?;
     brain
-        .answer_promise_reviews(&command, &ids, person_id.as_deref(), nobody.as_deref())
+        .answer_promise_reviews(&command, &ids, pending.person.as_deref(), nobody.as_deref())
         .map_err(notes::brain_error)?;
+    finish_answer(&s, &mut m, &ids, &pending)?;
+    std::fs::remove_file(&pending_path)?;
+    Ok(Json(true))
+}
+
+fn finish_answer(
+    s: &Meetings,
+    m: &mut super::Meeting,
+    ids: &[String],
+    pending: &PendingAnswer,
+) -> super::Result<()> {
+    let id = m.id;
+    let brain = s.brain();
+    let person_id = &pending.person;
     if let Some(person) = person_id
         .as_deref()
         .filter(|person| *person != s.chat.memory.owner)
@@ -173,10 +232,10 @@ pub(super) async fn answer(
             .promise_deadline_heads(&ids.iter().map(String::as_str).collect::<Vec<_>>())
             .map_err(notes::brain_error)?;
         for (row, _) in rows {
-            notes::link(&s, id, &row.source_event_id, person)?;
+            notes::link(s, id, &row.source_event_id, person)?;
         }
     }
-    let voice_answer = match voice.zip(person_id.as_deref()) {
+    let voice_answer = match pending.voice.as_deref().zip(person_id.as_deref()) {
         Some((voice, person)) => {
             let name = if person == s.chat.memory.owner {
                 "Me".to_owned()
@@ -186,7 +245,14 @@ pub(super) async fn answer(
                     .map_err(notes::brain_error)?
                     .display_name
             };
-            super::speakers::name_voice(&s, id, voice, &name)?;
+            let turns = super::speakers::ownership_turns(s, m)?;
+            let Some((_, current)) = turns.iter().find(|turn| turn.0 == voice) else {
+                return Ok(());
+            };
+            if current.as_deref() != Some(name.as_str()) && current != &pending.previous_voice {
+                return Ok(());
+            }
+            super::speakers::name_voice(s, id, voice, &name)?;
             Some((person, name))
         }
         None => None,
@@ -212,8 +278,7 @@ pub(super) async fn answer(
             item.voice_name = voice_name.clone();
         }
     }
-    s.save(&m)?;
-    Ok(Json(true))
+    s.save(m)
 }
 
 /// Whose a noted item is by the ledger. The name in the note is only what the model guessed.
@@ -869,11 +934,37 @@ pub(super) fn reconcile_voice(
     Ok(current.clone())
 }
 
-/// Recover skipped note items once. Receipt keys make a partial run safe to retry.
+#[derive(Deserialize, Serialize)]
+struct NoteRecovery {
+    retries: u8,
+    failed: Vec<super::Uuid>,
+}
+
+/// Scan once. On a later start, only retry the meetings that could not be recovered.
 pub(super) fn recover_notes(s: &Meetings) -> super::Result<()> {
     let marker = s.dir.join("promise-note-recovery-v1.json");
-    if marker.exists() {
-        return Ok(());
+    if marker.try_exists()? {
+        let value: serde_json::Value = super::read(&marker)?;
+        if value == true {
+            return Ok(());
+        }
+        let mut pending: NoteRecovery = serde_json::from_value(value)
+            .map_err(|_| super::Failure("invalid ownership recovery marker"))?;
+        if pending.retries >= 3 || pending.failed.is_empty() {
+            return Ok(());
+        }
+        pending.retries += 1;
+        // Count an interrupted retry as an attempt.
+        super::write(&marker, &pending)?;
+        pending.failed.retain(|id| {
+            let result = if s.folder(*id).exists() {
+                s.get(*id).and_then(|m| recover_meeting(s, m))
+            } else {
+                Ok(())
+            };
+            result.is_err()
+        });
+        return super::write(&marker, &pending);
     }
     let cutoff = super::now() - 30 * 24 * 60 * 60 * 1000;
     let brain = s.brain();
@@ -898,9 +989,11 @@ pub(super) fn recover_notes(s: &Meetings) -> super::Result<()> {
         .map(|p| p.id)
         .collect::<std::collections::HashSet<_>>();
     let mut meetings = Vec::new();
+    let mut failed = Vec::new();
     for id in s.ids()? {
         let Ok(m) = s.get(id) else {
             eprintln!("Arca meetings: could not load {id} for ownership recovery");
+            failed.push(id);
             continue;
         };
         if m.created_at >= cutoff
@@ -915,12 +1008,26 @@ pub(super) fn recover_notes(s: &Meetings) -> super::Result<()> {
         }
     }
     meetings.sort_by_key(|m| std::cmp::Reverse((m.created_at, m.id)));
-    for mut m in meetings {
-        if notes::persist(s, &mut m).and_then(|()| s.save(&m)).is_err() {
-            eprintln!("Arca meetings: could not recover ownership for {}", m.id);
+    for m in meetings {
+        let id = m.id;
+        if recover_meeting(s, m).is_err() {
+            eprintln!("Arca meetings: could not recover ownership for {id}");
+            failed.push(id);
         }
     }
-    super::write(&marker, &true)
+    super::write(&marker, &NoteRecovery { retries: 0, failed })
+}
+
+fn recover_meeting(s: &Meetings, mut m: super::Meeting) -> super::Result<()> {
+    if m.created_at >= super::now() - 30 * 24 * 60 * 60 * 1000
+        && !m.is_swift_import()
+        && matches!(m.phase, super::Phase::Complete)
+        && m.notes.is_some()
+    {
+        notes::persist(s, &mut m)?;
+        s.save(&m)?;
+    }
+    Ok(())
 }
 
 pub(super) fn backfill(s: &Meetings) -> super::Result<()> {

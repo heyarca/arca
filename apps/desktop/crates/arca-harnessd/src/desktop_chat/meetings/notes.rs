@@ -117,7 +117,22 @@ fn attribution(draft: &mut Draft, m: &Meeting, voices: &[Option<usize>]) {
 }
 
 pub(super) fn exact_role_name(attendees: &[Participant], people: &[String], key: &str) -> bool {
-    attendees.iter().any(|p| normalized(&p.name) == key) || people.iter().any(|name| name == key)
+    let matches = |name: &str| {
+        name == key
+            || (identity::standalone_role(key)
+                && identity::standalone_role(name)
+                && name.trim_end_matches('님') == key.trim_end_matches('님'))
+    };
+    attendees.iter().any(|p| matches(&normalized(&p.name)))
+        || people.iter().any(|name| matches(name))
+}
+
+#[cfg(test)]
+#[test]
+fn known_korean_roles_match_with_and_without_the_honorific() {
+    assert!(exact_role_name(&[], &["팀장".into()], "팀장님"));
+    assert!(exact_role_name(&[], &["과장님".into()], "과장"));
+    assert!(!exact_role_name(&[], &["과장님".into()], "팀장님"));
 }
 
 pub(super) fn saved_role_names(s: &Meetings) -> Result<Vec<String>> {

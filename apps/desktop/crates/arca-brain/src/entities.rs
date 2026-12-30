@@ -483,6 +483,7 @@ impl BrainStore {
                  UNION ALL SELECT 1 FROM page_promises WHERE promisor_id = ?1 OR beneficiary_id = ?1
                  UNION ALL SELECT 1 FROM page_events pe JOIN events e ON e.id = pe.event_id
                     WHERE pe.entity_id = ?1 AND (e.channel <> 'recording' OR pe.role <> 'mentioned')
+                      AND NOT EXISTS (SELECT 1 FROM event_revocations v WHERE v.event_id = e.id)
                  LIMIT 1",
             )?;
             let mut recordings = tx.prepare(

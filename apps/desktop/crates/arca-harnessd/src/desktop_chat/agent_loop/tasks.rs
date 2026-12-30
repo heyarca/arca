@@ -277,15 +277,18 @@ pub(in crate::desktop_chat) async fn turn_ended(s: &App, main: &str, message: &s
                 .unwrap_or_default();
             for (reply, text) in replies(&p, message, &notes) {
                 for (index, answer) in blocks::answers(text, input).into_iter().enumerate() {
-                    let action = zone.as_ref().and_then(|zone| answer.action(now, zone));
+                    let Some(action) = zone.as_ref().and_then(|zone| answer.action(now, zone))
+                    else {
+                        continue;
+                    };
                     let command = format!("chat:{reply}:{index}");
-                    let apply = |a| s.memory.answer_promise(&command, &answer.id, a);
-                    let mut done = action.as_ref().map(apply);
+                    let apply = || s.memory.answer_promise(&command, &answer.id, &action);
+                    let mut done = apply();
                     // It moved in between: once more, on what it is now.
-                    if let Some(Err(Refusal::Changed)) = done {
-                        done = action.as_ref().map(apply);
+                    if let Err(Refusal::Changed) = done {
+                        done = apply();
                     }
-                    if !matches!(done, Some(Ok(()) | Err(Refusal::Closed))) {
+                    if !matches!(done, Ok(()) | Err(Refusal::Closed)) {
                         refused.push(clip(&answer.id, 128));
                     }
                 }

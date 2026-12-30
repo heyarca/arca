@@ -171,7 +171,10 @@ impl Answer {
         now: i64,
         zone: &jiff::tz::TimeZone,
     ) -> Option<super::super::todos::StateAction> {
-        use super::super::{briefing::schedule, todos::StateAction};
+        use super::super::{
+            briefing::schedule,
+            todos::{MAX_SNOOZE_MS, StateAction},
+        };
         match (self.action.as_str(), self.until.as_deref()) {
             ("done", None) => Some(StateAction::Done),
             ("drop", None) => Some(StateAction::Discard),
@@ -181,7 +184,8 @@ impl Answer {
                     .ok()?
                     .timestamp()
                     .as_millisecond();
-                (at > now).then_some(StateAction::Snooze(at))
+                (at > now && at <= now.saturating_add(MAX_SNOOZE_MS))
+                    .then_some(StateAction::Snooze(at))
             }
             _ => None,
         }
@@ -460,5 +464,25 @@ mod tests {
             "a block still arriving waits"
         );
         assert_eq!(choices_as_text("No block here.\n"), "No block here.\n");
+    }
+}
+
+#[cfg(test)]
+mod snooze_tests {
+    use super::Answer;
+
+    #[test]
+    fn chat_snoozes_use_the_same_limit_as_the_todo_endpoint() {
+        let now = jiff::Timestamp::UNIX_EPOCH.as_millisecond();
+        let action = |date: &str| {
+            Answer {
+                id: "promise".into(),
+                action: "snooze".into(),
+                until: Some(date.into()),
+            }
+            .action(now, &jiff::tz::TimeZone::UTC)
+        };
+        assert!(action("1971-01-02").is_some());
+        assert!(action("1971-01-03").is_none());
     }
 }

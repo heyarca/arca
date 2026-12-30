@@ -6,12 +6,12 @@
 use super::brain::{Memory, brain_err, commit, hash, local_timezone, now_ms};
 use super::*;
 use arca_brain::{
-    BrainError, Citation, DueSpec, Event, EventChannel, EventTrust, NewEvent, NewPromise,
-    NewSearchDoc, Promise, PromiseState, PromiseStatus, SourceSpan,
+    BrainError, DueSpec, Event, EventChannel, EventTrust, NewEvent, NewPromise, NewSearchDoc,
+    Promise, PromiseState, PromiseStatus, SourceSpan,
 };
 
 const MAX_ACTION: usize = 300;
-const MAX_SNOOZE_MS: i64 = 366 * 24 * 60 * 60 * 1000;
+pub(super) const MAX_SNOOZE_MS: i64 = 366 * 24 * 60 * 60 * 1000;
 
 pub(super) enum Refusal {
     NotFound,
@@ -263,45 +263,32 @@ impl Memory {
         let next = match action {
             StateAction::Done => {
                 let text = "Marked done by you";
-                // The seq keeps a second completion, after a reopen, its own event.
                 let key = format!("todo-done\u{1f}{id}\u{1f}{}", p.seq);
-                let event = self
-                    .store
-                    .record_event(
-                        &commit("event", &key),
-                        NewEvent {
-                            channel: EventChannel::User,
-                            source_account: "desktop".into(),
-                            source_object: id.into(),
-                            source_revision: format!("done-{}", p.seq),
-                            // "ask-" segments are the ledger's own bookkeeping, hidden from the days feed.
-                            segment_key: "ask-todo-done".into(),
-                            thread_key: None,
-                            occurred_at: now_ms(),
-                            trust: EventTrust::Derived,
-                            source_ref: json!({"promiseId": id}),
-                            content_hash: hash(text),
-                        },
+                let command = commit("todo-state", &key);
+                self.store
+                    .complete_promise(
+                        answer.unwrap_or(&command),
+                        id,
+                        p.seq,
+                        answer.is_some(),
+                        (
+                            NewEvent {
+                                channel: EventChannel::User,
+                                source_account: "desktop".into(),
+                                source_object: id.into(),
+                                source_revision: format!("done-{}", p.seq),
+                                // "ask-" segments are the ledger's own bookkeeping, hidden from the days feed.
+                                segment_key: "ask-todo-done".into(),
+                                thread_key: None,
+                                occurred_at: now_ms(),
+                                trust: EventTrust::Derived,
+                                source_ref: json!({"promiseId": id}),
+                                content_hash: hash(text),
+                            },
+                            text.into(),
+                        ),
                     )?
                     .value
-                    .id;
-                self.store.add_search_doc(
-                    &commit("doc", &key),
-                    NewSearchDoc {
-                        event_id: event.clone(),
-                        span_key: "body".into(),
-                        normalized_text: text.into(),
-                    },
-                )?;
-                step(
-                    "done",
-                    PromiseState::Done {
-                        evidence: Citation {
-                            event_id: event,
-                            span: SourceSpan::Record,
-                        },
-                    },
-                )?
             }
             StateAction::Snooze(until) => step("snooze", PromiseState::Snoozed { until: *until })?,
             StateAction::Wake if p.status == PromiseStatus::Open => p.clone(),
@@ -866,7 +853,7 @@ mod tests {
                 &meeting,
                 seq,
                 PromiseState::Done {
-                    evidence: Citation {
+                    evidence: arca_brain::Citation {
                         event_id: foreign_promise_event(&m),
                         span: SourceSpan::Record,
                     },
