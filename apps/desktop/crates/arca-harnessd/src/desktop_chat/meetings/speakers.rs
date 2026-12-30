@@ -1804,6 +1804,7 @@ mod tests {
                 revision: local.revision,
                 speaker_id: local.turns[1].id.clone(),
                 name: "Rae".into(),
+                mine: false,
             }),
         )
         .await
