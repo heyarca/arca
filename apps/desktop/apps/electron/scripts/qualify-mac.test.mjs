@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -27,10 +28,15 @@ const info = {
 };
 
 const nemotron = "speaker-diarizer/models/nemotron/";
+const nemotronFiles = Object.fromEntries(Object.keys(nemotronChecksums).map(name => [name, `fixture: ${name}`]));
+const fixtureChecksums = Object.fromEntries(Object.entries(nemotronFiles)
+  .map(([name, contents]) => [name, createHash("sha256").update(contents).digest("hex")]));
+const weights = Object.keys(nemotronFiles).find(name => name.endsWith("/weights/weight.bin"));
 const shader = name => `speech-transcriber/cohere-metal_CohereMetal.bundle/${name}.metal`;
 
 async function fixture(t, { revision = commit, missingCalendarEntitlement = false, refusedTicket = false,
-  missingSpeech = false, missingNemotron = false, shaderMode = 0o644, gatekeeperSource = "Notarized Developer ID" } = {}) {
+  missingSpeech = false, missingNemotron = false, corruptNemotron = false, shaderMode = 0o644,
+  gatekeeperSource = "Notarized Developer ID" } = {}) {
   const temp = await mkdtemp(join(tmpdir(), "arca-qualification-test-"));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const zip = join(temp, "release.zip");
@@ -54,11 +60,12 @@ async function fixture(t, { revision = commit, missingCalendarEntitlement = fals
         "harnessd/arca-harnessd": "", "harnessd/arca-calendar-helper": "", "harnessd/arca-talk-model": "", "harnessd/arca-recording-resources": "",
         "notch/arca-notch": "", "notch/arca-character-body.png": "fixture", "screen-snapshot": "",
         "speaker-diarizer/arca-speaker-diarizer": "", "talk-voice": "", "whisper/talk-decoder": "", "engine/t3": "",
-        [nemotron + "checksums.json"]: JSON.stringify(nemotronChecksums),
+        [nemotron + "checksums.json"]: JSON.stringify(fixtureChecksums),
         [nemotron + "LICENSE"]: "fixture",
-        ...Object.fromEntries(Object.keys(nemotronChecksums)
-          .filter(name => !(missingNemotron && name.endsWith("/weight.bin")))
-          .map(name => [nemotron + name, "fixture"])),
+        ...Object.fromEntries(Object.entries(nemotronFiles)
+          .filter(([name]) => !(missingNemotron && name === weights))
+          .map(([name, contents]) => [nemotron + name,
+            corruptNemotron && name === weights ? "x".repeat(contents.length) : contents])),
         "speech-transcriber/arca-speech-transcriber": "", [shader("Kernels")]: "fixture",
         ...(missingSpeech ? {} : { "whisper/whisper-cli": "", [shader("Alignment")]: "fixture" }),
       };
@@ -87,7 +94,11 @@ async function fixture(t, { revision = commit, missingCalendarEntitlement = fals
     if (cmd === "spctl") return `app: accepted\nsource=${gatekeeperSource}\n`;
     assert.fail(`Unexpected command: ${tool}`);
   };
-  return { release: { zip, dmg, commit, team }, execute, calls };
+  return {
+    release: { zip, dmg, commit, team },
+    dependencies: { execute, expectedNemotronChecksums: fixtureChecksums },
+    calls,
+  };
 }
 
 test("requires an explicit isolated and offline run with an exact revision and team", () => {
@@ -107,8 +118,8 @@ test("rejects ad hoc, foreign Team ID and debug-signed releases", () => {
 });
 
 test("binds signed code and notarization evidence to the official artifact hashes", async t => {
-  const { release, execute, calls } = await fixture(t);
-  const result = await inspectRelease(release, { execute });
+  const { release, dependencies, calls } = await fixture(t);
+  const result = await inspectRelease(release, dependencies);
   assert.equal(result.pass, true, JSON.stringify(result.checks));
   assert.match(result.checks.artifacts.zip.sha256, /^[0-9a-f]{64}$/);
   assert.equal(Buffer.from(result.checks.artifacts.zip.sha512Base64, "base64").length, 64);
@@ -121,9 +132,9 @@ test("binds signed code and notarization evidence to the official artifact hashe
 });
 
 test("fails the release with missing signed resources, stale commit, or weak notarization evidence", async t => {
-  const { release, execute } = await fixture(t, { missingCalendarEntitlement: true, missingSpeech: true,
+  const { release, dependencies } = await fixture(t, { missingCalendarEntitlement: true, missingSpeech: true,
     revision: "b".repeat(40), refusedTicket: true, gatekeeperSource: "Developer ID" });
-  const result = await inspectRelease(release, { execute });
+  const result = await inspectRelease(release, dependencies);
   assert.equal(result.pass, false);
   assert.match(result.checks["app-build"].reason, /commit/);
   assert.match(result.checks["harnessd/arca-calendar-helper"].reason, /Missing entitlement/);
@@ -134,15 +145,22 @@ test("fails the release with missing signed resources, stale commit, or weak not
 });
 
 test("fails the release when only the builder can read the speech shaders", async t => {
-  const { release, execute } = await fixture(t, { shaderMode: 0o400 });
-  const result = await inspectRelease(release, { execute });
+  const { release, dependencies } = await fixture(t, { shaderMode: 0o400 });
+  const result = await inspectRelease(release, dependencies);
   assert.equal(result.pass, false);
   assert.match(result.checks["speech-shaders"].reason, /unreadable speech shader/);
 });
 
 test("fails a release with missing Nemotron weights", async t => {
-  const { release, execute } = await fixture(t, { missingNemotron: true });
-  const result = await inspectRelease(release, { execute });
+  const { release, dependencies } = await fixture(t, { missingNemotron: true });
+  const result = await inspectRelease(release, dependencies);
   assert.equal(result.pass, false);
   assert.match(result.checks["nemotron-resources"].reason, /weight\.bin/);
+});
+
+test("fails a release with same-size Nemotron weight corruption and intact pins", async t => {
+  const { release, dependencies } = await fixture(t, { corruptNemotron: true });
+  const result = await inspectRelease(release, dependencies);
+  assert.equal(result.pass, false);
+  assert.equal(result.checks["nemotron-resources"].reason, `Nemotron checksum mismatch: ${weights}`);
 });
