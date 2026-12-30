@@ -2020,7 +2020,11 @@ fn only_standalone_roles_without_an_exact_person_need_an_owner_question() {
             asks,
             "{who}"
         );
-        assert_eq!(draft.notes.promises[0].proposed_owner, None, "{who}");
+        assert_eq!(
+            draft.notes.promises[0].proposed_owner.as_deref(),
+            Some(who),
+            "{who}"
+        );
         m.notes = Some(draft.notes);
         persist(&s, &mut m).unwrap();
         let rows = s.brain().list_promises(None).unwrap();

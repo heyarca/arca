@@ -12,6 +12,7 @@ pub struct ReviewCandidate {
     pub target_id: String,
     pub reason: String,
     pub resolved: bool,
+    pub created_seq: i64,
 }
 
 impl BrainStore {
@@ -29,20 +30,20 @@ impl BrainStore {
         }
         let id = format!("review/{kind}/{target_id}");
         self.with_tx(|tx, context| {
-            let existing: Option<(String, String, String, String, Option<i64>)> = tx.query_row(
-                "SELECT id, kind, target_id, reason, resolved_seq FROM review_candidates WHERE id = ?1",
+            let existing: Option<(String, String, String, String, Option<i64>, i64)> = tx.query_row(
+                "SELECT id, kind, target_id, reason, resolved_seq, created_seq FROM review_candidates WHERE id = ?1",
                 params![id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
             ).optional()?;
-            if let Some((id, kind, target_id, reason, resolved_seq)) = existing {
-                return Ok(WriteOutcome::existing(ReviewCandidate { id, kind, target_id, reason, resolved: resolved_seq.is_some() }));
+            if let Some((id, kind, target_id, reason, resolved_seq, created_seq)) = existing {
+                return Ok(WriteOutcome::existing(ReviewCandidate { id, kind, target_id, reason, resolved: resolved_seq.is_some(), created_seq }));
             }
             let receipt = self.record_commit_tx(tx, context, commit)?;
             if receipt.replayed {
                 return Err(BrainError::Internal("review commit replayed without a row".into()));
             }
             tx.execute("INSERT INTO review_candidates (id, kind, target_id, reason, created_seq) VALUES (?1, ?2, ?3, ?4, ?5)", params![id, kind, target_id, reason.trim(), receipt.seq])?;
-            Ok(WriteOutcome::fresh(ReviewCandidate { id, kind: kind.into(), target_id: target_id.into(), reason: reason.trim().into(), resolved: false }))
+            Ok(WriteOutcome::fresh(ReviewCandidate { id, kind: kind.into(), target_id: target_id.into(), reason: reason.trim().into(), resolved: false, created_seq: receipt.seq }))
         })
     }
 
@@ -51,8 +52,8 @@ impl BrainStore {
         kind: Option<&str>,
     ) -> Result<Vec<ReviewCandidate>, BrainError> {
         self.with_tx(|tx, _| {
-            let mut statement = tx.prepare("SELECT id, kind, target_id, reason FROM review_candidates WHERE resolved_seq IS NULL AND (?1 IS NULL OR kind = ?1) ORDER BY created_seq, id")?;
-            let rows = statement.query_map(params![kind], |row| Ok(ReviewCandidate { id: row.get(0)?, kind: row.get(1)?, target_id: row.get(2)?, reason: row.get(3)?, resolved: false }))?.collect::<Result<Vec<_>, _>>()?;
+            let mut statement = tx.prepare("SELECT id, kind, target_id, reason, created_seq FROM review_candidates WHERE resolved_seq IS NULL AND (?1 IS NULL OR kind = ?1) ORDER BY created_seq, id")?;
+            let rows = statement.query_map(params![kind], |row| Ok(ReviewCandidate { id: row.get(0)?, kind: row.get(1)?, target_id: row.get(2)?, reason: row.get(3)?, resolved: false, created_seq: row.get(4)? }))?.collect::<Result<Vec<_>, _>>()?;
             Ok(rows)
         })
     }
@@ -135,6 +136,48 @@ impl BrainStore {
             let updated = fetch_promise_tx(tx, promise_id)?
                 .ok_or_else(|| BrainError::Internal("updated promise is missing".into()))?;
             Ok(WriteOutcome::fresh(updated))
+        })
+    }
+
+    /// A voice-name change can invalidate an earlier ownership answer.
+    pub fn reopen_promise_owner_review(
+        &self,
+        commit: &Commit,
+        promise_id: &str,
+        promisor: &str,
+        reason: &str,
+    ) -> Result<(), BrainError> {
+        self.with_tx(|tx, context| {
+            let current = fetch_promise_tx(tx, promise_id)?
+                .ok_or_else(|| BrainError::NotFound(format!("promise {promise_id}")))?;
+            validate_promisor(tx, &current, promisor)?;
+            let receipt = self.record_commit_tx(tx, context, commit)?;
+            if receipt.replayed {
+                return Ok(());
+            }
+            if promisor != current.promisor_id {
+                tx.execute("UPDATE promises SET promisor_id = ?1 WHERE id = ?2", params![promisor, promise_id])?;
+            }
+            tx.execute(
+                "INSERT INTO review_candidates (id, kind, target_id, reason, created_seq)
+                 VALUES (?1, 'promise_owner', ?2, ?3, ?4)
+                 ON CONFLICT(id) DO UPDATE SET resolved_seq = NULL, reason = excluded.reason, created_seq = excluded.created_seq",
+                params![format!("review/promise_owner/{promise_id}"), promise_id, reason, receipt.seq],
+            )?;
+            context.touch(&current.promisor_id);
+            context.touch(promisor);
+            Ok(())
+        })
+    }
+
+    pub fn promise_owner_review_rounds(&self, ids: &[String]) -> Result<Vec<i64>, BrainError> {
+        self.with_tx(|tx, _| {
+            let mut query = tx.prepare(
+                "SELECT created_seq FROM review_candidates WHERE kind = 'promise_owner' AND target_id = ?1",
+            )?;
+            ids.iter().map(|id| {
+                query.query_row([id], |row| row.get(0)).map_err(BrainError::from)
+            }).collect()
         })
     }
 

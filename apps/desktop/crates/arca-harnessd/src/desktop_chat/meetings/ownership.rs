@@ -43,7 +43,7 @@ pub(super) async fn answer(
 ) -> super::Result<Json<bool>> {
     super::actions::local_only(phone)?;
     let _guard = s.worker.lock().await;
-    let m = s.get(id)?;
+    let mut m = s.get(id)?;
     if m.id != id {
         return Err(super::Failure("wrong recording"));
     }
@@ -56,8 +56,9 @@ pub(super) async fn answer(
         .receipt_ids
         .iter()
         .map(|review| {
-            let promise = review
+            let (promise, _) = review
                 .strip_prefix("review/promise_owner/")
+                .and_then(|value| value.rsplit_once('/'))
                 .ok_or(super::Failure("invalid ownership question"))?;
             if !super::promises::receipts(&m).any(|p| p == promise) {
                 return Err(super::Failure("question belongs to another recording"));
@@ -66,16 +67,27 @@ pub(super) async fn answer(
         })
         .collect::<super::Result<_>>()?;
     let payload = serde_json::to_string(&input).map_err(|_| foreign)?;
+    let brain = s.brain();
     let command = notes::commit(
         &format!("{id}/ownership/{}", input.receipt_ids.join(",")),
         &payload,
     );
-    let brain = s.brain();
     if brain
         .review_answer_replayed(&command)
         .map_err(notes::brain_error)?
     {
         return Ok(Json(true));
+    }
+    let rounds = brain
+        .promise_owner_review_rounds(&ids)
+        .map_err(notes::brain_error)?;
+    if ids
+        .iter()
+        .zip(rounds)
+        .zip(&input.receipt_ids)
+        .any(|((id, seq), receipt)| format!("review/promise_owner/{id}/{seq}") != *receipt)
+    {
+        return Err(foreign);
     }
     let owners = names(&s);
     let attendees = m.participants.as_deref().unwrap_or_default();
@@ -151,18 +163,54 @@ pub(super) async fn answer(
     brain
         .answer_promise_reviews(&command, &ids, person_id.as_deref(), nobody.as_deref())
         .map_err(notes::brain_error)?;
-    if let Some((voice, person)) = voice.zip(person_id.as_deref()) {
-        let name = if person == s.chat.memory.owner {
-            "Me".to_owned()
-        } else {
-            brain
-                .get_entity(person)
-                .map_err(notes::brain_error)?
-                .display_name
-        };
-        super::speakers::name_voice(&s, id, voice, &name)?;
-        s.refresh_index(&m)?;
+    if let Some(person) = person_id
+        .as_deref()
+        .filter(|person| *person != s.chat.memory.owner)
+    {
+        let rows = brain
+            .promise_deadline_heads(&ids.iter().map(String::as_str).collect::<Vec<_>>())
+            .map_err(notes::brain_error)?;
+        for (row, _) in rows {
+            notes::link(&s, id, &row.source_event_id, person)?;
+        }
     }
+    let voice_answer = match voice.zip(person_id.as_deref()) {
+        Some((voice, person)) => {
+            let name = if person == s.chat.memory.owner {
+                "Me".to_owned()
+            } else {
+                brain
+                    .get_entity(person)
+                    .map_err(notes::brain_error)?
+                    .display_name
+            };
+            super::speakers::name_voice(&s, id, voice, &name)?;
+            Some((person, name))
+        }
+        None => None,
+    };
+    let promisor = voice_answer
+        .as_ref()
+        .map(|(person, _)| (*person).to_owned());
+    let voice_name = voice_answer.map(|(_, name)| name);
+    if let Some(note) = &mut m.notes {
+        for item in &mut note.promises {
+            if item.receipt.as_ref().is_some_and(|id| ids.contains(id)) {
+                item.voice_promisor = promisor.clone();
+                item.voice_name = voice_name.clone();
+            }
+        }
+    }
+    if let Some(filed) = m.relay.as_mut().and_then(|replica| replica.filed.as_mut()) {
+        for item in filed
+            .values_mut()
+            .filter(|item| ids.contains(&item.receipt))
+        {
+            item.voice_promisor = promisor.clone();
+            item.voice_name = voice_name.clone();
+        }
+    }
+    s.save(&m)?;
     Ok(Json(true))
 }
 
@@ -243,14 +291,28 @@ fn voice_for<'a>(
         .flat_map(|n| &n.promises)
         .find(|p| p.receipt.as_deref() == Some(receipt));
     let index = if let Some(note) = native {
-        if !notes::anonymous_with(&note.who, known)
-            || suggested_owner(note, owners, known).is_some()
+        if note.voice_promisor.is_none()
+            && (!notes::anonymous_with(&note.who, known)
+                || suggested_owner(note, owners, known).is_some()
+                || note
+                    .proposed_owner
+                    .as_deref()
+                    .is_some_and(|name| proposes_me(name, owners))
+                    && turns.get(note.segment).is_some_and(|turn| turn.1.is_some()))
         {
             return None;
         }
         note.segment
     } else {
-        super::sync::filing::unassigned_voice_segment(m, receipt, known)?
+        let (segment, proposal) = super::sync::filing::unassigned_voice_segment(m, receipt)?;
+        if proposal.is_some_and(|name| {
+            !notes::anonymous_with(name, known)
+                && (!proposes_me(name, owners)
+                    || turns.get(segment).is_some_and(|turn| turn.1.is_some()))
+        }) {
+            return None;
+        }
+        segment
     };
     let voice = &turns.get(index)?.0;
     (!voice.starts_with("source:")).then_some(voice.as_str())
@@ -311,13 +373,14 @@ pub(super) fn project(
             && let Some(head) = heads.get(&id)
             && matches!(head.status.as_str(), "open" | "snoozed")
         {
+            let review_id = format!("{}/{}", r.id, r.created_seq);
             let voice = voice_for(m, &id, &turns, &owners, known);
             let group = voice.map(|voice| *groups.entry(voice).or_insert(questions.len()));
             if let Some(index) = group
                 && let Some((question, _)) = questions.get_mut(index)
             {
                 if let Some(ids) = question["receiptIds"].as_array_mut() {
-                    ids.push(json!(r.id));
+                    ids.push(json!(review_id));
                 }
                 continue;
             }
@@ -327,13 +390,19 @@ pub(super) fn project(
                 .flat_map(|n| &n.promises)
                 .find(|p| p.receipt.as_deref() == Some(&id));
             let suggested = note.and_then(|p| suggested_owner(p, &owners, known));
-            let segment = note
-                .map(|p| p.segment)
-                .or_else(|| super::sync::filing::unassigned_voice_segment(m, &id, known));
-            let me_first =
-                voice.is_some() && segment.is_some_and(|index| suggest_me(m, index, &turns));
+            let segment = note.map(|p| p.segment).or_else(|| {
+                super::sync::filing::unassigned_voice_segment(m, &id).map(|(segment, _)| segment)
+            });
+            let me_first = note
+                .and_then(|p| p.proposed_owner.as_deref())
+                .or_else(|| {
+                    super::sync::filing::unassigned_voice_segment(m, &id)
+                        .and_then(|(_, proposal)| proposal)
+                })
+                .is_some_and(|name| proposes_me(name, &owners))
+                || voice.is_some() && segment.is_some_and(|index| suggest_me(m, index, &turns));
             let question = json!({
-                "id":r.id,"receiptIds":[r.id],"promiseId":id,"reason":r.reason,"action":action["what"],
+                "id":review_id,"receiptIds":[review_id],"promiseId":id,"reason":r.reason,"action":action["what"],
                 "voice":voice.is_some(),"suggestedName":suggested,"meFirst":me_first,
             });
             questions.push((question, head.span.clone()));
@@ -402,16 +471,116 @@ pub(super) fn suggested_owner<'a>(
     promise
         .proposed_owner
         .as_deref()
-        .filter(|name| !notes::placeholder_with(name, known) && !candidate(name, owners))
+        .filter(|name| !notes::placeholder_with(name, known) && !proposes_me(name, owners))
+}
+
+fn voice_number(name: &str) -> Option<usize> {
+    let name = super::participants::normalized(name);
+    let number = ["speaker", "화자", "발화자", "참석자"]
+        .iter()
+        .find_map(|prefix| name.strip_prefix(prefix))
+        .unwrap_or(&name);
+    number.trim().parse().ok()
+}
+
+fn proposes_me(name: &str, owners: &[String]) -> bool {
+    !name.trim().is_empty()
+        && (candidate(name, owners) || super::participants::normalized(name) == "본인")
+}
+
+fn existing_person(
+    s: &Meetings,
+    roster: &[super::Participant],
+    owners: &[String],
+    name: &str,
+) -> super::Result<arca_brain::PersonLookup> {
+    use arca_brain::PersonLookup;
+    let owner = &s.chat.memory.owner;
+    if matches!(
+        super::participants::normalized(name).as_str(),
+        "me" | "i" | "myself" | "owner" | "나" | "저" | "본인" | "제가" | "저는" | "제"
+    ) {
+        return Ok(PersonLookup::Known(owner.clone()));
+    }
+    match notes::assignment(s, roster, name, owners)? {
+        notes::Attendee::Known(id) => Ok(PersonLookup::Known(id)),
+        notes::Attendee::Ambiguous => Ok(PersonLookup::Ambiguous),
+        notes::Attendee::Absent => s
+            .brain()
+            .person_by_name(name, (owner, candidate(name, owners)))
+            .map_err(notes::brain_error),
+    }
+}
+
+fn agrees(
+    s: &Meetings,
+    roster: &[super::Participant],
+    owners: &[String],
+    voice: (&str, &arca_brain::PersonLookup),
+    proposal: Option<&str>,
+    ordinal: Option<usize>,
+) -> super::Result<bool> {
+    use arca_brain::PersonLookup;
+    let Some(proposal) = proposal else {
+        return Ok(true);
+    };
+    if let Some(number) = voice_number(proposal) {
+        return Ok(ordinal == Some(number));
+    }
+    if notes::anonymous_name(s, roster, proposal)? {
+        return Ok(true);
+    }
+    let proposed = existing_person(s, roster, owners, proposal)?;
+    match (voice.1, proposed) {
+        (PersonLookup::Known(voice), PersonLookup::Known(proposed)) => {
+            let canonical = |id: &str| s.brain().canonical_id(id).map_err(notes::brain_error);
+            Ok(canonical(voice)? == canonical(&proposed)?)
+        }
+        (PersonLookup::Absent, PersonLookup::Absent) => Ok(
+            super::super::people_identity::exact_assignment(voice.0, proposal),
+        ),
+        _ => Ok(false),
+    }
+}
+
+pub(super) fn named_person(
+    s: &Meetings,
+    roster: &[super::Participant],
+    owners: &[String],
+    voice: Option<&str>,
+    proposal: Option<&str>,
+    ordinal: Option<usize>,
+) -> super::Result<Option<String>> {
+    use arca_brain::PersonLookup;
+    let Some(name) = voice.filter(|name| !name.trim().is_empty()) else {
+        return Ok(None);
+    };
+    if notes::anonymous_name(s, roster, name)? {
+        return Ok(None);
+    }
+    let person = existing_person(s, roster, owners, name)?;
+    if person == PersonLookup::Ambiguous
+        || !agrees(s, roster, owners, (name, &person), proposal, ordinal)?
+    {
+        return Ok(None);
+    }
+    match person {
+        PersonLookup::Known(id) => Ok(Some(id)),
+        PersonLookup::Absent => notes::voice_person(s, roster, name, owners),
+        PersonLookup::Ambiguous => Ok(None),
+    }
 }
 
 pub(super) fn reconcile_voice(
     s: &Meetings,
-    meeting: super::Uuid,
-    voice_promisor: &mut Option<String>,
+    meeting: (super::Uuid, &[super::Participant], &[String]),
     row: &arca_brain::Promise,
-    named: Option<&str>,
+    state: (&mut Option<String>, &mut Option<String>),
+    voice: Option<&str>,
+    proposal: (Option<&str>, Option<usize>),
 ) -> super::Result<String> {
+    let (meeting, roster, owners) = meeting;
+    let (voice_promisor, voice_name) = state;
     let brain = s.brain();
     let current = &row.promisor_id;
     if !matches!(row.status, PromiseStatus::Open | PromiseStatus::Snoozed) {
@@ -419,42 +588,80 @@ pub(super) fn reconcile_voice(
     }
     let entity = brain.get_entity(current).map_err(notes::brain_error)?;
     let unassigned = entity.kind == EntityKind::Topic && entity.display_name == "Unassigned";
-    if unassigned {
-        if !ask(brain, &row.id, UNCLEAR)? {
-            return Ok(current.clone());
+    if voice.is_none() || (voice_name.is_some() && voice_name.as_deref() == voice) {
+        if unassigned && voice_name.is_none() {
+            ask(brain, &row.id, UNCLEAR)?;
         }
-        if let Some(person) = named {
-            let nobody = (row.beneficiary_id == person)
-                .then(|| notes::participants_topic(brain, meeting))
-                .transpose()?;
-            let command = notes::commit(&format!("ownership/{}/voice", row.id), person);
+        return Ok(current.clone());
+    }
+    let canonical = |id: &str| brain.canonical_id(id).map_err(notes::brain_error);
+    let followed = if let (Some(person), Some(_)) = (voice_promisor.as_deref(), voice_name.as_ref())
+    {
+        canonical(person)? == canonical(current)?
+    } else {
+        false
+    };
+    if !unassigned && !followed {
+        return Ok(current.clone());
+    }
+    if unassigned && !ask(brain, &row.id, UNCLEAR)? {
+        return Ok(current.clone());
+    }
+    let named = if followed {
+        named_person(s, roster, owners, voice, None, None)?
+    } else {
+        named_person(s, roster, owners, voice, proposal.0, proposal.1)?
+    };
+    let command = notes::commit(
+        &format!("ownership/{}/voice/{}", row.id, super::Uuid::new_v4()),
+        voice.unwrap_or_default(),
+    );
+    if let Some(person) = named {
+        let nobody = (canonical(&row.beneficiary_id)? == canonical(&person)?)
+            .then(|| notes::participants_topic(brain, meeting))
+            .transpose()?;
+        let same_page = canonical(current)? == canonical(&person)?;
+        let stored = if same_page { current.clone() } else { person };
+        let reviewing = brain
+            .list_open_reviews(Some(KIND))
+            .map_err(notes::brain_error)?
+            .iter()
+            .any(|review| review.target_id == row.id);
+        if reviewing {
             brain
                 .answer_promise_reviews(
                     &command,
                     std::slice::from_ref(&row.id),
-                    Some(person),
+                    Some(&stored),
                     nobody.as_deref(),
                 )
                 .map_err(notes::brain_error)?;
-            *voice_promisor = Some(person.to_owned());
-            return Ok(person.to_owned());
+        } else if !same_page {
+            brain
+                .change_voice_promisor(&command, &row.id, &stored, nobody.as_deref())
+                .map_err(notes::brain_error)?;
         }
-    } else if let Some(person) = named
-        && person != current
-        && voice_promisor.as_deref() == Some(current)
-    {
-        let nobody = (row.beneficiary_id == person)
-            .then(|| notes::participants_topic(brain, meeting))
-            .transpose()?;
-        let command = notes::commit(
-            &format!("ownership/{}/voice/{}", row.id, super::Uuid::new_v4()),
-            person,
-        );
+        if !same_page || voice_promisor.is_none() {
+            *voice_promisor = Some(stored.clone());
+        }
+        *voice_name = voice.map(str::to_owned);
+        return Ok(stored);
+    }
+    if followed {
+        let clear = voice == Some("");
+        let target = if clear {
+            self::unassigned(brain)?
+        } else {
+            current.clone()
+        };
         brain
-            .change_voice_promisor(&command, &row.id, person, nobody.as_deref())
+            .reopen_promise_owner_review(&command, &row.id, &target, UNCLEAR)
             .map_err(notes::brain_error)?;
-        *voice_promisor = Some(person.to_owned());
-        return Ok(person.to_owned());
+        if clear {
+            *voice_promisor = Some(target.clone());
+        }
+        *voice_name = voice.map(str::to_owned);
+        return Ok(target);
     }
     Ok(current.clone())
 }
@@ -489,14 +696,16 @@ pub(super) fn recover_notes(s: &Meetings) -> super::Result<()> {
         .collect::<std::collections::HashSet<_>>();
     let mut meetings = Vec::new();
     for id in s.ids()? {
-        let m = s.get(id)?;
+        let Ok(m) = s.get(id) else {
+            eprintln!("Arca meetings: could not load {id} for ownership recovery");
+            continue;
+        };
         if m.created_at >= cutoff
             && !m.is_swift_import()
             && matches!(m.phase, super::Phase::Complete)
             && let Some(note) = m.notes.as_ref()
             && note.promises.iter().any(|p| {
-                notes::anonymous(&p.who)
-                    || p.receipt.as_ref().is_some_and(|id| unassigned.contains(id))
+                p.receipt.is_none() || p.receipt.as_ref().is_some_and(|id| unassigned.contains(id))
             })
         {
             meetings.push(m);
@@ -504,8 +713,9 @@ pub(super) fn recover_notes(s: &Meetings) -> super::Result<()> {
     }
     meetings.sort_by_key(|m| std::cmp::Reverse((m.created_at, m.id)));
     for mut m in meetings {
-        notes::persist(s, &mut m)?;
-        s.save(&m)?;
+        if notes::persist(s, &mut m).and_then(|()| s.save(&m)).is_err() {
+            eprintln!("Arca meetings: could not recover ownership for {}", m.id);
+        }
     }
     super::write(&marker, &true)
 }

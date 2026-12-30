@@ -56,6 +56,7 @@ pub(super) fn anonymous_with(who: &str, known_role: impl FnOnce(&str) -> bool) -
             key.as_str(),
             "unknown"
                 | "unassigned"
+                | "other"
                 | "speaker"
                 | "microphone"
                 | "system audio"
@@ -183,6 +184,7 @@ fn attribute(draft: &mut Draft, m: &Meeting, voices: &[Option<usize>], people: &
             p.due_segment = (p.due.is_some() && due_segment != p.segment).then_some(due_segment);
         }
         let voice = voices.get(p.segment).copied().flatten();
+        p.proposed_owner = Some(p.who.clone());
         if placeholder(&p.who)
             || ambiguous(&p.who)
             || !identity::supported(
@@ -194,7 +196,6 @@ fn attribute(draft: &mut Draft, m: &Meeting, voices: &[Option<usize>], people: &
                 known(&normalized(&p.who)),
             )
         {
-            p.proposed_owner = (!placeholder(&p.who)).then(|| p.who.clone());
             p.who = match (voice, ko) {
                 (Some(n), true) => format!("화자 {n}"),
                 (Some(n), false) => format!("Speaker {n}"),
@@ -839,6 +840,7 @@ pub(super) fn parse_note_text(raw: &str, indices: std::ops::Range<usize>) -> Res
         if let Some(item) = p.as_object_mut() {
             item.remove("proposed_owner");
             item.remove("voice_promisor");
+            item.remove("voice_name");
             if cited.is_none() {
                 item.insert("due".into(), Value::Null);
             }
@@ -908,7 +910,7 @@ pub(super) fn participants_topic(brain: &arca_brain::BrainStore, id: Uuid) -> Re
         .map_err(brain_error)
 }
 
-fn link(s: &Meetings, id: Uuid, event: &str, entity: &str) -> Result<()> {
+pub(super) fn link(s: &Meetings, id: Uuid, event: &str, entity: &str) -> Result<()> {
     s.brain()
         .link_event_entity(
             &commit(&format!("{id}/mentions/{entity}"), entity),
@@ -1188,6 +1190,7 @@ pub(super) fn persist(s: &Meetings, m: &mut Meeting) -> Result<()> {
         }
     };
     let voices = speakers::ownership_turns(s, m)?;
+    let ordinals = speakers::ordinals(s, m);
     let notes = m.notes.as_mut().ok_or(Failure("missing notes"))?;
     let lines: Vec<_> = m.segments.iter().map(ownership::Line::from).collect();
     // Promises this meeting already wrote, by commitment key. The ledger is
@@ -1203,32 +1206,41 @@ pub(super) fn persist(s: &Meetings, m: &mut Meeting) -> Result<()> {
     let mut sides: Vec<String> = Vec::new();
     for (i, p) in notes.promises.iter_mut().enumerate() {
         let key = format!("{id}/promise/{i}");
-        let suggestion = ownership::suggested_owner(p, &owners, known);
-        let voice_name = (anonymous(&p.who) && suggestion.is_none())
-            .then(|| voices.get(p.segment)?.1.as_deref())
-            .flatten()
-            .filter(|name| !anonymous(name));
-        let voice_person = voice_name
-            .map(|name| voice_person(s, participants, name, &owners))
-            .transpose()?
-            .flatten();
+        // Older notes with a placeholder no longer carry the proposal.
+        let proposal = p
+            .proposed_owner
+            .as_deref()
+            .or_else(|| (!anonymous(&p.who)).then_some(p.who.as_str()));
+        let voice = voices.get(p.segment).and_then(|turn| turn.1.as_deref());
+        let assignable_voice = voice.filter(|name| proposal.is_some() && !anonymous(name));
         if let Some(existing) = saved.get(&key) {
+            let voice = voice.filter(|_| proposal.is_some() || p.voice_name.is_some());
             p.receipt = Some(existing.id.clone());
             let who = ownership::reconcile_voice(
                 s,
-                m.id,
-                &mut p.voice_promisor,
+                (m.id, participants, &owners),
                 existing,
-                voice_person.as_deref(),
+                (&mut p.voice_promisor, &mut p.voice_name),
+                voice,
+                (proposal, ordinals.get(p.segment).copied().flatten()),
             )?;
             sides.extend([who, existing.beneficiary_id.clone()]);
             continue;
         }
+        let voice_person = ownership::named_person(
+            s,
+            participants,
+            &owners,
+            assignable_voice,
+            proposal,
+            ordinals.get(p.segment).copied().flatten(),
+        )?;
         let source = m.segments.get(p.segment);
         let (who, ask_reason) = if let Some(person) = voice_person {
             p.voice_promisor = Some(person.clone());
+            p.voice_name = voice.map(str::to_owned);
             (person, None)
-        } else if anonymous(&p.who) {
+        } else if anonymous(&p.who) || assignable_voice.is_some() {
             (ownership::unassigned(brain)?, Some(ownership::UNCLEAR))
         } else {
             match assignment(s, participants, &p.who, &owners)? {

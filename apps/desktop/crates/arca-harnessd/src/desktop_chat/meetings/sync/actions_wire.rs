@@ -446,6 +446,7 @@ pub(super) fn effective(m: &Meeting, items: Vec<Value>) -> Vec<Promise> {
             Some(Promise {
                 proposed_owner: None,
                 voice_promisor: None,
+                voice_name: None,
                 who,
                 what,
                 due_segment: original

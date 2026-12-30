@@ -20,7 +20,9 @@ pub(in super::super) struct FiledItem {
     /// Whose it was then. The owner's own name can change; only the phone gives it away.
     assignee: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    voice_promisor: Option<String>,
+    pub(in super::super) voice_promisor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in super::super) voice_name: Option<String>,
 }
 
 fn ledger(_: arca_brain::BrainError) -> Failure {
@@ -122,29 +124,21 @@ fn commit(m: &Meeting, item: Uuid, change: &str) -> arca_brain::Commit {
     notes::commit(&format!("{}/phone/{item}/{change}", m.id), change)
 }
 
-pub(in super::super) fn unassigned_voice_segment(
-    m: &Meeting,
+pub(in super::super) fn unassigned_voice_segment<'a>(
+    m: &'a Meeting,
     receipt: &str,
-    known: impl FnOnce(&str) -> bool,
-) -> Option<usize> {
+) -> Option<(usize, Option<&'a str>)> {
     let replica = m.relay.as_ref()?;
     let (id, filed) = replica
         .filed
         .as_ref()?
         .iter()
         .find(|(_, item)| item.receipt == receipt)?;
-    if filed
-        .assignee
-        .as_deref()
-        .is_some_and(|name| !notes::placeholder_with(name, known))
-    {
-        return None;
-    }
     let items = actions_wire::decode(&replica.wire[actions_wire::KEY])?;
     let item = items
         .iter()
         .find(|item| actions_wire::id(item) == Some(*id))?;
-    actions_wire::cited(m, item)
+    Some((actions_wire::cited(m, item)?, filed.assignee.as_deref()))
 }
 
 /// Brings the ledger in line with the phone's list. Every write is keyed by the item, so an
@@ -183,6 +177,7 @@ pub(in super::super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
     let recent = is_recent(m);
     let evidence = ownership::phone_evidence(&replica.wire, &items, &owners);
     let turns = speakers::ownership_turns(s, m)?;
+    let ordinals = speakers::ordinals(s, m);
     let mut filed = Filed::new();
     let people = notes::saved_role_names(s)?;
     let known_name = |key: &str| notes::exact_role_name(&roster, &people, key);
@@ -202,18 +197,18 @@ pub(in super::super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
                     .unwrap_or_else(|| is_mine(assignee, &owners))
             }
         };
-        let voice = if assignee.is_none_or(|name| notes::placeholder_with(name, known_name)) {
-            actions_wire::cited(m, item)
-                .and_then(|index| turns.get(index))
-                .and_then(|turn| turn.1.as_deref())
-        } else {
-            None
-        };
-        let needs_review = assignee.is_some_and(anonymous);
+        let segment = actions_wire::cited(m, item);
+        let voice = segment
+            .and_then(|index| turns.get(index))
+            .and_then(|turn| turn.1.as_deref());
+        let ordinal = segment.and_then(|index| ordinals.get(index).copied().flatten());
+        let voice = voice.filter(|name| name.is_empty() || !anonymous(name));
+        let needs_review =
+            assignee.is_some_and(anonymous) || voice.is_some_and(|name| !name.is_empty());
         let Some(id) = actions_wire::id(item).filter(|id| {
             let mine = match before.get(id) {
                 Some(filed) => {
-                    (matches!(attendee, notes::Attendee::Absent)
+                    ((matches!(attendee, notes::Attendee::Absent) || filed.voice_name.is_some())
                         && filed.assignee.as_deref() == assignee)
                         || mine_now
                 }
@@ -226,40 +221,46 @@ pub(in super::super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
             continue;
         };
         let current = before.get(&id).and_then(|item| known.get(&item.receipt));
-        let decision = if assignee.is_none_or(anonymous) {
-            ownership::Decision::Ask("the phone item names nobody")
-        } else {
-            evidence.clone()
-        };
-        let promise = match current {
+        let decision =
+            if assignee.is_none_or(anonymous) || voice.is_some_and(|name| !name.is_empty()) {
+                ownership::Decision::Ask("the phone item names nobody")
+            } else {
+                evidence.clone()
+            };
+        let mut promise = match current {
             Some(promise) => promise.clone(),
             None => add(s, m, id, item, text, &decision)?,
         };
         let mut voice_promisor = before.get(&id).and_then(|item| item.voice_promisor.clone());
-        let person = voice
-            .map(|name| notes::voice_person(s, &roster, name, &owners))
-            .transpose()?
-            .flatten();
-        if person.is_some() || (needs_review && promise.promisor_id != s.chat.memory.owner) {
-            ownership::reconcile_voice(s, m.id, &mut voice_promisor, &promise, person.as_deref())?;
-        }
+        let mut voice_name = before.get(&id).and_then(|item| item.voice_name.clone());
         // A later transcript can reveal a second voice. A resolved review is
         // an explicit answer and always wins over that automatic decision.
         if open(&promise)
             && promise.promisor_id == s.chat.memory.owner
-            && person.is_none()
             && voice_promisor.is_none()
             && let ownership::Decision::Ask(reason) = decision
             && ownership::ask(s.brain(), &promise.id, reason)?
         {
             let unassigned = ownership::unassigned(s.brain())?;
-            s.brain()
+            promise = s
+                .brain()
                 .change_promisor(
                     &commit(m, id, &format!("uncertain/{}", promise.id)),
                     &promise.id,
                     &unassigned,
                 )
-                .map_err(ledger)?;
+                .map_err(ledger)?
+                .value;
+        }
+        if voice.is_some() || needs_review {
+            ownership::reconcile_voice(
+                s,
+                (m.id, &roster, &owners),
+                &promise,
+                (&mut voice_promisor, &mut voice_name),
+                voice,
+                (assignee, ordinal),
+            )?;
         }
         if promise.action != text && open(&promise) {
             // The wording itself says whether this is done. A commit of its own each time, so that
@@ -273,6 +274,7 @@ pub(in super::super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
             receipt: promise.id,
             assignee: assignee.map(str::to_owned),
             voice_promisor,
+            voice_name,
         };
         filed.insert(id, item);
     }

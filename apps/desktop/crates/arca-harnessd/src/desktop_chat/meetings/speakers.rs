@@ -393,12 +393,17 @@ fn resolved(m: &Meeting, keys: &[String], annotations: &Annotations) -> Vec<Spea
                         Fallback::System => "source:system",
                         _ => "source:mixed",
                     };
-                    let local_fallback = sync::locally_authored(m)
-                        && speaker_key.is_some_and(|key| key == digest(&(m.id, fallback_id)));
+                    let source_key = speaker_key.filter(|key| key.starts_with("source:"));
+                    let local_fallback =
+                        speaker_key.is_some_and(|key| key == digest(&(m.id, fallback_id)));
                     let name = label.or(speaker_key).filter(|name| !name.trim().is_empty());
-                    let id = match speaker_key.or(name) {
-                        Some(key) if !local_fallback => format!("stored:{}", digest(&key)),
-                        _ => fallback_id.to_owned(),
+                    let id = if let Some(key) = source_key {
+                        key.to_owned()
+                    } else {
+                        match speaker_key.or(name) {
+                            Some(key) if !local_fallback => format!("stored:{}", digest(&key)),
+                            _ => fallback_id.to_owned(),
+                        }
                     };
                     Speaker {
                         id,
@@ -409,7 +414,11 @@ fn resolved(m: &Meeting, keys: &[String], annotations: &Annotations) -> Vec<Spea
                         number: None,
                     }
                 });
-            if let Some(name) = annotations.names.get(&speaker.id) {
+            if let Some(name) = annotations
+                .names
+                .get(&speaker.id)
+                .filter(|name| !name.is_empty())
+            {
                 speaker.name = Some(name.clone());
                 speaker.edited = true;
             } else if let Some(name) = annotations.turn_names.get(key) {
@@ -559,7 +568,16 @@ pub(super) fn ownership_turns(s: &Meetings, m: &Meeting) -> Result<Vec<(String, 
                 || inherited
                     .get(key)
                     .is_some_and(|turn| turn["speakerName"].is_string());
-            (speaker.id, speaker.name.filter(|_| named))
+            let name = if speaker.id.starts_with("source:") {
+                None
+            } else {
+                annotations
+                    .names
+                    .get(&speaker.id)
+                    .cloned()
+                    .or(speaker.name.filter(|_| named))
+            };
+            (speaker.id, name)
         })
         .collect())
 }
@@ -745,13 +763,9 @@ pub(super) async fn rename(
     {
         return Err(Failure("enter a person's name"));
     }
-    if name.is_empty() {
-        annotations.names.remove(&request.speaker_id);
-    } else {
-        annotations
-            .names
-            .insert(request.speaker_id, name.to_owned());
-    }
+    annotations
+        .names
+        .insert(request.speaker_id, name.to_owned());
     save(&s, id, &annotations)?;
     let updated = view(&s, &m, &annotations, separating(&s, id));
     save_voice_effects(&s, m)?;

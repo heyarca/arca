@@ -1044,6 +1044,7 @@ mod tests {
         original.notes.as_mut().unwrap().promises.push(Promise {
             proposed_owner: None,
             voice_promisor: None,
+            voice_name: None,
             who: "Alex".into(),
             what: "Review minutes".into(),
             beneficiary: None,

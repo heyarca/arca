@@ -394,6 +394,13 @@ pub struct MeetingPerson<'a> {
     pub at: i64,
 }
 
+#[derive(PartialEq, Eq)]
+pub enum PersonLookup {
+    Known(String),
+    Ambiguous,
+    Absent,
+}
+
 enum PersonMatch {
     Found(Entity),
     Ambiguous,
@@ -426,6 +433,22 @@ impl BrainStore {
                     _ => None,
                 },
             )
+        })
+    }
+
+    /// Resolve a name without creating a page.
+    pub fn person_by_name(
+        &self,
+        name: &str,
+        owner: (&str, bool),
+    ) -> Result<PersonLookup, BrainError> {
+        let key = person_name_key(name);
+        self.with_tx(|tx, _| {
+            Ok(match find_person(tx, name, &key, None, owner, None)? {
+                PersonMatch::Found(person) => PersonLookup::Known(person.id),
+                PersonMatch::Ambiguous => PersonLookup::Ambiguous,
+                PersonMatch::Unknown => PersonLookup::Absent,
+            })
         })
     }
 

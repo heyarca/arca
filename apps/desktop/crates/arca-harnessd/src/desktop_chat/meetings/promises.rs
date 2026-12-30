@@ -113,6 +113,7 @@ pub(super) fn effective_notes(s: &Meetings, m: &Meeting) -> Result<Option<Notes>
         for promise in &mut notes.promises {
             promise.proposed_owner = None;
             promise.voice_promisor = None;
+            promise.voice_name = None;
         }
         notes
     }))

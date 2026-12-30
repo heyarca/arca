@@ -648,7 +648,8 @@ async fn a_second_voice_reopens_only_automatic_phone_ownership() {
         s.chat.memory.owner
     );
     let id = Uuid::parse_str(wire["uid"].as_str().unwrap()).unwrap();
-    let req = json!({"receiptIds":[open[0].id],"answer":"mine"});
+    let req =
+        json!({"receiptIds":[format!("{}/{}", open[0].id, open[0].created_seq)],"answer":"mine"});
     let _ = ownership::answer(
         State(s.clone()),
         Path(id),
@@ -768,7 +769,7 @@ async fn phone_voice_name_files_an_unassigned_item_after_index_recovery() {
     let (s, dir) = mac().await;
     let mut wire = recording(
         0,
-        &[json!({"id":REPORT,"text":"Send draft","assigneeName":"Speaker 1","evidence":[2.0]})],
+        &[json!({"id":REPORT,"text":"Send draft","assigneeName":"Unknown","evidence":[2.0]})],
     );
     wire["segments"][0]["speakerKey"] = json!("voice-one");
     let mut wire = put(&s, &wire).await;
@@ -797,4 +798,28 @@ async fn phone_voice_name_files_an_unassigned_item_after_index_recovery() {
                 .is_empty()
         );
     }
+}
+
+#[tokio::test]
+async fn phone_channel_labels_and_conflicting_named_voice_stay_unassigned() {
+    let (s, _dir) = mac().await;
+    for (key, name, proposal) in [
+        ("source:mic", "Me", "Unknown"),
+        ("source:system", "Ari Finch", "Unknown"),
+        ("voice-one", "Ari Finch", "본인"),
+        ("voice-one", "Ari Finch", "박민성"),
+        ("voice-one", "Other", "Unknown"),
+    ] {
+        let mut wire = recording(
+            0,
+            &[json!({
+                "id":REPORT,"text":"Send draft","assigneeName":proposal,"evidence":[2.0]
+            })],
+        );
+        wire["segments"][0]["speakerKey"] = json!(key);
+        wire["segments"][0]["speakerName"] = json!(name);
+        let wire = put(&s, &wire).await;
+        put(&s, &wire).await;
+    }
+    assert_eq!(ledger_rows(&s).len(), 5);
 }

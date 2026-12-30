@@ -124,7 +124,9 @@ struct Promise {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     proposed_owner: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    voice_promisor: Option<String>,
+    pub(super) voice_promisor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) voice_name: Option<String>,
     due: Option<String>,
     #[serde(
         default,
@@ -616,12 +618,15 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             error.0
         );
     }
-    if let Err(error) = ownership::recover_notes(&app) {
-        eprintln!(
-            "Arca meetings: could not recover promise questions ({})",
-            error.0
-        );
-    }
+    let recovery = app.clone();
+    tokio::spawn(async move {
+        let _guard = recovery.worker.lock().await;
+        let worker = recovery.clone();
+        match tokio::task::spawn_blocking(move || ownership::recover_notes(&worker)).await {
+            Ok(Ok(())) => {}
+            _ => eprintln!("Arca meetings: could not finish ownership recovery"),
+        }
+    });
     sync::filing::library(&app, false);
     retention::autorun(&app);
     gmail::autorun(&app);
@@ -1448,6 +1453,7 @@ pub(super) mod tests {
                 promises: vec![Promise {
                     proposed_owner: None,
                     voice_promisor: None,
+                    voice_name: None,
                     who: "Mina".into(),
                     what: "Send report".into(),
                     beneficiary: Some("Alex".into()),
@@ -2697,6 +2703,7 @@ pub(super) mod tests {
         m.notes.as_mut().unwrap().promises.push(Promise {
             proposed_owner: None,
             voice_promisor: None,
+            voice_name: None,
             who: "Alex".into(),
             what: "Book the venue".into(),
             beneficiary: Some("Mina".into()),
