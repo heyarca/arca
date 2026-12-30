@@ -1242,7 +1242,7 @@ async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
                     } else {
                         picker::subscription(p)
                     })
-                && (!sel.toolless || matches!(p["driver"].as_str(), Some("codex" | "claudeAgent")))
+                && (!sel.toolless || picker::supports_toolless(p))
                 && sel
                     .provider
                     .as_ref()
@@ -1301,10 +1301,23 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
 }
 /// Makes an empty chat on the chosen model and returns its view.
 async fn start_thread(s: &App, sel: Selection) -> Result<Value> {
+    start_thread_classified(s, sel)
+        .await
+        .map_err(turns::NoteAttempt::failure)
+}
+
+async fn start_thread_classified(
+    s: &App,
+    sel: Selection,
+) -> std::result::Result<Value, turns::NoteAttempt> {
+    use turns::NoteAttempt;
     let _turn = s.admit_turn()?;
+    if sel.meeting_notes {
+        NoteAttempt::check_running(s)?;
+    }
     let interaction = threads::interaction_mode(&sel)?.unwrap_or("default");
-    let rpc = s.rpc().await?;
-    let (model, mode) = choose(&rpc, &sel).await?;
+    let rpc = s.rpc().await.map_err(NoteAttempt::engine)?;
+    let (model, mode) = choose(&rpc, &sel).await.map_err(NoteAttempt::engine)?;
     // A folder another thread already works in gets this chat its own worktree (Settings can turn it off).
     let auto_worktree = sel.workspace.as_deref() != Some("worktree")
         && sel.worktree_path.is_none()
@@ -1322,7 +1335,14 @@ async fn start_thread(s: &App, sel: Selection) -> Result<Value> {
         sel.base_ref.as_deref(),
         sel.worktree_path.as_deref(),
     )
-    .await?;
+    .await
+    .map_err(|error| {
+        if sel.project.is_none() {
+            NoteAttempt::engine(error)
+        } else {
+            error.into()
+        }
+    })?;
     let id = random_id();
     let title: String = sel
         .title
@@ -1333,8 +1353,11 @@ async fn start_thread(s: &App, sel: Selection) -> Result<Value> {
         .take(80)
         .collect();
     let mut launches = projects::ProtectedLaunches::new(s, &rpc);
+    if sel.meeting_notes {
+        NoteAttempt::check_running(s)?;
+    }
     let prepared = launches
-        .prepare(projects::LaunchThread {
+        .prepare_classified(projects::LaunchThread {
             thread_id: &id,
             project,
             title: &title,
@@ -1347,7 +1370,11 @@ async fn start_thread(s: &App, sel: Selection) -> Result<Value> {
     let projection = launches.finish(prepared).await?;
     // The chat exists now, whether or not the sidebar's copy of the list could be renewed.
     if let Err(error) = list(State(s.clone())).await {
-        eprintln!("Arca chat: could not refresh the chat list: {}", error.0);
+        if sel.meeting_notes {
+            eprintln!("Arca chat: could not refresh the chat list");
+        } else {
+            eprintln!("Arca chat: could not refresh the chat list: {}", error.0);
+        }
     }
     let mut view = thread(&projection["thread"], &projection);
     if auto_worktree {

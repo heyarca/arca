@@ -13,7 +13,7 @@ import { MarkdownContent } from "../components/MarkdownContent";
 import { MeetingSummary } from "../components/MeetingSummary";
 import { requestSettingsSection } from "../data/settingsNav";
 import { ProviderLogo } from "../components/ModelPicker";
-import { agentMark, modelDisplay } from "../data/modelNames";
+import { agentMark, modelDisplay, modelShort } from "../data/modelNames";
 import { MeetingDiagram } from "../components/MeetingDiagram";
 import { MeetingSnapshots } from "../components/MeetingSnapshots";
 import { RecordingAudioBar, useRecordingPlayback } from "../components/RecordingAudioBar";
@@ -573,6 +573,8 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
   if (!value) return <p role="status">{t(error ? "meetingLoadError" : "loading")}</p>;
   const m = value.meeting;
   const notes = m.notes;
+  const writer = notes?.writerModel;
+  const showWriter = tab !== "transcript" && writer && writer !== "claude-opus-5-5";
   const sent = withEffectiveDues(m, value.promiseStates);
   const people = m.participants ?? (row?.people ?? []).map(name => ({ name, personId: null }));
   const diagram = m.phase === "complete" ? value.diagram : null;
@@ -595,6 +597,11 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
         <p className="swiftLib-noteDate">
           {[dateAndTime(new Date(m.createdAt).toISOString(), lang), m.durationMs || m.phase === "complete" ? duration(m.durationMs / 1000, lang) : null].filter(Boolean).join(t("actionsUi.separator"))}
         </p>
+        {showWriter && <p className="swiftLib-noteDate">
+          {t("meetingNotesWrittenBy").replace("{model}", modelShort(writer))}
+          {writer === "gpt-6-luna" && <>{t("actionsUi.separator")}<button type="button" className="meeting-note-connect"
+            onClick={() => openSettingsPage(noteSteps.connectAi.section)}>{t("meetingNotesConnectClaude")}</button></>}
+        </p>}
       </header>
       <MeetingPeople api={api} detail={value} {...edits} people={people} onOpenPerson={onOpenPerson} open={open} />
       {row?.projects?.length ? (
@@ -672,7 +679,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
               const time = `${stamp(s.startMs)}${t("rangeSeparator")}${stamp(s.endMs)}`;
               return <li className="swiftLib-turn" key={i} id={"segment-" + i}>
                 <div className="swiftLib-segmentHead">
-                  <SpeakerLabel speaker={speaker} channel={s.channel} onEdit={speaker && speakers.canEdit ? () => speakers.edit(speaker) : undefined} />
+                  <SpeakerLabel speaker={speaker} channel={s.channel} onEdit={speaker && speakers.canEdit ? () => speakers.edit(speaker, i) : undefined} />
                   {canSeek ? <button type="button" className="swiftLib-segmentTime recording-audio-segment"
                     aria-label={t("meetingAudioSeekTo").replace("{time}", stamp(s.startMs))} onClick={seek}>{time}</button>
                     : <span className="swiftLib-segmentTime">{time}</span>}

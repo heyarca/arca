@@ -328,11 +328,6 @@ async fn a_rename_on_the_phone_leaves_a_mac_recording_waiting_for_its_notes() {
     assert_eq!(meeting_row(&saved)["title"], "고객 미팅");
     assert!(outcomes(&s).is_empty() && ledger_rows(&s).is_empty());
     // The notes this Mac writes later keep the name the person gave.
-    *s.note_catalog.lock().unwrap() = Some(
-        json!({"providers":[{"instanceId":"codex","driver":"codex",
-        "enabled":true,"installed":true,"auth":{"status":"authenticated","type":"chatgpt","subscriptionSharing":true},
-        "models":[{"slug":"gpt","isDefault":true}]}]}),
-    );
     s.set_model_call(|_| {
         Ok(
             json!({"title":"Generated","tldr":"- Done.","topics":[],"decisions":[],"promises":[]})

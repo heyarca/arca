@@ -18,6 +18,9 @@ pub(super) struct Annotations {
     names: BTreeMap<String, String>,
     voices: BTreeMap<String, Speaker>,
     turns: BTreeMap<String, String>,
+    // Suggestions use existing voices for display. They never enter `turns`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    uncertain_turns: BTreeMap<String, String>,
     // Archived turns can have different labels for one speaker identity.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     turn_names: BTreeMap<String, String>,
@@ -45,6 +48,8 @@ struct Speaker {
     edited: bool,
     fallback: Fallback,
     number: Option<usize>,
+    #[serde(skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
+    uncertain: bool,
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     corrected_from: Option<Original>,
 }
@@ -111,6 +116,9 @@ fn annotate_segments(m: &Meeting, speakers: &[Speaker]) -> Value {
         } else if let Some(number) = speaker.number {
             segment["speakerNumber"] = json!(number);
         }
+        if speaker.uncertain {
+            segment["speakerUncertain"] = json!(true);
+        }
     }
     segments
 }
@@ -129,6 +137,7 @@ pub(super) fn export(s: &Meetings, m: &Meeting, local: bool) -> Result<(Value, V
     let mut turns = resolved(m, &keys, &annotations);
     if local {
         correct_labels(&mut turns, &keys, &annotations);
+        show_uncertain(&mut turns, &keys, &annotations);
     }
     Ok((json!(turns), annotate_segments(m, &turns)))
 }
@@ -215,6 +224,7 @@ pub(super) fn archive_annotations(
                 corrected_from: None,
                 fallback: source(segment.channel.as_deref()),
                 number: None,
+                uncertain: false,
             });
         if voice.name.as_ref() != Some(&name) {
             annotations.turn_names.insert(key.clone(), name);
@@ -407,6 +417,7 @@ fn resolved(m: &Meeting, keys: &[String], annotations: &Annotations) -> Vec<Spea
                         corrected_from: None,
                         fallback,
                         number: None,
+                        uncertain: false,
                     }
                 });
             if let Some(name) = annotations.names.get(&speaker.id) {
@@ -588,14 +599,36 @@ fn correct_labels(turns: &mut [Speaker], keys: &[String], annotations: &Annotati
     }
 }
 
+fn show_uncertain(turns: &mut [Speaker], keys: &[String], annotations: &Annotations) {
+    for (turn, key) in turns.iter_mut().zip(keys) {
+        if turn.number.is_none()
+            && turn.name.is_none()
+            && turn.corrected_from.is_none()
+            && let Some(voice) = annotations.uncertain_turns.get(key)
+            && let Some(speaker) = annotations.voices.get(voice)
+        {
+            // Keep the original identity and source for the existing rename action.
+            turn.name = annotations
+                .names
+                .get(voice)
+                .or(speaker.name.as_ref())
+                .cloned();
+            turn.number = speaker.number;
+            turn.uncertain = true;
+        }
+    }
+}
+
 pub(super) fn display(s: &Meetings, m: &Meeting, local: bool) -> Result<View> {
     // Read the flag before the file. A pass that finishes between these
     // reads can cost one extra poll, but never leave stale labels marked ready.
     let pending = separating(s, m.id);
     let annotations = load(s, m.id)?;
     let mut result = view(s, m, &annotations, pending);
-    if local && !annotations.corrections.is_empty() {
-        correct_labels(&mut result.turns, &keys(m), &annotations);
+    if local && (!annotations.corrections.is_empty() || !annotations.uncertain_turns.is_empty()) {
+        let keys = keys(m);
+        correct_labels(&mut result.turns, &keys, &annotations);
+        show_uncertain(&mut result.turns, &keys, &annotations);
     }
     Ok(result)
 }
@@ -1098,7 +1131,8 @@ async fn analyze(
         )
         .await
         .map_err(|_| Failure("local diarizer timed out"))??;
-        if let Some(reason) = nemotron_fallback(&output.stderr) {
+        let fallback = nemotron_fallback(&output.stderr);
+        if let Some(reason) = fallback {
             eprintln!("Arca meetings: Nemotron fallback ({reason})");
         }
         if !output.status.success() {
@@ -1108,7 +1142,14 @@ async fn analyze(
             .map_err(|_| Failure("invalid local diarizer result"))?;
         // Voice IDs are local to each invocation. Assign tracks separately,
         // but commit them together only after every track has succeeded.
-        match assign(m, &prepared, &spans, previous, annotations) {
+        match assign(
+            m,
+            &prepared,
+            &spans,
+            previous,
+            annotations,
+            fallback.is_none(),
+        ) {
             Assignment::NamesConflict => return Ok(Assignment::NamesConflict),
             Assignment::Split(n) => count += n,
             Assignment::NoVoices => {}
@@ -1228,6 +1269,7 @@ fn assign(
     spans: &[Span],
     previous: &[Speaker],
     annotations: &mut Annotations,
+    suggest: bool,
 ) -> Assignment {
     let mut spans: Vec<_> = spans
         .iter()
@@ -1260,6 +1302,7 @@ fn assign(
     order.sort_unstable_by_key(|(_, seg)| seg.start_ms);
     let mut first = 0;
     let mut groups = BTreeMap::<&str, Vec<usize>>::new();
+    let mut uncertain = BTreeMap::<&str, Vec<usize>>::new();
     for (index, segment) in order {
         while first < spans.len() && spans[first].2 <= segment.start_ms {
             first += 1;
@@ -1280,19 +1323,19 @@ fn assign(
         if let Some((&voice, &n)) = cover.iter().max_by_key(|&(_, n)| n) {
             let duration = segment.end_ms.saturating_sub(segment.start_ms);
             let minimum = (duration.min(1200) / 3).max(1);
-            if n >= minimum
-                && cover
+            if n >= minimum {
+                if cover
                     .iter()
                     .all(|(&other, &coverage)| other == voice || coverage * 5 < n * 4)
-            {
-                groups.entry(voice).or_default().push(index);
+                {
+                    groups.entry(voice).or_default().push(index);
+                } else if suggest {
+                    uncertain.entry(voice).or_default().push(index);
+                }
             }
         }
     }
     let keys = keys(m);
-    if groups.is_empty() {
-        return Assignment::NoVoices;
-    }
 
     // Do not transfer manual or inherited names when more than one cluster
     // claims them, or when a cluster crosses two named identities.
@@ -1320,7 +1363,7 @@ fn assign(
         + 1;
     let mut updated = vec![];
     let inherited = inherited(m);
-    for (_, indices) in ordered {
+    for (&voice, indices) in ordered {
         let old: BTreeMap<_, _> = indices
             .iter()
             .map(|&index| (&previous[index].id, &previous[index]))
@@ -1379,11 +1422,17 @@ fn assign(
                 corrected_from: None,
                 fallback: Fallback::Numbered,
                 number: Some(number),
+                uncertain: false,
             }
         };
-        updated.push((speaker, indices));
+        updated.push((voice, speaker, indices));
     }
-    for (speaker, indices) in updated {
+    for (segment, key) in m.segments.iter().zip(&keys) {
+        if source(segment.channel.as_deref()) == input.track {
+            annotations.uncertain_turns.remove(key);
+        }
+    }
+    for (voice, speaker, indices) in updated {
         for &index in indices {
             let key = &keys[index];
             if annotations.turns.get(key) != Some(&speaker.id) {
@@ -1391,9 +1440,23 @@ fn assign(
             }
             annotations.turns.insert(key.clone(), speaker.id.clone());
         }
+        if let Some(indices) = uncertain.get(voice) {
+            for &index in indices {
+                let key = &keys[index];
+                if !annotations.turns.contains_key(key) {
+                    annotations
+                        .uncertain_turns
+                        .insert(key.clone(), speaker.id.clone());
+                }
+            }
+        }
         annotations.voices.insert(speaker.id.clone(), speaker);
     }
-    Assignment::Split(groups.len())
+    if groups.is_empty() {
+        Assignment::NoVoices
+    } else {
+        Assignment::Split(groups.len())
+    }
 }
 
 #[cfg(test)]
@@ -1466,7 +1529,7 @@ mod tests {
                 ranges: vec![0..2100, 4100..6800],
             };
             assert!(matches!(
-                assign(&m, &p, &spans, &old, &mut a),
+                assign(&m, &p, &spans, &old, &mut a, false),
                 Assignment::Split(1)
             ));
         }
@@ -1511,13 +1574,186 @@ mod tests {
         let mut annotations = Annotations::default();
         let old = resolved(&m, &keys(&m), &annotations);
         assert!(matches!(
-            assign(&m, &prepared, &spans, &old, &mut annotations),
+            assign(&m, &prepared, &spans, &old, &mut annotations, false),
             Assignment::Split(2)
         ));
         let turns = resolved(&m, &keys(&m), &annotations);
         assert_eq!(&turns[1..3], &old[1..3]);
         assert_eq!(turns[0].number, Some(1));
         assert_eq!(turns[3].number, Some(2));
+    }
+
+    #[test]
+    fn tied_voices_across_a_turn_do_not_create_an_assignment() {
+        let dir = tempdir().unwrap();
+        let s = super::super::tests::service_with(
+            dir.path(),
+            share::Share::new(Arc::new(share::Offline)),
+        );
+        let mut m = super::super::tests::fixture(&s);
+        for (case, duration, ranges) in [
+            ("exact tie", 1000, vec![("a", 0, 500), ("b", 500, 1000)]),
+            (
+                "three voices",
+                1000,
+                vec![("a", 0, 800), ("b", 200, 840), ("c", 800, 1000)],
+            ),
+            ("overlap", 1000, vec![("a", 0, 840), ("b", 160, 1000)]),
+            ("very short fragment", 90, vec![("a", 20, 40)]),
+        ] {
+            m.segments = vec![segment(0, duration, None, "Yes")];
+            let prepared = Prepared {
+                input: dir.path().join("meeting.wav"),
+                _temp: None,
+                track: Fallback::Mixed,
+                ranges: std::iter::once(0..duration).collect(),
+            };
+            let spans = ranges
+                .into_iter()
+                .map(|(voice, start_ms, end_ms)| Span {
+                    voice: voice.into(),
+                    start_ms,
+                    end_ms,
+                })
+                .collect::<Vec<_>>();
+            let mut annotations = Annotations::default();
+            let previous = resolved(&m, &keys(&m), &annotations);
+            assert!(
+                matches!(
+                    assign(&m, &prepared, &spans, &previous, &mut annotations, true),
+                    Assignment::NoVoices
+                ),
+                "{case}"
+            );
+            assert!(annotations.turns.is_empty(), "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn uncertain_turns_are_local_labels_and_do_not_supply_promise_owners() {
+        let dir = tempdir().unwrap();
+        let s = super::super::tests::service_with(
+            dir.path(),
+            share::Share::new(Arc::new(share::Offline)),
+        );
+        let mut m = super::super::tests::fixture(&s);
+        m.segments = vec![
+            segment(0, 1000, None, "My name is Alex."),
+            segment(1000, 2000, None, "I'll send the report."),
+            segment(2000, 3000, None, "Thanks."),
+        ];
+        m.notes = None;
+        m.phase = Phase::TranscriptReady;
+        s.save(&m).unwrap();
+        let prepared = Prepared {
+            input: dir.path().join("meeting.wav"),
+            _temp: None,
+            track: Fallback::Mixed,
+            ranges: std::iter::once(0..3000).collect(),
+        };
+        let spans = [("a", 0, 2000), ("b", 1150, 3000)].map(|(voice, start_ms, end_ms)| Span {
+            voice: voice.into(),
+            start_ms,
+            end_ms,
+        });
+        let keys = keys(&m);
+        let mut annotations = Annotations::default();
+        let previous = resolved(&m, &keys, &annotations);
+        assert!(matches!(
+            assign(&m, &prepared, &spans, &previous, &mut annotations, true),
+            Assignment::Split(2)
+        ));
+        save(&s, m.id, &annotations).unwrap();
+
+        let local = display(&s, &m, true).unwrap();
+        assert!(local.turns[1].uncertain);
+        assert_eq!(local.turns[1].id, "source:mixed");
+        assert_eq!(local.segments(&m)[1]["speakerUncertain"], true);
+        let (turns, segments) = export(&s, &m, true).unwrap();
+        assert_eq!(turns[1]["uncertain"], true);
+        assert_eq!(segments[1]["speakerNumber"], 1);
+        assert_eq!(segments[1]["speakerUncertain"], true);
+        let (turns, segments) = export(&s, &m, false).unwrap();
+        assert!(turns[1]["number"].is_null());
+        assert!(segments[1]["speakerNumber"].is_null());
+        assert!(project(&s, &m)[1]["speakerKey"].is_null());
+        assert!(!detail(&s, &m).unwrap().turns[1].uncertain);
+        assert_eq!(ordinals(&s, &m), [Some(1), None, Some(2)]);
+
+        s.set_model_call(|_| {
+            Ok(
+                json!({"title":"Handoff","tldr":"Send report","topics":[],"decisions":[],
+                "promises":[{"who":"Alex","what":"Send report","segment":1}]})
+                .to_string(),
+            )
+        });
+        let input = serde_json::from_value(
+            json!({"expectedRevision":actions::revision(&m).unwrap(),"expectedNoteModel":null}),
+        )
+        .unwrap();
+        let _ = actions::resummarize(State(s.clone()), Path(m.id), None, Json(input))
+            .await
+            .unwrap();
+        assert_eq!(
+            s.get(m.id).unwrap().notes.unwrap().promises[0].who,
+            "Unknown"
+        );
+
+        // Correcting the guess names this line only and can be undone.
+        let wire = project(&s, &m);
+        for (choice, name, uncertain) in [
+            (json!({"name":"Rae"}), Some("Rae"), false),
+            (Value::Null, local.turns[1].name.as_deref(), true),
+        ] {
+            let shown = display(&s, &m, true).unwrap();
+            let Json(()) = correct_turn(
+                State(s.clone()),
+                Path(m.id),
+                None,
+                Json(serde_json::from_value(json!({
+                    "revision":shown.revision, "segment":1, "speakerId":shown.turns[1].id, "choice":choice
+                })).unwrap()),
+            )
+            .await
+            .unwrap();
+            let shown = display(&s, &m, true).unwrap();
+            assert_eq!(shown.turns[1].name.as_deref(), name);
+            assert_eq!(shown.turns[1].uncertain, uncertain);
+            assert_eq!(shown.turns[0], local.turns[0]);
+            assert_eq!(project(&s, &m), wire);
+            assert_eq!(ordinals(&s, &m), [Some(1), None, Some(2)]);
+        }
+
+        let _ = rename(
+            State(s.clone()),
+            Path(m.id),
+            Json(Rename {
+                revision: local.revision,
+                speaker_id: local.turns[1].id.clone(),
+                name: "Rae".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        let edited = display(&s, &m, true).unwrap();
+        assert_eq!(edited.turns[1].name.as_deref(), Some("Rae"));
+        assert!(!edited.turns[1].uncertain);
+        assert_eq!(edited.turns[0].name, local.turns[0].name);
+        assert_eq!(edited.turns[0].id, local.turns[0].id);
+        assert_eq!(ordinals(&s, &m), [Some(1), None, Some(2)]);
+
+        let mut annotations = load(&s, m.id).unwrap();
+        let previous = resolved(&m, &keys, &annotations);
+        assert!(matches!(
+            assign(&m, &prepared, &spans, &previous, &mut annotations, false),
+            Assignment::Split(2)
+        ));
+        assert!(!annotations.uncertain_turns.contains_key(&keys[1]));
+        save(&s, m.id, &annotations).unwrap();
+        let split = display(&s, &m, true).unwrap();
+        assert_eq!(split.turns[1].name.as_deref(), Some("Rae"));
+        assert!(!split.turns[1].uncertain);
+        assert_eq!(ordinals(&s, &m), [Some(1), None, Some(2)]);
     }
 
     #[test]
@@ -1552,7 +1788,7 @@ mod tests {
                 ranges: std::iter::once(0..4600).collect(),
             };
             assert!(matches!(
-                assign(&m, &input, &spans, &old, &mut a),
+                assign(&m, &input, &spans, &old, &mut a, false),
                 Assignment::Split(_)
             ));
         }
@@ -1627,6 +1863,7 @@ mod tests {
                     corrected_from: None,
                     fallback: Fallback::Numbered,
                     number: Some(2),
+                    uncertain: false,
                 },
             );
             save(&s, id, &annotations).unwrap();
@@ -1762,7 +1999,7 @@ echo '[{"voice":"a","startMs":0,"endMs":1000},{"voice":"b","startMs":1000,"endMs
             start_ms,
             end_ms: start_ms + 1000,
         });
-        assign(&m, &prepared, &spans, &old, &mut annotations);
+        assign(&m, &prepared, &spans, &old, &mut annotations, false);
         let turns = resolved(&m, &keys(&m), &annotations);
         annotations
             .names
@@ -2166,7 +2403,14 @@ echo '{"transcription":[{"offsets":{"from":0,"to":1000},"text":"One"},{"offsets"
             },
         ];
         assert!(matches!(
-            assign(&m, &input, &spans, &detail(&s, &m).unwrap().turns, &mut a),
+            assign(
+                &m,
+                &input,
+                &spans,
+                &detail(&s, &m).unwrap().turns,
+                &mut a,
+                false
+            ),
             Assignment::Split(2)
         ));
         save(&s, m.id, &a).unwrap();
@@ -2674,7 +2918,7 @@ echo '{"transcription":[{"offsets":{"from":0,"to":1000},"text":"One"},{"offsets"
         let mut annotations = Annotations::default();
         let old = resolved(&m, &keys(&m), &annotations);
         assert!(matches!(
-            assign(&m, &prepared, &spans, &old, &mut annotations),
+            assign(&m, &prepared, &spans, &old, &mut annotations, false),
             Assignment::Split(2)
         ));
         let separated = resolved(&m, &keys(&m), &annotations);
@@ -2688,17 +2932,17 @@ echo '{"transcription":[{"offsets":{"from":0,"to":1000},"text":"One"},{"offsets"
         }
         let names = resolved(&m, &keys(&m), &annotations);
         assert!(matches!(
-            assign(&m, &prepared, &spans, &names, &mut annotations),
+            assign(&m, &prepared, &spans, &names, &mut annotations, false),
             Assignment::Split(2)
         ));
         assert_eq!(names, resolved(&m, &keys(&m), &annotations));
         let collapsed = [span("S3", 0, 3000)];
         assert!(matches!(
-            assign(&m, &prepared, &collapsed, &names, &mut annotations),
+            assign(&m, &prepared, &collapsed, &names, &mut annotations, false),
             Assignment::NamesConflict
         ));
         assert!(matches!(
-            assign(&m, &prepared, &[], &names, &mut annotations),
+            assign(&m, &prepared, &[], &names, &mut annotations, false),
             Assignment::NoVoices
         ));
         assert_eq!(names, resolved(&m, &keys(&m), &annotations));

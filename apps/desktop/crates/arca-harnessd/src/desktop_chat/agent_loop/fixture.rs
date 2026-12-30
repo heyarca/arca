@@ -10,7 +10,7 @@ use std::path::Path as FsPath;
 pub(super) const NOW: i64 = 1_797_899_400_000;
 pub(super) const HOUR: i64 = 3_600_000;
 
-pub(super) struct Fixture {
+pub(in crate::desktop_chat) struct Fixture {
     pub dir: tempfile::TempDir,
     pub s: App,
     pub clock: TestClock,

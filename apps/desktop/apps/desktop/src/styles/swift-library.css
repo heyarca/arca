@@ -316,6 +316,16 @@ button.swiftLib-row:hover { background: var(--surface); }
   font: 400 .8125rem/1.2308 var(--font);
 }
 
+.meeting-note-connect {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .swiftLib-transcript { display: flex; flex-direction: column; gap: 14px; }
 .swiftLib-transcriptHead { display: flex; justify-content: flex-end; }
 

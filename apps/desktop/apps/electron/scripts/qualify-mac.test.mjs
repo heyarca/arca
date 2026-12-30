@@ -55,7 +55,7 @@ async function fixture(t, { revision = commit, missingCalendarEntitlement = fals
       const files = {
         "release-build.json": JSON.stringify({ commit: revision }), "app.asar": "fixture",
         "engine/REVISION": markers.pin, "engine/ARCA_PATCH_SET": markers.fingerprint, "engine/ARCA_GIT_CARD": "1",
-        "engine/ARCA_TOOLLESS": "2", "engine/ARCA_CODEX_FOLLOW_THROUGH": "1", "engine/ARCA_UNDO_TURN_START": "1",
+        "engine/ARCA_TOOLLESS": "3", "engine/ARCA_CODEX_FOLLOW_THROUGH": "1", "engine/ARCA_UNDO_TURN_START": "1",
         "engine/binMain.mjs": "fixture", "engine/node_modules/node-pty/package.json": "{}",
         "harnessd/arca-harnessd": "", "harnessd/arca-calendar-helper": "", "harnessd/arca-talk-model": "", "harnessd/arca-recording-resources": "",
         "notch/arca-notch": "", "notch/arca-character-body.png": "fixture", "screen-snapshot": "",

@@ -25,7 +25,7 @@ export function validateEngine(dir) {
     accessSync(path.join(dir, "t3"), constants.X_OK);
     if (!readFileSync(path.join(dir, "binMain.mjs")).length) throw new Error();
     for (const [file, expected] of Object.entries({
-      REVISION: pin, ARCA_GIT_CARD: "1", ARCA_TOOLLESS: "2",
+      REVISION: pin, ARCA_GIT_CARD: "1", ARCA_TOOLLESS: "3",
       ARCA_CODEX_FOLLOW_THROUGH: "1", ARCA_UNDO_TURN_START: "1", ARCA_PATCH_SET: fingerprint(),
     })) {
       if (readFileSync(path.join(dir, file), "utf8").trim() !== expected) throw new Error();
