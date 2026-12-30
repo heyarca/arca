@@ -183,6 +183,10 @@ const DEPARTMENTS: &[&str] = &[
     "기획",
     "영업",
     "마케팅",
+    "인사",
+    "재무",
+    "운영",
+    "프로젝트",
     "팀",
     "실",
     "부서",
@@ -190,6 +194,9 @@ const DEPARTMENTS: &[&str] = &[
     "쪽",
     "qa",
     "pm",
+    "pd",
+    "ceo",
+    "cto",
 ];
 const AFFILIATION_ENDINGS: &[&str] = &[
     "팀",
@@ -202,7 +209,18 @@ const AFFILIATION_ENDINGS: &[&str] = &[
     "디렉터",
     "소장",
 ];
-const OTHER_ROLES: &[&str] = &["팀장", "실장", "부장", "과장", "고객사"];
+const OTHER_ROLES: &[&str] = &[
+    "팀장",
+    "실장",
+    "부장",
+    "과장",
+    "고객사",
+    "본부장",
+    "원장",
+    "조교",
+    "마케터",
+    "엔지니어",
+];
 const ENGLISH_ROLES: &[&str] = &[
     "developer",
     "client",
@@ -216,6 +234,11 @@ const ENGLISH_ROLES: &[&str] = &[
     "team",
     "sales",
     "rep",
+    "director",
+    "founder",
+    "marketing",
+    "software",
+    "account",
 ];
 
 /// "팀장님" can be anyone in the room, including the person we have a name for.
