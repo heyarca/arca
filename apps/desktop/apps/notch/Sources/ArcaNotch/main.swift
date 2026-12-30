@@ -39,6 +39,14 @@ func send(_ message: Outbound) {
     private var askMeetings = true
     private var offerSend = true
     private var offers: OfferAgent?
+    private var session: OfferSession = {
+        var state = OfferSession()
+        let info = CGSessionCopyCurrentDictionary() as? [String: Any]
+        state.locked = info?["CGSSessionScreenIsLocked"] as? Bool ?? false
+        state.inactive = info?["kCGSSessionOnConsoleKey"] as? Bool == false
+        state.asleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+        return state
+    }()
     private let hotKey = SnapshotHotKey()
     private var recordingWatch: AnyCancellable?
 
@@ -134,6 +142,9 @@ func send(_ message: Outbound) {
         offers?.stop()
         let offering = OfferAgent(daemon: daemon, model: model)
         offering.enabled = offerSend
+        offering.visible = { [weak next] in next?.offerVisible == true }
+        offering.updateSession(session)
+        poller.setAsleep(!session.available)
         offering.inCall = { [weak agent] in agent?.inCall ?? false }
         model.offers = offering
         offers = offering
@@ -170,13 +181,11 @@ func send(_ message: Outbound) {
         if config != nil { build() }
     }
 
-    func sleeping(_ value: Bool) {
-        poller?.setAsleep(value)
-        // A held send is a cancel when the screen sleeps, and when it is locked.
-        if value { offers?.hidden() }
+    func update(_ key: WritableKeyPath<OfferSession, Bool>, _ value: Bool) {
+        session[keyPath: key] = value
+        offers?.updateSession(session)
+        poller?.setAsleep(!session.available)
     }
-
-    func locked() { offers?.hidden() }
 }
 
 let app = NSApplication.shared
@@ -189,18 +198,25 @@ center.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
 }
 let workspace = NSWorkspace.shared.notificationCenter
 workspace.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { _ in
-    MainActor.assumeIsolated { helper.sleeping(true) }
+    MainActor.assumeIsolated { helper.update(\.asleep, true) }
 }
 workspace.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { _ in
-    MainActor.assumeIsolated { helper.sleeping(false) }
+    MainActor.assumeIsolated { helper.update(\.asleep, false) }
 }
 
 // A locked screen or a switched-out session is not a place where a send may count down.
 DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { _ in
-    MainActor.assumeIsolated { helper.locked() }
+    MainActor.assumeIsolated { helper.update(\.locked, true) }
 }
 workspace.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { _ in
-    MainActor.assumeIsolated { helper.locked() }
+    MainActor.assumeIsolated { helper.update(\.inactive, true) }
+}
+
+DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { _ in
+    MainActor.assumeIsolated { helper.update(\.locked, false) }
+}
+workspace.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { _ in
+    MainActor.assumeIsolated { helper.update(\.inactive, false) }
 }
 
 Thread.detachNewThread {

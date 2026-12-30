@@ -70,6 +70,11 @@ final class NotchPanel {
         model.onEscape = { [weak self] in self?.setExpanded(false) }
     }
 
+    var offerVisible: Bool {
+        panel.isVisible && panel.occlusionState.contains(.visible) &&
+            model.shapeSize.height <= min(Self.size.height, screen.frame.height)
+    }
+
     private var resign: Any?
 
     func close() {

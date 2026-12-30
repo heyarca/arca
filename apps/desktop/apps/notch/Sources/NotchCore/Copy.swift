@@ -123,7 +123,13 @@ public struct Copy: Sendable {
     public func offerSendMail(count: Int, onlyMe: Bool) -> String {
         onlyMe ? t("내게 메일 보내기", "Email me") : t("\(count)명에게 메일 보내기", count == 1 ? "Email 1 person" : "Email \(count) people")
     }
-    public func offerAllRecipients(_ shown: Bool) -> String { shown ? t("접기", "Show fewer") : t("전체 보기", "Show all") }
+    public func offerBody(_ count: Int, expanded: Bool) -> String {
+        if expanded { return t("접기", "Show less") }
+        return t("전체 보기 · 항목 \(count)개", count == 1 ? "Show all · 1 item" : "Show all · \(count) items")
+    }
+    public var offerReview: String { t("확인하고 보내기", "Review and send") }
+    public var offerCheck: String { t("회의에서 본문과 받는 곳을 확인해 주세요.", "Check the message and recipients in the meeting.") }
+    public var offerAccountChanged: String { t("연결 계정이 바뀌었어요. 회의에서 확인해 주세요.", "The connected account changed. Check it in the meeting.") }
     public var offerChanged: String { t("받는 곳이나 내용이 바뀌었어요. 다시 확인해 주세요.", "The destinations or the notes changed. Please check again.") }
     public var offerChoose: String { t("보낼 곳을 아직 정하지 않았어요.", "No destination is set yet.") }
     public var offerChooseSlack: String { t("Slack 채널을 한 번 고르면 다음부터는 한 번에 보내요.", "Pick a Slack channel once and later notes go in one click.") }
@@ -137,8 +143,6 @@ public struct Copy: Sendable {
     public var offerUnknownTitle: String { t("보냈는지 확인하지 못했어요", "Couldn't confirm it was sent") }
     public var offerUnknownHelp: String { t("같은 내용을 다시 보내지는 않았어요. 회의에서 확인해 주세요.", "Nothing was sent again. Check in the meeting.") }
     public var offerRefusedTitle: String { t("여기서는 보낼 수 없어요", "Can't send from here") }
-    public var offerRetry: String { t("실패한 곳만 다시 보내기", "Retry the ones that failed") }
-    public var offerRetryAll: String { t("다시 보내기", "Try again") }
     public var offerOpenMeeting: String { t("회의 열기", "Open meeting") }
     public var offerLineFailed: String { t("못 보냈어요", "Not sent") }
     public var offerLineUnknown: String { t("확인 필요", "Needs checking") }

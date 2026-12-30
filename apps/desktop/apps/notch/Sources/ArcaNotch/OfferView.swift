@@ -20,13 +20,14 @@ struct OfferView: View {
             switch model.offer.phase {
             case .offering(let offer): offering(offer, note: nil)
             case .changed(let offer): offering(offer, note: copy.offerChanged)
-            case .holding(let offer, let retry, let until): holding(offer, retry: retry, until: until)
+            case .holding(let offer, let until): holding(offer, until: until)
             case .sending: status(copy.offerSending, working: true)
             case .done(let reply): done(reply)
             case .lost: lost
             case nil: EmptyView()
             }
         }
+        .disabled(!model.offerReady)
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 14)
@@ -73,63 +74,44 @@ struct OfferView: View {
     }
 
     private func titleAndSummary(_ offer: SendOffer) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(offer.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(ink).lineLimit(1).truncationMode(.tail)
-            if !offer.summary.isEmpty {
-                Text(offer.summary).font(.system(size: 12)).foregroundStyle(dim).lineLimit(2)
+        VStack(alignment: .leading, spacing: 6) {
+            if model.offerShowAll, let text = offer.text, offer.canSend {
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(verbatim: offer.title).font(.system(size: 13, weight: .semibold))
+                        Text(verbatim: text).font(.system(size: 12)).lineSpacing(3).textSelection(.enabled)
+                    }
+                    .foregroundStyle(ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(height: 180)
+            } else {
+                Text(verbatim: offer.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(ink).lineLimit(1)
+                if !offer.summary.isEmpty {
+                    Text(verbatim: offer.summary).font(.system(size: 12)).foregroundStyle(dim).lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if offer.canSend, let count = offer.itemCount, !model.offer.holding {
+                Button { agent?.toggleAll() } label: {
+                    Label(copy.offerBody(count, expanded: model.offerShowAll), systemImage: model.offerShowAll ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 12, weight: .medium)).foregroundStyle(emberText)
+                        .padding(.vertical, 2).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("offer.toggle")
             }
         }
-        .accessibilityElement(children: .combine)
     }
 
-    /// Slack and email, exactly as they will be sent. A few addresses: first two, a count and a way
-    /// to see every one. When someone outside the person's own domain is among them, every address
-    /// is listed before the click, and the list scrolls inside a fixed height so the buttons stay put.
     private func destinations(_ offer: SendOffer) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             if let slack = offer.slack {
                 line("bubble.left.fill", slack.me ? copy.offerSlackDM : "Slack #\(slack.name)")
             }
-            if !offer.emails.isEmpty {
-                let first = Array(offer.emails.prefix(2))
-                let more = offer.emails.count - first.count
-                let listAll = offer.showAll == true || model.offerShowAll
-                HStack(alignment: listAll ? .top : .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "envelope").font(.system(size: 10, weight: .medium)).foregroundStyle(dim).frame(width: 14, height: listAll ? 17 : nil)
-                        .accessibilityHidden(true)
-                    if listAll {
-                        ScrollView(.vertical, showsIndicators: offer.emails.count > 5) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                ForEach(offer.emails, id: \.self) { address in
-                                    Text(address == offer.me ? "\(address) (\(copy.offerMe))" : address)
-                                        .font(.system(size: 12)).foregroundStyle(ink).lineLimit(1).truncationMode(.middle)
-                                        .frame(maxWidth: .infinity, minHeight: 17, maxHeight: 17, alignment: .leading)
-                                }
-                            }
-                        }
-                        // Seven whole rows, then it scrolls: the buttons below never move.
-                        .frame(maxHeight: 7 * 17 + 6 * 2)
-                    } else {
-                        Text(first.joined(separator: ", ") + (more > 0 ? copy.offerAndMore(more) : ""))
-                            .font(.system(size: 12)).foregroundStyle(ink).lineLimit(1).truncationMode(.middle)
-                    }
-                    Spacer(minLength: 4)
-                    if listAll, offer.emails.count > 7 {
-                        // The list scrolls: say so, so the rows below the fold are not a hidden "+N".
-                        Text(copy.offerScrollAll(offer.emails.count)).font(.system(size: 11)).foregroundStyle(dim)
-                            .multilineTextAlignment(.trailing).frame(width: 96, alignment: .trailing)
-                    }
-                    if offer.showAll != true, offer.emails.count > first.count {
-                        Button { agent?.toggleAll() } label: {
-                            Text(copy.offerAllRecipients(model.offerShowAll)).font(.system(size: 11, weight: .medium)).foregroundStyle(emberText)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(copy.offerAllRecipients(model.offerShowAll))
-                    }
-                }
-                .accessibilityElement(children: .contain)
+            ForEach(offer.emails, id: \.self) { address in
+                line("envelope", address == offer.me ? "\(address) (\(copy.offerMe))" : address)
             }
         }
     }
@@ -138,7 +120,7 @@ struct OfferView: View {
         HStack(spacing: 6) {
             Image(systemName: symbol).font(.system(size: 10, weight: .medium)).foregroundStyle(dim).frame(width: 14)
                 .accessibilityHidden(true)
-            Text(text).font(.system(size: 12)).foregroundStyle(ink).lineLimit(1).truncationMode(.tail)
+            Text(verbatim: text).font(.system(size: 12)).foregroundStyle(ink).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)
@@ -184,16 +166,15 @@ struct OfferView: View {
             if let n = offer.leftOut, n > 0 {
                 Text(copy.offerShortened(n)).font(.system(size: 11)).foregroundStyle(dim).fixedSize(horizontal: false, vertical: true)
             }
-            if let choices = offer.choices { slackChoice(choices, hint: false) }
             HStack(spacing: 8) {
                 primary(sendLabel(offer), id: "offer.send") { agent?.send() }
                 secondary(copy.offerEdit, id: "offer.edit") { agent?.openCard() }
                 Spacer(minLength: 0)
             }
-        case "card":
+        case "card", "send":
             Text(cardWhy(offer)).font(.system(size: 12)).foregroundStyle(dim).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                primary(copy.offerEdit, id: "offer.edit") { agent?.openCard() }
+                primary(copy.offerReview, id: "offer.edit") { agent?.openCard() }
                 Spacer(minLength: 0)
             }
         case "connect":
@@ -204,9 +185,8 @@ struct OfferView: View {
             }
         default:
             Text(copy.offerChoose).font(.system(size: 12)).foregroundStyle(dim)
-            if let choices = offer.choices { slackChoice(choices, hint: true) }
             HStack(spacing: 8) {
-                primary(copy.offerChooseCard, id: "offer.open") { agent?.openCard() }
+                primary(copy.offerReview, id: "offer.open") { agent?.openCard() }
                 Spacer(minLength: 0)
             }
         }
@@ -214,44 +194,17 @@ struct OfferView: View {
 
     private func cardWhy(_ offer: SendOffer) -> String {
         switch offer.why {
-        case "many": return copy.offerCardMany(offer.emails.count)
+        case "many" where offer.emails.count > 4: return copy.offerCardMany(offer.emails.count)
         case "suggested": return copy.offerCardSuggested
-        default: return copy.offerCardLong
+        case "long": return copy.offerCardLong
+        default: return copy.offerCheck
         }
     }
 
-    /// The one-time pick of a default Slack channel. It saves the choice and shows what is now
-    /// certain; it never sends.
-    private func slackChoice(_ choices: SendOffer.Choices, hint: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            if hint { Text(copy.offerChooseSlack).font(.system(size: 11)).foregroundStyle(dim).fixedSize(horizontal: false, vertical: true) }
-            else { Text(copy.offerPickSlack).font(.system(size: 11)).foregroundStyle(dim) }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    if let me = choices.me {
-                        chip(copy.offerSlackDM, id: "offer.slack.\(me)") { agent?.chooseSlack(me) }
-                    }
-                    ForEach(choices.channels.prefix(6), id: \.id) { channel in
-                        chip("#\(channel.name)", id: "offer.slack.\(channel.id)") { agent?.chooseSlack(channel.id) }
-                    }
-                }
-            }
-        }
-    }
-
-    private func chip(_ label: String, id: String, action: @escaping () -> Void) -> some View {
-        Pill(ink: ink, active: false, label: label, action: action) {
-            Text(label).font(.system(size: 11, weight: .semibold)).lineLimit(1)
-        }
-        .accessibilityIdentifier(id)
-    }
-
-    private func holding(_ offer: SendOffer?, retry: Bool, until: Date) -> some View {
+    private func holding(_ offer: SendOffer, until: Date) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let offer {
-                titleAndSummary(offer)
-                destinations(offer)
-            }
+            titleAndSummary(offer)
+            destinations(offer)
             // A bar that fills over the five seconds and the seconds left in words. With reduced
             // motion the bar steps once a second instead of gliding.
             TimelineView(.periodic(from: .now, by: reduceMotion ? 1 : 0.1)) { context in
@@ -303,7 +256,6 @@ struct OfferView: View {
 
     @ViewBuilder private func done(_ reply: SendReply) -> some View {
         let deliveries = reply.deliveries ?? []
-        let failed = deliveries.contains { $0.state == "failed" }
         let unknown = deliveries.contains { $0.state == "unknown" }
         switch reply.outcome {
         case "sent":
@@ -316,7 +268,10 @@ struct OfferView: View {
         default:
             Text(agent?.title(for: reply) ?? "").font(.system(size: 13, weight: .semibold)).foregroundStyle(emberText)
         }
-        if !deliveries.isEmpty {
+        if reply.reason == "account" {
+            Text(copy.offerAccountChanged).font(.system(size: 12)).foregroundStyle(dim).fixedSize(horizontal: false, vertical: true)
+        }
+        if !deliveries.isEmpty, deliveries.count <= 5 {
             VStack(alignment: .leading, spacing: 5) {
                 ForEach(Array(deliveries.enumerated()), id: \.offset) { _, d in
                     deliveryLine(d)
@@ -326,17 +281,8 @@ struct OfferView: View {
         if reply.outcome == "unknown" || unknown {
             Text(copy.offerUnknownHelp).font(.system(size: 12)).foregroundStyle(dim).fixedSize(horizontal: false, vertical: true)
         }
-        if reply.outcome != "sent" {
-            HStack(spacing: 8) {
-                // Only what failed before anything left can be sent again from here.
-                if failed, !unknown {
-                    primary(reply.outcome == "partial" ? copy.offerRetry : copy.offerRetryAll, id: "offer.retry") { agent?.retry() }
-                    secondary(copy.offerOpenMeeting, id: "offer.open") { agent?.openCard() }
-                } else {
-                    primary(copy.offerOpenMeeting, id: "offer.open") { agent?.openCard() }
-                }
-                Spacer(minLength: 0)
-            }
+        if reply.outcome != "sent" || reply.already == true {
+            primary(copy.offerOpenMeeting, id: "offer.open") { agent?.openCard() }
         }
     }
 

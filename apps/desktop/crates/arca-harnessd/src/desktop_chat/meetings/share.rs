@@ -11,7 +11,7 @@ use std::collections::HashMap;
 pub(super) mod offer;
 
 const COMPOSIO: &str = "https://backend.composio.dev/api/v3";
-/// Arca's server-side connector proxy: it picks the account from the device sign-in.
+/// The server checks the requested connection against the signed-in device's active accounts.
 const ARCA_CLOUD: &str = "https://arca-the-zone-bio.vercel.app/api/arca/cloud/composio";
 const MAX_RECIPIENTS: usize = 25;
 /// What Slack takes in one `markdown_text`.
@@ -21,6 +21,8 @@ const MAX_SUMMARY: usize = 200_000;
 const MAX_ATTACHMENT: usize = 10 * 1024 * 1024;
 /// The approval body: the summary and the base64 PDF.
 pub(super) const MAX_APPROVAL_BYTES: usize = MAX_ATTACHMENT * 4 / 3 + 1024 * 1024;
+const ACCOUNT_CHANGED: &str = "The connected account changed. Check the meeting card.";
+type Accounts = (Option<String>, Option<String>);
 /// A send whose outcome is not known: cut off mid-flight, timed out, or a 5xx
 /// after the request left. It may have been delivered, so it is never sent
 /// again without the user's explicit "send again" confirmation.
@@ -38,7 +40,7 @@ pub(super) enum Rule {
     Attendees,
     Me,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Settings {
     #[serde(default = "yes")]
@@ -75,6 +77,8 @@ struct Delivery {
     error: Option<String>,
     #[serde(default)]
     receipt: Option<String>,
+    #[serde(default)]
+    attachment: Option<AttachmentRecord>,
 }
 impl Delivery {
     fn delivered(&self) -> bool {
@@ -99,6 +103,7 @@ impl Delivery {
             sent_at: None,
             error: None,
             receipt: None,
+            attachment: None,
         }
     }
 }
@@ -113,16 +118,14 @@ struct Shared {
     summary: String,
     emails: Vec<Delivery>,
     slack: Option<Delivery>,
-    /// The PDF that went with the emails: its name, size and hash, never its bytes.
+    /// Last email approval. Per-delivery metadata preserves earlier successes on a partial retry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attachment: Option<AttachmentRecord>,
-    /// The Gmail and Slack connections the first send went through. A retry from the popup must
-    /// go through the same ones, or the same record would be sent from another account.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    accounts: Option<(Option<String>, Option<String>)>,
-    /// The card was asked to attach the PDF. The popup cannot make one, so it never sends again
-    /// from a record that had one: the card does.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default)]
+    accounts: Option<Accounts>,
+    #[serde(default)]
+    left_out: usize,
+    #[serde(default)]
     with_attachment: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -131,6 +134,8 @@ struct AttachmentRecord {
     name: String,
     bytes: usize,
     sha256: String,
+    #[serde(default)]
+    notes_version: Option<String>,
 }
 
 /// A failed tool call. `maybe_sent` is true when the request may have reached
@@ -161,6 +166,12 @@ pub(super) trait Connections: Send + Sync {
     fn account(&self, _toolkit: &str) -> Option<String> {
         None
     }
+    async fn tool_for(&self, account:&str, toolkit:&str, slug:&str, args:Value) -> std::result::Result<Value,ToolError> {
+        if self.account(toolkit).as_deref()!=Some(account) {
+            return Err(ToolError::not_sent(ACCOUNT_CHANGED));
+        }
+        self.tool(toolkit,slug,args).await
+    }
     async fn tool(
         &self,
         toolkit: &str,
@@ -170,6 +181,7 @@ pub(super) trait Connections: Send + Sync {
     /// Uploads a file for one tool's file argument; the returned value goes in that argument.
     async fn upload(
         &self,
+        _account:&str,
         _toolkit: &str,
         _slug: &str,
         _file: &Attachment,
@@ -238,8 +250,9 @@ impl Attachment {
             bytes,
         })
     }
-    fn record(&self) -> AttachmentRecord {
+    fn record(&self, version: String) -> AttachmentRecord {
         AttachmentRecord {
+            notes_version: Some(version),
             name: self.name.clone(),
             bytes: self.bytes.len(),
             sha256: format!("{:x}", Sha256::digest(&self.bytes)),
@@ -247,17 +260,35 @@ impl Attachment {
     }
 }
 
+// Reserve just this meeting across network calls. No mutex guard lives across I/O.
+struct Sending<'a>(&'a Share, Uuid);
+impl Drop for Sending<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.0.active.lock() { active.remove(&self.1); }
+    }
+}
 pub(super) struct Share {
+    active: std::sync::Mutex<std::collections::HashSet<Uuid>>,
     tools: Arc<dyn Connections>,
     pub(super) lock: Mutex<()>,
     /// The Gmail address, with the connection it was read from: another connection reads again.
     owner: std::sync::Mutex<Option<(Option<String>, String)>>,
 }
 impl Share {
+    pub(super) fn sending(&self, id:Uuid) -> bool {
+        self.active.lock().map_or(true, |active|active.contains(&id))
+    }
+    fn reserve(&self,id:Uuid) -> Result<Sending<'_>> {
+        if !self.active.lock().is_ok_and(|mut active|active.insert(id)) {
+            return Err(Failure("meeting is already sending"));
+        }
+        Ok(Sending(self,id))
+    }
     pub(super) fn new(tools: Arc<dyn Connections>) -> Self {
         Self {
             tools,
             lock: Mutex::new(()),
+            active: Default::default(),
             owner: Default::default(),
         }
     }
@@ -325,7 +356,7 @@ impl Share {
             return Some(email);
         }
         let data = tools
-            .tool("GMAIL", "GMAIL_GET_PROFILE", json!({}))
+            .tool_for(account.as_deref()?, "GMAIL", "GMAIL_GET_PROFILE", json!({}))
             .await
             .ok()?;
         let profile = data.get("response_data").unwrap_or(&data);
@@ -389,8 +420,9 @@ impl Connections for Composio {
         })
     }
     fn account(&self, toolkit: &str) -> Option<String> {
-        self.config()?
-            .connected_accounts
+        let config=self.config()?;
+        config.composio_api_key.filter(|k|!k.is_empty())?;
+        config.connected_accounts
             .get(toolkit)
             .filter(|a| !a.is_empty())
             .cloned()
@@ -401,6 +433,10 @@ impl Connections for Composio {
         slug: &str,
         args: Value,
     ) -> std::result::Result<Value, ToolError> {
+        let account = self.account(toolkit).ok_or_else(|| ToolError::not_sent(format!("{toolkit} is not connected")))?;
+        self.tool_for(&account,toolkit,slug,args).await
+    }
+    async fn tool_for(&self, account:&str, toolkit:&str, slug:&str, args:Value) -> std::result::Result<Value,ToolError> {
         let config = self
             .config()
             .ok_or_else(|| ToolError::not_sent("Composio is not set up"))?;
@@ -408,11 +444,9 @@ impl Connections for Composio {
             .composio_api_key
             .filter(|k| !k.is_empty())
             .ok_or_else(|| ToolError::not_sent("Composio is not set up"))?;
-        let account = config
-            .connected_accounts
-            .get(toolkit)
-            .filter(|a| !a.is_empty())
-            .ok_or_else(|| ToolError::not_sent(format!("{toolkit} is not connected")))?;
+        if account.is_empty() || config.connected_accounts.get(toolkit).map(String::as_str) != Some(account) {
+            return Err(ToolError::not_sent(ACCOUNT_CHANGED));
+        }
         let response = self
             .http
             .post(format!("{}/tools/execute/{slug}", self.base))
@@ -427,6 +461,7 @@ impl Connections for Composio {
     /// the file's md5, PUT the bytes there, then pass `{name, mimetype, s3key}` to the tool.
     async fn upload(
         &self,
+        account:&str,
         toolkit: &str,
         slug: &str,
         file: &Attachment,
@@ -438,6 +473,9 @@ impl Connections for Composio {
             .composio_api_key
             .filter(|k| !k.is_empty())
             .ok_or_else(|| ToolError::not_sent("Composio is not set up"))?;
+        if config.connected_accounts.get(toolkit).map(String::as_str)!=Some(account) {
+            return Err(ToolError::not_sent(ACCOUNT_CHANGED));
+        }
         let md5 = md5_hex(&file.bytes);
         let request = json!({"toolkit_slug":toolkit.to_lowercase(),"tool_slug":slug,"filename":file.name,"mimetype":file.mimetype,"md5":md5});
         let response = self
@@ -480,12 +518,6 @@ async fn tool_result(
     // one that does not state success leaves it open whether the message left: unknown, never
     // counted as sent and never sent again by itself.
     let body: Value = response.json().await.unwrap_or(Value::Null);
-    if body["successful"] == false {
-        return Err(ToolError::not_sent(format!(
-            "{toolkit} refused the message (HTTP {})",
-            status.as_u16()
-        )));
-    }
     if body["successful"] != true {
         return Err(ToolError {
             maybe_sent: true,
@@ -591,6 +623,46 @@ struct Cloud {
 /// How long a read of the active toolkits is reused: the card polls, the server is shared.
 const CLOUD_FRESH: Duration = Duration::from_secs(3);
 impl Cloud {
+    async fn verify_account(&self,toolkit:&str,account:&str)->std::result::Result<(),ToolError>{
+        let current=self.read_active().await.ok_or_else(||ToolError::not_sent("Could not verify the connected account"))?;
+        if current.get(toolkit).map(String::as_str)!=Some(account) {return Err(ToolError::not_sent(ACCOUNT_CHANGED));}
+        Ok(())
+    }
+
+    async fn read_active(&self) -> Option<HashMap<String,String>> {
+        // Unreachable keeps what was known; a signed-out device clears it.
+        let Some(_) = (self.token)() else {
+            if let Ok(mut a) = self.active.lock() {
+                *a = None;
+            }
+            return None;
+        };
+        let Ok(list) = self
+            .json(self.http.get(format!("{}/connected_accounts", self.base)))
+            .await
+        else {
+            return None;
+        };
+        let mut active = HashMap::new();
+        for item in list["items"].as_array().into_iter().flatten() {
+            if let (Some(id), Some(slug), true) = (
+                item["id"].as_str().filter(|i| !i.is_empty()),
+                item["toolkit"]["slug"].as_str(),
+                item["status"]
+                    .as_str()
+                    .is_some_and(|st| st.eq_ignore_ascii_case("ACTIVE")),
+            ) {
+                active
+                    .entry(slug.to_ascii_uppercase())
+                    .or_insert_with(|| id.to_owned());
+            }
+        }
+        if let Ok(mut a) = self.active.lock() {
+            *a = Some((std::time::Instant::now(), active.clone()));
+        }
+        Some(active)
+    }
+
     fn new(
         base: &str,
         owner: &str,
@@ -724,36 +796,7 @@ impl Connections for Cloud {
         if fresh {
             return;
         }
-        // Unreachable keeps what was known; a signed-out device clears it.
-        let Some(_) = (self.token)() else {
-            if let Ok(mut a) = self.active.lock() {
-                *a = None;
-            }
-            return;
-        };
-        let Ok(list) = self
-            .json(self.http.get(format!("{}/connected_accounts", self.base)))
-            .await
-        else {
-            return;
-        };
-        let mut active = HashMap::new();
-        for item in list["items"].as_array().into_iter().flatten() {
-            if let (Some(id), Some(slug), true) = (
-                item["id"].as_str().filter(|i| !i.is_empty()),
-                item["toolkit"]["slug"].as_str(),
-                item["status"]
-                    .as_str()
-                    .is_some_and(|st| st.eq_ignore_ascii_case("ACTIVE")),
-            ) {
-                active
-                    .entry(slug.to_ascii_uppercase())
-                    .or_insert_with(|| id.to_owned());
-            }
-        }
-        if let Ok(mut a) = self.active.lock() {
-            *a = Some((std::time::Instant::now(), active));
-        }
+        self.read_active().await;
     }
     async fn tool(
         &self,
@@ -761,12 +804,15 @@ impl Connections for Cloud {
         slug: &str,
         args: Value,
     ) -> std::result::Result<Value, ToolError> {
-        let account = self
-            .active
-            .lock()
-            .ok()
-            .and_then(|a| a.as_ref().and_then(|(_, m)| m.get(toolkit).cloned()))
-            .ok_or_else(|| ToolError::not_sent(format!("{toolkit} is not connected")))?;
+        let account = self.account(toolkit).ok_or_else(|| ToolError::not_sent(format!("{toolkit} is not connected")))?;
+        self.tool_for(&account,toolkit,slug,args).await
+    }
+    async fn tool_for(&self, account:&str, toolkit:&str, slug:&str, args:Value) -> std::result::Result<Value,ToolError> {
+        if matches!(slug,"GMAIL_SEND_EMAIL"|"SLACK_SEND_MESSAGE") {
+            self.verify_account(toolkit, account).await?;
+        } else if self.account(toolkit).as_deref()!=Some(account) {
+            return Err(ToolError::not_sent(ACCOUNT_CHANGED));
+        }
         let response = self
             .authorized(
                 self.http
@@ -780,10 +826,13 @@ impl Connections for Cloud {
     }
     async fn upload(
         &self,
+        account:&str,
         toolkit: &str,
         slug: &str,
         file: &Attachment,
     ) -> std::result::Result<Value, ToolError> {
+        // Upload URLs are scoped to the tool, not a connection. Revalidate before requesting one.
+        self.verify_account(toolkit, account).await?;
         let request = json!({"toolkit_slug":toolkit.to_lowercase(),"tool_slug":slug,"filename":file.name,"mimetype":file.mimetype,"md5":md5_hex(&file.bytes)});
         let response = self
             .authorized(
@@ -1096,6 +1145,7 @@ fn load(s: &Meetings, id: Uuid) -> Result<Option<Shared>> {
 
 /// Where this account may post: its own DM and the channels it is a confirmed member of.
 struct SlackTargets {
+    account: String,
     me: Option<String>,
     channels: Vec<(String, String)>,
 }
@@ -1107,24 +1157,14 @@ impl SlackTargets {
 /// Read fresh from Slack. Err when Slack is unreachable: callers fail closed.
 async fn slack_targets(s: &Meetings) -> std::result::Result<SlackTargets, ()> {
     let tools = s.share.fresh(s).await;
-    if !tools.connected("SLACK") {
-        return Err(());
-    }
-    let me = match s.share.owner(s).await {
-        Some(email) => tools
-            .tool(
-                "SLACK",
-                "SLACK_FIND_USER_BY_EMAIL_ADDRESS",
-                json!({"email":email}),
-            )
-            .await
-            .ok()
-            .and_then(|d| d["user"]["id"].as_str().map(str::to_owned))
-            .filter(|id| valid_channel(id)),
-        None => None,
-    };
+    let account=tools.account("SLACK").ok_or(())?;
+    // Gmail may be a shared mailbox. Only Slack can say who owns this connection.
+    let me=tools.tool_for(&account,"SLACK","SLACK_AUTH_TEST",json!({})).await.ok()
+        .filter(|d| d["ok"]==true && d["bot_id"].is_null())
+        .and_then(|d|d["user_id"].as_str().map(str::to_owned))
+        .filter(|id| valid_channel(id) && id.starts_with(['U','W']));
     let list = tools
-        .tool(
+        .tool_for(&account,
             "SLACK",
             "SLACK_LIST_CONVERSATIONS",
             json!({"types":"public_channel,private_channel","exclude_archived":true,"limit":200}),
@@ -1139,11 +1179,12 @@ async fn slack_targets(s: &Meetings) -> std::result::Result<SlackTargets, ()> {
         .filter(|c| c["is_member"] == true && c["is_archived"] != true)
         .filter_map(|c| {
             let id = c["id"].as_str().filter(|id| valid_channel(id))?;
-            Some((id.to_owned(), c["name"].as_str().unwrap_or(id).to_owned()))
+            let name=c["name"].as_str()?.trim();
+            (id.starts_with(['C','G']) && !name.is_empty()).then(||(id.to_owned(),name.to_owned()))
         })
         .collect();
     channels.sort_by(|a, b| a.1.cmp(&b.1));
-    Ok(SlackTargets { me, channels })
+    Ok(SlackTargets { account, me, channels })
 }
 /// Settings with a saved Slack destination that no longer validates removed
 /// (and the removal saved). Unreachable Slack keeps it saved but unused.
@@ -1155,6 +1196,8 @@ async fn checked_settings(s: &Meetings) -> Result<(Settings, Option<String>)> {
     match slack_targets(s).await {
         Ok(targets) if targets.allows(&channel) => Ok((settings, Some(channel))),
         Ok(_) => {
+            let _worker=s.worker.lock().await;
+            if load_settings(s)?!=settings {return Err(Failure("sharing settings changed"));}
             settings.slack_channel = None;
             write(&settings_path(s), &settings)?;
             Ok((settings, None))
@@ -1210,6 +1253,7 @@ pub(super) async fn set_settings(
             return Err(Failure("invalid Slack channel"));
         }
     }
+    let _worker=s.worker.lock().await;
     write(&settings_path(&s), &settings)?;
     Ok(Json(json!(settings)))
 }
@@ -1228,7 +1272,7 @@ pub(super) async fn slack(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
         .map(|(id, name)| json!({"id":id,"name":name}))
         .collect();
     Ok(Json(
-        json!({"connected":true,"me":targets.me,"channels":channels}),
+        json!({"connected":true,"account":targets.account,"me":targets.me,"channels":channels}),
     ))
 }
 
@@ -1380,15 +1424,19 @@ pub(super) fn project(s: &Meetings, id: Uuid, wire: &mut Value) {
 
 async fn save_share(s: &Meetings, id: Uuid, shared: &Shared) -> Result<()> {
     let _worker = s.worker.lock().await;
-    let m = s.get(id)?;
-    write(&s.folder(id).join("share.json"), shared)?;
-    s.recent
-        .write()
-        .map_err(|_| Failure("could not index local meetings"))?
-        .insert((m.created_at, m.id), IndexedMeeting::new(s, &m));
-    Ok(())
+    save_locked(s,&s.get(id)?,shared)
+}
+fn save_locked(s:&Meetings, m:&Meeting, shared:&Shared)->Result<()> {
+    write(&s.folder(m.id).join("share.json"),shared)?;
+    s.refresh_index(m)
 }
 
+pub(super) fn notes_version(notes:&Value)->String {
+    format!("{:x}",Sha256::digest(notes.to_string().as_bytes()))
+}
+fn recipients_source(m:&Meeting,settings:&Settings)->Value {
+    json!([m.created_at,m.duration_ms,m.recording_window,settings])
+}
 fn foreign_claim(m: &Meeting, shared: Option<&Shared>) -> Option<Value> {
     let remote = sync::wire(m).filter(|wire| sync::share_claim(wire))?;
     let ledger = WireLedger::read(&remote["sharedReceipts"]);
@@ -1456,8 +1504,7 @@ pub(super) async fn state(
 async fn state_json(s: &MeetingsApp, id: Uuid) -> Result<Value> {
     let m = s.get(id)?;
     let mut shared = load(s, id)?;
-    // Nothing is sending while the lock is free: a claim without a result was cut off.
-    if let (Ok(_idle), Some(sh)) = (s.share.lock.try_lock(), shared.as_mut()) {
+    if !s.share.sending(id) && let Some(sh) = shared.as_mut() {
         for d in sh.emails.iter_mut().chain(sh.slack.as_mut()) {
             if d.in_flight() {
                 d.error = Some(UNKNOWN.into());
@@ -1480,8 +1527,9 @@ async fn state_json(s: &MeetingsApp, id: Uuid) -> Result<Value> {
         );
     }
     let tools = s.share.fresh(s).await;
-    let gmail = tools.connected("GMAIL");
-    let slack = tools.connected("SLACK");
+    let accounts=(tools.account("GMAIL"),tools.account("SLACK"));
+    let gmail=accounts.0.is_some();
+    let slack=accounts.1.is_some();
     let (settings, channel) = if shared.is_none() && slack {
         checked_settings(s).await?
     } else {
@@ -1523,15 +1571,15 @@ async fn state_json(s: &MeetingsApp, id: Uuid) -> Result<Value> {
     }
     // The one outgoing text, built here for the popup and the card alike. None when it cannot be
     // made to fit: the card then builds its own from the notes and the person edits it.
-    let text = if shared.is_none() {
-        let korean = language::spoken_here(&s.prefs().unwrap_or_default()).first() == Some(&"ko");
-        promises::effective_notes(s, &m)?
-            .and_then(|notes| offer::summary(&notes, korean))
-            .map(|(text, _)| text)
-    } else {
-        None
-    };
+    let notes=promises::effective_notes(s,&m)?;
+    let korean=language::spoken_here(&s.prefs().unwrap_or_default()).first()==Some(&"ko");
+    let made=notes.as_ref().and_then(|notes|offer::summary(notes,korean));
+    let left_out=made.as_ref().map_or(0, |(_,count)|*count);
+    let text=if shared.is_none(){made.map(|(text,_)|text)}else{None};
+    if accounts!=s.share.accounts(s).await {return Err(Failure("sharing accounts changed"));}
     Ok(json!({
+        "accounts":accounts,"notesVersion":notes_version(&json!(notes)), "leftOut":left_out,
+        "recipientSource": recipients_source(&m,&settings),
         "shared": shared,
         "text": text,
         "recipients": normalized(recipients),
@@ -1548,6 +1596,8 @@ async fn state_json(s: &MeetingsApp, id: Uuid) -> Result<Value> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Approval {
+    accounts: Accounts,
+    notes_version: String,
     subject: String,
     summary: String,
     #[serde(default)]
@@ -1564,7 +1614,9 @@ pub(super) struct Approval {
     attachment: Option<AttachmentInput>,
 }
 #[derive(Deserialize)]
+#[serde(rename_all="camelCase")]
 pub(super) struct AttachmentInput {
+    notes_version:String,
     name: String,
     /// Base64 bytes.
     data: String,
@@ -1590,12 +1642,8 @@ pub(super) async fn approve(
 enum Mode {
     /// The card's click.
     Card,
-    /// The popup's first send: refuses once any share record exists and checks, under the sending
-    /// lock and before anything is written, that what is on offer now is what the popup displayed.
+    /// The popup may only create the first record for the offer it displayed.
     First { fingerprint: String },
-    /// The popup's retry: only the destinations the popup displayed as failed, only if the record
-    /// is still the one it displayed. The destinations come from the record, under the lock.
-    Retry { to: Vec<String>, receipt: String },
 }
 enum Sent {
     Done(Value),
@@ -1603,33 +1651,6 @@ enum Sent {
     Already,
     /// What the caller saw is no longer what is on record or on offer: nothing was sent.
     Changed(&'static str),
-}
-
-/// A version of the record's deliveries: a retry names the version it displayed.
-fn receipt_version(shared: &Shared) -> String {
-    let rows: Vec<_> = shared
-        .emails
-        .iter()
-        .map(|d| ("email", d))
-        .chain(shared.slack.iter().map(|d| ("slack", d)))
-        .map(|(kind, d)| {
-            json!([
-                kind,
-                d.to.to_lowercase(),
-                d.key,
-                d.started_at,
-                d.sent_at,
-                d.error
-            ])
-        })
-        .collect();
-    let text = json!([
-        shared.subject,
-        shared.summary,
-        shared.attachment.is_some(),
-        rows
-    ]);
-    format!("{:x}", Sha256::digest(text.to_string().as_bytes()))[..32].to_owned()
 }
 
 async fn approve_now(s: &MeetingsApp, id: Uuid, a: Approval, mode: Mode) -> Result<Sent> {
@@ -1644,11 +1665,11 @@ async fn approve_now(s: &MeetingsApp, id: Uuid, a: Approval, mode: Mode) -> Resu
     if a.summary.trim().is_empty() || a.summary.len() > MAX_SUMMARY {
         return Err(Failure("invalid summary"));
     }
-    let mut recipients = normalized(a.recipients);
+    let recipients = normalized(a.recipients);
     if recipients.len() > MAX_RECIPIENTS || !recipients.iter().all(|r| valid_email(r)) {
         return Err(Failure("invalid recipient"));
     }
-    let mut channel = a
+    let channel = a
         .slack_channel
         .map(|c| c.trim().to_owned())
         .filter(|c| !c.is_empty());
@@ -1656,75 +1677,42 @@ async fn approve_now(s: &MeetingsApp, id: Uuid, a: Approval, mode: Mode) -> Resu
         return Err(Failure("invalid Slack channel"));
     }
     let attachment = a.attachment.as_ref().map(Attachment::pdf).transpose()?;
-    let _sending = s.share.lock.lock().await;
-    // A meeting may have changed while this request waited. Incoming relay commits
-    // use the same lock, so an old view cannot authorize an external request.
-    let m = s.get(id)?;
-    if m.phase != Phase::Complete || m.notes.is_none() {
-        return Err(Failure("meeting notes are not ready"));
-    }
-    let existing = load(s, id)?;
-    match &mode {
-        Mode::Card => {}
-        Mode::First { fingerprint } => {
-            if existing.is_some() {
-                return Ok(Sent::Already);
-            }
-            // Recomputed here, under the lock and before the first claim is written: the notes,
-            // the recipients or the connections may have changed while this waited its turn.
-            if offer::current_fingerprint(s, id).await.as_deref() != Some(fingerprint.as_str()) {
-                return Ok(Sent::Changed("changed"));
-            }
+    if recipients.is_empty() && channel.is_none() {return Err(Failure("no recipient"));}
+    // Resolve providers first. The commit below re-checks every local input under worker.
+    let snapshot=match &mode {
+        Mode::Card=>None,
+        Mode::First{fingerprint} => match offer::build(s,id).await? {
+            offer::Built::None("shared")=>return Ok(Sent::Already),
+            offer::Built::Offer(view)=>Some((view,fingerprint)),
+            _=>return Ok(Sent::Changed("changed")),
         }
-        Mode::Retry { to, receipt } => {
-            let Some(record) = &existing else {
-                return Ok(Sent::Changed("changed"));
-            };
-            if record.attachment.is_some() || record.with_attachment {
-                // The PDF is not kept: sending again from here would drop it. The card can attach it.
-                return Ok(Sent::Changed("attachment"));
-            }
-            let failed: std::collections::BTreeSet<String> = record
-                .emails
-                .iter()
-                .chain(record.slack.as_ref())
-                .filter(|d| d.failed())
-                .map(|d| d.to.to_lowercase())
-                .collect();
-            let shown: std::collections::BTreeSet<String> =
-                to.iter().map(|t| t.trim().to_lowercase()).collect();
-            if &receipt_version(record) != receipt || failed != shown || failed.is_empty() {
-                return Ok(Sent::Changed("changed"));
-            }
-            if let Some(first) = &record.accounts {
-                let now_on = s.share.accounts(s).await;
-                if *first != now_on {
-                    return Ok(Sent::Changed("account"));
-                }
-            }
-            recipients = record
-                .emails
-                .iter()
-                .filter(|d| d.failed())
-                .map(|d| d.to.clone())
-                .collect();
-            channel = record
-                .slack
-                .as_ref()
-                .filter(|d| d.failed())
-                .map(|d| d.to.clone());
-        }
+    };
+    let pinned=a.accounts;
+    if (!recipients.is_empty() && pinned.0.is_none()) || (channel.is_some() && pinned.1.is_none()) ||
+        s.share.accounts(s).await!=pinned {return Ok(Sent::Changed("account"));}
+    let lock=s.share.lock.lock().await;
+    let worker=s.worker.lock().await;
+    let m=s.get(id)?;
+    let existing=load(s,id)?;
+    if snapshot.is_some() && existing.is_some() {return Ok(Sent::Already);}
+    if existing.as_ref().is_some_and(|sh|sh.accounts.as_ref()!=Some(&pinned)) {
+        return Ok(Sent::Changed("account"));
     }
-    if recipients.is_empty() && channel.is_none() {
-        return Err(Failure("no recipient"));
+    if m.phase!=Phase::Complete {return Ok(Sent::Changed("changed"));}
+    let notes=promises::effective_notes(s,&m)?.ok_or(Failure("meeting notes are not ready"))?;
+    let version=notes_version(&json!(notes));
+    let korean=language::spoken_here(&s.prefs().unwrap_or_default()).first()==Some(&"ko");
+    let made=offer::summary(&notes,korean);
+    let settings=load_settings(s)?;
+    if a.notes_version!=version || a.attachment.as_ref().is_some_and(|f|f.notes_version!=version) ||
+        snapshot.as_ref().is_some_and(|(view,fingerprint)| !view.matches(fingerprint,subject,&a.summary,&recipients,channel.as_deref(),&pinned) || !view.current(&m,&settings,made.as_ref(),&version)) {
+        return Ok(Sent::Changed("changed"));
     }
-    // The connections this send goes through, pinned now and checked again right before each
-    // request, so a switch of the Gmail or Slack account in between sends nothing.
-    let pinned = s.share.accounts(s).await;
-    let mut shared = existing.unwrap_or_default();
-    if shared.accounts.is_none() && !matches!(mode, Mode::Card) {
-        shared.accounts = Some(pinned.clone());
-    }
+    let tools=s.share.tools(s);
+    if (tools.account("GMAIL"),tools.account("SLACK"))!=pinned {return Ok(Sent::Changed("account"));}
+    let _reservation=s.share.reserve(id)?;
+    let mut shared=existing.unwrap_or_default();
+    shared.accounts=Some(pinned.clone());
     if foreign_claim(&m, Some(&shared)).is_some() {
         return Err(Failure(
             "meeting sharing needs reconciliation on the source device",
@@ -1743,7 +1731,7 @@ async fn approve_now(s: &MeetingsApp, id: Uuid, a: Approval, mode: Mode) -> Resu
     if shared.claimed_at.is_some() && claimed_at(&shared).is_none() {
         return Err(Failure("meeting sharing needs reconciliation"));
     }
-    // Under the lock nothing is in flight: a claim without a result was cut off.
+    // We own the reservation. Any pending delivery from an earlier attempt was interrupted.
     for d in shared.emails.iter_mut().chain(shared.slack.as_mut()) {
         if d.in_flight() {
             d.error = Some(UNKNOWN.into());
@@ -1757,16 +1745,16 @@ async fn approve_now(s: &MeetingsApp, id: Uuid, a: Approval, mode: Mode) -> Resu
         .iter()
         .chain(shared.slack.as_ref())
         .any(|d| d.delivered() || d.unknown());
-    if went_out && !matches!(mode, Mode::Retry { .. }) {
+    if went_out {
         if subject != shared.subject || a.summary != shared.summary {
             return Ok(Sent::Changed("text"));
         }
-    } else if !went_out {
+    } else {
         shared.subject = subject.into();
         shared.summary = a.summary;
     }
     shared.approved_at.get_or_insert_with(now);
-    shared.with_attachment |= attachment.is_some();
+
     let wanted = |d: &Delivery| !d.delivered() && (!d.unknown() || a.resend_unknown);
     let mut queue = vec![];
     for to in recipients {
@@ -1797,8 +1785,14 @@ async fn approve_now(s: &MeetingsApp, id: Uuid, a: Approval, mode: Mode) -> Resu
             }
         }
     }
-    save_share(s, id, &shared).await?;
+    if queue.iter().any(Option::is_some) {
+        shared.left_out=made.as_ref().map_or(0,|(_,count)|*count);
+        shared.attachment=attachment.as_ref().map(|file|file.record(version));
+        shared.with_attachment=shared.attachment.is_some();
+        for index in queue.iter().flatten(){shared.emails[*index].attachment=shared.attachment.clone();}
+    }
     if !a.send || queue.is_empty() {
+        save_locked(s,&m,&shared)?;
         return Ok(Sent::Done(json!(shared)));
     }
     // Save the claim before any external request. The library projects this ledger even
@@ -1810,7 +1804,9 @@ async fn approve_now(s: &MeetingsApp, id: Uuid, a: Approval, mode: Mode) -> Resu
             .to_string(),
     };
     shared.claimed_at = Some(claimed_at);
-    save_share(s, id, &shared).await?;
+    save_locked(s,&m,&shared)?;
+    drop(worker);
+    drop(lock);
     let body = html(&shared.subject, &shared.summary, m.created_at);
     let text = slack_text(&shared.subject, &shared.summary);
     // The PDF is uploaded once for every email in this click. If that fails the emails are not
@@ -1824,12 +1820,12 @@ async fn approve_now(s: &MeetingsApp, id: Uuid, a: Approval, mode: Mode) -> Resu
             .share
             .fresh(s)
             .await
-            .upload("GMAIL", "GMAIL_SEND_EMAIL", file)
+            .upload(pinned.0.as_deref().ok_or(Failure("missing Gmail account"))?, "GMAIL", "GMAIL_SEND_EMAIL", file)
             .await
         {
             Ok(value) => {
                 uploaded = Some(value);
-                shared.attachment = Some(file.record());
+
             }
             Err(e) => upload_failed = Some(e.message),
         }
@@ -1846,7 +1842,7 @@ async fn approve_now(s: &MeetingsApp, id: Uuid, a: Approval, mode: Mode) -> Resu
                     .unwrap_or_default();
                 !slack_targets(s)
                     .await
-                    .is_ok_and(|targets| targets.allows(&to))
+                    .is_ok_and(|targets| Some(&targets.account)==pinned.1.as_ref() && targets.allows(&to))
             }
         };
         let (subject, summary) = (shared.subject.clone(), shared.summary.clone());
@@ -1872,9 +1868,9 @@ async fn approve_now(s: &MeetingsApp, id: Uuid, a: Approval, mode: Mode) -> Resu
             save_share(s, id, &shared).await?;
             continue;
         }
-        if !matches!(mode, Mode::Card) && s.share.accounts(s).await != pinned {
+        if s.share.accounts(s).await != pinned {
             if !already_uncertain {
-                delivery.error = Some("The connected account changed".into());
+                delivery.error = Some(ACCOUNT_CHANGED.into());
             }
             save_share(s, id, &shared).await?;
             continue;
@@ -1906,14 +1902,14 @@ async fn approve_now(s: &MeetingsApp, id: Uuid, a: Approval, mode: Mode) -> Resu
                 s.share
                     .fresh(s)
                     .await
-                    .tool("GMAIL", "GMAIL_SEND_EMAIL", args)
+                    .tool_for(pinned.0.as_deref().ok_or(Failure("missing Gmail account"))?, "GMAIL", "GMAIL_SEND_EMAIL", args)
                     .await
             }
             None => {
                 s.share
                     .fresh(s)
                     .await
-                    .tool(
+                    .tool_for(pinned.1.as_deref().ok_or(Failure("missing Slack account"))?,
                         "SLACK",
                         "SLACK_SEND_MESSAGE",
                         json!({"channel":to,"markdown_text":text}),
@@ -2002,6 +1998,10 @@ mod tests {
         /// Bumped to switch the person to another Gmail and Slack account: other connection ids,
         /// and Gmail answers with another address.
         pub(super) switch: std::sync::atomic::AtomicU32,
+        pub(super) calendar_gate: std::sync::Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::sync::oneshot::Receiver<()>)>>,
+        pub(super) no_slack_id: bool,
+        pub(super) address: Option<&'static str>,
+        pub(super) switch_after_claim: Option<PathBuf>,
     }
     #[async_trait]
     impl Connections for Fake {
@@ -2009,6 +2009,10 @@ mod tests {
             self.only.is_none_or(|only| only.contains(&toolkit))
         }
         fn account(&self, toolkit: &str) -> Option<String> {
+            if let Some(path) = &self.switch_after_claim
+                && read::<Shared>(path).is_ok_and(|sh| sh.emails.iter().any(Delivery::in_flight)) {
+                self.switch.store(1, std::sync::atomic::Ordering::SeqCst);
+            }
             self.connected(toolkit).then(|| {
                 format!(
                     "{toolkit}-{}",
@@ -2023,8 +2027,9 @@ mod tests {
             args: Value,
         ) -> std::result::Result<Value, ToolError> {
             match slug {
+                "SLACK_AUTH_TEST" => return Ok(if self.no_slack_id {json!({})} else {json!({"ok":true,"user_id":"U0SELF"})}),
                 "GMAIL_GET_PROFILE" => {
-                    let email = if self.switch.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                    let email = if let Some(address) = self.address {address} else if self.switch.load(std::sync::atomic::Ordering::SeqCst) == 0 {
                         "owner@example.com"
                     } else {
                         "other@example.com"
@@ -2061,10 +2066,12 @@ mod tests {
         }
         async fn upload(
             &self,
+            account:&str,
             toolkit: &str,
             slug: &str,
             file: &Attachment,
         ) -> std::result::Result<Value, ToolError> {
+            if self.account(toolkit).as_deref()!=Some(account) {return Err(ToolError::not_sent(ACCOUNT_CHANGED));}
             if self.refuse_upload.load(std::sync::atomic::Ordering::SeqCst) {
                 return Err(ToolError::not_sent("could not upload the attachment"));
             }
@@ -2075,6 +2082,11 @@ mod tests {
             Ok(json!({"name":file.name,"mimetype":file.mimetype,"s3key":"fixture/key"}))
         }
         async fn calendar(&self, _start: i64, _end: i64) -> Vec<arca_connectors::Item> {
+            let gate = self.calendar_gate.lock().unwrap().take();
+            if let Some((ready, resume)) = gate {
+                ready.send(()).unwrap();
+                resume.await.unwrap();
+            }
             self.events
                 .iter()
                 .map(|e| arca_connectors::Item {
@@ -2105,6 +2117,8 @@ mod tests {
     }
     fn approval(recipients: &[&str], slack: Option<&str>, send: bool) -> Approval {
         Approval {
+            accounts:(Some("GMAIL-0".into()),Some("SLACK-0".into())),
+            notes_version:String::new(),
             subject: "Review".into(),
             summary: "Ship it.\n\n## Decisions\n- We decided to ship.".into(),
             recipients: recipients.iter().map(|r| r.to_string()).collect(),
@@ -2126,7 +2140,9 @@ mod tests {
         value["relay"] = json!({"wire":wire,"projection":{}});
         fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
     }
-    async fn send(s: &MeetingsApp, m: &Meeting, a: Approval) -> Result<Value> {
+    async fn send(s: &MeetingsApp, m: &Meeting, mut a: Approval) -> Result<Value> {
+        a.notes_version=notes_version(&json!(promises::effective_notes(s,&s.get(m.id)?)?));
+        if let Some(file)=&mut a.attachment {file.notes_version=a.notes_version.clone();}
         approve(State(s.clone()), Path(m.id), Json(a))
             .await
             .map(|j| j.0)
@@ -2583,6 +2599,7 @@ mod tests {
                 &s.folder(m.id).join("share.json"),
                 &Shared {
                     approved_at: Some(1),
+                    accounts:Some((Some("GMAIL-0".into()),Some("SLACK-0".into()))),
                     subject: "Review".into(),
                     summary: "x".into(),
                     emails: vec![cut],
@@ -2849,8 +2866,11 @@ mod tests {
         cloud.refresh().await;
         assert!(cloud.connected("GMAIL"));
         assert!(!cloud.connected("SLACK"));
+        let wrong = cloud.tool_for("other","GMAIL","GMAIL_SEND_EMAIL",json!({})).await.unwrap_err();
+        assert_eq!(wrong.message,ACCOUNT_CHANGED);
+        assert!(!calls.lock().unwrap().iter().any(|c|c.0=="tool:GMAIL_SEND_EMAIL"));
         let sent = cloud
-            .tool(
+            .tool_for("ca_g",
                 "GMAIL",
                 "GMAIL_SEND_EMAIL",
                 json!({"recipient_email":"a@b.co"}),
@@ -2975,6 +2995,8 @@ mod tests {
             base: format!("http://{addr}"),
             http: reqwest::Client::new(),
         };
+        let wrong = c.tool_for("other","GMAIL","GMAIL_SEND_EMAIL",json!({})).await.unwrap_err();
+        assert_eq!(wrong.message,ACCOUNT_CHANGED);
         let bad = c.tool("GMAIL", "BAD", json!({})).await.err().unwrap();
         assert_eq!(bad.message, "Composio refused the request (HTTP 400)");
         assert!(!bad.maybe_sent);
@@ -2982,8 +3004,8 @@ mod tests {
         assert_eq!(down.message, "Composio refused the request (HTTP 502)");
         assert!(down.maybe_sent);
         let nope = c.tool("GMAIL", "NOPE", json!({})).await.err().unwrap();
-        assert_eq!(nope.message, "GMAIL refused the message (HTTP 200)");
-        assert!(!nope.maybe_sent);
+        assert_eq!(nope.message, "GMAIL did not confirm the message");
+        assert!(nope.maybe_sent);
         let missing = c.tool("SLACK", "OK", json!({})).await.err().unwrap();
         assert!(!missing.maybe_sent);
         assert_eq!(
@@ -3225,19 +3247,23 @@ mod tests {
         let s = service_with(dir.path(), Share::new(fake.clone()));
         let m = complete(&s);
         let lock = s.share.lock.lock().await;
+        let (ready,wait)=tokio::sync::oneshot::channel();
         let waiting = tokio::spawn({
             let s = s.clone();
             let id = m.id;
+            let mut a=approval(&["me@example.com"],None,true);
+            a.notes_version=notes_version(&json!(m.notes));
             async move {
+                ready.send(()).unwrap();
                 approve(
                     State(s),
                     Path(id),
-                    Json(approval(&["me@example.com"], None, true)),
+                    Json(a),
                 )
                 .await
             }
         });
-        tokio::task::yield_now().await;
+        wait.await.unwrap();
         add_relay(&s, &m, json!({"sharedAt":{"future":"claim"}}));
         drop(lock);
         assert!(waiting.await.unwrap().is_err());
@@ -3251,9 +3277,49 @@ mod tests {
     fn pdf(name: &str, body: &[u8]) -> AttachmentInput {
         use base64::{Engine, engine::general_purpose::STANDARD};
         AttachmentInput {
+            notes_version:String::new(),
             name: name.into(),
             data: STANDARD.encode(body),
         }
+    }
+
+    #[tokio::test]
+    async fn stale_pdf_or_missing_original_connection_never_leaves_the_card() {
+        let dir=tempdir().unwrap();
+        let fake=Arc::new(Fake::default());
+        let s=service_with(dir.path(),Share::new(fake.clone()));
+        let m=complete(&s);
+        let mut a=approval(&["owner@example.com"],None,true);
+        a.notes_version=notes_version(&json!(m.notes));
+        a.attachment=Some(pdf("incompatible",b"%PDF-1.7 old"));
+        assert!(approve(State(s.clone()),Path(m.id),Json(a)).await.is_err());
+        assert!(load(&s,m.id).unwrap().is_none());
+        assert!(fake.uploads.lock().unwrap().is_empty());
+        write(&s.folder(m.id).join("share.json"),&Shared{approved_at:Some(1),..Default::default()}).unwrap();
+        assert!(send(&s,&m,approval(&["owner@example.com"],None,true)).await.is_err());
+        assert!(fake.calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn review_pdf_version_and_choice_survive_a_failed_upload_and_reopen() {
+        let dir = tempdir().unwrap();
+        let fake = Arc::new(Fake::default());
+        let s = service_with(dir.path(), Share::new(fake.clone()));
+        let m = complete(&s);
+        fake.refuse_upload.store(true,std::sync::atomic::Ordering::SeqCst);
+        let mut request = approval(&["owner@example.com"],None,true);
+        request.attachment = Some(pdf("Review",b"%PDF-1.7 synthetic"));
+        let _ = send(&s,&m,request).await.unwrap();
+        let reopened = service_with(dir.path(), Share::new(fake.clone()));
+        let state = state_json(&reopened,m.id).await.unwrap();
+        let record = &state["shared"];
+        assert_eq!(record["withAttachment"],true);
+        assert!(record["attachment"]["notesVersion"].is_string());
+        assert_eq!(record["attachment"]["notesVersion"],state["notesVersion"]);
+        let retried = send(&reopened,&m,approval(&["owner@example.com"],None,true)).await.unwrap();
+        assert_eq!(retried["withAttachment"],false);
+        assert!(retried["emails"][0]["attachment"].is_null());
+        assert!(fake.calls.lock().unwrap()[0].1.get("attachment").is_none());
     }
 
     #[tokio::test]

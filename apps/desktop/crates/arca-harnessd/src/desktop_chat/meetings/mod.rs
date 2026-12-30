@@ -725,7 +725,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         )
         .route(
             "/v3/meetings/{id}/offer/send",
-            post(share::offer::send).layer(DefaultBodyLimit::max(4096)),
+            post(share::offer::send).layer(DefaultBodyLimit::max(32 * 1024)),
         )
         .route(
             "/v3/meetings/{id}/offer/status",
@@ -888,8 +888,25 @@ fn language_setting(value: &Value) -> Result<Option<String>> {
         _ => Err(Failure("invalid meeting settings")),
     }
 }
-async fn recent(State(s): State<MeetingsApp>) -> Result<Json<Vec<Value>>> {
-    indexed_rows(&s, 3, "")
+#[derive(Deserialize)]
+struct RecentQuery {
+    #[serde(default)]
+    offers:bool,
+}
+async fn recent(State(s): State<MeetingsApp>,Query(query):Query<RecentQuery>) -> Result<Json<Vec<Value>>> {
+    if !query.offers {return indexed_rows(&s,3,"");}
+    let at=now();
+    let rows=s.recent.read().map_err(|_|Failure("could not read local meetings"))?;
+    let mut candidates=vec![];
+    for (&(created,id),entry) in rows.iter().rev() {
+        if created < at-share::offer::FRESH_FOR {break;}
+        if !entry.local_only && entry.row["phase"]=="complete" &&
+            share::offer::blocked(&s,id,at).is_none() && !s.folder(id).join("share.json").try_exists()? {
+            candidates.push(entry.row.clone());
+            if candidates.len()==32 {break;}
+        }
+    }
+    Ok(Json(candidates))
 }
 #[derive(Default, Deserialize)]
 struct LibraryQuery {
@@ -987,6 +1004,7 @@ async fn detail(
     }
     let mut detail = json!({"meeting":meeting,"localOnly":m.is_swift_import(),"downloaded":downloaded,"total":total,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":heads});
     if phone.is_none() && !m.is_swift_import() && m.notes.is_some() {
+        detail["notesVersion"]=json!(share::notes_version(&meeting["notes"]));
         detail["summaryLength"] = json!(notes::length(&s));
     }
     // A malformed preference blocks model work, but must not hide the saved transcript.

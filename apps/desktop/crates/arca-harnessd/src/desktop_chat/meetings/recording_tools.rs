@@ -181,6 +181,7 @@ pub(super) async fn delete(
     let busy = || Failure("a recording operation is in progress");
     let _worker = s.worker.try_lock().map_err(|_| busy())?;
     let _share = s.share.lock.try_lock().map_err(|_| busy())?;
+    if s.share.sending(id) {return Err(busy());}
     let _action = s.recording_action.try_lock().map_err(|_| busy())?;
     let _speakers = s.speaker_worker.try_lock().map_err(|_| busy())?;
     let capture = s.capture.try_lock().map_err(|_| busy())?;

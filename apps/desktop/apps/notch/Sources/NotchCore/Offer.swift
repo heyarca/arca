@@ -36,11 +36,20 @@ public struct SendOffer: Decodable, Equatable, Sendable {
     /// For mode "card": "long" (the text does not fit one message), "many" (over 25 recipients),
     /// "suggested" (calendar guests nobody ticked). One click is not offered for these.
     public var why: String?
-    /// Someone outside the person's own email domain is a recipient: every address is listed.
     public var showAll: Bool?
+    public var text: String?
+    public var itemCount: Int?
 
-    /// Only "send" with at least one certain destination is ever a send button.
-    public var canSend: Bool { mode == "send" && (!emails.isEmpty || slack != nil) }
+    public var canSend: Bool {
+        guard mode == "send", !fingerprint.isEmpty, let text,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, (itemCount ?? 0) > 0,
+              !emails.isEmpty || slack != nil, emails.count <= 4,
+              emails.allSatisfy({ $0.contains("@") && $0.utf8.count <= 40 && $0.utf8.allSatisfy { (33...126).contains($0) } })
+        else { return false }
+        guard let slack else { return true }
+        return !slack.id.isEmpty && (slack.me || (!slack.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && slack.name.unicodeScalars.count <= 24 && slack.name.rangeOfCharacter(from: .controlCharacters) == nil))
+    }
 }
 
 public struct OfferReply: Decodable, Equatable, Sendable {
@@ -66,8 +75,6 @@ public struct SendReply: Decodable, Equatable, Sendable {
     /// sent, partial, failed, unknown, sending, changed, refused, card (look at it on the card).
     public var outcome: String
     public var already: Bool?
-    /// The version of the record these deliveries are from; a retry names it.
-    public var receipt: String?
     public var deliveries: [Delivery]?
     public var offer: SendOffer?
     public var reason: String?
@@ -91,7 +98,7 @@ public enum OfferPhase: Equatable, Sendable {
     /// Waiting for a click.
     case offering(SendOffer)
     /// Clicked: the request leaves at `until` unless cancelled.
-    case holding(SendOffer?, retry: Bool, until: Date)
+    case holding(SendOffer, until: Date)
     case sending
     /// Shown again because what was displayed no longer matched (recipients, channel or notes changed).
     case changed(SendOffer)
@@ -108,10 +115,6 @@ public struct OfferFlow: Equatable, Sendable {
     /// cancelled, not sent late.
     public static let stale: TimeInterval = 2
     public private(set) var phase: OfferPhase?
-    /// What a retry in the hold will name: the failed destinations shown, and the record's version.
-    private var retryTo: [String] = []
-    private var retryReceipt = ""
-
     public init() {}
 
     public var visible: Bool { phase != nil }
@@ -119,7 +122,7 @@ public struct OfferFlow: Equatable, Sendable {
     public var current: SendOffer? {
         switch phase {
         case .offering(let o), .changed(let o): return o
-        case .holding(let o, _, _): return o
+        case .holding(let o, _): return o
         default: return nil
         }
     }
@@ -132,53 +135,33 @@ public struct OfferFlow: Equatable, Sendable {
     public mutating func tapSend(now: Date) -> Bool {
         switch phase {
         case .offering(let offer) where offer.canSend, .changed(let offer) where offer.canSend:
-            phase = .holding(offer, retry: false, until: now.addingTimeInterval(Self.hold))
+            phase = .holding(offer, until: now.addingTimeInterval(Self.hold))
             return true
         default:
             return false
         }
     }
 
-    /// "다시 보내기" for the destinations that failed before anything left.
-    @discardableResult
-    public mutating func tapRetry(now: Date) -> Bool {
-        guard case .done(let reply) = phase, reply.outcome == "partial" || reply.outcome == "failed",
-              let receipt = reply.receipt,
-              reply.deliveries?.contains(where: { $0.state == "failed" }) == true,
-              reply.deliveries?.contains(where: { $0.state == "unknown" }) != true else { return false }
-        // Exactly the destinations that were shown as failed. Ones never tried are not among them.
-        retryTo = (reply.deliveries ?? []).filter { $0.state == "failed" }.map(\.to)
-        retryReceipt = receipt
-        phase = .holding(nil, retry: true, until: now.addingTimeInterval(Self.hold))
-        return true
-    }
-
-    /// Cancel inside the hold: nothing was sent, the offer is back as it was.
     public mutating func cancel() {
-        guard case .holding(let offer, let retry, _) = phase else { return }
-        if let offer, !retry { phase = .offering(offer) } else { phase = nil }
+        guard case .holding(let offer, _) = phase else { return }
+        phase = .offering(offer)
     }
 
-    /// What one request carries.
     public struct Due: Equatable, Sendable {
         public var fingerprint: String
-        public var retry: Bool
-        public var to: [String]
-        public var receipt: String
     }
 
-    /// The hold ran out. Returns what to send, exactly once: the phase moves on as it returns.
     public mutating func due() -> Due? {
-        guard case .holding(let offer, let retry, _) = phase else { return nil }
+        guard case .holding(let offer, _) = phase else { return nil }
         phase = .sending
-        return Due(fingerprint: offer?.fingerprint ?? "", retry: retry, to: retry ? retryTo : [], receipt: retry ? retryReceipt : "")
+        return Due(fingerprint: offer.fingerprint)
     }
 
     /// The timer's one question, with the clock handed in: is the hold over? Before the end: nothing.
     /// At the end: the send, once. Long after the end (the process was frozen): the hold is
     /// cancelled and nothing leaves.
     public mutating func tick(now: Date) -> Due? {
-        guard case .holding(_, _, let until) = phase else { return nil }
+        guard case .holding(_, let until) = phase else { return nil }
         if now < until { return nil }
         if now.timeIntervalSince(until) > Self.stale { cancel(); return nil }
         return due()
@@ -201,7 +184,10 @@ public struct OfferFlow: Equatable, Sendable {
     }
 
     /// The notch went out of sight, the screen locked or slept: a hold is a cancel.
-    public mutating func hidden() { cancel() }
+    public mutating func hidden() {
+        if holding { cancel() }
+        else if case .offering = phase { dismiss() }
+    }
 
     public var holding: Bool { if case .holding = phase { return true } else { return false } }
 
@@ -230,7 +216,20 @@ public func shouldShowOffer(enabled: Bool, recording: Bool, inCall: Bool, panelO
 }
 
 /// Reasons from the daemon that settle a meeting for good: no further asking.
-public func offerIsSettled(reason: String?) -> Bool { reason != nil }
+public func offerIsSettled(reason: String?) -> Bool {
+    reason != nil && reason != "leased" && reason != "changed"
+}
+
+public struct OfferSession: Equatable, Sendable {
+    public var asleep = false
+    public var locked = false
+    public var inactive = false
+    public init() {}
+    public var available: Bool { !asleep && !locked && !inactive }
+    public func canAcknowledge(visible: Bool, surface: Surface) -> Bool {
+        available && visible && surface == .offer
+    }
+}
 
 /// What the notch draws under the band. A send in its hold outranks everything, so its Cancel can
 /// never be covered by a drop, a question about a call or the open panel; otherwise the old order.

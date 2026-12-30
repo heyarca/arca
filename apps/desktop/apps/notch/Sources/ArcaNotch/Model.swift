@@ -37,7 +37,8 @@ final class NotchModel: ObservableObject {
     weak var meeting: MeetingAgent?
     /// "Send these notes?": the one-click popup and what it is doing.
     @Published var offer = OfferFlow()
-    /// Every email address, not just the first two.
+    @Published var offerReady = false
+    /// The entire outgoing message, including the subject.
     @Published var offerShowAll = false
     @Published var offerHeight: CGFloat = 150
     weak var offers: OfferAgent?

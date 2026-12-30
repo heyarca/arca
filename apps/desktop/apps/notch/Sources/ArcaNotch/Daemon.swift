@@ -172,7 +172,11 @@ final class Poller {
                 let state = result.flatMap { $0.status == 200 ? try? JSONDecoder().decode(ShareState.self, from: $0.data) : nil }
                 share = (candidate.id, state, now)
             }
-            if model.offers?.enabled == true, model.capture == nil { await model.offers?.considerNext(model.recent, now: now) }
+            if !asleep, offerOn, model.capture == nil, !model.offer.visible,
+               let data = await daemon.get("/v3/meetings/recent?offers=true"),
+               let rows = try? JSONDecoder().decode([MeetingRow].self, from: data) {
+                await model.offers?.considerNext(rows, now: now)
+            }
             show(now)
         }
         if let data = await daemon.get("/v3/chat/threads"), let rows = decodeThreads(data) { threads = rows }

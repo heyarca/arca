@@ -11,6 +11,19 @@ final class OfferAgent {
     private let model: NotchModel
     /// "Notifications" is on: the same setting that lets Arca speak up about a finished meeting.
     var enabled = true
+    var visible: () -> Bool = { false }
+    private var session = OfferSession()
+
+    func updateSession(_ next: OfferSession) {
+        session = next
+        if !next.available {
+            holdTask?.cancel()
+            foldTask?.cancel()
+            if model.offerReady { model.offer.cancel() } else { model.offer.hidden() }
+        } else if model.offer.visible, model.offerReady {
+            fold(after: 60)
+        }
+    }
     /// A call is going on (a meeting app holds the microphone).
     var inCall: () -> Bool = { false }
     private var settled: Set<String> = []
@@ -27,12 +40,13 @@ final class OfferAgent {
 
     func stop() {
         // A hold that is cut short by a rebuild is a cancel: nothing leaves.
+        enabled = false
         holdTask?.cancel()
         foldTask?.cancel()
     }
 
     private func calm() -> Bool {
-        shouldShowOffer(enabled: enabled, recording: model.capture != nil, inCall: inCall(),
+        shouldShowOffer(enabled: enabled && session.available, recording: model.capture != nil, inCall: inCall(),
                         panelOpen: model.expanded, promptOpen: model.meetingPrompt != nil, alreadyShowing: model.offer.visible)
     }
 
@@ -58,11 +72,12 @@ final class OfferAgent {
         guard let offer = reply.offer, let lease = reply.lease else {
             // The daemon says why there is nothing to offer: for good, except "leased" (another
             // helper is showing it right now; if it never does, the lease runs out and we are asked again).
-            if reply.reason != "leased" { settled.insert(id) }
+            if offerIsSettled(reason: reply.reason) { settled.insert(id) }
             return false
         }
         // Something may have started while the question was out. The lease runs out by itself.
         guard calm() else { return false }
+        model.offerReady = false
         meetingId = id
         model.offerShowAll = false
         model.offer.present(offer)
@@ -71,7 +86,8 @@ final class OfferAgent {
         // offer surface (a drop, a question or the panel may have covered it). A lost answer or a
         // covered card costs nothing; the offer is still there when the lease runs out.
         try? await Task.sleep(for: .milliseconds(300))
-        guard model.offer.visible, model.surface == .offer, meetingId == id,
+        guard !Task.isCancelled, enabled, model.offer.visible, meetingId == id,
+              session.canAcknowledge(visible: visible(), surface: model.surface),
               let shown = await daemon.call("POST", "/v3/meetings/\(path)/offer/shown", body: json(["mode": offer.mode, "lease": lease])),
               (200..<300).contains(shown.status),
               let ack = try? JSONDecoder().decode(ShownReply.self, from: shown.data), ack.ok else {
@@ -79,6 +95,9 @@ final class OfferAgent {
             return false
         }
         settled.insert(id)
+        model.offerReady = true
+        if !model.offer.visible, !session.available { model.offer.present(offer) }
+        guard session.available else { return true }
         fold(after: 60)
         announce(model.copy.offerAsk + " " + offer.title)
         return true
@@ -92,24 +111,11 @@ final class OfferAgent {
         }
     }
 
-    /// The notch went out of sight, the screen locked or slept: a send still in its hold is cancelled.
-    func hidden() {
-        guard model.offer.holding else { return }
-        holdTask?.cancel()
-        model.offer.hidden()
-        fold(after: 60)
-    }
-
     // MARK: Clicks
 
     func send() {
-        guard meetingId != nil, model.offer.tapSend(now: Date()), case .holding(_, _, let until)? = model.offer.phase else { return }
-        foldTask?.cancel()
-        hold(until)
-    }
-
-    func retry() {
-        guard meetingId != nil, model.offer.tapRetry(now: Date()), case .holding(_, _, let until)? = model.offer.phase else { return }
+        guard enabled, session.available, visible(), model.offerReady, meetingId != nil,
+              model.offer.tapSend(now: clock()), case .holding(_, let until)? = model.offer.phase else { return }
         foldTask?.cancel()
         hold(until)
     }
@@ -133,20 +139,10 @@ final class OfferAgent {
         foldTask?.cancel()
     }
 
-    /// The first pick of a default Slack channel: saved by the daemon, and the popup shows what is
-    /// now certain. It does not send.
-    func chooseSlack(_ channel: String) {
-        guard let id = meetingId, let path = segment(id) else { return }
-        Task { [weak self] in
-            guard let self,
-                  let result = await self.daemon.call("POST", "/v3/meetings/\(path)/offer/slack", body: json(["channel": channel])),
-                  result.status == 200, let reply = try? JSONDecoder().decode(OfferReply.self, from: result.data),
-                  let offer = reply.offer else { return }
-            self.model.offer.refresh(offer)
-        }
+    func toggleAll() {
+        model.offerShowAll.toggle()
+        if model.offerShowAll { foldTask?.cancel() } else { fold(after: 60) }
     }
-
-    func toggleAll() { model.offerShowAll.toggle() }
 
     #if DEBUG
     /// Dev only: the Studio proof presses a control by id, through the call its button makes.
@@ -154,12 +150,10 @@ final class OfferAgent {
         switch id {
         case "offer.send": send()
         case "offer.cancel": cancel()
-        case "offer.retry": retry()
         case "offer.edit", "offer.open", "offer.connect": openCard()
         case "offer.close": dismiss()
         case "offer.toggle": toggleAll()
-        default:
-            if id.hasPrefix("offer.slack.") { chooseSlack(String(id.dropFirst("offer.slack.".count))) }
+        default: break
         }
     }
     #endif
@@ -176,6 +170,7 @@ final class OfferAgent {
         holdTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
+                guard self.enabled, self.session.available, self.visible() else { self.cancel(); return }
                 if let due = self.model.offer.tick(now: self.clock()) {
                     await self.fire(due)
                     return
@@ -189,9 +184,7 @@ final class OfferAgent {
     /// The flow already moved to "sending" (no Cancel any more); now the one request.
     private func fire(_ due: OfferFlow.Due) async {
         guard let id = meetingId, let path = segment(id) else { return }
-        var payload: [String: Any] = ["fingerprint": due.fingerprint, "retry": due.retry]
-        if due.retry { payload["to"] = due.to; payload["receipt"] = due.receipt }
-        let body = json(payload)
+        let body = json(["fingerprint": due.fingerprint])
         // One request, never repeated: if it cannot be confirmed it may have gone out.
         guard let result = await daemon.call("POST", "/v3/meetings/\(path)/offer/send", body: body, slow: true),
               (200..<300).contains(result.status), var reply = try? JSONDecoder().decode(SendReply.self, from: result.data) else {
@@ -210,7 +203,7 @@ final class OfferAgent {
         }
         model.offer.reply(reply)
         announce(title(for: reply))
-        if reply.outcome == "sent" { fold(after: 7) }
+        if reply.outcome == "sent", reply.already != true { fold(after: 7) }
         if reply.outcome == "changed" { fold(after: 60) }
         model.pulse += 1
     }
@@ -230,6 +223,7 @@ final class OfferAgent {
 
     private func fold(after seconds: Double) {
         foldTask?.cancel()
+        guard session.available else { return }
         foldTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }

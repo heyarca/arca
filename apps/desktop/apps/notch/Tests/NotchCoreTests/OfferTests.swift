@@ -9,11 +9,11 @@ final class OfferTests: XCTestCase {
     private func offer(mode: String = "send", emails: [String] = ["a@example.com"], slack: SendOffer.Slack? = nil,
                        fingerprint: String = "f1") -> SendOffer {
         SendOffer(id: "m1", title: "Review", summary: "Ship it.", mode: mode, emails: emails, me: nil, missing: [],
-                  canConnect: false, slack: slack, choices: nil, fingerprint: fingerprint)
+                  canConnect: false, slack: slack, choices: nil, fingerprint: fingerprint, text: "Ship it.", itemCount: 1)
     }
 
-    private func reply(_ outcome: String, _ states: [String] = [], receipt: String? = "r1") -> SendReply {
-        SendReply(outcome: outcome, already: nil, receipt: receipt,
+    private func reply(_ outcome: String, _ states: [String] = []) -> SendReply {
+        SendReply(outcome: outcome, already: nil,
                   deliveries: states.enumerated().map { .init(kind: "email", to: "p\($0.offset)@example.com", label: "a", me: false, state: $0.element) },
                   offer: nil, reason: nil)
     }
@@ -46,7 +46,7 @@ final class OfferTests: XCTestCase {
         var flow = OfferFlow()
         flow.present(offer())
         flow.tapSend(now: t0)
-        guard case .holding(_, _, let until)? = flow.phase else { return XCTFail("not holding") }
+        guard case .holding(_, let until)? = flow.phase else { return XCTFail("not holding") }
         XCTAssertEqual(until, t0.addingTimeInterval(5))
         flow.dismiss()
         XCTAssertTrue(flow.visible, "a held send keeps its cancel in view")
@@ -91,28 +91,19 @@ final class OfferTests: XCTestCase {
         XCTAssertTrue(slack.tapSend(now: t0), "a certain Slack channel is enough")
     }
 
-    func testRetryOnlyForWhatFailedAndNeverForWhatMayHaveLeft() {
-        var partial = OfferFlow()
-        partial.present(offer())
-        partial.tapSend(now: t0)
-        _ = partial.due()
-        partial.reply(reply("partial", ["sent", "failed"]))
-        XCTAssertTrue(partial.tapRetry(now: t0.addingTimeInterval(9)))
-        XCTAssertEqual(partial.due()?.retry, true)
-
-        var unknown = OfferFlow()
-        unknown.present(offer())
-        unknown.tapSend(now: t0)
-        _ = unknown.due()
-        unknown.reply(reply("partial", ["failed", "unknown"]))
-        XCTAssertFalse(unknown.tapRetry(now: t0.addingTimeInterval(9)), "an unknown outcome is never sent again")
-
-        var sent = OfferFlow()
-        sent.present(offer())
-        sent.tapSend(now: t0)
-        _ = sent.due()
-        sent.reply(reply("sent", ["sent"]))
-        XCTAssertFalse(sent.tapRetry(now: t0.addingTimeInterval(9)))
+    func testAllResultsAreReadOnlyInThePopup() {
+        for (outcome, states) in [("partial", ["sent", "failed"]), ("partial", ["unknown", "failed"]),
+                                  ("unknown", ["unknown"]), ("sent", ["sent"]), ("failed", ["failed"])] {
+            var flow = OfferFlow()
+            flow.present(offer())
+            XCTAssertTrue(flow.tapSend(now: t0))
+            XCTAssertNotNil(flow.due())
+            let result = reply(outcome, states)
+            flow.reply(result)
+            XCTAssertEqual(flow.phase, .done(result))
+            XCTAssertFalse(flow.tapSend(now: t0.addingTimeInterval(9)))
+            XCTAssertNil(flow.due())
+        }
     }
 
     func testALostAnswerIsNeverRepeated() {
@@ -123,7 +114,6 @@ final class OfferTests: XCTestCase {
         flow.lost()
         XCTAssertEqual(flow.phase, .lost)
         XCTAssertFalse(flow.tapSend(now: t0.addingTimeInterval(9)))
-        XCTAssertFalse(flow.tapRetry(now: t0.addingTimeInterval(9)))
         XCTAssertNil(flow.due())
     }
 
@@ -152,7 +142,7 @@ final class OfferTests: XCTestCase {
     func testDecodesTheDaemonsAnswers() throws {
         let json = #"""
         {"offer":{"id":"m1","title":"Review","summary":"Ship it.","mode":"send","emails":["a@example.com"],"me":"a@example.com",
-         "missing":[],"canConnect":false,"slack":{"id":"C1","name":"team","me":false},"choices":null,"fingerprint":"abc"},"reason":null}
+         "missing":[],"canConnect":false,"slack":{"id":"C1","name":"team","me":false},"choices":null,"fingerprint":"abc","text":"Ship it.","itemCount":1},"reason":null}
         """#
         let decoded = try JSONDecoder().decode(OfferReply.self, from: Data(json.utf8))
         XCTAssertEqual(decoded.offer?.slack?.name, "team")
@@ -230,24 +220,17 @@ final class OfferTests: XCTestCase {
         XCTAssertEqual(offerHeadingKind(for: changed.phase), .question, "asked again")
     }
 
-    /// 2. A retry carries exactly the destinations that were shown as failed and the record's version.
-    func testARetryNamesTheFailedDestinationsAndTheVersionItWasShown() {
-        var flow = OfferFlow()
-        flow.present(offer())
-        flow.tapSend(now: t0)
-        _ = flow.due()
-        flow.reply(reply("partial", ["sent", "failed", "waiting"], receipt: "v7"))
-        XCTAssertTrue(flow.tapRetry(now: t0.addingTimeInterval(9)))
-        let due = flow.due()
-        XCTAssertEqual(due?.retry, true)
-        XCTAssertEqual(due?.to, ["p1@example.com"], "not the one never tried")
-        XCTAssertEqual(due?.receipt, "v7")
-        var unversioned = OfferFlow()
-        unversioned.present(offer())
-        unversioned.tapSend(now: t0)
-        _ = unversioned.due()
-        unversioned.reply(reply("partial", ["sent", "failed"], receipt: nil))
-        XCTAssertFalse(unversioned.tapRetry(now: t0.addingTimeInterval(9)), "no version, no retry")
+    func testLegacyReceiptDoesNotEnableRetry() throws {
+        for receipt in ["null", "\"v7\""] {
+            var flow = OfferFlow()
+            flow.present(offer())
+            flow.tapSend(now: t0)
+            _ = flow.due()
+            let json = #"{"outcome":"partial","receipt":\#(receipt),"deliveries":[{"kind":"email","to":"a","label":"a","me":false,"state":"failed"}]}"#
+            flow.reply(try JSONDecoder().decode(SendReply.self, from: Data(json.utf8)))
+            XCTAssertFalse(flow.tapSend(now: t0))
+            XCTAssertNil(flow.due())
+        }
     }
 
     /// 6. The timer, with an injected clock: before the end nothing, at the end one send, long after a cancel.
@@ -335,5 +318,53 @@ final class OfferTests: XCTestCase {
         XCTAssertEqual(given.lease, "abc")
         XCTAssertEqual(given.offer?.showAll, true)
         XCTAssertTrue(try JSONDecoder().decode(ShownReply.self, from: Data(#"{"ok":true}"#.utf8)).ok)
+    }
+}
+
+extension OfferTests {
+    func testLegacySummaryWithoutBodyCannotSend() throws {
+        let data = Data(#"{"id":"1","title":"Meeting","summary":"teaser","mode":"send","emails":["a@example.com"],"missing":[],"canConnect":false,"fingerprint":"old"}"#.utf8)
+        XCTAssertFalse(try JSONDecoder().decode(SendOffer.self, from: data).canSend)
+    }
+
+    func testLongOrUnlabelledDestinationRequiresCard() {
+        XCTAssertFalse(offer(emails: [String(repeating: "i", count: 150) + "@gmail.com"]).canSend)
+        XCTAssertFalse(offer(slack: .init(id: "C123", name: "", me: false)).canSend)
+        XCTAssertFalse(offer(emails: (1...10).map { "guest\($0)@gmail.com" }).canSend)
+    }
+
+    func testAnotherWindowsFailureCannotStartAHold() {
+        var flow = OfferFlow()
+        flow.present(offer())
+        flow.tapSend(now: t0)
+        _ = flow.due()
+        var report = reply("failed", ["failed"])
+        report.already = true
+        flow.reply(report)
+        XCTAssertFalse(flow.tapSend(now: t0))
+        XCTAssertNil(flow.due())
+    }
+
+    func testWakeAloneCannotAcknowledgeALockedOrInactiveSession() {
+        var session = OfferSession()
+        session.locked = true
+        session.inactive = true
+        session.asleep = true
+        session.asleep = false
+        XCTAssertFalse(session.canAcknowledge(visible: true, surface: .offer))
+        session.locked = false
+        XCTAssertFalse(session.canAcknowledge(visible: true, surface: .offer))
+        session.inactive = false
+        XCTAssertFalse(session.canAcknowledge(visible: false, surface: .offer))
+        XCTAssertFalse(session.canAcknowledge(visible: true, surface: .drop))
+        XCTAssertTrue(session.canAcknowledge(visible: true, surface: .offer))
+    }
+
+    func testHiddenOfferCannotConsumeItsLeaseBeforeReturning() {
+        var flow = OfferFlow()
+        flow.present(offer())
+        flow.hidden()
+        XCTAssertFalse(flow.visible)
+        XCTAssertFalse(flow.tapSend(now: t0))
     }
 }
