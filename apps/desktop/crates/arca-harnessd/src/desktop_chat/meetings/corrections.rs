@@ -305,11 +305,14 @@ pub(super) async fn apply(
     // Old diagram links must not silently point at different decisions by index.
     diagram::before_resummarize(&s, id, notes)?;
     let before = notes.clone();
+    let decisions_changed = notes.decisions != corrected.decisions;
     notes.tldr = corrected.tldr;
     notes.decisions = corrected.decisions;
     notes.topics = corrected.topics;
+    current.decisions_filed |= decisions_changed;
     remember(&s, &before, &current)?;
     s.save(&current)?;
+    decisions::follow(&s, &current);
     Ok(Json(Outcome {
         changed: true,
         revision: revision(&current)?,
@@ -342,9 +345,12 @@ pub(super) async fn undo(
         notes.topics[*index].body = body.clone();
     }
     notes.tldr = record.summary;
+    let decisions_changed = notes.decisions != record.decisions;
     notes.decisions = record.decisions;
+    current.decisions_filed |= decisions_changed;
     let outcome_revision = revision(&current)?;
     s.save(&current)?;
+    decisions::follow(&s, &current);
     let _ = std::fs::remove_file(undo_path(&s, id));
     Ok(Json(Outcome {
         changed: true,
