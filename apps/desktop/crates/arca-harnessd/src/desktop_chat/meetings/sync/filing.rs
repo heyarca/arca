@@ -177,6 +177,11 @@ pub(in super::super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
     let recent = is_recent(m);
     let evidence = ownership::phone_evidence(&replica.wire, &items, &owners);
     let turns = speakers::ownership_turns(s, m)?;
+    let voices = ownership::Voices {
+        meeting: m.id,
+        segments: &m.segments,
+        turns: &turns,
+    };
     let ordinals = speakers::ordinals(s, m);
     let mut filed = Filed::new();
     let people = notes::saved_role_names(s)?;
@@ -200,11 +205,12 @@ pub(in super::super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
         let segment = actions_wire::cited(m, item);
         let voice = segment
             .and_then(|index| turns.get(index))
-            .and_then(|turn| turn.1.as_deref());
+            .and_then(|(id, name)| Some((id.as_str(), name.as_deref()?)));
         let ordinal = segment.and_then(|index| ordinals.get(index).copied().flatten());
-        let voice = voice.filter(|name| name.is_empty() || !anonymous(name));
+        let voice = voice.filter(|(_, name)| name.is_empty() || !anonymous(name));
         let needs_review = assignee.is_some_and(anonymous);
-        let named_unassigned = assignee.is_none() && voice.is_some_and(|name| !name.is_empty());
+        let named_unassigned =
+            assignee.is_none() && voice.is_some_and(|(_, name)| !name.is_empty());
         let Some(id) = actions_wire::id(item).filter(|id| {
             let mine = match before.get(id) {
                 Some(filed) => {
@@ -222,7 +228,7 @@ pub(in super::super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
         };
         let current = before.get(&id).and_then(|item| known.get(&item.receipt));
         let decision =
-            if assignee.is_none_or(anonymous) || voice.is_some_and(|name| !name.is_empty()) {
+            if assignee.is_none_or(anonymous) || voice.is_some_and(|(_, name)| !name.is_empty()) {
                 ownership::Decision::Ask("the phone item names nobody")
             } else {
                 evidence.clone()
@@ -255,7 +261,11 @@ pub(in super::super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
         if voice.is_some() || needs_review {
             ownership::reconcile_voice(
                 s,
-                (m.id, &roster, &owners),
+                (
+                    &voices,
+                    m.participants.as_deref().unwrap_or_default(),
+                    &owners,
+                ),
                 &promise,
                 (&mut voice_promisor, &mut voice_name),
                 voice,

@@ -1111,3 +1111,193 @@ async fn explicit_me_rename_links_the_voice_to_the_account_without_guessing_spel
     );
     assert_eq!(owed_by(&s, &m).1, s.chat.memory.owner);
 }
+
+fn transcript_roster(name: &str) -> Participant {
+    serde_json::from_value(json!({"name":name,"source":"transcript"})).unwrap()
+}
+
+fn given_voice_meeting(s: &MeetingsApp, name: &str, channel: &str, second: &str) -> Meeting {
+    let mut m = fixture(s);
+    m.phase = Phase::Complete;
+    m.segments[0].channel = Some(channel.into());
+    m.segments.push(Segment {
+        start_ms: 5000,
+        end_ms: 6500,
+        channel: Some(if channel == "system" { "mic" } else { "system" }.into()),
+        text: "Let's discuss this next week.".into(),
+    });
+    let labels = serde_json::from_value(json!([
+        {"key":"first","name":""},{"key":"second","name":""}
+    ]))
+    .unwrap();
+    speakers::save(s, m.id, &speakers::archive_annotations(&m, labels).unwrap()).unwrap();
+    let turns = speakers::ownership_turns(s, &m).unwrap();
+    assert_ne!(turns[0].0, turns[1].0);
+    speakers::name_voice(s, m.id, &turns[0].0, name).unwrap();
+    speakers::name_voice(s, m.id, &turns[1].0, second).unwrap();
+    let item = &mut m.notes.as_mut().unwrap().promises[0];
+    item.who = "Speaker 1".into();
+    item.proposed_owner = Some(name.into());
+    item.beneficiary = None;
+    m
+}
+
+fn legacy_roster_page(s: &MeetingsApp, m: &mut Meeting, name: &str) -> (String, String) {
+    let mut participant = transcript_roster(name);
+    let event = notes::recording_event(s, m).unwrap().id;
+    let row = participants::row_id(m.id, &participant).to_string();
+    let person = s
+        .chat
+        .memory
+        .person(
+            &[],
+            name,
+            None,
+            Some(arca_brain::MeetingPerson {
+                saved: None,
+                row: &row,
+                event: &event,
+                at: m.created_at,
+            }),
+        )
+        .unwrap()
+        .id;
+    notes::link(s, m.id, &event, &person).unwrap();
+    participant.person_id = Some(person.clone());
+    m.participants = Some(vec![participant]);
+    s.save(m).unwrap();
+    (person, event)
+}
+
+#[tokio::test]
+async fn owner_transcript_rows_do_not_create_or_compete_as_person_pages() {
+    for (owner, given, other) in [("Tessa Reed", "Tessa", "Robin"), ("한도윤", "도윤", "지현")]
+    {
+        for stale in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let s = app(dir.path());
+            write(&s.dir.join("preferences.json"), &json!({"ownerName":owner})).unwrap();
+            let mut first = given_voice_meeting(&s, given, "mic", other);
+            let old = stale.then(|| legacy_roster_page(&s, &mut first, given).0);
+            first.participants = Some(vec![transcript_roster(given)]);
+            let second = given_voice_meeting(&s, given, "mic", other);
+            for mut meeting in [first, second] {
+                notes::persist(&s, &mut meeting).unwrap();
+                s.save(&meeting).unwrap();
+                assert!(meeting.participants.iter().flatten().next().is_none());
+                assert_eq!(owed_by(&s, &meeting).1, s.chat.memory.owner);
+                assert!(
+                    s.brain()
+                        .list_open_reviews(Some(ownership::KIND))
+                        .unwrap()
+                        .is_empty()
+                );
+            }
+            let pages = s.brain().list_people().unwrap();
+            let given_pages = pages
+                .iter()
+                .filter(|p| p.display_name == given)
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(given_pages, old.as_deref().into_iter().collect::<Vec<_>>());
+        }
+    }
+}
+
+#[tokio::test]
+async fn corroborated_namesakes_and_system_only_given_voices_require_confirmation() {
+    for (owner, given, namesake, other) in [
+        ("Dana Lee", "Dana", "Dana Kim", "Robin"),
+        ("한도윤", "도윤", "김도윤", "지현"),
+    ] {
+        for case in [
+            "full name",
+            "email",
+            "calendar",
+            "two voices",
+            "system",
+            "promise from",
+            "promise to",
+            "confirmed",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let s = app(dir.path());
+            write(&s.dir.join("preferences.json"), &json!({"ownerName":owner})).unwrap();
+            if case == "full name" {
+                s.chat.memory.person(&[], namesake, None, None).unwrap();
+            }
+            for pass in 0..2 {
+                let mut m = given_voice_meeting(
+                    &s,
+                    given,
+                    if case == "system" { "system" } else { "mic" },
+                    if case == "two voices" { given } else { other },
+                );
+                m.participants = Some(vec![transcript_roster(given)]);
+                if pass == 0 {
+                    match case {
+                        "email" | "calendar" | "confirmed" => {
+                            let mut row = json!({"name":given,"source":"transcript"});
+                            match case {
+                                "email" => row["email"] = json!("guest@example.test"),
+                                "calendar" => row["source"] = json!("calendar"),
+                                _ => row["confirmed"] = json!(true),
+                            }
+                            m.participants = Some(vec![serde_json::from_value(row).unwrap()]);
+                        }
+                        "promise from" | "promise to" => {
+                            let (page, event) = legacy_roster_page(&s, &mut m, given);
+                            let other = notes::participants_topic(s.brain(), m.id).unwrap();
+                            let (from, to) = if case == "promise from" {
+                                (page, other)
+                            } else {
+                                (other, page)
+                            };
+                            s.brain()
+                                .add_promise(
+                                    &notes::commit("previous-promise", given),
+                                    arca_brain::NewPromise {
+                                        commitment_key: format!("previous/{given}"),
+                                        promisor_id: from,
+                                        beneficiary_id: to,
+                                        action: "Send the sketch".into(),
+                                        source_event_id: event,
+                                        source_span: arca_brain::SourceSpan::Record,
+                                        due: None,
+                                    },
+                                    None,
+                                )
+                                .unwrap();
+                        }
+                        _ => {}
+                    }
+                }
+                notes::persist(&s, &mut m).unwrap();
+                s.save(&m).unwrap();
+                let view = detail(State(s.clone()), Path(m.id), None).await.unwrap().0;
+                assert_eq!(owed_by_name(&s, &m), "Unassigned", "{owner}/{case}/{pass}");
+                assert_eq!(
+                    view["ownership"][0]["meFirst"], true,
+                    "{owner}/{case}/{pass}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn shared_minjun_on_two_distinct_voices_stays_unassigned() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = app(dir.path());
+    write(
+        &s.dir.join("preferences.json"),
+        &json!({"ownerName":"정서윤"}),
+    )
+    .unwrap();
+    for name in ["민준(김)", "민준(박)"] {
+        let mut m = given_voice_meeting(&s, name, "mic", "정서윤");
+        m.notes.as_mut().unwrap().promises[0].proposed_owner = Some("민준".into());
+        notes::persist(&s, &mut m).unwrap();
+        assert_eq!(owed_by_name(&s, &m), "Unassigned");
+    }
+}

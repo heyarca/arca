@@ -452,25 +452,66 @@ impl BrainStore {
         })
     }
 
-    /// Check active person pages and their current aliases for a competing voice name.
+    /// Check matching pages, allowing the caller to recognize how a bare roster page was made.
     pub fn other_person_matches_name(
         &self,
         owner: &str,
         matches_name: impl Fn(&str) -> bool,
+        transcript_origin: impl Fn(&str, &str, &str, &str, &str) -> bool,
     ) -> Result<bool, BrainError> {
         self.with_tx(|tx, _| {
-            let mut stmt = tx.prepare(
-                "SELECT e.display_name FROM entities e JOIN pages p ON p.id = e.id
-                 WHERE e.kind = 'person' AND p.page <> ?1
-                 UNION SELECT a.lookup_key FROM page_aliases a JOIN entities e ON e.id = a.entity_id
+            let at = crate::store::now_ms();
+            let mut aliases = tx.prepare(
+                "SELECT a.lookup_key FROM page_aliases a JOIN entities e ON e.id = a.entity_id
                  WHERE e.kind = 'person' AND e.id <> ?1 AND a.kind = 'name'
                  AND a.valid_from <= ?2 AND (a.valid_to IS NULL OR a.valid_to > ?2)",
             )?;
-            let names = stmt.query_map(params![owner, crate::store::now_ms()], |row| {
-                row.get::<_, String>(0)
-            })?;
-            for name in names {
+            for name in aliases.query_map(params![owner, at], |r| r.get::<_, String>(0))? {
                 if matches_name(&name?) {
+                    return Ok(true);
+                }
+            }
+
+            let mut people = tx.prepare(
+                "SELECT p.page, e.display_name, c.device_id, c.command_id, e.id
+                 FROM entities e JOIN pages p ON p.id = e.id JOIN commits c ON c.seq = e.created_seq
+                 WHERE e.kind = 'person' AND p.page <> ?1",
+            )?;
+            let mut evidence = tx.prepare(
+                "SELECT 1 FROM page_aliases WHERE entity_id = ?1 AND kind <> 'name'
+                    AND valid_from <= ?2 AND (valid_to IS NULL OR valid_to > ?2)
+                 UNION ALL SELECT 1 FROM page_promises WHERE promisor_id = ?1 OR beneficiary_id = ?1
+                 UNION ALL SELECT 1 FROM page_events pe JOIN events e ON e.id = pe.event_id
+                    WHERE pe.entity_id = ?1 AND (e.channel <> 'recording' OR pe.role <> 'mentioned')
+                 LIMIT 1",
+            )?;
+            let mut recordings = tx.prepare(
+                "SELECT e.id, e.source_object FROM page_events pe JOIN events e ON e.id = pe.event_id
+                 WHERE pe.entity_id = ?1 AND e.channel = 'recording' AND e.source_account = 'local'",
+            )?;
+            let mut rows = people.query([owner])?;
+            while let Some(row) = rows.next()? {
+                let page: String = row.get(0)?;
+                let name: String = row.get(1)?;
+                if !matches_name(&name) {
+                    continue;
+                }
+                if row.get::<_, String>(4)? != page || evidence.exists(params![page, at])? {
+                    return Ok(true);
+                }
+                let device: String = row.get(2)?;
+                let command: String = row.get(3)?;
+                let mut links = recordings.query([&page])?;
+                let mut transcript = false;
+                while let Some(link) = links.next()? {
+                    let event: String = link.get(0)?;
+                    let meeting: String = link.get(1)?;
+                    if transcript_origin(&name, &device, &command, &event, &meeting) {
+                        transcript = true;
+                        break;
+                    }
+                }
+                if !transcript {
                     return Ok(true);
                 }
             }

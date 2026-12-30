@@ -796,6 +796,7 @@ mod tests {
     fn the_text_is_the_one_the_card_builds() {
         // The same notes and the same expected text are in meeting-share.test.tsx.
         let notes = Notes {
+            writer_model: None,
             title: "Review".into(),
             tldr: "  Release this week.  ".into(),
             topics: vec![],
@@ -809,6 +810,9 @@ mod tests {
                     due_segment: None,
                     segment: 0,
                     receipt: None,
+                    proposed_owner: None,
+                    voice_promisor: None,
+                    voice_name: None,
                 },
                 Promise {
                     who: "Alex".into(),
@@ -818,6 +822,9 @@ mod tests {
                     due_segment: None,
                     segment: 0,
                     receipt: None,
+                    proposed_owner: None,
+                    voice_promisor: None,
+                    voice_name: None,
                 },
             ],
         };
@@ -834,6 +841,22 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn outgoing_notes_do_not_name_the_guessed_owner_of_an_open_question() {
+        let dir = tempdir().unwrap();
+        let s = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
+        let mut m = complete(&s);
+        let item = &mut m.notes.as_mut().unwrap().promises[0];
+        item.who = "Speaker 1".into();
+        item.proposed_owner = Some("Dana Lee".into());
+        crate::desktop_chat::meetings::notes::persist(&s, &mut m).unwrap();
+        let notes = promises::effective_notes(&s, &m).unwrap().unwrap();
+        assert!(notes.promises[0].who.is_empty());
+        let outgoing = summary(&notes, false).unwrap().0;
+        assert!(outgoing.contains(&notes.promises[0].what));
+        assert!(!outgoing.contains("Dana Lee") && !outgoing.contains("Speaker 1"));
+    }
+
     fn topic(title: &str, body: &str) -> Topic {
         Topic {
             title: title.into(),
@@ -845,6 +868,7 @@ mod tests {
     fn the_topics_carry_the_substance_when_there_are_no_decisions() {
         // Same notes and same expected text as meeting-share.test.tsx.
         let notes = Notes {
+            writer_model: None,
             title: "Review".into(),
             tldr: "One sentence.".into(),
             topics: vec![
@@ -860,6 +884,9 @@ mod tests {
                 due_segment: None,
                 segment: 0,
                 receipt: None,
+                proposed_owner: None,
+                voice_promisor: None,
+                voice_name: None,
             }],
         };
         assert_eq!(
@@ -877,6 +904,7 @@ mod tests {
         let long = |n: usize| vec![line.as_str(); n].join("\n"); // 100 chars a line
         // Each topic is about 4 000 characters: two fit in the budget, the third does not.
         let notes = Notes {
+            writer_model: None,
             title: "Review".into(),
             tldr: "Short.".into(),
             topics: vec![
@@ -2266,6 +2294,7 @@ mod tests {
         let line = "y".repeat(99);
         let long = vec![line.as_str(); 40].join("\n");
         let notes = Notes {
+            writer_model: None,
             title: "T".into(),
             tldr: "S".into(),
             topics: (0..6).map(|i| topic(&format!("T{i}"), &long)).collect(),

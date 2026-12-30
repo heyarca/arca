@@ -519,27 +519,153 @@ fn existing_person(
     }
 }
 
-fn voice_person_lookup(
+fn shares_voice_name(name: &str, other: &str) -> bool {
+    use super::super::people_identity::{exact_assignment, given_assignment};
+    exact_assignment(name, other) || given_assignment(name, other)
+}
+
+fn is_owner_given(name: &str, owners: &[String]) -> bool {
+    use super::super::people_identity::{full_assignment, given_assignment};
+    owners.iter().any(|owner| given_assignment(name, owner))
+        && !owners.iter().any(|owner| full_assignment(name, owner))
+}
+
+pub(super) struct Voices<'a> {
+    pub meeting: super::Uuid,
+    pub turns: &'a [(String, Option<String>)],
+    pub segments: &'a [Segment],
+}
+
+impl Voices<'_> {
+    fn has_namesake(&self, name: &str, except: Option<&str>) -> bool {
+        let mut found = except;
+        for (id, label) in self.turns {
+            if id.starts_with("source:")
+                || !label
+                    .as_deref()
+                    .is_some_and(|label| shares_voice_name(name, label))
+            {
+                continue;
+            }
+            if found.is_some_and(|voice| voice != id.as_str()) {
+                return true;
+            }
+            found = Some(id.as_str());
+        }
+        false
+    }
+
+    fn system_only(&self, id: &str) -> bool {
+        let mut lines = self
+            .segments
+            .iter()
+            .zip(self.turns)
+            .filter(|(_, turn)| turn.0 == id)
+            .map(|(segment, _)| Line::from(segment).channel);
+        lines.next() == Some(Channel::System) && lines.all(|channel| channel == Channel::System)
+    }
+}
+
+fn competing_person(
     s: &Meetings,
     roster: &[super::Participant],
     owners: &[String],
     name: &str,
-) -> super::Result<arca_brain::PersonLookup> {
-    use super::super::people_identity::{exact_assignment, given_assignment};
-    if owners.iter().any(|owner| given_assignment(name, owner)) {
-        let owner = &s.chat.memory.owner;
-        let shares_name =
-            |other: &str| exact_assignment(name, other) || given_assignment(name, other);
-        let competing_attendee = roster
-            .iter()
-            .any(|person| person.person_id.as_deref() != Some(owner) && shares_name(&person.name));
-        if competing_attendee
-            || s.brain()
-                .other_person_matches_name(owner, shares_name)
-                .map_err(notes::brain_error)?
+) -> super::Result<bool> {
+    use super::super::people_identity::{exact_assignment, full_assignment, given_assignment};
+    let owner = &s.chat.memory.owner;
+    let shares_name = |other: &str| shares_voice_name(name, other);
+    for person in roster.iter().filter(|p| shares_name(&p.name)) {
+        if let Some(id) = &person.person_id
+            && s.brain().canonical_id(id).map_err(notes::brain_error)? == *owner
         {
-            return Ok(arca_brain::PersonLookup::Ambiguous);
+            continue;
         }
+        if person.email.is_some()
+            || person.confirmed
+            || !(person.transcript_only() && exact_assignment(name, &person.name)
+                || person.person_id.is_none()
+                    && owners.iter().any(|o| full_assignment(&person.name, o)))
+        {
+            return Ok(true);
+        }
+    }
+    s.brain()
+        .other_person_matches_name(
+            owner,
+            shares_name,
+            |label, device, command, event, meeting| {
+                use super::super::brain::{DEVICE, person_commit};
+                if device != DEVICE
+                    || !exact_assignment(name, label)
+                    || given_assignment(name, label)
+                {
+                    return false;
+                }
+                let Ok(id) = super::Uuid::parse_str(meeting) else {
+                    return false;
+                };
+                let row = super::participants::name_row_id(id, label);
+                if person_commit(label, None, &format!("{event}/{row}")).command_id != command {
+                    return false;
+                }
+                // Older releases used the same creation key for all roster sources.
+                // Keep surviving calendar and manual evidence from that recording.
+                !s.get(id)
+                    .ok()
+                    .and_then(|m| m.participants)
+                    .into_iter()
+                    .flatten()
+                    .any(|p| exact_assignment(label, &p.name) && !p.transcript_only())
+            },
+        )
+        .map_err(notes::brain_error)
+}
+
+pub(super) fn discard_owner_rows(
+    s: &Meetings,
+    m: &mut super::Meeting,
+    owners: &[String],
+    turns: &[(String, Option<String>)],
+) -> super::Result<()> {
+    let Some(roster) = &mut m.participants else {
+        return Ok(());
+    };
+    let voices = Voices {
+        meeting: m.id,
+        segments: &m.segments,
+        turns,
+    };
+    let mut keep = Vec::with_capacity(roster.len());
+    for row in roster.iter() {
+        let remove = row.transcript_only()
+            && is_owner_given(&row.name, owners)
+            && !voices.has_namesake(&row.name, None)
+            && !competing_person(s, roster, owners, &row.name)?;
+        keep.push(!remove);
+    }
+    let mut keep = keep.into_iter();
+    roster.retain(|_| keep.next().unwrap_or(true));
+    Ok(())
+}
+
+fn voice_person_lookup(
+    s: &Meetings,
+    roster: &[super::Participant],
+    owners: &[String],
+    voices: &Voices<'_>,
+    id: &str,
+    name: &str,
+) -> super::Result<arca_brain::PersonLookup> {
+    use arca_brain::PersonLookup;
+    if is_owner_given(name, owners) {
+        if voices.system_only(id)
+            || voices.has_namesake(name, Some(id))
+            || competing_person(s, roster, owners, name)?
+        {
+            return Ok(PersonLookup::Ambiguous);
+        }
+        return Ok(PersonLookup::Known(s.chat.memory.owner.clone()));
     }
     existing_person(s, roster, owners, name)
 }
@@ -562,6 +688,12 @@ fn agrees(
     if notes::anonymous_name(s, roster, proposal)? {
         return Ok(true);
     }
+    if matches!(voice.1, PersonLookup::Known(id) if id == &s.chat.memory.owner)
+        && (super::super::people_identity::exact_assignment(voice.0, proposal)
+            || voice.0 == "Me" && is_owner_given(proposal, owners))
+    {
+        return Ok(true);
+    }
     let proposed = existing_person(s, roster, owners, proposal)?;
     match (voice.1, proposed) {
         (PersonLookup::Known(voice), PersonLookup::Known(proposed)) => {
@@ -579,20 +711,20 @@ pub(super) fn named_person(
     s: &Meetings,
     roster: &[super::Participant],
     owners: &[String],
-    voice: Option<&str>,
-    proposal: Option<&str>,
-    ordinal: Option<usize>,
+    voices: &Voices<'_>,
+    voice: Option<(&str, &str)>,
+    proposal: (Option<&str>, Option<usize>),
 ) -> super::Result<Option<String>> {
     use arca_brain::PersonLookup;
-    let Some(name) = voice.filter(|name| !name.trim().is_empty()) else {
+    let Some((id, name)) = voice.filter(|(_, name)| !name.trim().is_empty()) else {
         return Ok(None);
     };
     if notes::anonymous_name(s, roster, name)? {
         return Ok(None);
     }
-    let person = voice_person_lookup(s, roster, owners, name)?;
+    let person = voice_person_lookup(s, roster, owners, voices, id, name)?;
     if person == PersonLookup::Ambiguous
-        || !agrees(s, roster, owners, (name, &person), proposal, ordinal)?
+        || !agrees(s, roster, owners, (name, &person), proposal.0, proposal.1)?
     {
         return Ok(None);
     }
@@ -605,13 +737,14 @@ pub(super) fn named_person(
 
 pub(super) fn reconcile_voice(
     s: &Meetings,
-    meeting: (super::Uuid, &[super::Participant], &[String]),
+    meeting: (&Voices<'_>, &[super::Participant], &[String]),
     row: &arca_brain::Promise,
     state: (&mut Option<String>, &mut Option<String>),
-    voice: Option<&str>,
+    voice: Option<(&str, &str)>,
     proposal: (Option<&str>, Option<usize>),
 ) -> super::Result<String> {
-    let (meeting, roster, owners) = meeting;
+    let (voices, roster, owners) = meeting;
+    let name = voice.map(|(_, name)| name);
     let (voice_promisor, voice_name) = state;
     let brain = s.brain();
     let current = &row.promisor_id;
@@ -620,7 +753,7 @@ pub(super) fn reconcile_voice(
     }
     let entity = brain.get_entity(current).map_err(notes::brain_error)?;
     let unassigned = entity.kind == EntityKind::Topic && entity.display_name == "Unassigned";
-    if voice.is_none() || (voice_name.is_some() && voice_name.as_deref() == voice) {
+    if voice.is_none() || (voice_name.is_some() && voice_name.as_deref() == name) {
         if unassigned && voice_name.is_none() {
             ask(brain, &row.id, UNCLEAR)?;
         }
@@ -640,17 +773,17 @@ pub(super) fn reconcile_voice(
         return Ok(current.clone());
     }
     let named = if followed {
-        named_person(s, roster, owners, voice, None, None)?
+        named_person(s, roster, owners, voices, voice, (None, None))?
     } else {
-        named_person(s, roster, owners, voice, proposal.0, proposal.1)?
+        named_person(s, roster, owners, voices, voice, proposal)?
     };
     let command = notes::commit(
         &format!("ownership/{}/voice/{}", row.id, super::Uuid::new_v4()),
-        voice.unwrap_or_default(),
+        name.unwrap_or_default(),
     );
     if let Some(person) = named {
         let nobody = (canonical(&row.beneficiary_id)? == canonical(&person)?)
-            .then(|| notes::participants_topic(brain, meeting))
+            .then(|| notes::participants_topic(brain, voices.meeting))
             .transpose()?;
         let same_page = canonical(current)? == canonical(&person)?;
         let stored = if same_page { current.clone() } else { person };
@@ -676,11 +809,11 @@ pub(super) fn reconcile_voice(
         if !same_page || voice_promisor.is_none() {
             *voice_promisor = Some(stored.clone());
         }
-        *voice_name = voice.map(str::to_owned);
+        *voice_name = name.map(str::to_owned);
         return Ok(stored);
     }
     if followed {
-        let clear = voice == Some("");
+        let clear = name == Some("");
         let target = if clear {
             self::unassigned(brain)?
         } else {
@@ -692,7 +825,7 @@ pub(super) fn reconcile_voice(
         if clear {
             *voice_promisor = Some(target.clone());
         }
-        *voice_name = voice.map(str::to_owned);
+        *voice_name = name.map(str::to_owned);
         return Ok(target);
     }
     Ok(current.clone())

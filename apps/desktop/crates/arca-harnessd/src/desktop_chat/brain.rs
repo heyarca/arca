@@ -14,7 +14,7 @@ use arca_brain::{
 };
 use sha2_11::{Digest, Sha256};
 
-const DEVICE: &str = "desktop-memory";
+pub(super) const DEVICE: &str = "desktop-memory";
 const ORIGIN: &str = "desktop";
 const EXTRACTOR: &str = "desktop-chat-extract-v1";
 
@@ -33,6 +33,15 @@ pub(super) fn commit(op: &str, key: &str) -> Commit {
     let id = hash(key);
     Commit::new(DEVICE, format!("{op}:{id}"), id)
 }
+pub(super) fn person_commit(name: &str, email: Option<&str>, location: &str) -> Commit {
+    let key = arca_brain::person_name_key(name);
+    let email = email.unwrap_or_default().to_lowercase();
+    commit(
+        "person",
+        &format!("{key}\u{1f}{}\u{1f}{email}\u{1f}{location}", name.trim()),
+    )
+}
+
 pub(super) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -258,16 +267,11 @@ impl Memory {
             .any(|owner| super::people_identity::full_owner_match(&key, owner));
         // The directory decides whether two observations belong together.
         // Only retrying this observation may replay the page-creation receipt.
-        let identity = format!(
-            "{key}\u{1f}{}\u{1f}{}\u{1f}{}",
-            name.trim(),
-            email.unwrap_or_default().to_lowercase(),
-            observation
-                .map(|o| format!("{}/{}", o.event, o.row))
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
-        );
+        let location = observation
+            .map(|o| format!("{}/{}", o.event, o.row))
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         self.store.resolve_person(
-            &commit("person", &identity),
+            &person_commit(name, email, &location),
             name,
             email,
             (&self.owner, exact_owner),

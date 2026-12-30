@@ -1089,7 +1089,8 @@ pub(super) fn link_participants(s: &Meetings, m: &mut Meeting) -> Result<()> {
     }
     let event = recording_event(s, m)?;
     let owners = super::super::people_identity::owner_names(&s.chat);
-    resolve_participants(s, m, &event.id, &owners)
+    let turns = speakers::ownership_turns(s, m)?;
+    resolve_participants(s, m, &event.id, &owners, &turns)
 }
 
 pub(super) fn refresh_roster(s: &Meetings, m: &mut Meeting) -> Result<()> {
@@ -1112,10 +1113,12 @@ fn resolve_participants(
     m: &mut Meeting,
     event: &str,
     owners: &[String],
+    turns: &[(String, Option<String>)],
 ) -> Result<()> {
     if s.brain().event_is_revoked(event).map_err(brain_error)? {
         return Ok(());
     }
+    ownership::discard_owner_rows(s, m, owners, turns)?;
     let rows: Vec<_> = m
         .participants
         .iter()
@@ -1151,6 +1154,19 @@ fn resolve_participants(
             .id;
         if id != s.chat.memory.owner {
             link(s, m.id, event, &id)?;
+            if !p.transcript_only() {
+                s.brain()
+                    .link_event_entity(
+                        &commit(
+                            &format!("{}/attendee/{row}", m.id),
+                            &format!("{event}/{id}"),
+                        ),
+                        event,
+                        &id,
+                        EventRole::Attendee,
+                    )
+                    .map_err(brain_error)?;
+            }
         }
         // Preserve the original stored id so undo reopens its page again.
         if p.person_id
@@ -1333,7 +1349,13 @@ pub(super) fn persist(s: &Meetings, m: &mut Meeting) -> Result<()> {
     let id = m.id.to_string();
     let owner = &s.chat.memory.owner;
     let owners = super::super::people_identity::owner_names(&s.chat);
-    resolve_participants(s, m, &event.id, &owners)?;
+    let turns = speakers::ownership_turns(s, m)?;
+    resolve_participants(s, m, &event.id, &owners, &turns)?;
+    let voices = ownership::Voices {
+        meeting: m.id,
+        segments: &m.segments,
+        turns: &turns,
+    };
     let participants = m.participants.as_deref().unwrap_or_default();
     let people = saved_role_names(s)?;
     let known = |key: &str| exact_role_name(participants, &people, key);
@@ -1350,7 +1372,6 @@ pub(super) fn persist(s: &Meetings, m: &mut Meeting) -> Result<()> {
                 .id),
         }
     };
-    let voices = speakers::ownership_turns(s, m)?;
     let ordinals = speakers::ordinals(s, m);
     let notes = m.notes.as_mut().ok_or(Failure("missing notes"))?;
     let lines: Vec<_> = m.segments.iter().map(ownership::Line::from).collect();
@@ -1372,14 +1393,16 @@ pub(super) fn persist(s: &Meetings, m: &mut Meeting) -> Result<()> {
             .proposed_owner
             .as_deref()
             .or_else(|| (!anonymous(&p.who)).then_some(p.who.as_str()));
-        let voice = voices.get(p.segment).and_then(|turn| turn.1.as_deref());
-        let assignable_voice = voice.filter(|name| proposal.is_some() && !anonymous(name));
+        let voice = turns
+            .get(p.segment)
+            .and_then(|(id, name)| Some((id.as_str(), name.as_deref()?)));
+        let assignable_voice = voice.filter(|(_, name)| proposal.is_some() && !anonymous(name));
         if let Some(existing) = saved.get(&key) {
             let voice = voice.filter(|_| proposal.is_some() || p.voice_name.is_some());
             p.receipt = Some(existing.id.clone());
             let who = ownership::reconcile_voice(
                 s,
-                (m.id, participants, &owners),
+                (&voices, participants, &owners),
                 existing,
                 (&mut p.voice_promisor, &mut p.voice_name),
                 voice,
@@ -1392,14 +1415,14 @@ pub(super) fn persist(s: &Meetings, m: &mut Meeting) -> Result<()> {
             s,
             participants,
             &owners,
+            &voices,
             assignable_voice,
-            proposal,
-            ordinals.get(p.segment).copied().flatten(),
+            (proposal, ordinals.get(p.segment).copied().flatten()),
         )?;
         let source = m.segments.get(p.segment);
         let (who, ask_reason) = if let Some(person) = voice_person {
             p.voice_promisor = Some(person.clone());
-            p.voice_name = voice.map(str::to_owned);
+            p.voice_name = voice.map(|(_, name)| name.to_owned());
             (person, None)
         } else if anonymous(&p.who) || assignable_voice.is_some() {
             (ownership::unassigned(brain)?, Some(ownership::UNCLEAR))

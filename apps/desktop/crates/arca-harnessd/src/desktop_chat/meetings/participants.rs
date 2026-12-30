@@ -39,6 +39,12 @@ pub(super) struct Participant {
     pub(super) confirmed: bool,
 }
 
+impl Participant {
+    pub(super) fn transcript_only(&self) -> bool {
+        self.source == Source::Transcript && self.email.is_none() && !self.confirmed
+    }
+}
+
 #[derive(Deserialize)]
 pub(super) struct Named {
     pub(super) name: String,
@@ -399,10 +405,14 @@ pub(super) fn row_id(id: Uuid, row: &Participant) -> Uuid {
                 email.to_lowercase(),
                 normalized(&row.name)
             ),
-            None => format!("name:{}", normalized(&row.name)),
+            None => return name_row_id(id, &row.name),
         };
         Uuid::new_v5(&id, identity.as_bytes())
     })
+}
+
+pub(super) fn name_row_id(id: Uuid, name: &str) -> Uuid {
+    Uuid::new_v5(&id, format!("name:{}", normalized(name)).as_bytes())
 }
 
 pub(super) fn project(m: &Meeting) -> Vec<Value> {
