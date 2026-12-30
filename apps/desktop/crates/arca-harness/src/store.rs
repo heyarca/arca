@@ -1192,8 +1192,9 @@ impl Store {
         let mut conn = self.lock_conn();
         let tx = conn.transaction().map_err(db)?;
         // Run eligibility (state and hold) is checked in the SAME transaction as the
-        // claim, so a batch selected before a hold cannot claim after it.
-        let eligible: bool = tx
+        // claim, so a batch selected before a hold cannot claim after it. An intent that
+        // another drainer has delivered since then is gone.
+        let eligible: Option<bool> = tx
             .query_row(
                 "SELECT CASE
                    WHEN o.domain = 'stop' OR o.domain = 'approval-resolution' THEN 1
@@ -1218,8 +1219,9 @@ impl Store {
                 ],
                 |row| row.get(0),
             )
+            .optional()
             .map_err(db)?;
-        if !eligible {
+        if eligible != Some(true) {
             tx.commit().map_err(db)?;
             return Ok(None);
         }
@@ -4238,6 +4240,9 @@ mod outbox_identity_tests {
             )
             .unwrap();
         assert!(store.next_outbox_intents(now).unwrap().is_empty());
+        // Another drainer listed the intent before it was delivered and claims it now.
+        let late = store.claim_outbox_intent(&first_id, now, "2026-11-27T00:00:02Z");
+        assert!(late.unwrap().is_none());
         // A second intent reuses the sequence position but not the identity.
         let message_command = command_id("message", &["unit-user", &run_id.0, "key-2"]);
         let MessageOutcome::Appended(_) = store
