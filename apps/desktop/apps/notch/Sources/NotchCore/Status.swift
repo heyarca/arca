@@ -207,6 +207,16 @@ public func notesCandidate(_ meetings: [MeetingRow], now: Date) -> MeetingRow? {
         .max { $0.createdAt < $1.createdAt }
 }
 
+/// A meeting that ended and whose notes are not ready yet: the newest one still being worked on.
+/// `phase` is the daemon's own (queued, downloading, transcribing, writing, saving). A transcript
+/// that waits for the person (`transcriptReady`) and a failure are not "working".
+public func notesWorking(_ meetings: [MeetingRow], now: Date) -> MeetingRow? {
+    let working: Set<String> = ["queued", "downloading", "transcribing", "writing", "saving"]
+    return meetings
+        .filter { working.contains($0.phase) && (0..<43_200_000).contains(now.timeIntervalSince1970 * 1000 - $0.createdAt) }
+        .max { $0.createdAt < $1.createdAt }
+}
+
 public enum Mood: String, Equatable, Sendable { case idle, thinking, needsYou, celebrate, listening }
 
 public struct RunItem: Equatable, Sendable {
@@ -233,6 +243,8 @@ public struct NotchSnapshot: Equatable, Sendable {
     public var busy = 0
     public var done = 0
     public var capture: Capture?
+    /// A meeting that ended and whose notes are still being written ("회의록 정리 중").
+    public var notesWorking: MeetingRow?
     /// A finished meeting whose notes wait for the approve-to-send click.
     public var notesReady: MeetingRow?
     public var canSendNotes = false
@@ -243,7 +255,7 @@ public struct NotchSnapshot: Equatable, Sendable {
 /// `asking` holds what a running thread's detail said it waits for; it wins over the list's status.
 public let maxWorkers = 5
 
-public func snapshot(threads: [ThreadRow], asking: [String: ThreadStatus] = [:], mainId: String? = nil, capture: Capture?, notes: MeetingRow?, share: ShareState?, now: Date) -> NotchSnapshot {
+public func snapshot(threads: [ThreadRow], asking: [String: ThreadStatus] = [:], mainId: String? = nil, capture: Capture?, notes: MeetingRow?, share: ShareState?, working: MeetingRow? = nil, now: Date) -> NotchSnapshot {
     var out = NotchSnapshot()
     if let mainId, let row = threads.first(where: { $0.id == mainId }) {
         out.main = MainChat(id: row.id, title: row.title, lastLine: row.lastLine, status: asking[row.id] ?? row.threadStatus)
@@ -267,7 +279,8 @@ public func snapshot(threads: [ThreadRow], asking: [String: ThreadStatus] = [:],
         out.notesReady = notes
         out.canSendNotes = share.canSend
     }
-    out.mood = out.needs > 0 ? .needsYou : out.capture != nil ? .listening : out.busy > 0 ? .thinking : out.done > 0 ? .celebrate : .idle
+    out.notesWorking = working
+    out.mood = out.needs > 0 ? .needsYou : out.capture != nil ? .listening : out.busy > 0 || working != nil ? .thinking : out.done > 0 ? .celebrate : .idle
     return out
 }
 

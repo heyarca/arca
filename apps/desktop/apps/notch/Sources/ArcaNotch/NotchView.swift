@@ -1,15 +1,15 @@
 import SwiftUI
 import NotchCore
 
-private let ember = Color(red: 1, green: 0.376, blue: 0)
+let ember = Color(red: 1, green: 0.376, blue: 0)
 /// Text and glyphs on an ember fill: white is only 3:1 there.
-private let onEmber = Color(red: 0.063, green: 0.067, blue: 0.075)
+let onEmber = Color(red: 0.063, green: 0.067, blue: 0.075)
 
 /// Ember as small text: darker on the light surface, where the key color is only 3:1.
-private struct EmberTextKey: EnvironmentKey {
+struct EmberTextKey: EnvironmentKey {
     static let defaultValue = ember
 }
-private extension EnvironmentValues {
+extension EnvironmentValues {
     var emberText: Color {
         get { self[EmberTextKey.self] }
         set { self[EmberTextKey.self] = newValue }
@@ -35,6 +35,11 @@ private struct NotchShape: Shape {
         path.closeSubpath()
         return path
     }
+}
+
+struct OfferHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 private struct PanelHeight: PreferenceKey {
@@ -64,14 +69,22 @@ struct NotchView: View {
                     .shadow(color: .black.opacity(model.geometry.hasNotch ? 0 : 0.18), radius: 6, y: 2)
                 VStack(spacing: 0) {
                     band
-                    if model.dropping {
+                    switch model.surface {
+                    case .drop:
                         dropWell.transition(.opacity)
-                    } else if let app = model.meetingPrompt, !model.expanded {
-                        meetingPrompt(app).transition(.opacity.animation(.easeOut(duration: 0.18).delay(reduceMotion ? 0 : 0.06)))
-                    } else if model.expanded {
+                    case .prompt:
+                        if let app = model.meetingPrompt {
+                            meetingPrompt(app).transition(.opacity.animation(.easeOut(duration: 0.18).delay(reduceMotion ? 0 : 0.06)))
+                        }
+                    case .hold, .offer:
+                        OfferView(model: model, ink: ink, dim: dim)
+                            .transition(.opacity.animation(.easeOut(duration: 0.18).delay(reduceMotion ? 0 : 0.06)))
+                    case .panel:
                         panel
                             .background(GeometryReader { Color.clear.preference(key: PanelHeight.self, value: $0.size.height) })
                             .transition(.opacity.animation(.easeOut(duration: 0.18).delay(reduceMotion ? 0 : 0.06)))
+                    case .band:
+                        EmptyView()
                     }
                 }
             }
@@ -83,6 +96,9 @@ struct NotchView: View {
         .environment(\.emberText, emberText)
         .onPreferenceChange(PanelHeight.self) { height in
             if height > 0, abs(height - model.panelHeight) > 0.5 { model.panelHeight = height }
+        }
+        .onPreferenceChange(OfferHeight.self) { height in
+            if height > 0, abs(height - model.offerHeight) > 0.5 { model.offerHeight = height }
         }
         .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(duration: 0.34, bounce: 0.22), value: size)
         .animation(reduceMotion ? .easeOut(duration: 0.12) : .spring(duration: 0.34, bounce: 0.22), value: model.expanded)
@@ -149,6 +165,12 @@ struct NotchView: View {
                 .foregroundStyle(ember)
                 .padding(.leading, model.geometry.hasNotch ? 8 : 0)
                 .accessibilityLabel(model.copy.approveToSend)
+        } else if snap.notesWorking != nil {
+            // Quiet: the meeting ended and its notes are being written.
+            ZStack { WorkingDots(color: ink) }
+                .padding(.leading, model.geometry.hasNotch ? 8 : 0)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(model.copy.notesWorking)
         } else if snap.busy > 0 {
             WorkingDots(color: ink).padding(.leading, model.geometry.hasNotch ? 8 : 0)
         } else if snap.done > 0 {
@@ -178,8 +200,13 @@ struct NotchView: View {
                     }
                 }
             }
-            if !model.todos.isEmpty || snap.notesReady != nil {
+            if !model.todos.isEmpty || snap.notesReady != nil || snap.notesWorking != nil {
                 section(copy.todos) {
+                    if let work = snap.notesWorking {
+                        Row(title: copy.notesWorking, detail: copy.workingPhase(work.phase), dot: ink.opacity(0.7), ink: ink, dim: dim) {
+                            model.send(.openMeeting(work.id))
+                        }
+                    }
                     if let notes = snap.notesReady {
                         Row(title: notes.title?.isEmpty == false ? notes.title! : copy.untitledMeeting,
                             detail: snap.canSendNotes ? copy.approveToSend : copy.notesReady, dot: ember, accent: true, ink: ink, dim: dim) {
@@ -502,7 +529,7 @@ private struct MessageField: View {
 }
 
 /// A small rounded button at the top of the panel.
-private struct Pill<Content: View>: View {
+struct Pill<Content: View>: View {
     let ink: Color
     let active: Bool
     let label: String
@@ -527,7 +554,7 @@ private struct Pill<Content: View>: View {
 }
 
 /// Three dots that step while a run works: two frames a second, not a display-rate animation.
-private struct WorkingDots: View {
+struct WorkingDots: View {
     let color: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -544,7 +571,7 @@ private struct WorkingDots: View {
     }
 }
 
-private struct PressStyle: ButtonStyle {
+struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.9 : 1)

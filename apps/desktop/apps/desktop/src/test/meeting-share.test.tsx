@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import legacy from "../../../../fixtures/meeting-share/legacy.json";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { LocalMeeting, MeetingSharing, ShareState, SharedNotes } from "../data/localMeetings";
 import { MeetingShareCard, SharePreferences } from "../screens/MeetingShare";
 import { catalogs } from "../strings/catalog";
@@ -373,4 +375,348 @@ it("picks the default Slack channel and can clear it again", async () => {
   pickOption(labels.meetingShareSlackDefault, labels.meetingShareSlackNone);
   await vi.waitFor(() => expect(prefs.setSettings).toHaveBeenLastCalledWith({ ...settings, slackChannel: null }));
   await vi.waitFor(() => expect(selectTrigger(labels.meetingShareSlackDefault).textContent).toBe(labels.meetingShareSlackNone));
+});
+
+const promise = (who: string, what: string, due: string | null) =>
+  ({ who, what, beneficiary: null, due, dueSegment: null, segment: 0, receipt: null });
+const withNotes = (notes: Record<string, unknown>) => notes as unknown as NonNullable<LocalMeeting["notes"]>;
+const sendButton = () => screen.getByRole<HTMLButtonElement>("button", { name: labels.meetingShareApprove });
+const pdf = { make: () => Promise.resolve({ base64: btoa("%PDF-1.4 test"), pages: 1, bytes: 13 }) };
+
+it("the card shows the one text the daemon built, so it and the popup send the same words", async () => {
+  const text = "One sentence.\n\n## Promises\n- Mina · Send report · 2026-12-04 15:00\n\n## Pricing\n- Keep the free plan";
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue(sentNotes);
+  render(<MeetingShareCard api={api({ ...fresh, text } as ShareState, approve)} meeting={meeting} />);
+  const summary = await screen.findByLabelText<HTMLTextAreaElement>(labels.meetingShareSummary);
+  expect(summary.value).toBe(text);
+  await act(async () => { fireEvent.click(sendButton()); });
+  expect(approve).toHaveBeenCalledWith(meeting.id, expect.objectContaining({ summary: text }));
+});
+
+const sentNotes = { approvedAt: 1, subject: "Juniper review", summary: "x", slack: null, emails: [delivery("owner@example.com", { sentAt: 5 })] };
+
+it("falls back to the whole notes, uncut, when the daemon sent no text, and the person can edit before sending", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue(sentNotes);
+  const notes = withNotes({
+    title: "Review", tldr: "One sentence.", decisions: [], promises: [promise("Mina", "Send report", "2026-12-04 15:00")],
+    topics: [{ title: "Pricing", body: "- Keep the free plan" }, { title: "Hiring", body: "  Two roles open.  " }],
+  });
+  render(<MeetingShareCard api={api({ ...fresh, text: null } as ShareState, approve)} meeting={{ ...meeting, notes } as LocalMeeting} />);
+  const summary = await screen.findByLabelText<HTMLTextAreaElement>(labels.meetingShareSummary);
+  expect(summary.value).toBe(
+    "One sentence.\n\n## Promises\n- Mina · Send report · 2026-12-04 15:00\n\n## Pricing\n- Keep the free plan\n\n## Hiring\nTwo roles open.");
+  fireEvent.change(summary, { target: { value: "Edited by hand" } });
+  await act(async () => { fireEvent.click(await screen.findByRole("button", { name: labels.meetingShareApprove })); });
+  expect(approve).toHaveBeenCalledWith(meeting.id, expect.objectContaining({ summary: "Edited by hand" }));
+});
+
+beforeEach(() => { URL.createObjectURL = vi.fn(() => "blob:arca/pdf"); URL.revokeObjectURL = vi.fn(); });
+
+it("once the text is edited the PDF of the original notes is unticked and says so, and can be ticked again", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue(sentNotes);
+  render(<MeetingShareCard api={api({ ...fresh, text: "Original text." } as ShareState, approve)} meeting={meeting} pdf={pdf} />);
+  const summary = await screen.findByLabelText<HTMLTextAreaElement>(labels.meetingShareSummary);
+  const attach = await screen.findByRole<HTMLInputElement>("checkbox", { name: /original notes/i });
+  expect(attach.checked).toBe(true);
+  fireEvent.change(summary, { target: { value: "Edited text." } });
+  expect(attach.checked).toBe(false);
+  expect(screen.getByText(/not attached/i)).toBeTruthy();
+  // Ticked again on purpose, then sent: the PDF goes.
+  fireEvent.click(attach);
+  expect(attach.checked).toBe(true);
+  await vi.waitFor(() => expect(sendButton().disabled).toBe(false));
+  await act(async () => { fireEvent.click(sendButton()); });
+  expect(approve.mock.calls[0]?.[1].attachment).toMatchObject({ name: expect.stringContaining(".pdf") });
+});
+
+it("sends the edited text without the PDF of the original notes", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue(sentNotes);
+  render(<MeetingShareCard api={api({ ...fresh, text: "Original text." } as ShareState, approve)} meeting={meeting} pdf={pdf} />);
+  const summary = await screen.findByLabelText<HTMLTextAreaElement>(labels.meetingShareSummary);
+  await screen.findByRole("checkbox", { name: /original notes/i });
+  fireEvent.change(summary, { target: { value: "Edited text." } });
+  await vi.waitFor(() => expect(sendButton().disabled).toBe(false));
+  await act(async () => { fireEvent.click(sendButton()); });
+  expect(approve.mock.calls[0]?.[1]).toMatchObject({ summary: "Edited text." });
+  expect(approve.mock.calls[0]?.[1].attachment).toBeUndefined();
+});
+
+const failedRecord = {
+  ...sentNotes, summary: "Edited, no private pricing.", withAttachment: false,
+  accounts: ["gmail-A", null] as [string, null], emails: [delivery("owner@example.com", { error: "refused" })],
+};
+
+it("keeps a reopened text-only send text-only after PDF generation", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue(sentNotes);
+  render(<MeetingShareCard api={api({ ...fresh, shared: failedRecord }, approve)} meeting={meeting} pdf={pdf} />);
+  const retry = await screen.findByRole("button", { name: labels.meetingShareRetry });
+  await act(async () => { fireEvent.click(retry); });
+  expect(approve.mock.calls[0]?.[1].attachment).toBeUndefined();
+  expect(screen.getByText("No PDF attached")).toBeTruthy();
+});
+
+it("requires a fresh choice before retrying a previously attached PDF", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue(sentNotes);
+  const shared = { ...failedRecord, withAttachment: true, attachment: { name: "old.pdf", bytes: 13, notesVersion: "v1" } };
+  render(<MeetingShareCard api={api({ ...fresh, shared }, approve)} meeting={meeting} pdf={pdf} />);
+  const retry = await screen.findByRole("button", { name: labels.meetingShareRetry });
+  expect(screen.getByText(/old.pdf/)).toBeTruthy();
+  expect(screen.getByRole<HTMLInputElement>("checkbox", { name: /original notes/i }).checked).toBe(false);
+  await act(async () => { fireEvent.click(retry); });
+  expect(approve.mock.calls[0]?.[1].attachment).toBeUndefined();
+});
+
+it("warns about topics present only in the PDF before approval", async () => {
+  const state = { ...fresh, text: "Shortened", leftOut: 2 };
+  render(<MeetingShareCard api={api(state)} meeting={meeting} pdf={pdf} />);
+  await screen.findByLabelText(labels.meetingShareSummary);
+  expect(screen.getByText(/PDF includes 2 topics omitted/i)).toBeTruthy();
+  expect(screen.getByRole<HTMLInputElement>("checkbox").checked).toBe(false);
+});
+
+it("passes the displayed connections and notes version with the approval", async () => {
+  const state = { ...fresh, accounts: ["gmail-A", null] as [string, null], notesVersion: "v1" };
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue(sentNotes);
+  render(<MeetingShareCard api={api(state, approve)} meeting={meeting} />);
+  await screen.findByLabelText(labels.meetingShareSummary);
+  await act(async () => { fireEvent.click(sendButton()); });
+  expect(approve.mock.calls[0]?.[1]).toMatchObject({ accounts: state.accounts, notesVersion: "v1" });
+});
+
+it("blocks retry when the connection changed after approval", async () => {
+  const state = { ...fresh, accounts: ["gmail-B", null] as [string, null], shared: failedRecord };
+  render(<MeetingShareCard api={api(state)} meeting={meeting} />);
+  await screen.findByText(/refused/);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: labels.meetingShareRetry }).disabled).toBe(true);
+  expect(screen.getByRole("alert").textContent).toMatch(/account/i);
+});
+
+it.each(["loading", "failed", "unnamed"])("excludes the saved Slack channel while %s", async (status) => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue(sentNotes);
+  const sharing = api({ ...fresh, slack: true, slackChannel: "C0TEAM" }, approve);
+  sharing.slack = status === "loading" ? () => new Promise(() => {}) : status === "failed" ? async () => { throw Error(); }
+    : async () => ({ connected: true, me: null, channels: [{ id: "C0TEAM", name: "" }] });
+  render(<MeetingShareCard api={sharing} meeting={meeting} />);
+  await screen.findByLabelText(labels.meetingShareSummary);
+  await act(async () => { fireEvent.click(sendButton()); });
+  expect(approve.mock.calls[0]?.[1].slackChannel).toBeNull();
+});
+
+it("does not add a different mailbox to a rejected approval or reselect an unchecked PDF", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockRejectedValue(Error("changed"));
+  const first = { ...fresh, accounts: ["gmail-A", null] as [string, null] };
+  const sharing = api(first, approve);
+  sharing.state = vi.fn().mockResolvedValueOnce(first).mockResolvedValue({ ...first, accounts: ["gmail-B", null], recipients: ["other@example.com"] });
+  render(<MeetingShareCard api={sharing} meeting={meeting} pdf={pdf} />);
+  const attach = await screen.findByRole<HTMLInputElement>("checkbox");
+  fireEvent.click(attach);
+  await vi.waitFor(() => expect(sendButton().disabled).toBe(false));
+  await act(async () => { fireEvent.click(sendButton()); });
+  expect(screen.queryByText("other@example.com")).toBeNull();
+  expect(attach.checked).toBe(false);
+  expect(sendButton().disabled).toBe(true);
+  expect(screen.getByText(/connected account changed/i)).toBeTruthy();
+});
+
+it("shows the saved message above retry and the PDF version change before reattaching", async () => {
+  const shared = { ...failedRecord, withAttachment: true, attachment: { name: "old.pdf", bytes: 13, notesVersion: "v1" } };
+  render(<MeetingShareCard api={api({ ...fresh, shared, notesVersion: "v2" })} meeting={meeting} pdf={{ ...pdf, notesVersion: "v2" }} />);
+  await screen.findByRole("button", { name: labels.meetingShareRetry });
+  expect(screen.getByText(failedRecord.summary)).toBeTruthy();
+  expect(screen.getByText(/PDF is from a different version/i)).toBeTruthy();
+  expect(screen.getByRole<HTMLInputElement>("checkbox").checked).toBe(false);
+});
+
+it("reports mixed PDF choices per recipient without claiming the whole send had no PDF", async () => {
+  const shared = { ...failedRecord, emails: [
+    delivery("first@example.com", { sentAt: 5, attachment: { name: "original.pdf", bytes: 10, notesVersion: "v1" } }),
+    delivery("second@example.com", { sentAt: 6, attachment: null }),
+  ] };
+  render(<MeetingShareCard api={api({ ...fresh, shared })} meeting={meeting} />);
+  expect(await screen.findByText("original.pdf")).toBeTruthy();
+  expect(screen.getAllByText("No PDF attached")).toHaveLength(1);
+  expect(screen.getByText("No PDF attached").closest("li")?.textContent).toContain("second@example.com");
+});
+
+it("does not describe a legacy PDF approval with missing file metadata as text only", async () => {
+  const shared = { ...failedRecord, withAttachment: true };
+  render(<MeetingShareCard api={api({ ...fresh, shared })} meeting={meeting} />);
+  await screen.findByRole("button", { name: labels.meetingShareRetry });
+  expect(screen.queryByText("No PDF attached")).toBeNull();
+  expect(screen.getByText(/PDF was selected/i)).toBeTruthy();
+});
+
+const prior = { ...fresh, notesVersion: "v1", accounts: ["gmail-current", null] as [string, null],
+  gmailAddress: "current@example.org", shared: legacy.shared };
+
+it("requires explicit approval for earlier records and excludes delivered addresses", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue(sentNotes);
+  render(<MeetingShareCard api={api(prior, approve)} meeting={meeting} />);
+  const retry = await screen.findByRole<HTMLButtonElement>("button", { name: labels.meetingShareRetry });
+  expect(screen.queryByText(/account changed/i)).toBeNull();
+  expect(screen.getByText(/current@example.org/)).toBeTruthy();
+  expect(retry.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("checkbox", { name: /approve/i }));
+  expect(approve).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(retry); });
+  expect(approve).toHaveBeenCalledWith(meeting.id, expect.objectContaining({
+    recipients: ["retry@example.org", "waiting@example.org"], accounts: prior.accounts,
+    reapproveLegacy: true, summary: prior.shared.summary,
+  }));
+});
+
+it("does not infer a missing PDF from the legacy delivery fields", async () => {
+  const shared = { ...legacy.shared, withAttachment: false, emails: [{ ...legacy.shared.emails[0]!, attachment: null }] };
+  render(<MeetingShareCard api={api({ ...prior, shared })} meeting={meeting} />);
+  await screen.findByText("sent@example.org");
+  expect(screen.queryByText("No PDF attached")).toBeNull();
+  expect(screen.getByText(/old-plan.pdf/)).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("keeps an unverified legacy DM out of the default picker and the request", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue(sentNotes);
+  const sharing = api({ ...fresh, slack: true, slackChannel: legacy.settings.slackChannel }, approve);
+  sharing.settings = vi.fn().mockResolvedValue(legacy.settings);
+  sharing.slack = vi.fn().mockResolvedValue({ connected: true, me: null, channels: [] });
+  render(<><SharePreferences api={sharing} /><MeetingShareCard api={sharing} meeting={meeting} /></>);
+  await screen.findByLabelText(labels.meetingShareSummary);
+  expect(screen.queryByText(legacy.settings.slackChannel)).toBeNull();
+  expect(sharing.setSettings).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(sendButton()); });
+  expect(approve.mock.calls[0]?.[1].slackChannel).toBeNull();
+});
+
+it("refreshes an old meeting's corrected due date in place before approval", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue(sentNotes);
+  const old = { ...meeting, notes: { ...meeting.notes!, ...legacy.notes } };
+  const sharing = api(fresh, approve);
+  const text = (due: string) => "## Promises\n- Mina · Review plan · " + due;
+  sharing.state = vi.fn().mockResolvedValueOnce({ ...fresh, notesVersion: "v1", text: text("2027-01-02") })
+    .mockResolvedValue({ ...fresh, notesVersion: "v2", text: text("2027-01-09") });
+  const view = render(<MeetingShareCard api={sharing} meeting={old} pdf={{ ...pdf, notesVersion: "v1" }} />);
+  const body = await screen.findByLabelText<HTMLTextAreaElement>(labels.meetingShareSummary);
+  expect(body.value).toBe(text("2027-01-02"));
+  const next = { ...old, notes: { ...old.notes, promises: old.notes.promises.map((p) => ({ ...p, due: "2027-01-09" })) } };
+  view.rerender(<MeetingShareCard api={sharing} meeting={next} pdf={{ ...pdf, notesVersion: "v2" }} />);
+  expect(sendButton().disabled).toBe(true);
+  await vi.waitFor(() => expect(body.value).toBe(text("2027-01-09")));
+  expect(screen.getByRole("alert").textContent).toMatch(/notes changed/i);
+  await vi.waitFor(() => expect(sendButton().disabled).toBe(false));
+  await act(async () => { fireEvent.click(sendButton()); });
+  expect(approve.mock.calls[0]?.[1]).toMatchObject({ summary: text("2027-01-09"), notesVersion: "v2" });
+});
+
+it("keeps the older email PDF unknown after only the legacy Slack post was retried", async () => {
+  const shared = { ...legacy.shared, accounts: ["gmail-current", "slack-current"] as [string, string],
+    attachment: undefined, withAttachment: false, emails: [legacy.shared.emails[0]!],
+    slack: delivery("C0TEAM", { sentAt: 50 }) };
+  render(<MeetingShareCard api={api({ ...prior, accounts: shared.accounts, shared })} meeting={meeting} />);
+  await screen.findByText("sent@example.org");
+  expect(screen.queryByText("No PDF attached")).toBeNull();
+});
+
+it("leaves long approved messages in the meeting document's scroll area", () => {
+  const style = readFileSync("src/styles/meeting-share.css", "utf8");
+  const rule = style.match(/\.meeting-share-message p\s*\{([^}]*)\}/)?.[1];
+  expect(rule).toContain("pre-wrap");
+  expect(rule).not.toMatch(/max-height|overflow(?:-y)?:\s*(auto|scroll)/);
+});
+
+it.each([
+  [undefined, undefined, null], ["", "", null], ["slack", "other", null], ["slack", "slack", "C0TEAM"],
+] as const)("checks both Slack account IDs (%s, %s) before including the channel", async (account, target, expected) => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue(sentNotes);
+  const sharing = api({ ...fresh, slack: true, slackChannel: "C0TEAM", accounts: account === undefined ? undefined : ["gmail", account] }, approve);
+  const result = { connected: true, account: target, me: null, channels: [{ id: "C0TEAM", name: "team" }] };
+  let finish!: (value: typeof result) => void;
+  const lookup = new Promise<typeof result>((resolve) => { finish = resolve; });
+  sharing.slack = vi.fn().mockReturnValue(lookup);
+  render(<MeetingShareCard api={sharing} meeting={meeting} />);
+  await screen.findByLabelText(labels.meetingShareSummary);
+  await vi.waitFor(() => expect(sharing.slack).toHaveBeenCalled());
+  await act(async () => { finish(result); });
+  if (expected) expect(selectTrigger(labels.meetingShareSlack).textContent).toBe("#team");
+  else expect(screen.queryByText("#team")).toBeNull();
+  await act(async () => { fireEvent.click(sendButton()); });
+  expect(approve.mock.calls[0]?.[1].slackChannel).toBe(expected);
+});
+
+it("keeps the previous PDF separate from a text-only retry", async () => {
+  const shared = { ...failedRecord, legacyAttachment: legacy.shared.attachment,
+    emails: [legacy.shared.emails[0]!, delivery("retry@example.org", { sentAt: 6, attachment: null })] };
+  render(<MeetingShareCard api={api({ ...fresh, shared })} meeting={meeting} />);
+  await screen.findByText(/sent@example.org/);
+  expect(screen.getByText(/PDF on record · old-plan.pdf/)).toBeTruthy();
+  expect(screen.getByText("No PDF attached").closest("li")?.textContent).toContain("retry@example.org");
+});
+
+it.each(["Juniper", null])("names the available accounts for a legacy approval (workspace %s)", async (slackTeam) => {
+  const state = { ...prior, accounts: ["gmail-id", "slack-id"] as [string, string], gmailAddress: null,
+    slack: true, slackTeam, shared: { ...legacy.shared, slack: delivery("C0TEAM", { error: "refused" }) } };
+  const sharing = api(state);
+  sharing.slack = vi.fn().mockResolvedValue({ connected: true, account: "slack-id", me: null, channels: [{ id: "C0TEAM", name: "team" }] });
+  render(<MeetingShareCard api={sharing} meeting={meeting} />);
+  await screen.findByRole("checkbox", { name: /approve/i });
+  expect(screen.queryByText(/gmail-id|slack-id/)).toBeNull();
+  expect(screen.getByText(/connected Gmail account/i)).toBeTruthy();
+  expect(screen.getByText(new RegExp(slackTeam ?? "connected Slack account", "i"))).toBeTruthy();
+});
+
+it.each(["gmailAddress", "slackTeam"])("blocks legacy approval until a missing %s is reloaded", async (field) => {
+  const identified = { ...prior, accounts: ["gmail-id", "slack-id"] as [string, string],
+    slack: true, slackTeam: "Juniper", shared: { ...legacy.shared, slack: delivery("C0TEAM", { error: "refused" }) } };
+  const sharing = api(identified);
+  sharing.state = vi.fn().mockResolvedValueOnce({ ...identified, [field]: " " }).mockResolvedValue(identified);
+  sharing.slack = vi.fn().mockResolvedValue({ connected: true, account: "slack-id", channels: [{ id: "C0TEAM", name: "team" }] });
+  render(<MeetingShareCard api={sharing} meeting={meeting} />);
+  const checkbox = await screen.findByRole<HTMLInputElement>("checkbox", { name: /approve/i });
+  expect(checkbox.disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: labels.meetingShareRetry }).disabled).toBe(true);
+  expect(screen.getByText(/verify the sending account/i).getAttribute("role")).toBe("alert");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /reload/i })); });
+  expect(checkbox.disabled).toBe(false);
+  expect(checkbox.checked).toBe(false);
+  expect(sharing.approve).not.toHaveBeenCalled();
+});
+
+it("keeps warning about changed notes when the re-read after an edit fails", async () => {
+  const sharing = api(fresh);
+  sharing.state = vi.fn().mockResolvedValueOnce({ ...fresh, notesVersion: "v1", text: "old" }).mockRejectedValue(Error("offline"));
+  const card = (version: string) => <MeetingShareCard api={sharing} meeting={meeting} notesVersion={version} />;
+  const view = render(card("v1"));
+  await screen.findByDisplayValue("old");
+  await act(async () => { view.rerender(card("v2")); });
+  expect(sendButton().disabled).toBe(true);
+  expect(screen.getByRole("alert").textContent).toMatch(/notes changed/i);
+});
+
+it("explains a stale approval when the re-read supplies a new version", async () => {
+  const sharing = api(fresh, vi.fn().mockRejectedValue(Error("conflict")));
+  sharing.state = vi.fn().mockResolvedValueOnce({ ...fresh, notesVersion: "v1", text: "old" })
+    .mockResolvedValue({ ...fresh, notesVersion: "v2", text: "new" });
+  render(<MeetingShareCard api={sharing} meeting={meeting} />);
+  await screen.findByDisplayValue("old");
+  await act(async () => { fireEvent.click(sendButton()); });
+  expect(screen.getByDisplayValue("new")).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toMatch(/notes changed/i);
+  expect(screen.queryByText(labels.meetingShareError)).toBeNull();
+});
+
+it("retains the approval marker only for the same legacy receipt during a refresh", async () => {
+  const sending = { ...sentNotes, emails: [delivery("owner@example.com")] };
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue(sending);
+  const sharing = api(fresh, approve);
+  sharing.state = vi.fn().mockResolvedValueOnce(fresh)
+    .mockResolvedValueOnce({ ...fresh, shared: sentNotes })
+    .mockResolvedValue({ ...fresh, shared: { ...sentNotes, approvedAt: 2 } });
+  const view = render(<MeetingShareCard api={sharing} meeting={meeting} />);
+  await screen.findByLabelText(labels.meetingShareSummary);
+  await act(async () => { fireEvent.click(sendButton()); });
+  expect(screen.getByText("No PDF attached")).toBeTruthy();
+  await act(async () => { view.rerender(<MeetingShareCard api={sharing} meeting={meeting} notesVersion="v1" />); });
+  expect(screen.getByText(/^Sent to 1/)).toBeTruthy();
+  expect(screen.getByText("No PDF attached")).toBeTruthy();
+  await act(async () => { view.rerender(<MeetingShareCard api={sharing} meeting={meeting} notesVersion="v2" />); });
+  expect(screen.queryByText("No PDF attached")).toBeNull();
 });

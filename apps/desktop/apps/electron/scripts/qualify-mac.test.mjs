@@ -164,3 +164,16 @@ test("fails a release with same-size Nemotron weight corruption and intact pins"
   assert.equal(result.pass, false);
   assert.equal(result.checks["nemotron-resources"].reason, `Nemotron checksum mismatch: ${weights}`);
 });
+
+test("the notch release scan rejects an early proof hook and unreadable input", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "notch-scan-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const binary = join(root, "notch");
+  const check = () => execFileSync("bash", [join(import.meta.dirname, "check-notch-release.sh"), binary], { stdio: "pipe" });
+  assert.throws(check);
+  const padding = "ordinary strings\n".repeat(100000);
+  await writeFile(binary, padding);
+  check();
+  await writeFile(binary, "ARCA_NOTCH_PROOF\n" + padding);
+  assert.throws(check);
+});

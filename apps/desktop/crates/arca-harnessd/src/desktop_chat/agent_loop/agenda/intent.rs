@@ -3,7 +3,7 @@ use jiff::{ToSpan, Zoned};
 use serde::Deserialize;
 
 /// Anchored questions only. A quoted request, free-form text or an unsupported date must not read.
-pub fn day(text: &str, weekday: i64) -> Option<i64> {
+fn shortcut(text: &str) -> bool {
     use std::sync::LazyLock;
     static QUESTION: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(concat!(
@@ -15,10 +15,18 @@ pub fn day(text: &str, weekday: i64) -> Option<i64> {
         r"|(?:오늘|내일|모레|금요일에?)[ ]?[나저][ ]?(?:시간[ ]?돼|한가해)(?:요)?)[?？]$"
     )).unwrap()
     });
-    let text = text.trim().to_lowercase();
-    if !QUESTION.is_match(&text) {
+    QUESTION.is_match(text.trim())
+}
+
+pub fn possible(text: &str) -> bool {
+    shortcut(text) || candidate(text.trim())
+}
+
+pub fn day(text: &str, weekday: i64) -> Option<i64> {
+    if !shortcut(text) {
         return None;
     }
+    let text = text.trim().to_lowercase();
     Some(
         if text.contains("모레") || text.contains("day after tomorrow") {
             2
@@ -293,12 +301,12 @@ pub enum Plan {
 }
 
 pub fn plan(text: &str, today: &Zoned) -> Plan {
+    if !possible(text) {
+        return Plan::Skip;
+    }
     let weekday = today.weekday().to_monday_one_offset() as i64;
     if let Some(d) = day(text, weekday) {
         return Plan::Read(d, d);
-    }
-    if !candidate(text.trim()) {
-        return Plan::Skip;
     }
     Plan::Ask(format!(
         "{}\nToday {} ({:?}), zone {}. Message: {}",

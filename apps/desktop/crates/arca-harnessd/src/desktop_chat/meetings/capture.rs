@@ -377,6 +377,8 @@ async fn save(
         choice.date = day;
     }
     s.enqueue(id, choice, stopped_at, window, approval, capture)?;
+    // The first announce came before the row existed; this one lets the notch show "writing up" now.
+    announce();
     Ok(Json(json!(id)))
 }
 
@@ -968,12 +970,20 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, routes).await });
         let mut caller = tokio::net::TcpStream::connect(address).await.unwrap();
-        let request = "POST /v3/meetings/capture/start HTTP/1.1
-host: localhost
-content-type: application/json
-content-length: 2
-
-{}";
+        let request = concat!(
+            "POST /v3/meetings/capture/start HTTP/1.1\r\n",
+            "host: localhost\r\n",
+            "content-type: application/json\r\n",
+            "content-length: 2\r\n\r\n",
+            "{}",
+        );
+        assert!(request.ends_with("\r\n\r\n{}"));
+        assert!(
+            request
+                .lines()
+                .take(4)
+                .all(|line| request.contains(&format!("{line}\r\n")))
+        );
         tokio::io::AsyncWriteExt::write_all(&mut caller, request.as_bytes())
             .await
             .unwrap();
