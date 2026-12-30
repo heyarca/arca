@@ -195,11 +195,15 @@ impl BrainStore {
                 .prepare(&format!(
                     "SELECT {EVENT_COLUMNS} FROM events WHERE id IN (
                        SELECT event_id FROM event_entities WHERE entity_id IN {MEMBERS}
-                       UNION SELECT ce.event_id FROM claim_evidence ce
+                       UNION SELECT coalesce(json_extract(proof.source_ref, '$.recordingEventId'), ce.event_id)
+                         FROM claim_evidence ce
                          JOIN claims c ON c.id = ce.claim_id
+                         JOIN events proof ON proof.id = ce.event_id
                          WHERE (c.subject_id IN {MEMBERS} OR c.object_entity_id IN {MEMBERS}) AND ce.polarity = 'supports'
+                           AND NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id = ce.event_id)
                        UNION SELECT source_event_id FROM promises
                          WHERE promisor_id IN {MEMBERS} OR beneficiary_id IN {MEMBERS})
+                       AND json_extract(source_ref, '$.recordingEventId') IS NULL
                        AND NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id = events.id)
                      ORDER BY occurred_at DESC, id LIMIT ?2"
                 ))?
@@ -224,7 +228,17 @@ impl BrainStore {
             };
             Ok(ActivityLinks {
                 entities: links("SELECT DISTINCT event_id,entity_id FROM page_events WHERE event_id IN (SELECT value FROM json_each(?1))")?,
-                claims: links("SELECT event_id,claim_id FROM claim_evidence WHERE event_id IN (SELECT value FROM json_each(?1))")?,
+                // Note revisions are evidence for the parent recording's activity. CROSS JOIN keeps
+                // this order: from the few requested events, never through every recording.
+                claims: links("SELECT event_id,claim_id FROM claim_evidence WHERE event_id IN (SELECT value FROM json_each(?1))
+                    UNION ALL
+                    SELECT parent.id, ce.claim_id FROM json_each(?1) requested
+                    CROSS JOIN events parent ON parent.id = requested.value
+                    CROSS JOIN events proof ON proof.thread_key = parent.thread_key AND proof.channel = 'recording'
+                      AND proof.segment_key = 'note-decisions'
+                      AND json_extract(proof.source_ref, '$.recordingEventId') = parent.id
+                    CROSS JOIN claim_evidence ce ON ce.event_id = proof.id
+                    WHERE NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id = proof.id)")?,
             })
         })
     }
@@ -270,6 +284,7 @@ impl BrainStore {
         self.with_tx(|tx, _| {
             let mut stmt = tx.prepare(&format!(
                 "SELECT {EVENT_COLUMNS} FROM events WHERE occurred_at < ?1 AND channel <> 'legacy'
+                 AND segment_key <> 'note-decisions'
                  AND NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id=events.id)
                  ORDER BY occurred_at DESC, id"
             ))?;
@@ -328,6 +343,16 @@ impl BrainStore {
     /// Visible current claims whose stored value contains `query`. A
     /// substring scan, so one and two character Korean names match too.
     pub fn search_claims(&self, query: &str) -> Result<Vec<Claim>, BrainError> {
+        self.search_claims_only(query, &[])
+    }
+
+    /// [`search_claims`](Self::search_claims) of these predicates only, before the limit.
+    pub fn search_claims_only(
+        &self,
+        query: &str,
+        predicates: &[crate::ClaimPredicate],
+    ) -> Result<Vec<Claim>, BrainError> {
+        let kinds = crate::search::predicate_filter(predicates);
         let query = query.trim();
         if query.is_empty() {
             return Ok(Vec::new());
@@ -343,7 +368,7 @@ impl BrainStore {
             let rows = tx
                 .prepare(&format!(
                     "SELECT {CLAIM_COLUMNS} FROM visible_claims AS claims
-                     WHERE value_json LIKE ?1 ESCAPE '\\'
+                     WHERE value_json LIKE ?1 ESCAPE '\\' AND {kinds}
                      ORDER BY valid_from DESC, id LIMIT ?2"
                 ))?
                 .query_map(params![pattern, crate::SEARCH_LIMIT as i64], claim_from_row)?
