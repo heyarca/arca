@@ -137,6 +137,157 @@ async fn renderer_reload_reads_the_stored_message_after_the_classifier_finishes(
 }
 
 #[tokio::test]
+async fn local_stop_succeeds_even_if_the_snapshot_fails_or_stalls() {
+    for snapshot in ["fail", "release-snapshot"] {
+        let (f, main, _, first) = waiting().await;
+        f.set("snapshot", json!(snapshot));
+        let result = tokio::time::timeout(
+            Duration::from_millis(2500),
+            turns::stop(State(f.s.clone()), Path(main)),
+        )
+        .await;
+        f.touch("release-snapshot");
+        f.touch("release");
+        assert!(f.dir.path().join("entered-snapshot").exists());
+        assert!(result.unwrap().unwrap().status().is_success());
+        assert_eq!(first.await.unwrap().unwrap_err().0, "send cancelled");
+        f.idle().await;
+        assert!(f.commands("message.dispatch").is_empty());
+        assert!(f.commands("run.interrupt").is_empty());
+    }
+}
+
+#[tokio::test]
+async fn stop_during_dispatch_interrupts_only_the_matching_run_after_acceptance() {
+    let f = Fixture::new(json!([codex()]));
+    let main = f.main("codex").await;
+    f.rules(json!([{"via":"thread","when":"Thanks","hold":"done","reply":"Welcome."}]));
+    f.set("holdDispatch", json!({"when":"Thanks","file":"go"}));
+    let mid = uuid::Uuid::new_v4().to_string();
+    let sent = tokio::spawn(send(
+        f.s.clone(),
+        main.clone(),
+        mid.clone(),
+        false,
+        "Thanks",
+    ));
+    until("the held dispatch", || {
+        f.dir.path().join("entered-go").exists()
+    })
+    .await;
+    turns::stop(State(f.s.clone()), Path(main.clone()))
+        .await
+        .unwrap();
+    assert!(f.commands("run.interrupt").is_empty());
+    f.touch("go");
+    sent.await.unwrap().unwrap();
+    let snapshot = f.s.detail(&main).await.unwrap();
+    let run = snapshot["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["userMessageId"] == mid)
+        .unwrap();
+    assert_eq!(run["status"], "interrupted");
+    let stops = f.commands("run.interrupt");
+    assert_eq!(stops.len(), 1);
+    assert_eq!(stops[0]["runId"], run["id"]);
+    f.touch("done");
+    f.idle().await;
+}
+
+async fn stop_while_sending_over_an_active_reply(mode: &str) {
+    let f = Fixture::new(json!([codex()]));
+    let main = f.main("codex").await;
+    f.rules(json!([
+        {"via":"thread","when":"First","hold":"done","reply":"First reply."},
+        {"via":"thread","when":"Second","reply":"Second reply."}
+    ]));
+    let first = f.say(&main, "First", false).await;
+    f.begun("First").await;
+    let snapshot = f.s.detail(&main).await.unwrap();
+    let active = crate::desktop_chat::active_run(&snapshot).unwrap();
+    assert_eq!(active["userMessageId"], first);
+    let mut body = json!({"text":"Second","messageId":uuid::Uuid::new_v4().to_string()});
+    // Old clients omit the mode, which defaults to start_immediately.
+    if mode == "steer_active" {
+        body["dispatchMode"] = json!({"type":mode,"targetRunId":active["id"]});
+    } else if mode == "queue_after_active" {
+        body["dispatchMode"] = json!({"type":mode});
+    }
+    f.set("holdDispatch", json!({"when":"Second","file":"go"}));
+    let sent = tokio::spawn(turns::send(
+        State(f.s.clone()),
+        Path(main.clone()),
+        None,
+        Json(serde_json::from_value(body).unwrap()),
+    ));
+    until("the second dispatch", || {
+        f.dir.path().join("entered-go").exists()
+    })
+    .await;
+    let second = &f.commands("message.dispatch")[1];
+    assert_eq!(second["deliveryIntent"] == "auto", mode == "steer_active");
+    assert_eq!(
+        second["dispatchMode"]["type"],
+        if mode == "steer_active" {
+            "queue_after_active"
+        } else {
+            mode
+        }
+    );
+    turns::stop(State(f.s.clone()), Path(main.clone()))
+        .await
+        .unwrap();
+    let stops = f.commands("run.interrupt");
+    assert_eq!(stops.len(), 1);
+    assert_eq!(stops[0]["runId"], active["id"]);
+    f.touch("go");
+    assert!(sent.await.unwrap().unwrap().status().is_success());
+    f.touch("done");
+    f.idle().await;
+    assert_eq!(f.commands("run.interrupt").len(), 1);
+}
+
+#[tokio::test]
+async fn stop_during_steer_dispatch_interrupts_the_active_reply() {
+    stop_while_sending_over_an_active_reply("steer_active").await;
+}
+
+#[tokio::test]
+async fn stop_during_queue_dispatch_interrupts_the_active_reply() {
+    stop_while_sending_over_an_active_reply("queue_after_active").await;
+}
+
+#[tokio::test]
+async fn stop_during_default_dispatch_interrupts_the_active_reply() {
+    stop_while_sending_over_an_active_reply("start_immediately").await;
+}
+
+#[tokio::test]
+async fn stopping_a_retry_of_a_finished_message_leaves_the_next_run_alone() {
+    let f = Fixture::new(json!([codex()]));
+    let main = f.main("codex").await;
+    f.rules(json!([
+        {"via":"thread","when":"First","reply":"Done."},
+        {"via":"thread","when":"Later","hold":"done","reply":"Welcome."}
+    ]));
+    let first = f.say(&main, "First", false).await;
+    f.idle().await;
+    f.say(&main, "Later", false).await;
+    f.begun("Later").await;
+    let guard = f.s.briefing.conversation.sending.lock().await;
+    let mut retry = Box::pin(send(f.s.clone(), main.clone(), first, false, "First"));
+    assert!(futures_util::poll!(&mut retry).is_pending());
+    turns::stop(State(f.s.clone()), Path(main)).await.unwrap();
+    assert_eq!(retry.await.unwrap_err().0, "send cancelled");
+    assert!(f.commands("run.interrupt").is_empty());
+    drop(guard);
+    f.touch("done");
+    f.idle().await;
+}
+
+#[tokio::test]
 async fn stop_during_classification_never_dispatches_after_release() {
     let (f, main, _, first) = waiting().await;
     assert!(
@@ -218,8 +369,8 @@ async fn stop_just_before_dispatch_wins_even_before_the_cancel_signal_is_polled(
     let slot = turns::PendingSend::register(&f.s, "last", false);
     let retry = turns::PendingSend::register(&f.s, "last", false);
     turns::stop(State(f.s.clone()), Path(main)).await.unwrap();
-    assert_eq!(slot.claim(&f.s).unwrap_err().0, "send cancelled");
-    assert_eq!(retry.claim(&f.s).unwrap_err().0, "send cancelled");
+    assert_eq!(slot.claim(&f.s, true).unwrap_err().0, "send cancelled");
+    assert_eq!(retry.claim(&f.s, true).unwrap_err().0, "send cancelled");
 }
 
 #[tokio::test]
