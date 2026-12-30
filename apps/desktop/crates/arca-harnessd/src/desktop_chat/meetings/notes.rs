@@ -834,7 +834,7 @@ pub(super) fn brain_error(_: arca_brain::BrainError) -> Failure {
     Failure("could not save meeting to the local brain")
 }
 
-fn recording_event(s: &Meetings, m: &Meeting) -> Result<arca_brain::Event> {
+pub(super) fn recording_event(s: &Meetings, m: &Meeting) -> Result<arca_brain::Event> {
     let id = m.id.to_string();
     let digest =
         hash(&serde_json::to_string(&m.segments).map_err(|_| Failure("invalid transcript"))?);

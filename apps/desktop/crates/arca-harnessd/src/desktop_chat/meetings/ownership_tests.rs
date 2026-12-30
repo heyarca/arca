@@ -536,6 +536,97 @@ async fn named_voice_keeps_the_same_receipt_when_renamed_removed_and_restored() 
     }
 }
 
+#[tokio::test]
+async fn a_new_voice_partition_keeps_the_receipts_and_manual_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = app(dir.path());
+    let mut m = fixture(&s);
+    m.phase = Phase::Complete;
+    let mut other = m.segments[0].clone();
+    other.start_ms += 4000;
+    other.end_ms += 4000;
+    other.text = "I will send the agenda.".into();
+    m.segments.push(other);
+    let notes = m.notes.as_mut().unwrap();
+    notes.promises[0].who = "Speaker 1".into();
+    let mut second = notes.promises[0].clone();
+    second.segment = 1;
+    second.what = "Send the agenda".into();
+    notes.promises.push(second);
+
+    let layout = |m: &Meeting, left, right| {
+        let labels = serde_json::from_value(json!([
+            {"key":left,"name":""},{"key":right,"name":""}
+        ]))
+        .unwrap();
+        speakers::save(&s, m.id, &speakers::archive_annotations(m, labels).unwrap()).unwrap();
+    };
+    layout(&m, "joined", "joined");
+    notes::persist(&s, &mut m).unwrap();
+    s.save(&m).unwrap();
+    let view = detail(State(s.clone()), Path(m.id), None).await.unwrap().0;
+    assert_eq!(
+        view["ownership"][0]["receiptIds"].as_array().unwrap().len(),
+        2
+    );
+    let first = m.notes.as_ref().unwrap().promises[0]
+        .receipt
+        .clone()
+        .unwrap();
+    let second = m.notes.as_ref().unwrap().promises[1]
+        .receipt
+        .clone()
+        .unwrap();
+
+    layout(&m, "split-2", "split-1");
+    notes::persist(&s, &mut m).unwrap();
+    s.save(&m).unwrap();
+    let view = detail(State(s.clone()), Path(m.id), None).await.unwrap().0;
+    assert_eq!(view["ownership"].as_array().unwrap().len(), 2);
+    let voice = speakers::ownership_turns(&s, &m).unwrap()[0].0.clone();
+    speakers::name_voice(&s, m.id, &voice, "Ari Finch").unwrap();
+    notes::persist(&s, &mut m).unwrap();
+    let brain = s.brain();
+    let manual = brain
+        .create_entity(
+            &notes::commit("manual", "Casey Reed"),
+            arca_brain::EntityKind::Person,
+            "Casey Reed",
+        )
+        .unwrap()
+        .value
+        .id;
+    brain
+        .change_promisor(&notes::commit("manual owner", &first), &first, &manual)
+        .unwrap();
+
+    layout(&m, "joined-again", "joined-again");
+    let voice = speakers::ownership_turns(&s, &m).unwrap()[0].0.clone();
+    speakers::name_voice(&s, m.id, &voice, "Dana Reed").unwrap();
+    notes::persist(&s, &mut m).unwrap();
+    notes::persist(&s, &mut m).unwrap();
+    let rows = brain.list_promises(None).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows.iter().find(|p| p.id == first).unwrap().promisor_id,
+        manual
+    );
+    let from_voice = rows.iter().find(|p| p.id == second).unwrap();
+    assert_eq!(
+        brain
+            .get_entity(&from_voice.promisor_id)
+            .unwrap()
+            .display_name,
+        "Dana Reed"
+    );
+    assert!(
+        brain
+            .list_open_reviews(Some(ownership::KIND))
+            .unwrap()
+            .is_empty()
+    );
+}
+
 #[test]
 fn recovery_fills_recent_skipped_items_once_and_leaves_old_meetings_alone() {
     let dir = tempfile::tempdir().unwrap();
@@ -546,6 +637,26 @@ fn recovery_fills_recent_skipped_items_once_and_leaves_old_meetings_alone() {
         m.created_at -= days * 24 * 60 * 60 * 1000;
         m.phase = Phase::Complete;
         m.notes.as_mut().unwrap().promises[0].who = "Speaker 2".into();
+        if days == 10 {
+            let event = notes::recording_event(&s, &m).unwrap();
+            let brain = s.brain();
+            let input = arca_brain::NewPromise {
+                commitment_key: format!("{}/promise/0", m.id),
+                promisor_id: ownership::unassigned(brain).unwrap(),
+                beneficiary_id: s.chat.memory.owner.clone(),
+                action: "Send report".into(),
+                source_event_id: event.id,
+                source_span: arca_brain::SourceSpan::Record,
+                due: None,
+            };
+            let row = brain
+                .add_promise(&notes::commit("old unassigned", "report"), input, None)
+                .unwrap()
+                .value;
+            let item = &mut m.notes.as_mut().unwrap().promises[0];
+            item.who = "Mina".into();
+            item.receipt = Some(row.id);
+        }
         s.save(&m).unwrap();
         ids.push(m.id);
     }
