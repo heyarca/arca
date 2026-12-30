@@ -521,3 +521,22 @@ it("shows the saved message above retry and the PDF version change before reatta
   expect(screen.getByText(/PDF is from a different version/i)).toBeTruthy();
   expect(screen.getByRole<HTMLInputElement>("checkbox").checked).toBe(false);
 });
+
+it("reports mixed PDF choices per recipient without claiming the whole send had no PDF", async () => {
+  const shared = { ...failedRecord, emails: [
+    delivery("first@example.com", { sentAt: 5, attachment: { name: "original.pdf", bytes: 10, notesVersion: "v1" } }),
+    delivery("second@example.com", { sentAt: 6, attachment: null }),
+  ] };
+  render(<MeetingShareCard api={api({ ...fresh, shared })} meeting={meeting} />);
+  expect(await screen.findByText("original.pdf")).toBeTruthy();
+  expect(screen.getAllByText("No PDF attached")).toHaveLength(1);
+  expect(screen.getByText("No PDF attached").closest("li")?.textContent).toContain("second@example.com");
+});
+
+it("does not describe a legacy PDF approval with missing file metadata as text only", async () => {
+  const shared = { ...failedRecord, withAttachment: true };
+  render(<MeetingShareCard api={api({ ...fresh, shared })} meeting={meeting} />);
+  await screen.findByRole("button", { name: labels.meetingShareRetry });
+  expect(screen.queryByText("No PDF attached")).toBeNull();
+  expect(screen.getByText(/PDF was selected/i)).toBeTruthy();
+});

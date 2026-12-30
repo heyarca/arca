@@ -30,6 +30,7 @@ export function shareSummary(notes: NonNullable<LocalMeeting["notes"]>, t: Trans
 // live here; `satisfies` keeps both languages complete. Fold in when quiet.
 const en = {
   noPdf: "No PDF attached",
+  legacyPdf: "A PDF was selected. File details are unavailable.",
   approvedPdf: "PDF selected for this attempt · {name}",
   omittedPdf: "The PDF includes {count} topics omitted from the message.",
   omittedOne: "The PDF includes 1 topic omitted from the message.",
@@ -100,6 +101,7 @@ const ko: typeof en = {
   pdfSentWith: "{name} 첨부해서 보냈어요",
   close: "닫기",
   noPdf: "PDF 첨부 안 함",
+  legacyPdf: "PDF를 선택했지만 파일 정보가 남아 있지 않아요.",
   approvedPdf: "이번에 첨부하기로 한 PDF · {name}",
   omittedPdf: "본문에서 빠진 주제 {count}개가 PDF에 들어 있어요.",
   omittedOne: "본문에서 빠진 주제 1개가 PDF에 들어 있어요.",
@@ -445,6 +447,9 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
 
 
   if (shared) {
+    // Older records tracked only the whole attempt. Never infer individual choices from them.
+    const legacyPdf = shared.withAttachment && !sentAttachment?.notesVersion;
+    const individualPdf = !legacyPdf && shared.emails.every((d) => d.attachment !== undefined);
     const needsEmail = shared.emails.some((d) => d.sentAt === null);
     const missingSlack = !!shared.slack && !shared.slack.sentAt && !knownSlack(shared.slack.to);
     const disabled = (list: ShareDelivery[]) => busy || accountChanged || (missingSlack && !!shared.slack && list.includes(shared.slack))
@@ -460,10 +465,10 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
         )}
         {accountChanged && <p role="alert">{words.changedAccount}</p>}
         {missingSlack && <p role="alert">{words.missingSlack}</p>}
-        {shared.emails.length > 0 && <p className="meeting-share-hint">{sentAttachment
+        {!individualPdf && shared.emails.length > 0 && <p className="meeting-share-hint">{sentAttachment
           ? (sent.some((d) => d !== shared.slack && (d.attachment === undefined || d.attachment?.name === sentAttachment.name))
             ? words.pdfSentWith : words.approvedPdf).replace("{name}", sentAttachment.name)
-          : words.noPdf}</p>}
+          : legacyPdf ? words.legacyPdf : words.noPdf}</p>}
         {!sending && (broken.length > 0 || unsent.length > 0 || unconfirmed.length > 0) && (
           <details className="meeting-share-message" open>
             <summary>{shared.subject}</summary>
@@ -483,7 +488,7 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
           {deliveries.map((d) => (
             <li key={(d === shared.slack ? "slack:" : "") + d.to}
               data-state={d.sentAt ? "sent" : unknown(d) ? "unknown" : d.error ? "failed" : "waiting"}>
-              <span>{label(d)}{d.attachment !== undefined && d !== shared.slack &&
+              <span>{label(d)}{individualPdf && d !== shared.slack &&
                 <small className="meeting-delivery-pdf">{d.attachment ? d.attachment.name : words.noPdf}</small>}</span>
               <small>{d.sentAt ? time(d.sentAt) : unknown(d) ? words.needsCheck
                 : d.error ? t("meetingShareFailed").replace("{reason}", d.error) : pending(d) ? t("meetingShareSending") : ""}</small>

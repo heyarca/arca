@@ -1978,6 +1978,11 @@ impl Connections for Offline {
 }
 
 #[cfg(test)]
+pub(super) fn fake_connections() -> Share {
+    Share::new(Arc::new(tests::Fake::default()))
+}
+
+#[cfg(test)]
 mod tests {
     use super::super::tests::{fixture, service_with};
     use super::*;

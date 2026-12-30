@@ -1058,12 +1058,15 @@ mod tests {
     #[tokio::test]
     async fn roster_corrections_neither_send_anything_nor_touch_an_approved_recipient_list() {
         let dir = tempdir().unwrap();
-        let s = service(dir.path());
+        let s = service_with(dir.path(), share::fake_connections());
         let mut m = fixture(&s);
         m.phase = Phase::Complete;
         m.participants = Some(vec![calendar_row("Kim", Some("kim@first.example"))]);
         s.save(&m).unwrap();
+        let card = share::state(State(s.clone()), AxumPath(m.id)).await.unwrap().0;
         let approval: share::Approval = serde_json::from_value(json!({
+            "accounts": card["accounts"],
+            "notesVersion": card["notesVersion"],
             "subject": "Planning notes",
             "summary": "Synthetic summary.",
             "recipients": ["approved@recipients.example"],
