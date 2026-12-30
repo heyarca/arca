@@ -50,12 +50,19 @@ impl Engine {
     /// Nano where it runs and its files are here or can be fetched. Whisper everywhere else.
     pub(super) async fn choose(s: &MeetingsApp, language: Option<&'static str>) -> Result<Self> {
         if let Some(helper) = helper(s, language).await {
-            match install_model(&s.model_dir, || Ok(())).await {
+            match prefetch::Prefetch::download(
+                s,
+                false,
+                language,
+                install_model(&s.model_dir, || Ok(())),
+            )
+            .await
+            {
                 Ok(model) => return Ok(Self::Nano(Nano::new(helper, model, language))),
                 Err(e) => eprintln!("Arca meetings: using Whisper ({})", e.0),
             }
         }
-        model(&s.model_dir, || Ok(())).await?;
+        prefetch::Prefetch::download(s, false, language, model(&s.model_dir, || Ok(()))).await?;
         Ok(Self::Whisper)
     }
 

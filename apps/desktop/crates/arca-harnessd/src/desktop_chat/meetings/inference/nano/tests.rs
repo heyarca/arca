@@ -559,3 +559,64 @@ done"#,
         assert_eq!(mac.nano_runs(), 4);
     }
 }
+
+#[tokio::test]
+async fn three_recording_starts_respect_backoff_when_whisper_works() {
+    let mac = Mac::new(Some(&helper(WORDS))).with_whisper();
+    mac.script("whisper/talk-decoder", "exit 0");
+    let served = mac.root.path().join("served");
+    fs::create_dir(&served).unwrap();
+    sparse(&served.join("index.json"), FILES[0].bytes);
+    prefetch::Prefetch::warm(&mac.s, false);
+    assert!(mac.s.nano_retry.lock().await.unwrap() > Instant::now());
+    let staging = mac.s.model_dir.join(STAGING);
+    assert!(staging.is_dir());
+    fs::remove_dir_all(&staging).unwrap();
+    for _ in 0..3 {
+        prefetch::Prefetch::warm(&mac.s, true);
+        assert!(mac.s.nano_retry.lock().await.unwrap() > Instant::now());
+        mac.s.prefetch.recording_ended();
+        assert!(!staging.exists());
+    }
+}
+
+#[tokio::test]
+async fn paused_models_only_download_for_a_recording_with_no_engine() {
+    let mut mac = Mac::new(Some(&helper("exit 1"))).with_nano();
+    let pause: prefetch::Pause = serde_json::from_value(json!({"paused": true})).unwrap();
+    prefetch::set(State(mac.s.clone()), None, Json(pause))
+        .await
+        .unwrap();
+    mac.capture("microphone.caf", 900, 900);
+    assert_eq!(
+        mac.transcribe().await.unwrap_err().0,
+        "speech model download is paused"
+    );
+    assert!(!mac.s.model_dir.join("model.lock").exists());
+
+    fs::remove_dir_all(mac.s.model_dir.join(FOLDER)).unwrap();
+    fs::create_dir(mac.s.model_dir.join("served")).unwrap();
+    fs::write(mac.s.model_dir.join("served/index.json"), "corrupt").unwrap();
+    assert_eq!(
+        prepare_live(&mac.s).await.unwrap_err().0,
+        "speech model checksum mismatch"
+    );
+    let s = mac.s.clone();
+    let needed = prefetch::Prefetch::download(&s, true, None, async {
+        let status = prefetch::get(State(s.clone()), None).await.unwrap().0;
+        assert_eq!(status["paused"], true);
+        assert_eq!(status["downloading"], true);
+        Err(Failure("test transfer ended"))
+    })
+    .await;
+    assert_eq!(needed.unwrap_err().0, "test transfer ended");
+    let status = prefetch::get(State(s.clone()), None).await.unwrap().0;
+    assert_eq!(status["downloading"], false);
+    let mut called = false;
+    let _ = prefetch::Prefetch::download(&s, false, None, async {
+        called = true;
+        Err(Failure("test transfer ended"))
+    })
+    .await;
+    assert!(!called);
+}

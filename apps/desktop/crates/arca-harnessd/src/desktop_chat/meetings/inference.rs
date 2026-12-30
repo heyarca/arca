@@ -353,6 +353,7 @@ struct Track<'a> {
     offset: u64,
     audio: Audio<'a>,
     path: Option<PathBuf>,
+    has_reference: bool,
 }
 
 enum Audio<'a> {
@@ -478,6 +479,7 @@ struct Transcriber<'a> {
     s: &'a MeetingsApp,
     approval: &'a scribe::Approval,
     tracks: &'a [Track<'a>],
+    recording: bool,
     client: Option<Scribe>,
     local: Option<Local>,
     ahead: ahead::Cache,
@@ -499,10 +501,13 @@ impl Transcriber<'_> {
                 && let Some(path) = &track.path
                 && nano::Nano::installed(self.s, requested).await.is_some()
             {
-                for (at, count, rows) in
-                    self.ahead
-                        .take(path, track.offset, self.local.as_ref(), requested)
-                {
+                for (at, count, rows) in self.ahead.take(
+                    path,
+                    track.offset,
+                    self.local.as_ref(),
+                    requested,
+                    track.has_reference,
+                ) {
                     if at != start || at + count > track.audio.samples() {
                         break;
                     }
@@ -579,8 +584,14 @@ impl Transcriber<'_> {
         }
         // A rejected upload was prepared from raw audio. Read this part again on
         // the local path and advance by exactly what the local decoder consumed.
-        let (audio, len) =
-            local_audio(track, start, *count, start + *count < track.audio.samples()).await?;
+        let (audio, len) = chunk_audio(
+            track,
+            start,
+            *count,
+            start + *count < track.audio.samples(),
+            true,
+        )
+        .await?;
         *count = len;
         let levels = language::levels(&audio.samples);
         if !language::audible(&levels, 0, i64::MAX) {
@@ -602,7 +613,13 @@ impl Transcriber<'_> {
             prefetch::Prefetch::warm(s, false);
             return Ok(Local::Whisper(self.whisper_local(m, model).await?));
         } else if let Some(helper) = nano::helper(s, requested).await {
-            let result = nano::install_model(&s.model_dir, || start_download(s, m)).await;
+            let result = prefetch::Prefetch::download(
+                s,
+                self.recording,
+                requested,
+                nano::install_model(&s.model_dir, || start_download(s, m)),
+            )
+            .await;
             finish_download(s, m)?;
             match result {
                 Ok(model) => Some(nano::Nano::new(helper, model, requested)),
@@ -619,7 +636,7 @@ impl Transcriber<'_> {
             s.save(m)?;
             Ok(Local::Nano(nano))
         } else {
-            let model = take_over(s, m).await?;
+            let model = take_over(s, m, self.recording).await?;
             Ok(Local::Whisper(self.whisper_local(m, model).await?))
         }
     }
@@ -638,15 +655,25 @@ impl Transcriber<'_> {
     }
 }
 
-async fn local_audio(
+async fn chunk_audio(
     track: &Track<'_>,
     start: u64,
     count: u64,
     more: bool,
+    reduce_playback: bool,
 ) -> Result<(DecoderAudio, u64)> {
-    let mut audio = match track.audio.decoder_audio(start, count, true).await {
+    let mut audio = match track
+        .audio
+        .decoder_audio(start, count, reduce_playback)
+        .await
+    {
         Ok(audio) => audio,
-        Err(_) => track.audio.decoder_audio(start, count, true).await?,
+        Err(_) => {
+            track
+                .audio
+                .decoder_audio(start, count, reduce_playback)
+                .await?
+        }
     };
     let len = chunk_length(&audio.samples, true, more);
     audio.samples.truncate(len);
@@ -1218,7 +1245,7 @@ impl Transcriber<'_> {
                 }
                 Err(e) => eprintln!("Arca meetings: trying Whisper ({})", e.0),
             }
-            let model = take_over(self.s, m).await?;
+            let model = take_over(self.s, m, self.recording).await?;
             self.local = Some(Local::Whisper(self.whisper_local(m, model).await?));
         }
         let Some(Local::Whisper(local)) = &self.local else {
@@ -1240,8 +1267,17 @@ fn retain_audible(rows: &mut Vec<Segment>, levels: &[f32], offset: i64) {
 }
 
 /// Whisper for the rest of a recording. If it is not here yet, the recording shows its download.
-async fn take_over(s: &MeetingsApp, m: &mut Meeting) -> Result<PathBuf> {
-    let result = model(&s.model_dir, || start_download(s, m)).await;
+async fn take_over(s: &MeetingsApp, m: &mut Meeting, recording: bool) -> Result<PathBuf> {
+    if let Some(model) = installed_model(s) {
+        return Ok(model);
+    }
+    let result = prefetch::Prefetch::download(
+        s,
+        recording,
+        nano::requested_language(s),
+        model(&s.model_dir, || start_download(s, m)),
+    )
+    .await;
     finish_download(s, m)?;
     result
 }
@@ -1300,7 +1336,8 @@ async fn transcribe_with_cache(
     let bytes;
     let mut tracks = vec![];
     let mut missing = vec![];
-    if import.exists() {
+    let recording = !import.exists();
+    if !recording {
         bytes = fs::read(&import)?;
         let pcm = wav_pcm(&bytes)?;
         m.duration_ms = pcm.len() as u64 / 32;
@@ -1311,6 +1348,7 @@ async fn transcribe_with_cache(
             offset: 0,
             audio: Audio::Imported(ImportedPcm(pcm)),
             path: None,
+            has_reference: false,
         });
     } else {
         let sessions = OwnerSessions::open_existing(&s.chat.state, "desktop")?;
@@ -1318,6 +1356,7 @@ async fn transcribe_with_cache(
         let artifacts = RecordingArtifacts::open_finished(dir.path())?;
         m.duration_ms = artifacts.elapsed().as_millis() as u64;
         for (offset, part) in artifacts.timeline() {
+            let has_reference = part.iter().any(|file| file.channel == Channel::SystemAudio);
             for file in part.iter().filter(|f| f.frames > 0) {
                 let channel = Some(channel_name(file.channel));
                 match RecordingPcm::open(std::slice::from_ref(&file.path)) {
@@ -1326,6 +1365,7 @@ async fn transcribe_with_cache(
                         offset,
                         audio: Audio::Captured(pcm),
                         path: Some(file.path.clone()),
+                        has_reference,
                     }),
                     Err(_) => {
                         eprintln!("Arca meetings: {} has an unreadable audio file", m.id);
@@ -1342,6 +1382,7 @@ async fn transcribe_with_cache(
         s,
         approval,
         tracks: &tracks,
+        recording,
         client,
         local: None,
         ahead,
@@ -1470,10 +1511,12 @@ impl TalkDecoder {
         allow_download: bool,
     ) -> Result<Self> {
         let exe = decoder(s).ok_or(Failure("missing speech engine"))?;
-        let weights = if allow_download {
-            model(&s.model_dir, || Ok(())).await?
-        } else {
-            installed_model(s).ok_or(Failure("no local speech model"))?
+        let weights = match installed_model(s) {
+            Some(weights) => weights,
+            None if allow_download => {
+                prefetch::Prefetch::download(s, false, None, model(&s.model_dir, || Ok(()))).await?
+            }
+            None => return Err(Failure("no local speech model")),
         };
         Self::start(
             Command::new(exe).arg(weights).args(language),
@@ -1560,12 +1603,20 @@ pub(super) async fn live_download(s: &MeetingsApp) -> Option<u64> {
 }
 
 pub(super) async fn prepare_live(s: &MeetingsApp) -> Result<()> {
+    let requested = nano::requested_language(s);
     match live_download(s).await {
         Some(nano::BYTES) => {
-            nano::install_model(&s.model_dir, || Ok(())).await?;
+            prefetch::Prefetch::download(
+                s,
+                true,
+                requested,
+                nano::install_model(&s.model_dir, || Ok(())),
+            )
+            .await?;
         }
         Some(MODEL_BYTES) => {
-            model(&s.model_dir, || Ok(())).await?;
+            prefetch::Prefetch::download(s, true, requested, model(&s.model_dir, || Ok(())))
+                .await?;
         }
         _ => {}
     }

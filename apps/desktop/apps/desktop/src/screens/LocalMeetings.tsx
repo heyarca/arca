@@ -342,7 +342,7 @@ function SpeechModelSetting({ read, pause }: {
   return <div className="meeting-model-setting">
     <strong>{t("meetingSpeechModel")}</strong>
     <small>{modelProgress(model.downloaded, model.total, lang,
-      t(ready ? "meetingSpeechReady" : model.paused ? "meetingSpeechPaused" : model.downloading ? "meetingSpeechDownloading" : "meetingSpeechWaiting"),
+      t(model.downloading ? "meetingSpeechDownloading" : ready ? "meetingSpeechReady" : model.paused ? "meetingSpeechPaused" : "meetingSpeechWaiting"),
     )}</small>
     {!ready && <div><button type="button" className="button" disabled={busy} onClick={() => void change()}>
       {t(model.paused ? "recordResume" : "recordPause")}
