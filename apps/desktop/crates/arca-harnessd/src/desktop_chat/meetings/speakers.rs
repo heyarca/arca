@@ -1742,6 +1742,7 @@ mod tests {
         assert_eq!(edited.turns[0].id, local.turns[0].id);
         assert_eq!(ordinals(&s, &m), [Some(1), None, Some(2)]);
 
+        let mut annotations = load(&s, m.id).unwrap();
         let previous = resolved(&m, &keys, &annotations);
         assert!(matches!(
             assign(&m, &prepared, &spans, &previous, &mut annotations, false),
@@ -1749,6 +1750,9 @@ mod tests {
         ));
         assert!(!annotations.uncertain_turns.contains_key(&keys[1]));
         save(&s, m.id, &annotations).unwrap();
+        let split = display(&s, &m, true).unwrap();
+        assert_eq!(split.turns[1].name.as_deref(), Some("Rae"));
+        assert!(!split.turns[1].uncertain);
         assert_eq!(ordinals(&s, &m), [Some(1), None, Some(2)]);
     }
 
