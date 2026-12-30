@@ -1344,12 +1344,19 @@ async fn voice_questions_group_by_proposal_and_only_matching_items_follow_a_rena
             {"key":"owner","name":""},{"key":"guest","name":""}
         ]))
         .unwrap();
-        speakers::save(
-            &s,
-            m.id,
-            &speakers::archive_annotations(&m, labels).unwrap(),
-        )
-        .unwrap();
+        let archived = speakers::archive_annotations(&m, labels).unwrap();
+        speakers::save(&s, m.id, &archived).unwrap();
+        let mut annotations = json!(archived);
+        for ((id, _), number) in speakers::ownership_turns(&s, &m)
+            .unwrap()
+            .into_iter()
+            .zip([1, 2])
+        {
+            annotations["voices"][&id]["number"] = json!(number);
+        }
+        let annotations = serde_json::from_value(annotations).unwrap();
+        speakers::save(&s, m.id, &annotations).unwrap();
+        assert_eq!(speakers::ordinals(&s, &m), [Some(1), Some(2)]);
         let templates = &mut m.notes.as_mut().unwrap().promises;
         let template = templates.remove(0);
         for (i, proposal) in [owner, self_label, owner, self_label, second, first]
