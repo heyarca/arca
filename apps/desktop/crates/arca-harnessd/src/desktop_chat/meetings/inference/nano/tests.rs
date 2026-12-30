@@ -584,9 +584,10 @@ async fn three_recording_starts_respect_backoff_when_whisper_works() {
 async fn paused_models_only_download_for_a_recording_with_no_engine() {
     let mut mac = Mac::new(Some(&helper("exit 1"))).with_nano();
     let pause: prefetch::Pause = serde_json::from_value(json!({"paused": true})).unwrap();
-    prefetch::set(State(mac.s.clone()), None, Json(pause))
+    let Json(paused) = prefetch::set(State(mac.s.clone()), None, Json(pause))
         .await
         .unwrap();
+    assert_eq!(paused["paused"], true);
     mac.capture("microphone.caf", 900, 900);
     assert_eq!(
         mac.transcribe().await.unwrap_err().0,
