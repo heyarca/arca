@@ -66,7 +66,8 @@ pub(super) async fn answer(
             Ok(promise.to_owned())
         })
         .collect::<super::Result<_>>()?;
-    let payload = serde_json::to_string(&input).map_err(|_| foreign)?;
+    let payload =
+        serde_json::to_string(&input).map_err(|_| super::Failure("invalid ownership answer"))?;
     let brain = s.brain();
     let command = notes::commit(
         &format!("{id}/ownership/{}", input.receipt_ids.join(",")),
