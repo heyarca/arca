@@ -33,6 +33,7 @@ mod recording_tools;
 mod retention;
 mod scribe;
 mod share;
+pub(super) use share::calendars;
 mod snapshots;
 mod speakers;
 mod swift_import;
@@ -606,6 +607,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
     gmail::autorun(&app);
     let gmail = gmail::router(app.clone());
     Ok(Router::new()
+        .route("/v3/connections/{action}", post(calendars::route))
         .route("/v3/talk/prepare", post(inference::prepare))
         .route(
             "/v3/talk/transcribe",
@@ -1189,6 +1191,7 @@ async fn process_notes(
                 }
             );
         let context = participants::Context::load(s, m).await?;
+        context.check(&s.chat)?;
         context.collect(m, vec![]);
         participants::apply_user_overrides(m, &participants::load_overrides(s, m.id)?);
         if !manual_notes && s.prefs()?.disabled {
