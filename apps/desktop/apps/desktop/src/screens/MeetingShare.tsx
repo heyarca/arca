@@ -134,7 +134,8 @@ const copy = { en, ko } satisfies Record<Language, typeof en>;
 type CardState = ShareState & {
   /** The outgoing text, built by the daemon. Null when it does not fit one message. */
   text?: string | null;
-  approvedTextOnly?: boolean;
+  /** A click covering every email can establish the choice even on an older daemon. */
+  approvedPdfName?: string | null;
   suggestion?: { title: string; emails: string[] } | null;
   elsewhere?: {
     status?: "upgrade" | "remote" | "claimed" | "uncertain" | "partial" | "failed" | "complete";
@@ -435,9 +436,8 @@ export function MeetingShareCard({ api, meeting, pdf, notesVersion = pdf?.notesV
       const next = await api.approve(meeting.id, body);
       // Reads started before the approval must not replace the receipt.
       shownRead.current = ++readsStarted.current;
-      // An older daemon may omit PDF fields. Only a click covering every email proves text-only.
-      const approvedTextOnly = !attachment && next.emails.every((d) => list.includes(d.to));
-      setState((previous) => previous && { ...previous, shared: next, approvedTextOnly });
+      const approvedPdfName = next.emails.every((d) => list.includes(d.to)) ? attachment?.name ?? null : undefined;
+      setState((previous) => previous && { ...previous, shared: next, approvedPdfName });
     } catch {
       setFailed(true);
       // The daemon may have sent some before failing: show what it recorded.
@@ -495,10 +495,10 @@ export function MeetingShareCard({ api, meeting, pdf, notesVersion = pdf?.notesV
           </div>
         )}
         {!individualPdf && shared.emails.length > 0 && (
-          sentAttachment ? <p className="meeting-share-hint">{(legacyPdf ? words.recordedPdf
+          sentAttachment ? <p className="meeting-share-hint">{(legacyPdf && state.approvedPdfName !== sentAttachment.name ? words.recordedPdf
             : sent.some((d) => d !== shared.slack) ? words.pdfSentWith : words.approvedPdf).replace("{name}", sentAttachment.name)}</p>
           : legacyPdf ? <p className="meeting-share-hint">{words.legacyPdf}</p>
-          : state.approvedTextOnly && <p className="meeting-share-hint">{words.noPdf}</p>
+          : state.approvedPdfName === null && <p className="meeting-share-hint">{words.noPdf}</p>
         )}
         {!sending && (broken.length > 0 || unsent.length > 0 || unconfirmed.length > 0) && (
           <details className="meeting-share-message" open>
