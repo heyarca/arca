@@ -8,6 +8,7 @@ use serde_json::Value;
 pub(in crate::desktop_chat) const QUIET: &str = "[[quiet]]";
 const TASK: &str = "```arca-task";
 const CHOICE: &str = "```arca-choice";
+const CONNECT: &str = "```arca-connect";
 pub(super) const MAX_TASKS: usize = 3;
 
 /// One reason Arca spoke first, as the small line above its message names it.
@@ -181,6 +182,15 @@ pub(in crate::desktop_chat) fn visible(reply: &str) -> String {
     }
 }
 
+/// A reply without its `arca-connect` blocks: the Mac window draws them as a card, and the phone
+/// has no such card, so it shows the sentence before them and nothing else.
+pub(in crate::desktop_chat) fn without_connect(reply: &str) -> String {
+    spans(reply, CONNECT)
+        .first()
+        .map_or(reply, |(start, ..)| reply[..*start].trim_end())
+        .to_owned()
+}
+
 /// A reply of the main chat, where the person answers in their own words: an `arca-choice` block
 /// that still arrives reads as plain text instead of turning into buttons. One that is still
 /// arriving is held back until it is whole. A single action right under an offer ("→ …") is that
@@ -320,6 +330,27 @@ mod tests {
         assert_eq!(tasks[0].emoji, None, "a letter is not an emoji");
         assert_eq!(tasks[0].kind, Kind::Routine);
         assert_eq!(visible(&many), "");
+    }
+
+    #[test]
+    fn a_connect_block_stays_for_the_mac_card_and_is_left_out_for_the_phone() {
+        let reply =
+            "I need your calendar for that.\n\n```arca-connect\n{\"app\": \"GOOGLECALENDAR\"}\n```";
+        assert_eq!(visible(reply), reply, "the Mac window reads it");
+        assert_eq!(without_connect(reply), "I need your calendar for that.");
+        assert_eq!(
+            without_connect(&format!("{reply}\nExtra text")),
+            "I need your calendar for that."
+        );
+        assert_eq!(
+            without_connect("Use a ```arca-connect block``` here."),
+            "Use a ```arca-connect block``` here."
+        );
+        assert_eq!(
+            without_connect("Hold on\n```arca-connect\n{\"ap"),
+            "Hold on",
+            "still arriving"
+        );
     }
 
     #[test]

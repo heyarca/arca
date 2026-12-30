@@ -350,3 +350,182 @@ describe("the model Arca writes first on", () => {
     expect(screen.queryByText(labels.chatPickBilling)).toBeNull();
   });
 });
+
+describe("main chat before dispatch", () => {
+  const question = "내일 오후 회의 있어?";
+  const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: labels.talkToArca });
+  const submit = () => fireEvent.keyDown(field(), { key: "Enter" });
+  async function waiting(more: Partial<DesktopData> = {}) {
+    const thread = chat(MAIN, "Arca", [say("hello", "Earlier reply")], { isMain: true });
+    let reject!: () => void;
+    const sendChatMessage = vi.fn<DesktopData["sendChatMessage"]>(() =>
+      new Promise((_, fail) => { reject = () => fail(new Error("disconnected")); }));
+    const stopChatRun = vi.fn(async () => reject());
+    const mount = () => open([thread], { sendChatMessage, stopChatRun, ...more });
+    const window = mount();
+    await screen.findByText("Earlier reply");
+    fireEvent.input(field(), { target: { value: question } });
+    submit();
+    await waitFor(() => expect(sendChatMessage).toHaveBeenCalledOnce());
+    expect(field().value).toBe("");
+    const id = sendChatMessage.mock.calls[0]![6]!;
+    expect(id).toBeTruthy();
+    return { mount, window, thread, id, sendChatMessage, stopChatRun, reject };
+  }
+
+  it("recovers the first main message after storage refused its move to the new thread", async () => {
+    const thread = chat(MAIN, "Arca", [], { isMain: true });
+    const sendChatMessage = vi.fn<DesktopData["sendChatMessage"]>(() => new Promise(() => {}));
+    const first = open([], { createChatThread: async () => thread, claimMainChat: async () => ({ threadId: null }), sendChatMessage });
+    await screen.findByRole("textbox", { name: labels.talkToArca });
+    fireEvent.input(field(), { target: { value: question } });
+    const original = Storage.prototype.setItem;
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key.startsWith("arca.sending.") && key.includes(MAIN)) throw new DOMException("full", "QuotaExceededError");
+      original.call(this, key, value);
+    });
+    try {
+      submit();
+      await waitFor(() => expect(sendChatMessage).toHaveBeenCalledOnce());
+      first.unmount();
+    } finally { write.mockRestore(); }
+    open([thread], { sendChatMessage });
+    await waitFor(() => expect(field().value).toBe(question));
+    submit();
+    await waitFor(() => expect(sendChatMessage).toHaveBeenCalledTimes(2));
+    expect(sendChatMessage.mock.calls[1]![6]).toBe(sendChatMessage.mock.calls[0]![6]);
+  });
+
+  it("still sends when the browser refuses draft writes", async () => {
+    const thread = chat(MAIN, "Arca", [say("hello", "Earlier reply")], { isMain: true });
+    const sendChatMessage = vi.fn<DesktopData["sendChatMessage"]>(() => new Promise(() => {}));
+    open([thread], { sendChatMessage });
+    await screen.findByText("Earlier reply");
+    fireEvent.input(field(), { target: { value: "Thanks" } });
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+    try {
+      submit();
+      await waitFor(() => expect(sendChatMessage).toHaveBeenCalledOnce());
+      expect(field().value).toBe("");
+    } finally { write.mockRestore(); }
+  });
+
+  it("waits for a settled snapshot before recovering a missing draft", async () => {
+    const { window, mount, thread } = await waiting();
+    window.unmount();
+    thread.sendPending = true;
+    mount();
+    await screen.findByText("Earlier reply");
+    expect(field().value).toBe("");
+    thread.sendPending = false;
+    await waitFor(() => expect(field().value).toBe(question), { timeout: 3500 });
+  });
+
+  it("a lost acknowledgement and a pending snapshot cannot restore a message still being stored", async () => {
+    let pending = false;
+    let confirm!: (thread: ChatThread) => void;
+    const snapshot = chat(MAIN, "Arca", [say("hello", "Earlier reply")], { isMain: true });
+    const readChatThread = vi.fn<DesktopData["readChatThread"]>(async () => {
+      if (!pending) return structuredClone(snapshot);
+      if (snapshot.sendPending) return new Promise<ChatThread>(resolve => { confirm = resolve; });
+      snapshot.sendPending = true;
+      return structuredClone(snapshot);
+    });
+    const { id, reject } = await waiting({ readChatThread });
+    pending = true;
+    reject();
+    await waitFor(() => expect(confirm).toBeDefined());
+    expect(field().value).toBe("");
+    pending = false;
+    snapshot.sendPending = false;
+    snapshot.messages.push(say(id, question, { role: "user" }));
+    await act(async () => { confirm(snapshot); });
+    expect(field().value).toBe("");
+  });
+
+  it("Stop restores only the last follow-up still waiting for the first acknowledgement", async () => {
+    const sendFollowUp = vi.fn(async () => {});
+    const { stopChatRun, sendChatMessage } = await waiting({ sendFollowUp });
+    fireEvent.input(field(), { target: { value: "And Friday?" } });
+    submit();
+    await waitFor(() => expect(field().value).toBe(""));
+    fireEvent.click(await screen.findByRole("button", { name: labels.chatStopTask }));
+    await waitFor(() => expect(field().value).toBe("And Friday?"));
+    await act(async () => { sendChatMessage.mock.calls[0]![5]?.(); });
+    expect(stopChatRun).not.toHaveBeenCalled();
+    expect(sendFollowUp).not.toHaveBeenCalled();
+  });
+
+  it("keeps a waiting follow-up on reload when only the first message was stored", async () => {
+    const { window, mount, id, thread } = await waiting({ sendFollowUp: async () => {} });
+    fireEvent.input(field(), { target: { value: "And Friday?" } });
+    submit();
+    await waitFor(() => expect(field().value).toBe(""));
+    window.unmount();
+    thread.messages.push(say(id, question, { role: "user" }));
+    mount();
+    await screen.findByText(question);
+    await waitFor(() => expect(field().value).toBe("And Friday?"));
+  });
+
+  it("Stop during a resumed read restores the original question instead of the connection notice", async () => {
+    const card = "acace001-1234-5678-1234-123456789abc";
+    const thread = chat(MAIN, "Arca", [say("q", question, { role: "user" }), say("a", "Please connect.", { connectKey: card })], { isMain: true });
+    let cancel!: () => void;
+    const sendChatMessage = vi.fn<DesktopData["sendChatMessage"]>(() => new Promise((_, reject) => { cancel = () => reject(new Error("cancelled")); }));
+    open([thread], {
+      sendChatMessage, stopChatRun: async () => cancel(),
+      connections: async action => action === "connect" ? { state: "on", choice: { id: "one", name: "test@example.com", generation: "new" } } : { state: "unchecked" },
+    });
+    const button = await screen.findByRole("button", { name: "Connect Google Calendar" });
+    await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(button);
+    await waitFor(() => expect(sendChatMessage).toHaveBeenCalledOnce());
+    expect(sendChatMessage.mock.calls[0]![6]).toBe(card);
+    fireEvent.click(await screen.findByRole("button", { name: labels.chatStopTask }));
+    await waitFor(() => expect(field().value).toBe(question));
+  });
+
+  it("app quit before storage recovers a draft and retries with the original id", async () => {
+    const { window, mount, id, sendChatMessage } = await waiting();
+    window.unmount();
+    mount();
+    await waitFor(() => expect(field().value).toBe(question));
+    expect(sendChatMessage).toHaveBeenCalledOnce();
+    submit();
+    await waitFor(() => expect(sendChatMessage).toHaveBeenCalledTimes(2));
+    expect(sendChatMessage.mock.calls[1]![6]).toBe(id);
+  });
+
+  it("renderer reload after storage but before acknowledgement shows just the saved message", async () => {
+    const { window, mount, id, thread, sendChatMessage } = await waiting();
+    window.unmount();
+    thread.messages.push(say(id, question, { role: "user" }));
+    mount();
+    await screen.findByText(question);
+    expect(field().value).toBe("");
+    expect(sendChatMessage).toHaveBeenCalledOnce();
+  });
+
+  it("daemon stop before storage restores the composer and keeps the draft on restart", async () => {
+    const { window, mount, reject, sendChatMessage, id } = await waiting();
+    reject();
+    await waitFor(() => expect(field().value).toBe(question));
+    window.unmount();
+    mount();
+    await screen.findByText("Earlier reply");
+    await waitFor(() => expect(field().value).toBe(question));
+    expect(sendChatMessage).toHaveBeenCalledOnce();
+    submit();
+    await waitFor(() => expect(sendChatMessage).toHaveBeenCalledTimes(2));
+    expect(sendChatMessage.mock.calls[1]![6]).toBe(id);
+  });
+
+  it("Stop during classification puts the original text back without resending", async () => {
+    const { stopChatRun, sendChatMessage } = await waiting();
+    fireEvent.click(await screen.findByRole("button", { name: labels.chatStopTask }));
+    await waitFor(() => expect(field().value).toBe(question));
+    expect(stopChatRun).toHaveBeenCalledWith(MAIN);
+    expect(sendChatMessage).toHaveBeenCalledOnce();
+  });
+});
