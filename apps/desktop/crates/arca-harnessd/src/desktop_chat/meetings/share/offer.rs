@@ -177,13 +177,8 @@ impl Offer {
             && self.slack.as_ref().map(|a| a.0.as_str()) == slack
             && &self.accounts == accounts
     }
-    pub(super) fn current(
-        &self,
-        made: Option<&(String, usize)>,
-        version: &str,
-    ) -> bool {
-        self.version == version
-            && made.is_some_and(|(text, _)| &self.text == text)
+    pub(super) fn current(&self, made: Option<&(String, usize)>, version: &str) -> bool {
+        self.version == version && made.is_some_and(|(text, _)| &self.text == text)
     }
     fn json(&self) -> Value {
         json!({
@@ -1277,7 +1272,13 @@ mod tests {
             "subject":old["subject"],"summary":old["summary"],"send":true,
             "recipients":["SENT@example.org","retry@example.org","waiting@example.org"]
         });
-        let run = |value: Value| approve(State(s.clone()), Path(m.id), Json(serde_json::from_value(value).unwrap()));
+        let run = |value: Value| {
+            approve(
+                State(s.clone()),
+                Path(m.id),
+                Json(serde_json::from_value(value).unwrap()),
+            )
+        };
         assert!(run(args.clone()).await.is_err());
         assert!(sends(&fake).is_empty());
         args["reapproveLegacy"] = json!(true);
@@ -1292,7 +1293,13 @@ mod tests {
         assert_eq!(state["gmailAddress"], "owner@example.com");
         assert_eq!(receipt["accounts"], state["accounts"]);
         assert_eq!(receipt["emails"][0]["sentAt"], 45);
-        assert_eq!(sends(&fake), ["GMAIL_SEND_EMAIL:retry@example.org", "GMAIL_SEND_EMAIL:waiting@example.org"]);
+        assert_eq!(
+            sends(&fake),
+            [
+                "GMAIL_SEND_EMAIL:retry@example.org",
+                "GMAIL_SEND_EMAIL:waiting@example.org"
+            ]
+        );
         assert!(run(args).await.is_err());
         assert_eq!(sends(&fake).len(), 2);
     }
@@ -1311,9 +1318,13 @@ mod tests {
     #[tokio::test]
     async fn legacy_dm_is_preserved_but_not_selected_until_slack_confirms_it() {
         let dir = tempdir().unwrap();
-        let s = service_with(dir.path(), Share::new(Arc::new(Fake {
-            no_slack_id: true, ..Default::default()
-        })));
+        let s = service_with(
+            dir.path(),
+            Share::new(Arc::new(Fake {
+                no_slack_id: true,
+                ..Default::default()
+            })),
+        );
         let m = complete(&s);
         let settings = &legacy_file()["settings"];
         write(&settings_path(&s), settings).unwrap();
@@ -1323,12 +1334,20 @@ mod tests {
         assert_eq!(std::fs::read(settings_path(&s)).unwrap(), before);
         let mut next = load_settings(&s).unwrap();
         next.auto_send = false;
-        let _ = set_settings(State(s.clone()), Json(next.clone())).await.unwrap();
-        assert_eq!(load_settings(&s).unwrap().slack_channel.as_deref(), Some("U0SELF"));
+        let _ = set_settings(State(s.clone()), Json(next.clone()))
+            .await
+            .unwrap();
+        assert_eq!(
+            load_settings(&s).unwrap().slack_channel.as_deref(),
+            Some("U0SELF")
+        );
         next.slack_channel = Some("U0STRANGER".into());
         assert!(set_settings(State(s.clone()), Json(next)).await.is_err());
         let restored = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
-        assert_eq!(state_json(&restored, m.id).await.unwrap()["slackChannel"], "U0SELF");
+        assert_eq!(
+            state_json(&restored, m.id).await.unwrap()["slackChannel"],
+            "U0SELF"
+        );
     }
 
     #[tokio::test]

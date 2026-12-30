@@ -79,7 +79,11 @@ struct Delivery {
     #[serde(default)]
     receipt: Option<String>,
     // Missing on older receipts, null for an explicit text-only approval.
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "read_pdf_choice")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_pdf_choice"
+    )]
     attachment: Option<Option<AttachmentRecord>>,
 }
 fn read_pdf_choice<'de, D: serde::Deserializer<'de>>(
@@ -1314,7 +1318,9 @@ async fn checked_settings(s: &Meetings) -> Result<(Settings, Option<String>)> {
     match slack_targets(s).await {
         Ok(targets) if targets.allows(&channel) => Ok((settings, Some(channel))),
         // An unavailable auth.test says nothing about the previously saved DM.
-        Ok(targets) if targets.me.is_none() && channel.starts_with(['U', 'W']) => Ok((settings, None)),
+        Ok(targets) if targets.me.is_none() && channel.starts_with(['U', 'W']) => {
+            Ok((settings, None))
+        }
         Ok(_) => {
             let _worker = s.worker.lock().await;
             if load_settings(s)? != settings {
@@ -1568,7 +1574,13 @@ pub(super) fn notes_version(notes: &Value) -> String {
 }
 fn recipients_source(s: &Meetings, m: &Meeting, settings: &Settings) -> Value {
     let calendars = (settings.recipients == Rule::Attendees).then(|| calendars::choices(&s.chat));
-    json!([m.created_at, m.duration_ms, m.recording_window, settings, calendars])
+    json!([
+        m.created_at,
+        m.duration_ms,
+        m.recording_window,
+        settings,
+        calendars
+    ])
 }
 fn foreign_claim(m: &Meeting, shared: Option<&Shared>) -> Option<Value> {
     let remote = sync::wire(m).filter(|wire| sync::share_claim(wire))?;
@@ -1671,9 +1683,11 @@ async fn state_json(s: &MeetingsApp, id: Uuid) -> Result<Value> {
         (load_settings(s)?, None)
     };
     let source = recipients_source(s, &m, &settings);
-    let gmail_address = if gmail && shared.as_ref().is_some_and(|sh| {
-        sh.accounts.is_none() && sh.emails.iter().any(|d| !d.delivered())
-    }) {
+    let gmail_address = if gmail
+        && shared
+            .as_ref()
+            .is_some_and(|sh| sh.accounts.is_none() && sh.emails.iter().any(|d| !d.delivered()))
+    {
         s.share.owner(s).await
     } else {
         None
@@ -1859,15 +1873,27 @@ async fn approve_now(s: &MeetingsApp, id: Uuid, a: Approval, mode: Mode) -> Resu
     }
     if a.reapprove_legacy {
         // Only a fresh card approval of the recorded message and destinations can bind it.
-        let Some(old) = existing.as_ref() else { return Ok(Sent::Changed("changed")) };
-        if snapshot.is_some() || !a.send || old.accounts.is_some()
-            || old.subject != subject || old.summary != a.summary
-            || recipients.iter().any(|to| !old.emails.iter().any(|d| d.to.eq_ignore_ascii_case(to)))
-            || channel.as_ref().is_some_and(|to| old.slack.as_ref().map(|d| &d.to) != Some(to))
+        let Some(old) = existing.as_ref() else {
+            return Ok(Sent::Changed("changed"));
+        };
+        if snapshot.is_some()
+            || !a.send
+            || old.accounts.is_some()
+            || old.subject != subject
+            || old.summary != a.summary
+            || recipients
+                .iter()
+                .any(|to| !old.emails.iter().any(|d| d.to.eq_ignore_ascii_case(to)))
+            || channel
+                .as_ref()
+                .is_some_and(|to| old.slack.as_ref().map(|d| &d.to) != Some(to))
         {
             return Ok(Sent::Changed("changed"));
         }
-    } else if existing.as_ref().is_some_and(|sh| sh.accounts.as_ref() != Some(&pinned)) {
+    } else if existing
+        .as_ref()
+        .is_some_and(|sh| sh.accounts.as_ref() != Some(&pinned))
+    {
         return Ok(Sent::Changed("account"));
     }
     if m.phase != Phase::Complete {
