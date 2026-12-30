@@ -147,6 +147,7 @@ public struct Copy: Sendable {
     public func offerShortened(_ n: Int) -> String {
         t("글이 길어서 주제 \(n)개는 빼고 보내요. 고쳐서 보내기에서 볼 수 있어요.", n == 1 ? "Too long: 1 topic is left out. See it under Edit first." : "Too long: \(n) topics are left out. See them under Edit first.")
     }
+    public func offerScrollAll(_ n: Int) -> String { t("스크롤하면 \(n)명 모두 보여요", "Scroll to see all \(n)") }
     public var offerMe: String { t("나", "you") }
     public func offerAndMore(_ n: Int) -> String { t(" 외 \(n)명", " and \(n) more") }
     public var offerPickSlack: String { t("기본 Slack 채널을 한 번 골라 두세요.", "Pick a default Slack channel once.") }

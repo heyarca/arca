@@ -1774,7 +1774,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let guests: Vec<String> = match scenario.as_str() {
             "mail-many" => (1..=6).map(|i| format!("guest{i}@example.com")).collect(),
-            "outside" => (1..=7)
+            "outside" => (1..=9)
                 .map(|i| format!("guest{i}@other.example.org"))
                 .collect(),
             _ => vec!["guest@example.com".to_owned()],

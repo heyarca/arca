@@ -95,8 +95,8 @@ struct OfferView: View {
                 let first = Array(offer.emails.prefix(2))
                 let more = offer.emails.count - first.count
                 let listAll = offer.showAll == true || model.offerShowAll
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "envelope").font(.system(size: 10, weight: .medium)).foregroundStyle(dim).frame(width: 14)
+                HStack(alignment: listAll ? .top : .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "envelope").font(.system(size: 10, weight: .medium)).foregroundStyle(dim).frame(width: 14, height: listAll ? 17 : nil)
                         .accessibilityHidden(true)
                     if listAll {
                         ScrollView(.vertical, showsIndicators: offer.emails.count > 5) {
@@ -104,16 +104,22 @@ struct OfferView: View {
                                 ForEach(offer.emails, id: \.self) { address in
                                     Text(address == offer.me ? "\(address) (\(copy.offerMe))" : address)
                                         .font(.system(size: 12)).foregroundStyle(ink).lineLimit(1).truncationMode(.middle)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .frame(maxWidth: .infinity, minHeight: 17, maxHeight: 17, alignment: .leading)
                                 }
                             }
                         }
-                        .frame(maxHeight: 96)
+                        // Seven whole rows, then it scrolls: the buttons below never move.
+                        .frame(maxHeight: 7 * 17 + 6 * 2)
                     } else {
                         Text(first.joined(separator: ", ") + (more > 0 ? copy.offerAndMore(more) : ""))
                             .font(.system(size: 12)).foregroundStyle(ink).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer(minLength: 4)
+                    if listAll, offer.emails.count > 7 {
+                        // The list scrolls: say so, so the rows below the fold are not a hidden "+N".
+                        Text(copy.offerScrollAll(offer.emails.count)).font(.system(size: 11)).foregroundStyle(dim)
+                            .multilineTextAlignment(.trailing).frame(width: 96, alignment: .trailing)
+                    }
                     if offer.showAll != true, offer.emails.count > first.count {
                         Button { agent?.toggleAll() } label: {
                             Text(copy.offerAllRecipients(model.offerShowAll)).font(.system(size: 11, weight: .medium)).foregroundStyle(emberText)
