@@ -27,6 +27,14 @@ const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", {
 const settings = (api: CloudMemoryData, account = "one") => <CloudSettings key={account} api={api} account={account} />;
 const wiki = (api: CloudMemoryData, account?: string) => <MemoryWiki account={account} data={fixtureData({ cloudMemory: api })} />;
 
+it("shows a loading status while sign-in is initializing", () => {
+  const data = fixtureData({ signInState: () => new Promise(() => {}) });
+  function View() { return <Profile data={data} signIn={useSignIn(data)} relay={null} />; }
+  requestSettingsSection("memory");
+  render(<View />);
+  expect(within(screen.getByRole("tabpanel")).getByRole("status").textContent).toBe(en.loading);
+});
+
 it("puts cloud memory first, offering sign-in without contacting memory while signed out", async () => {
   const api = fixture();
   const startSignIn = vi.fn(async () => ({ status: "waiting" as const }));

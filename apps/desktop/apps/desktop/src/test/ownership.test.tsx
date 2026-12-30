@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { App } from "../App";
@@ -98,4 +99,12 @@ it("waits for saved people before submitting a typed name", async () => {
   expect(answer).toHaveBeenCalledWith("sample-meeting", {
     receiptIds: ["question-task-0"], answer: "person", personId: "someone",
   });
+});
+
+it("applies the ownership hover style only to enabled actions", () => {
+  const style = readFileSync("src/styles/local-meetings.css", "utf8");
+  const selectors = [...style.matchAll(/([^{}]*\.ownership-question[^{}]*:hover[^{}]*)\{/g)]
+    .map(match => match[1]!.trim());
+  expect(selectors).toContain(".ownership-question button:enabled:hover");
+  expect(selectors).not.toContain(".ownership-question button:hover");
 });

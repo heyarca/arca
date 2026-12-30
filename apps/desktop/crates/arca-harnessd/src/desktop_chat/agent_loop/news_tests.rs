@@ -1120,6 +1120,19 @@ async fn a_recent_change_renews_the_reminder_for_an_old_promise() {
         chat("Old"),
     );
     changed_at(&f, &p, NOW - 15 * DAY);
+    f.settings(|s| {
+        s.enabled = true;
+        s.morning_time = "09:00".into();
+        s.quiet_end = "09:00".into();
+    });
+    let wake = crate::desktop_chat::cloud_memory::project(f.dir.path(), &f.s.briefing)
+        .unwrap()
+        .0[&format!("promise:{}", p.id)]["wakeAt"]
+        .as_i64();
+    assert!(
+        wake.is_some_and(|at| at > NOW && at <= NOW + DAY),
+        "{wake:?}"
+    );
     assert_eq!(
         actions(&morning_at(&f, NOW).await.data[0], "maybeDone"),
         ["Old renewed promise"]

@@ -1981,6 +1981,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn clearing_a_name_hides_the_inherited_archive_name_after_reload() {
+        let folder = tempdir().unwrap();
+        let (s, mut m, _) = pending_transcript(folder.path());
+        m.phase = Phase::Complete;
+        let archived = serde_json::from_value(json!([{"key":"voice-1","name":"Robin"}])).unwrap();
+        save(&s, m.id, &archive_annotations(&m, archived).unwrap()).unwrap();
+        s.save(&m).unwrap();
+        let before = detail(&s, &m).unwrap();
+        assert_eq!(before.turns[0].name.as_deref(), Some("Robin"));
+        let _ = rename(
+            State(s.clone()),
+            Path(m.id),
+            request(before.revision, &before.turns[0].id, ""),
+        )
+        .await
+        .unwrap();
+        let saved = s.get(m.id).unwrap();
+        assert_eq!(detail(&s, &saved).unwrap().turns[0].name, None);
+        assert_ne!(project(&s, &saved)[0]["speakerName"], "Robin");
+    }
+
+    #[tokio::test]
     async fn speaker_numbers_stay_put_while_a_summary_or_answer_uses_them() {
         let folder = tempdir().unwrap();
         let (s, mut m, calls) = pending_transcript(folder.path());

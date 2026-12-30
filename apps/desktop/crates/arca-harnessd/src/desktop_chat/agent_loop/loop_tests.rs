@@ -424,6 +424,32 @@ async fn nothing_in_a_message_of_arcas_can_start_work_or_load_anything() {
     assert!(captain::load(f.dir.path()).runs.is_empty());
 }
 
+#[tokio::test]
+async fn only_attempted_promise_writes_appear_in_the_next_reply_context() {
+    let f = Fixture::new(json!([codex()]));
+    f.rules(json!([{"when":"Update the estimate","reply":concat!(
+        "I updated it.\n\n",
+        "```arca-promise\n{\"id\":\"invalid-promise\",\"action\":\"snooze\",\"until\":\"invalid\"}\n```\n",
+        "```arca-promise\n{\"id\":\"missing-promise\",\"action\":\"done\"}\n```",
+    )}]));
+    let main = f.main("codex").await;
+    let message = f.say(&main, "Update the estimate", false).await;
+    f.idle().await;
+    turn_ended(&f.s, &main, &message).await;
+    assert_eq!(captain::load(f.dir.path()).refused, ["missing-promise"]);
+    let next = context::context(&f.s, &main, "Did it work?", &json!({})).await;
+    assert!(
+        next.lines
+            .iter()
+            .any(|line| line.contains("nothing changed: missing-promise"))
+    );
+    assert!(
+        next.lines
+            .iter()
+            .all(|line| !line.contains("invalid-promise"))
+    );
+}
+
 /// The engine's own database, as far as search, the phone's history and a marked passage read it.
 fn engine_file(f: &Fixture, messages: &[Value]) {
     let folder = f.dir.path().join("engine/userdata");
