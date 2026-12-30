@@ -204,6 +204,56 @@ async fn authenticated_history_does_not_launch_an_engine() {
     child.kill().await.unwrap();
 }
 
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_moved_account_keeps_its_gmail_profile() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join(".arca/u/0/state");
+    std::fs::create_dir_all(&state).unwrap();
+    let account = home.path().join("chat").join("a1".repeat(32));
+    // No sign-in was handed over, so a valid profile stops at "disconnected" without a request.
+    // An invalid one is refused before that.
+    for (account, issue) in [(Some(&account), "disconnected"), (None, "scopeChanged")] {
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_arca-harnessd"))
+            .env("HOME", home.path())
+            .arg("--desktop-chat")
+            .arg(&state)
+            .arg(home.path().join("no-engine"))
+            .arg("owner-1")
+            .args(account)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let bearer = "ac".repeat(32);
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(bearer.as_bytes()).await.unwrap();
+        drop(input);
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let ready = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let port = ready.strip_prefix("listening ").unwrap();
+        let status = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(format!("http://127.0.0.1:{port}/v3/memory/gmail"))
+            .bearer_auth(&bearer)
+            .send()
+            .await
+            .unwrap()
+            .json::<serde_json::Value>()
+            .await
+            .unwrap();
+        assert_eq!(status["issue"], issue);
+        child.kill().await.unwrap();
+    }
+}
+
 // The gestures route and the Memory reads run on the local Brain alone, with
 // no engine: remember dedupes by command id and shows up in Memory search.
 #[tokio::test]
