@@ -73,3 +73,12 @@ it("reports no matched voices without claiming a split or changing identities", 
   expect(api.resplitSpeakers).toHaveBeenCalledWith("m1", "v1");
   expect(screen.getByRole("button", { name: "Edit speaker: Microphone" })).toBeTruthy();
 });
+
+it("marks a suggested speaker without offering to rename the voice from that line", async () => {
+  const voice: MeetingSpeaker = { id: "voice:1", name: null, edited: false, fallback: "numbered", number: 1 };
+  const api = makeApi({ turns: [voice, { ...voice, uncertain: true }], revision: "v1", editable: true, resplit: "ready" });
+  mount(api);
+  fireEvent.click(await screen.findByRole("tab", { name: en.transcript }));
+  expect(screen.getByText("Speaker 1 (uncertain)")).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "Edit speaker: Speaker 1" })).toHaveLength(1);
+});

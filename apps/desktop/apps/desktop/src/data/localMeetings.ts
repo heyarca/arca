@@ -3,7 +3,7 @@ export interface MeetingRow { people?: string[]; projects?: string[]; id: string
 export interface Commitment { receipt?: string | null; who: string; what: string; due: string | null; segment: number; beneficiary: string | null }
 export interface LocalMeeting extends Pick<MeetingRow, "id" | "createdAt" | "phase" | "provider" | "model"> {
   participants?: { name: string; email: string | null; source: "calendar" | "transcript" | "legacy"; personId: string | null; confirmed?: boolean }[];
-  segments: { startMs: number; endMs: number; text: string; channel: string | null; speaker?: string; speakerNumber?: number }[];
+  segments: { startMs: number; endMs: number; text: string; channel: string | null; speaker?: string; speakerNumber?: number; speakerUncertain?: boolean }[];
   notes: { title: string; tldr: string; topics: { title: string; body: string }[]; decisions: string[]; promises: Commitment[] } | null;
   durationMs: number; transcriptionMs: number; notesMs: number; error: string | null;
   transcription?: "local" | "elevenLabs" | "mixed";
@@ -50,6 +50,7 @@ export type MeetingSpeaker = {
   edited: boolean;
   fallback: "microphone" | "system" | "mixed" | "numbered";
   number: number | null;
+  uncertain?: boolean;
 };
 export type MeetingSpeakers = {
   revision: string;

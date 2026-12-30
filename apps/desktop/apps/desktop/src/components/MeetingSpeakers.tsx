@@ -19,6 +19,7 @@ export function SpeakerLabel({ speaker, channel, onEdit }: {
 }) {
   const { t } = useLanguage();
   const name = speakerLabel(speaker, channel, t);
+  if (speaker?.uncertain) return <span className="swiftLib-segmentName">{t("meetingSpeakerUncertain").replace("{name}", name)}</span>;
   return onEdit ? <button type="button" className="swiftLib-segmentName meeting-speaker-name" aria-haspopup="dialog"
     aria-label={t("meetingSpeakerEdit").replace("{name}", name)} onClick={onEdit}>{name}</button>
     : <span className="swiftLib-segmentName">{name}</span>;
@@ -31,7 +32,7 @@ export function useSpeakerControls(api: LocalMeetings, id: string, view: Meeting
   const [editing, setEditing] = useState<Editor | null>(null);
   const [splitting, setSplitting] = useState(false);
   const [notice, setNotice] = useState<{ key: StringKey; count?: number; error?: boolean }>();
-  const count = new Set(view?.turns.filter((speaker) => !speaker.id.startsWith("source:") || speaker.name).map((speaker) => speaker.id)).size;
+  const count = new Set(view?.turns.filter((speaker) => !speaker.uncertain && (!speaker.id.startsWith("source:") || speaker.name)).map((speaker) => speaker.id)).size;
   const missing = view?.resplit === "noAudio" ? "meetingSpeakerNoAudio"
     : view?.resplit === "noEngine" ? "meetingSpeakerNoEngine"
     : view?.resplit === "processing" ? "meetingSpeakerProcessing" : null;

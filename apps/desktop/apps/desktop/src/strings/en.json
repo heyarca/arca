@@ -734,6 +734,7 @@
   "meetingMic": "Microphone",
   "meetingSpeakerMixed": "Speaker",
   "meetingSpeakerNumbered": "Speaker {number}",
+  "meetingSpeakerUncertain": "{name} (uncertain)",
   "meetingSpeakerEdit": "Edit speaker: {name}",
   "meetingSpeakerEditTitle": "Edit speaker",
   "meetingSpeakerName": "Name",

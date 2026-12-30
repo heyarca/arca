@@ -734,6 +734,7 @@
   "meetingMic": "마이크",
   "meetingSpeakerMixed": "화자",
   "meetingSpeakerNumbered": "화자 {number}",
+  "meetingSpeakerUncertain": "{name} (불확실)",
   "meetingSpeakerEdit": "화자 수정: {name}",
   "meetingSpeakerEditTitle": "화자 수정",
   "meetingSpeakerName": "이름",
