@@ -549,7 +549,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
         </p>
         {showWriter && <p className="swiftLib-noteDate">
           {t("meetingNotesWrittenBy").replace("{model}", modelShort(writer))}
-          {writer === "gpt-6-luna" && <> · <button type="button" className="meeting-note-connect"
+          {writer === "gpt-6-luna" && <>{t("actionsUi.separator")}<button type="button" className="meeting-note-connect"
             onClick={() => openSettingsPage(noteSteps.connectAi.section)}>{t("meetingNotesConnectClaude")}</button></>}
         </p>}
       </header>
