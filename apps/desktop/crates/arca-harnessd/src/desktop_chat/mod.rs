@@ -340,7 +340,7 @@ fn chat_router(app: App) -> Router {
             post(approvals::respond),
         )
         .route("/v3/chat/threads/{id}/asks/{ask}", post(asks::act))
-        .route("/v3/chat/threads/{id}/stop", post(turns::stop))
+        .route("/v3/chat/threads/{id}/stop", post(turns::stop_from))
         .route("/v3/chat/threads/{id}/force-stop", post(runs::force_stop))
         .route(
             "/v3/chat/threads/{id}/queue-resume",
@@ -955,11 +955,18 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
     }
     // A reopening composer reconciles a pending draft with this snapshot. Don't return
     // the gap between receipt and storage as evidence that the send was lost.
-    if agent_loop::is_main(&s.state, &id) {
-        drop(s.briefing.conversation.sending.lock().await);
-    }
+    let pending = agent_loop::is_main(&s.state, &id)
+        && tokio::time::timeout(
+            Duration::from_secs(5),
+            s.briefing.conversation.sending.lock(),
+        )
+        .await
+        .is_err();
     let p = s.detail(&id).await?;
     let mut view = thread(&p["thread"], &p);
+    if pending {
+        view["sendPending"] = json!(true);
+    }
     schedules::decorate(&s.state, std::slice::from_mut(&mut view));
     merge_phone_messages(&mut view, phone)?;
     let receipts = s

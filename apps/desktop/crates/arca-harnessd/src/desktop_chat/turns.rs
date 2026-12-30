@@ -210,6 +210,64 @@ async fn emit(frames: &Frames, kind: &str, mut data: Value) {
         .await;
 }
 
+/// Each HTTP attempt owns a slot until message.dispatch. Weak entries also cover
+/// a client leaving the FIFO or failing validation before it gets that far.
+pub(super) struct PendingSend {
+    id: String,
+    phone: bool,
+    cancelled: tokio::sync::Notify,
+}
+
+impl PendingSend {
+    pub(super) fn register(s: &App, id: &str, phone: bool) -> Arc<Self> {
+        let slot = Arc::new(Self {
+            id: id.to_owned(),
+            phone,
+            cancelled: Default::default(),
+        });
+        let mut waiting = s.briefing.conversation.waiting.lock().unwrap();
+        waiting.retain(|p| p.strong_count() != 0);
+        waiting.push(Arc::downgrade(&slot));
+        slot
+    }
+
+    fn stop_latest(s: &App, phone: bool) -> bool {
+        let mut waiting = s.briefing.conversation.waiting.lock().unwrap();
+        let Some(last) = waiting
+            .iter()
+            .rev()
+            .filter_map(std::sync::Weak::upgrade)
+            .find(|p| p.phone == phone)
+        else {
+            return false;
+        };
+        // Retries of the same message must not send it behind the person's back.
+        waiting.retain(|entry| {
+            let Some(p) = entry.upgrade() else {
+                return false;
+            };
+            if p.phone == phone && p.id == last.id {
+                p.cancelled.notify_one();
+                return false;
+            }
+            true
+        });
+        true
+    }
+
+    // Stop and dispatch compete under the same lock. Even a Stop during the
+    // final synchronous checks wins if it removed the slot before this point.
+    pub(super) fn claim(&self, s: &App) -> Result<()> {
+        let mut waiting = s.briefing.conversation.waiting.lock().unwrap();
+        let index = waiting
+            .iter()
+            .position(|p| std::ptr::eq(p.as_ptr(), self))
+            .ok_or(Failure("send cancelled"))?;
+        waiting.remove(index);
+        Ok(())
+    }
+}
+
 pub(super) async fn send(
     State(s): State<App>,
     Path(id): Path<String>,
@@ -232,18 +290,21 @@ pub(super) async fn send(
     let main = agent_loop::is_main(&s.state, &id);
     let person = main.then(|| agent_loop::person_turn(&s.briefing));
     if main {
-        let order = s.briefing.conversation.sending.clone().lock_owned().await;
+        let slot = PendingSend::register(&s, &input.message_id, from_phone);
+        let order = tokio::select! {
+            biased;
+            _ = slot.cancelled.notified() => return Err(Failure("send cancelled")),
+            order = s.briefing.conversation.sending.clone().lock_owned() => order,
+        };
         // The HTTP client can disappear during classification. Finish storage even if it
         // drops the response. A full daemon shutdown is covered by the composer's draft.
-        return tokio::spawn(send_admitted(
-            s,
-            id,
-            input,
-            from_phone,
-            turn,
-            person,
-            Some(order),
-        ))
+        return tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                _ = slot.cancelled.notified() => Err(Failure("send cancelled")),
+                result = send_admitted(s, id, input, from_phone, turn, person, Some((order, &slot))) => result,
+            }
+        })
         .await
         .map_err(|_| Failure("chat send interrupted"))?;
     }
@@ -257,7 +318,7 @@ async fn send_admitted(
     from_phone: bool,
     turn: idle::Turn,
     person: Option<agent_loop::PersonTurn>,
-    order: Option<tokio::sync::OwnedMutexGuard<()>>,
+    order: Option<(tokio::sync::OwnedMutexGuard<()>, &PendingSend)>,
 ) -> Result<Response> {
     let main = person.is_some();
     let resume = input.message_id.starts_with("acace001-");
@@ -278,18 +339,7 @@ async fn send_admitted(
         && input.attachments.is_empty()
         && input.dispatch_mode == DispatchMode::StartImmediately
     {
-        let (cancel, mut stopped) = tokio::sync::oneshot::channel();
-        let checking = &s.briefing.conversation.checking;
-        *checking.lock().unwrap() = Some(cancel);
-        let result = tokio::select! {
-            biased;
-            _ = &mut stopped => return Err(Failure("send cancelled")),
-            result = agent_loop::agenda::requested(&s, &id, input.selection.as_ref(), &input.text) => result,
-        };
-        if checking.lock().unwrap().take().is_none() {
-            return Err(Failure("send cancelled"));
-        }
-        result
+        agent_loop::agenda::requested(&s, &id, input.selection.as_ref(), &input.text).await
     } else {
         None
     };
@@ -298,11 +348,15 @@ async fn send_admitted(
     let protected = matches!(question, Some(Ok(_))) || resume;
     let desktop_alert = !input.selection.as_ref().is_some_and(|s| s.talk_turn);
     let text = input.text.clone();
-    if main {
-        agent_loop::open_turn(&s, &id, &input.message_id);
-    }
     let message_id = input.message_id.clone();
-    let sent = dispatch(&s, &id, input, question).await;
+    let sent = dispatch(
+        &s,
+        &id,
+        input,
+        question,
+        order.as_ref().map(|(_, slot)| *slot),
+    )
+    .await;
     drop(order);
     let (rpc, mut stream, mid) = match (sent, person.is_some()) {
         (Ok(sent), _) => sent,
@@ -417,6 +471,7 @@ async fn dispatch(
     id: &str,
     input: Send,
     _question: Option<Result<(i64, i64, String)>>,
+    pending: Option<&PendingSend>,
 ) -> Result<(T3Client, ThreadStream, String)> {
     if (input.text.trim().is_empty() && input.attachments.is_empty())
         || input.text.len() > 128 * 1024
@@ -592,6 +647,10 @@ async fn dispatch(
             .map_or(Ok(()), |e| meetings::calendars::validate(s, e))
     }) {
         result?
+    }
+    if let Some(slot) = pending {
+        agent_loop::open_turn(s, id, &mid);
+        slot.claim(s)?;
     }
     rpc.unary("orchestration.dispatchCommand", &command).await?;
     #[cfg(target_os = "macos")]
@@ -1428,6 +1487,7 @@ pub(super) async fn start(
             phone_approves: false,
         },
         None,
+        None,
     )
     .await
 }
@@ -1460,6 +1520,7 @@ pub(super) async fn hand_off(
             phone_approves: false,
         },
         None,
+        None,
     )
     .await
 }
@@ -1484,6 +1545,7 @@ pub(super) async fn start_from_arca(
             from_arca: true,
             phone_approves: false,
         },
+        None,
         None,
     )
     .await
@@ -1933,15 +1995,27 @@ pub(super) fn in_progress(run: &Value) -> bool {
     )
 }
 
+pub(super) async fn stop_from(
+    state: State<App>,
+    path: Path<String>,
+    phone: Option<axum::Extension<idle::FromPhone>>,
+) -> Result<Response> {
+    if phone.is_some() {
+        stop_device(state.0, path.0, true).await
+    } else {
+        stop(state, path).await
+    }
+}
+
 pub(super) async fn stop(State(s): State<App>, Path(id): Path<String>) -> Result<Response> {
+    stop_device(s, id, false).await
+}
+
+async fn stop_device(s: App, id: String, phone: bool) -> Result<Response> {
     if briefing::is_reserved(&id) {
         return Ok(readonly_thread());
     }
-    #[cfg(target_os = "macos")]
-    if agent_loop::is_main(&s.state, &id)
-        && let Some(cancel) = s.briefing.conversation.checking.lock().unwrap().take()
-        && cancel.send(()).is_ok()
-    {
+    if agent_loop::is_main(&s.state, &id) && PendingSend::stop_latest(&s, phone) {
         return Ok(Json(Value::Null).into_response());
     }
     let p = s.detail(&id).await?;

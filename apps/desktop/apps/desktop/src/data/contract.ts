@@ -107,6 +107,8 @@ export type ChatAsk = {
 export type AskAction = { action: "done" | "drop" } | { action: "edit"; text: string };
 export type ChatThread = Omit<NativeChatThread, "messages"> & {
   messages: ChatMessage[];
+  /** A send still holds the main chat's storage lock. Missing messages are inconclusive. */
+  sendPending?: boolean;
   nextScheduledAt?: string | null;
   activeRunId?: string | null;
   activeRunStartedAt?: string | null;

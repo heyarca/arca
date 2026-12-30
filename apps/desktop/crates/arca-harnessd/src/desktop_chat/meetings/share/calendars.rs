@@ -476,6 +476,8 @@ async fn both(
 #[cfg(test)]
 pub(in crate::desktop_chat) use tests::fixture_connection;
 #[cfg(test)]
+pub(in crate::desktop_chat) use tests::held_connection;
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::desktop_chat::meetings::tests::service_with;
@@ -511,6 +513,27 @@ mod tests {
     }
     fn proof() -> Value {
         json!({"successful":true,"data":{"items":[]}})
+    }
+    pub(in crate::desktop_chat) async fn held_connection(s: &Service, key: &str) -> Arc<Notify> {
+        let reading = Arc::new(Notify::new());
+        let started = reading.clone();
+        let router = active()
+            .route(
+                "/tools/execute/GOOGLECALENDAR_LIST_CALENDARS",
+                post(|| async { Json(proof()) }),
+            )
+            .route(
+                "/tools/execute/GOOGLECALENDAR_EVENTS_LIST",
+                post(move || async move {
+                    started.notify_one();
+                    std::future::pending::<Json<Value>>().await
+                }),
+            );
+        fake(s, router).await;
+        let mut b = request(GOOGLE, "start", Value::Null);
+        b.card = Some(key.into());
+        assert_eq!(handle(s, "connect", &b).await.unwrap()["state"], "on");
+        reading
     }
     pub(in crate::desktop_chat) async fn fixture_connection(s: &Service, key: &str) {
         fake(s,active().route("/tools/execute/GOOGLECALENDAR_LIST_CALENDARS",post(|Json(v):Json<Value>|async move{

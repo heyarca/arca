@@ -364,6 +364,10 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 succeed({"text": rule["reply"]})
             return
+        if tag == "orchestration.dispatchCommand" and payload.get("type") == "message.dispatch":
+            held = fixture().get("holdDispatch")
+            if held and held["when"] in payload.get("text", ""):
+                wait_for(held["file"], lambda: True)
         try:
             self.answer(tag, payload, request_id, chunk, succeed, fail)
         except Exception as error:

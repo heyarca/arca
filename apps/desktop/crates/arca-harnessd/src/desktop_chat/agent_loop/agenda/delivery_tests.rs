@@ -6,6 +6,7 @@ use axum::{
     response::Response,
 };
 use serde_json::json;
+use std::time::Duration;
 
 async fn send(
     s: App,
@@ -140,4 +141,153 @@ async fn neither_desktop_nor_phone_overtakes_a_waiting_message() {
         assert_eq!(sent[0]["messageId"], mid);
         assert_eq!(sent[1]["messageId"], next);
     }
+}
+
+#[tokio::test]
+async fn stop_during_a_resumed_calendar_read_never_sends_the_confirmation() {
+    let f = Fixture::new(json!([codex()]));
+    let main = f.main("codex").await;
+    f.rules(json!([{"when":"Show my calendar","reply":format!("I need your calendar.\n{}", super::CONNECT_BLOCK)}]));
+    f.say(&main, "Show my calendar", false).await;
+    f.idle().await;
+    let view = f.view(&main).await;
+    let key = view["messages"].as_array().unwrap().last().unwrap()["connectKey"]
+        .as_str()
+        .unwrap();
+    let reading = super::calendars::held_connection(&f.s, key).await;
+    let resume = tokio::spawn(send(
+        f.s.clone(),
+        main.clone(),
+        key.into(),
+        false,
+        "Please go on.",
+    ));
+    tokio::time::timeout(Duration::from_secs(3), reading.notified())
+        .await
+        .unwrap();
+    turns::stop(State(f.s.clone()), Path(main)).await.unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), resume)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err()
+            .0,
+        "send cancelled"
+    );
+    f.idle().await;
+    assert_eq!(f.commands("message.dispatch").len(), 1);
+}
+
+#[tokio::test]
+async fn stop_just_before_dispatch_wins_even_before_the_cancel_signal_is_polled() {
+    let f = Fixture::new(json!([codex()]));
+    let main = f.main("codex").await;
+    let slot = turns::PendingSend::register(&f.s, "last", false);
+    let retry = turns::PendingSend::register(&f.s, "last", false);
+    turns::stop(State(f.s.clone()), Path(main)).await.unwrap();
+    assert_eq!(slot.claim(&f.s).unwrap_err().0, "send cancelled");
+    assert_eq!(retry.claim(&f.s).unwrap_err().0, "send cancelled");
+}
+
+#[tokio::test]
+async fn stop_cancels_only_the_latest_local_send_in_the_fifo() {
+    let (f, main, mid, first) = waiting().await;
+    let mut second = Box::pin(send(
+        f.s.clone(),
+        main.clone(),
+        uuid::Uuid::new_v4().to_string(),
+        false,
+        "Thanks",
+    ));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut second)
+            .await
+            .is_err()
+    );
+    turns::stop(State(f.s.clone()), Path(main)).await.unwrap();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), second)
+            .await
+            .unwrap()
+            .unwrap_err()
+            .0,
+        "send cancelled"
+    );
+    f.touch("release");
+    assert!(first.await.unwrap().unwrap().status().is_success());
+    f.idle().await;
+    let sent = f.commands("message.dispatch");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["messageId"], mid);
+}
+
+#[tokio::test]
+async fn mac_stop_interrupts_the_reply_while_the_phone_classifies() {
+    let f = Fixture::new(json!([codex()]));
+    let main = f.main("codex").await;
+    f.rules(json!([
+        {"via":"thread","when":"Thanks","hold":"done","reply":"Welcome."},
+        {"via":"call","when":"Classify only","hold":"release","reply":r#"{"read":true,"start":1,"end":1}"#}
+    ]));
+    f.say(&main, "Thanks", false).await;
+    f.begun("Thanks").await;
+    let mid = uuid::Uuid::new_v4().to_string();
+    let phone = tokio::spawn(send(f.s.clone(), main.clone(), mid.clone(), true, QUESTION));
+    until("the phone classifier", || {
+        f.requests("orchestration.toollessTurn")
+            .iter()
+            .any(|r| r["text"].as_str().unwrap().starts_with("Classify only"))
+    })
+    .await;
+    turns::stop(State(f.s.clone()), Path(main)).await.unwrap();
+    assert_eq!(f.commands("run.interrupt").len(), 1);
+    f.touch("release");
+    f.touch("done");
+    assert!(phone.await.unwrap().unwrap().status().is_success());
+    f.idle().await;
+    assert_eq!(f.commands("message.dispatch")[1]["messageId"], mid);
+}
+
+#[tokio::test]
+async fn held_engine_returns_a_pending_snapshot_after_five_seconds() {
+    let f = Fixture::new(json!([codex()]));
+    let main = f.main("codex").await;
+    f.set("holdDispatch", json!({"when":"Thanks","file":"go"}));
+    let mid = uuid::Uuid::new_v4().to_string();
+    let first = tokio::spawn(send(
+        f.s.clone(),
+        main.clone(),
+        mid.clone(),
+        false,
+        "Thanks",
+    ));
+    until("the held dispatch", || {
+        !f.commands("message.dispatch").is_empty()
+    })
+    .await;
+    let result = tokio::time::timeout(Duration::from_secs(6), f.view(&main)).await;
+    f.touch("go");
+    let view = result.unwrap();
+    assert_eq!(view["sendPending"], true);
+    assert!(
+        !view["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == mid)
+    );
+    first.await.unwrap().unwrap();
+    f.idle().await;
+    let saved = f.view(&main).await;
+    assert!(saved["sendPending"].is_null());
+    assert_eq!(
+        saved["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["id"] == mid)
+            .count(),
+        1
+    );
 }

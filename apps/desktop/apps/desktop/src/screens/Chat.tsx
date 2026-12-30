@@ -388,22 +388,25 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
   // Neither cached history nor optimistic bubbles count as delivery.
   const recovering = useRef<number | null>(null);
   useEffect(() => {
-    if (!transcriptReady || streaming || !chat.detail || recovering.current === chat.viewGeneration) return;
+    if (!transcriptReady || streaming || !chat.detail || chat.detail.sendPending || recovering.current === chat.viewGeneration) return;
     recovering.current = chat.viewGeneration;
-    const row = sendingDraft.get(draftScope);
-    if (!row) return;
-    if (chat.detail.messages.some(message => message.id === row.id)) {
-      if (draftStore.get(draftScope) === row.text) seedDraft("");
-      sendingDraft.finish(draftScope, row.id);
-      return;
+    const rows = sendingDraft.list(draftScope);
+    if (!rows.length) return;
+    const saved = new Set(chat.detail.messages.map(message => message.id));
+    let typed = draftStore.get(draftScope);
+    const missing = rows.filter(row => !saved.has(row.id));
+    for (const row of rows) {
+      if (typed === row.text) typed = "";
+      if (saved.has(row.id)) sendingDraft.finish(draftScope, row.id);
     }
-    failedDrafts.current.set(JSON.stringify([draftScope, row.text, []]), row.id);
-    const typed = draftStore.get(draftScope);
-    seedDraft(typed && typed !== row.text ? row.text + "\n" + typed : row.text);
-    // Retain the retry id across another restart until they edit or send it.
-    if (typed && typed !== row.text) {
+    const retry = missing[0];
+    if (retry && missing.length === 1 && !typed) {
+      failedDrafts.current.set(JSON.stringify([draftScope, retry.text, []]), retry.id);
+      seedDraft(retry.text);
+    } else {
+      seedDraft([...missing.map(row => row.text), typed].filter(Boolean).join("\n"));
       draftStore.flush();
-      sendingDraft.finish(draftScope, row.id);
+      for (const row of missing) sendingDraft.finish(draftScope, row.id);
     }
   }, [transcriptReady, streaming, chat.detail, chat.viewGeneration, draftScope, draftStore, seedDraft]);
   const renderedThread = chat.saved ?? loadedThread.current;
@@ -552,9 +555,9 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
     }
     const key = JSON.stringify([draftScope, text, files.map(item => item.key)]);
     const messageId = resumeKey ?? failedDrafts.current.get(key) ?? crypto.randomUUID();
-    const protect = picksMain && !followUp && !resumeKey && !files.length;
+    const protect = picksMain && !resumeKey && !files.length;
     let scope = draftScope;
-    if (protect && !sendingDraft.begin(scope, { id: messageId, text })) return Promise.resolve(false);
+    if (protect) sendingDraft.begin(scope, { id: messageId, text });
     failedDrafts.current.delete(key);
     const sent = new Set(files.map(item => item.key));
     for (const id of sent) reservedFiles.current.add(id);
@@ -580,7 +583,12 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
           resolve(true);
         } }).then(() => {
         if (accepted) return;
-        failedDrafts.current.set(key, messageId);
+        if (resumeKey) {
+          const question = chat.detail?.messages.findLast(message => message.role === "user")?.markdown;
+          if (question && draftStore.get(draftScope) !== question) appendDraft(question);
+        } else {
+          failedDrafts.current.set(key, messageId);
+        }
         releaseFiles();
         if (sent.size) setDrafts(current => ({ ...current }));
         resolve(false);
@@ -794,9 +802,10 @@ const askAboutMessage = useCallback((message: ChatMessage) =>
         <Composer key={chat.viewGeneration + ":" + (seed?.key ?? 0)} initialDraft={seed?.scope === chat.viewGeneration ? seed.text : draft || draftStore.get(draftScope) || ""}
           history={promptHistory} onStash={text => setStashed(stash.add(text))} onToggleMode={togglePlanMode}
           onDraftChange={text => {
-            const retry = sendingDraft.get(draftScope);
-            if (retry && retry.text !== text && failedDrafts.current.has(JSON.stringify([draftScope, retry.text, []]))) {
-              sendingDraft.finish(draftScope, retry.id);
+            for (const retry of sendingDraft.list(draftScope)) {
+              if (retry.text !== text && failedDrafts.current.get(JSON.stringify([draftScope, retry.text, []])) === retry.id) {
+                sendingDraft.finish(draftScope, retry.id);
+              }
             }
             draftStore.set(draftScope, text);
             noteDraft(chat.selectedId, text);

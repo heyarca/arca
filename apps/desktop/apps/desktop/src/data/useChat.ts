@@ -43,6 +43,7 @@ export function useChat(data: DesktopData, showing = true) {
   const sendingRef = useRef(false);
   const viewGeneration = useRef(0);
   const dispatchReady = useRef<Promise<string | null> | null>(null);
+  const waitingFollowUps = useRef(new Map<string, { generation: number; cancel: () => void }>());
   const followUps = useRef(new Map<string, Promise<boolean>>());
   const [outgoing, setOutgoing] = useState<{ generation: number; message: ChatMessage }[]>([]);
   const snapshotRequest = useRef(0);
@@ -369,10 +370,17 @@ export function useChat(data: DesktopData, showing = true) {
       const pinnedRun = shouldSteer ? detailRef.current?.activeRunId : null;
       setOutgoing(items => [...items, { generation, message: outgoingMessage(messageId, trimmed, uploads) }]);
       // Serialize storage of rapid follow-ups, independently of when the model finishes.
-      const id = firstDispatch ? await firstDispatch : selected;
+      // Until the request actually leaves the renderer, the daemon cannot
+      // distinguish this Stop from an interruption of the previous message.
+      let cancel!: () => void;
+      const stopped = new Promise<null>(resolve => { cancel = () => resolve(null); });
+      const waiting = waitingFollowUps.current;
+      waiting.set(messageId, { generation, cancel });
+      const id = firstDispatch ? await Promise.race([firstDispatch, stopped]) : selected;
       const sendToThread = async (id: string) => {
         try {
           const targetRunId = shouldSteer && (pinnedRun ?? (await data.readChatThread(id)).activeRunId);
+          if (!waiting.delete(messageId)) return false;
           await sendFollowUp(id, trimmed, targetRunId
             ? { type: "steer_active", targetRunId }
             : { type: "queue_after_active" }, selection, uploads.length ? uploads : undefined, messageId);
@@ -388,11 +396,14 @@ export function useChat(data: DesktopData, showing = true) {
       let sent = false;
       if (id) {
         const previous = followUps.current.get(id);
-        const dispatch = (async () => { await previous; return sendToThread(id); })();
+        const dispatch = (async () => { await previous; return waiting.has(messageId) && sendToThread(id); })();
         followUps.current.set(id, dispatch);
-        sent = await dispatch;
-        if (followUps.current.get(id) === dispatch) followUps.current.delete(id);
+        void dispatch.finally(() => {
+          if (followUps.current.get(id) === dispatch) followUps.current.delete(id);
+        });
+        sent = await Promise.race([dispatch, stopped]) ?? false;
       }
+      waiting.delete(messageId);
       if (sent && id && currentView()) await refresh(id).catch(() => {});
       setOutgoing(items => items.filter(item => item.message.id !== messageId));
       if (!sent && currentView()) setFollowUpError(true);
@@ -535,7 +546,7 @@ export function useChat(data: DesktopData, showing = true) {
   }, [data, loadThreads]);
   // The composer is already visible while the selected thread's detail is loading.
   const listed = selectedId && Array.isArray(threads) ? threads.find(t => t.id === selectedId) : null;
-  const running = isChatTurnInProgress(detail ?? listed ?? null);
+  const running = detail?.sendPending === true || isChatTurnInProgress(detail ?? listed ?? null);
   const hasPending = pending !== null;
   useEffect(() => {
     if (!selectedId || opening?.status === "loading" || (!following && (!running || hasPending))) return;
@@ -641,7 +652,13 @@ export function useChat(data: DesktopData, showing = true) {
     following, followUpError, updateQueued,
     outgoing: outgoing.filter(item => item.generation === viewGeneration.current).map(item => item.message),
     send,
-    stop: selectedId && data.stopChatRun ? () => data.stopChatRun!(selectedId) : undefined,
+    stop: selectedId && data.stopChatRun ? async () => {
+      const waiting = waitingFollowUps.current;
+      const last = Array.from(waiting).reverse().find(([, row]) => row.generation === viewGeneration.current);
+      if (!last) return data.stopChatRun!(selectedId);
+      waiting.delete(last[0]);
+      last[1].cancel();
+    } : undefined,
     /// A running turn accepts follow-ups; a failed turn accepts a new send.
     busy: running || (pending !== null && !pending.failed),
   };

@@ -73,8 +73,7 @@ pub(super) struct Conversation {
     talk: std::sync::Mutex<Talk>,
     // There is one main thread. Hold the FIFO only through storage, never through a reply.
     pub(super) sending: Arc<tokio::sync::Mutex<()>>,
-    #[cfg(target_os = "macos")]
-    pub(super) checking: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    pub(super) waiting: std::sync::Mutex<Vec<std::sync::Weak<turns::PendingSend>>>,
 }
 
 #[derive(Default)]
