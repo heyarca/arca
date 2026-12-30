@@ -210,7 +210,18 @@ async fn emit(frames: &Frames, kind: &str, mut data: Value) {
         .await;
 }
 
-/// Each HTTP attempt owns a slot until message.dispatch. Weak entries also cover
+pub(super) struct SendSlot {
+    send: std::sync::Weak<PendingSend>,
+    phase: SendPhase,
+}
+
+enum SendPhase {
+    Waiting,
+    Dispatching,
+    StopAfterDispatch,
+}
+
+/// Each HTTP attempt owns a slot until claim or the end of its own dispatch. Weak entries also cover
 /// a client leaving the FIFO or failing validation before it gets that far.
 pub(super) struct PendingSend {
     id: String,
@@ -226,42 +237,66 @@ impl PendingSend {
             cancelled: Default::default(),
         });
         let mut waiting = s.briefing.conversation.waiting.lock().unwrap();
-        waiting.retain(|p| p.strong_count() != 0);
-        waiting.push(Arc::downgrade(&slot));
+        waiting.retain(|p| p.send.strong_count() != 0);
+        waiting.push(SendSlot {
+            send: Arc::downgrade(&slot),
+            phase: SendPhase::Waiting,
+        });
         slot
     }
 
-    fn stop_latest(s: &App, phone: bool) -> Option<String> {
+    fn stop_latest(s: &App, phone: bool) -> Option<(String, bool)> {
         let mut waiting = s.briefing.conversation.waiting.lock().unwrap();
         let last = waiting
             .iter()
             .rev()
-            .filter_map(std::sync::Weak::upgrade)
+            .filter_map(|entry| entry.send.upgrade())
             .find(|p| p.phone == phone)?;
         // Retries of the same message must not send it behind the person's back.
-        waiting.retain(|entry| {
-            let Some(p) = entry.upgrade() else {
+        let mut deferred = false;
+        waiting.retain_mut(|entry| {
+            let Some(p) = entry.send.upgrade() else {
                 return false;
             };
             if p.phone == phone && p.id == last.id {
+                if !matches!(entry.phase, SendPhase::Waiting) {
+                    entry.phase = SendPhase::StopAfterDispatch;
+                    deferred = true;
+                    return true;
+                }
                 p.cancelled.notify_one();
                 return false;
             }
             true
         });
-        Some(last.id.clone())
+        Some((last.id.clone(), deferred))
     }
 
     // Stop and dispatch compete under the same lock. Even a Stop during the
     // final synchronous checks wins if it removed the slot before this point.
-    pub(super) fn claim(&self, s: &App) -> Result<()> {
+    pub(super) fn claim(&self, s: &App, starts_new_run: bool) -> Result<()> {
         let mut waiting = s.briefing.conversation.waiting.lock().unwrap();
         let index = waiting
             .iter()
-            .position(|p| std::ptr::eq(p.as_ptr(), self))
+            .position(|p| std::ptr::eq(p.send.as_ptr(), self))
             .ok_or(Failure("send cancelled"))?;
-        waiting.remove(index);
+        if starts_new_run {
+            waiting[index].phase = SendPhase::Dispatching;
+        } else {
+            // Stop still belongs to the active reply while a follow-up is in flight.
+            waiting.remove(index);
+        }
         Ok(())
+    }
+
+    fn finish(&self, s: &App) -> bool {
+        let mut waiting = s.briefing.conversation.waiting.lock().unwrap();
+        waiting
+            .iter()
+            .position(|p| std::ptr::eq(p.send.as_ptr(), self))
+            .is_some_and(|index| {
+                matches!(waiting.remove(index).phase, SendPhase::StopAfterDispatch)
+            })
     }
 }
 
@@ -650,9 +685,15 @@ async fn dispatch(
     }
     if let Some(slot) = pending {
         agent_loop::open_turn(s, id, &mid);
-        slot.claim(s)?;
+        // Older clients can also send StartImmediately while another reply is active.
+        slot.claim(s, immediate && active_run(p).is_none())?;
     }
-    rpc.unary("orchestration.dispatchCommand", &command).await?;
+    let dispatched = rpc.unary("orchestration.dispatchCommand", &command).await;
+    // Once claimed the RPC cannot be cancelled. Only interrupt this message's own run.
+    if pending.is_some_and(|slot| slot.finish(s)) && interrupt(s, id, Some(&mid)).await.is_err() {
+        eprintln!("Arca chat could not interrupt the dispatched message");
+    }
+    dispatched?;
     #[cfg(target_os = "macos")]
     if receipt {
         captain::edit(&s.state, |book| {
@@ -2018,21 +2059,33 @@ async fn stop_device(s: App, id: String, phone: bool) -> Result<Response> {
     let cancelled = agent_loop::is_main(&s.state, &id)
         .then(|| PendingSend::stop_latest(&s, phone))
         .flatten();
-    let p = s.detail(&id).await?;
-    // A retry of a stored message must not absorb Stop for the running turn.
-    if cancelled.is_some_and(|mid| !stored(&p, &mid)) {
-        return Ok(Json(Value::Null).into_response());
+    match cancelled {
+        Some((_, true)) => {}
+        Some((mid, false)) => interrupt(&s, &id, Some(&mid)).await?,
+        None => interrupt(&s, &id, None).await?,
     }
+    Ok(Json(Value::Null).into_response())
+}
 
-    let rpc = s.rpc().await?;
-    if let Some(run) = active_run(&p) {
-        rpc.unary(
+async fn interrupt(s: &App, id: &str, mid: Option<&str>) -> Result<()> {
+    // A local or deferred Stop is already acknowledged. Only check for a running copy of its ID.
+    let p = if mid.is_some() {
+        let Ok(Ok(p)) = tokio::time::timeout(Duration::from_secs(2), s.detail(id)).await else {
+            return Ok(());
+        };
+        p
+    } else {
+        s.detail(id).await?
+    };
+    if let Some(run) = active_run(&p).filter(|run| mid.is_none_or(|id| run["userMessageId"] == id))
+    {
+        s.rpc().await?.unary(
             "orchestration.dispatchCommand",
             &json!({"type":"run.interrupt","commandId":random_id(),"threadId":id,"runId":run["id"]}),
         )
         .await?;
     }
-    Ok(Json(Value::Null).into_response())
+    Ok(())
 }
 
 #[derive(Deserialize)]
