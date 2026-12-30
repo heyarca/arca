@@ -1376,7 +1376,7 @@ async fn voice_questions_group_by_proposal_and_only_matching_items_follow_a_rena
         assert_eq!(questions[2]["meFirst"], false);
 
         let request = json!({"receiptIds":questions[0]["receiptIds"],"answer":"mine"});
-        ownership::answer(
+        let _ = ownership::answer(
             State(s.clone()),
             Path(m.id),
             None,

@@ -834,7 +834,7 @@ async fn phone_owner_proposal_does_not_name_the_unnamed_voice() {
     assert_eq!(question["voice"], false);
     assert_eq!(question["meFirst"], true);
     let request = json!({"receiptIds":question["receiptIds"],"answer":"mine"});
-    ownership::answer(
+    let _ = ownership::answer(
         State(s.clone()),
         Path(id),
         None,
