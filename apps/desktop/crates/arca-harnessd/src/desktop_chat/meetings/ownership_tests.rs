@@ -580,7 +580,11 @@ async fn dominant_mic_is_only_a_suggestion_and_other_channels_are_not() {
             start_ms: i * 2000,
             end_ms: i * 2000 + 1500,
             channel: Some(if i < 20 { "system" } else { "microphone" }.into()),
-            text: format!("A distinct statement about project number {i}"),
+            text: if i < 20 {
+                format!("The service monitor logged incident number {i}")
+            } else {
+                format!("I will deliver the revised artwork tomorrow, version {i}")
+            },
         });
         labels.push(json!({"key": if i < 20 { "remote" } else if i < 24 { "majority" } else { "minority" }, "name":""}));
     }
