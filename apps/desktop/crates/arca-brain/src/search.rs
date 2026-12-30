@@ -12,8 +12,8 @@ use crate::entities::{ENTITY_COLUMNS, entity_from_row};
 use crate::error::BrainError;
 use crate::events::fetch_event_tx;
 use crate::model::{
-    Claim, Entity, FTS_MIN_QUERY_CHARS, NewSearchDoc, SEARCH_LIMIT, SearchDoc, SearchDocHit,
-    SearchResults, SimilarDocHit, WriteOutcome, rrf_fuse,
+    Claim, ClaimPredicate, Entity, FTS_MIN_QUERY_CHARS, NewSearchDoc, SEARCH_LIMIT, SearchDoc,
+    SearchDocHit, SearchResults, SimilarDocHit, WriteOutcome, rrf_fuse,
 };
 use crate::store::BrainStore;
 use crate::store::now_ms;
@@ -396,6 +396,17 @@ impl BrainStore {
     /// revoked events, superseded claims, and entities merged away are not
     /// returned.
     pub fn search(&self, query: &str) -> Result<SearchResults, BrainError> {
+        self.search_only(query, &[])
+    }
+
+    /// [`search`](Self::search) with claims of these predicates only, before the limit, so that
+    /// many matches of another kind cannot push them out. No predicate means every one.
+    pub fn search_only(
+        &self,
+        query: &str,
+        predicates: &[ClaimPredicate],
+    ) -> Result<SearchResults, BrainError> {
+        let kinds = predicate_filter(predicates);
         let query = query.trim();
         if query.is_empty() {
             return Ok(SearchResults {
@@ -421,7 +432,7 @@ impl BrainStore {
                     .prepare(&format!(
                         "SELECT {CLAIM_COLUMNS} FROM claim_fts
                          CROSS JOIN visible_claims AS claims ON claims.id = claim_fts.claim_id
-                         WHERE claim_fts MATCH ?1
+                         WHERE claim_fts MATCH ?1 AND {kinds}
                          ORDER BY bm25(claim_fts), claims.id
                          LIMIT ?2"
                     ))
@@ -470,7 +481,7 @@ impl BrainStore {
                     values.push(Box::new(SEARCH_LIMIT as i64));
                     let sql = format!(
                         "SELECT {CLAIM_COLUMNS} FROM visible_claims AS claims
-                         WHERE ({conditions})
+                         WHERE ({conditions}) AND {kinds}
                          ORDER BY claims.valid_from DESC, claims.id LIMIT ?{}",
                         terms.len() + 1
                     );
@@ -493,6 +504,18 @@ impl BrainStore {
             }
         })
     }
+}
+
+/// Predicates are a closed list of our own words, so they can stand in the statement.
+pub(crate) fn predicate_filter(predicates: &[ClaimPredicate]) -> String {
+    if predicates.is_empty() {
+        return "1".into();
+    }
+    let words: Vec<_> = predicates
+        .iter()
+        .map(|p| format!("'{}'", p.as_str()))
+        .collect();
+    format!("claims.predicate IN ({})", words.join(","))
 }
 
 fn canonical_hits(

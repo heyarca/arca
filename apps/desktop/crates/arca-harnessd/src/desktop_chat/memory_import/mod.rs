@@ -431,7 +431,9 @@ fn prompt(
         .decisions
         .iter()
         .filter(|d| d.replaced_by.is_none())
-        .map(|d| json!({"key": d.claim.slot_key.rsplit('\u{1f}').next()}))
+        // Only a topic key can be reused; a meeting's decision has none.
+        .filter_map(|d| d.claim.slot_key.rsplit_once('\u{1f}'))
+        .map(|(_, key)| json!({"key": key}))
         .take(100)
         .collect();
     Ok(format!(
