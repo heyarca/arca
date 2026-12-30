@@ -257,7 +257,7 @@ impl Recording {
         result
     }
 
-    /// Called right after the microphone was drained, so both end at the same moment.
+    /// Drain the tap separately. The two queues can end at different times.
     fn join_system_audio(&mut self) {
         let (Some(system), Some(active)) = (&mut self.system_audio, &mut self.active) else {
             return;
@@ -347,6 +347,9 @@ fn drain(
         match source.try_read().map_err(Break::Source)? {
             Some(SourceEvent::Pcm(packet)) => {
                 let has_frames = !packet.samples.is_empty();
+                if has_frames {
+                    part.anchor_microphone(source.capture_time());
+                }
                 part.write(packet).map_err(Break::Write)?;
                 *delivered |= has_frames;
             }

@@ -66,6 +66,10 @@ impl AudioSource for CoreAudioSystemAudio {
         Ok(event)
     }
 
+    fn capture_time(&self) -> Option<Duration> {
+        self.queue.as_ref()?.captured.get()
+    }
+
     fn stop(&mut self) {
         self.running.take();
     }
@@ -174,21 +178,36 @@ impl Tap {
             )
         })?;
         let queue = DispatchQueue::new("com.thezone.arca.desktop.systemtap", None);
-        let block = RcBlock::new(move |_, input: NonNull<AudioBufferList>, _, _, _| {
-            if !writer.accepting() {
-                return;
-            }
-            // The Core Audio input list and its sample pointers are valid only during this callback.
-            match unsafe { stereo_samples(input) } {
-                Ok(samples) if !samples.is_empty() => writer.write(PcmPacket {
-                    sample_rate,
-                    channels: 2,
-                    samples,
-                }),
-                Ok(_) => {}
-                Err(()) => writer.interrupt(LOST),
-            }
-        });
+        let block = RcBlock::new(
+            move |_, input: NonNull<AudioBufferList>, stamp: NonNull<AudioTimeStamp>, _, _| {
+                if !writer.accepting() {
+                    return;
+                }
+                // inInputTime timestamps the first frame, independently of
+                // when this callback ran. The pointer is valid for this call.
+                let stamp = unsafe { stamp.as_ref() };
+                let captured = (stamp.mFlags.contains(AudioTimeStampFlags::HostTimeValid)
+                    && stamp.mHostTime != 0)
+                    .then(|| {
+                        Duration::from_nanos(unsafe {
+                            AudioConvertHostTimeToNanos(stamp.mHostTime)
+                        })
+                    });
+                // The Core Audio input list and its sample pointers are valid only during this callback.
+                match unsafe { stereo_samples(input) } {
+                    Ok(samples) if !samples.is_empty() => writer.write_at(
+                        PcmPacket {
+                            sample_rate,
+                            channels: 2,
+                            samples,
+                        },
+                        captured,
+                    ),
+                    Ok(_) => {}
+                    Err(()) => writer.interrupt(LOST),
+                }
+            },
+        );
         // Core Audio retains the queue and the copied block until the IOProc is destroyed.
         status("Register tap IOProc", unsafe {
             AudioDeviceCreateIOProcIDWithBlock(

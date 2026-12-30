@@ -3,7 +3,7 @@ use crate::{AudioSource, CaptureGate, MicrophoneSource, PcmPacket, SourceEvent};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{ErrorKind, I24, SampleFormat, SizedSample};
 use std::io;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub struct CpalMicrophone {
@@ -68,6 +68,10 @@ impl AudioSource for CpalMicrophone {
         self.queue.as_ref().map_or(Ok(None), PacketQueue::read)
     }
 
+    fn capture_time(&self) -> Option<Duration> {
+        self.queue.as_ref()?.captured.get()
+    }
+
     fn stop(&mut self) {
         self.stream.take();
     }
@@ -88,16 +92,25 @@ where
     let errors = writer.clone();
     device.build_input_stream(
         config,
-        move |samples: &[T], _| {
+        move |samples: &[T], info| {
             if writer.accepting() {
-                writer.write(PcmPacket {
-                    sample_rate,
-                    channels,
-                    samples: samples
-                        .iter()
-                        .map(|sample| sample.to_sample::<f32>())
-                        .collect(),
-                });
+                // On macOS CPAL derives capture time from the Mach host
+                // clock and already subtracts the input latency.
+                let time = info
+                    .timestamp()
+                    .capture
+                    .duration_since(cpal::StreamInstant::ZERO);
+                writer.write_at(
+                    PcmPacket {
+                        sample_rate,
+                        channels,
+                        samples: samples
+                            .iter()
+                            .map(|sample| sample.to_sample::<f32>())
+                            .collect(),
+                    },
+                    (!time.is_zero()).then_some(time),
+                );
             }
         },
         move |error| {

@@ -59,6 +59,11 @@ pub trait AudioSource: Send {
     /// Arms the prepared device. PCM from before the gate opens is ignored.
     fn start(&mut self) -> io::Result<()>;
     fn try_read(&mut self) -> io::Result<Option<SourceEvent>>;
+    /// Host time of the first frame of the PCM packet just returned by
+    /// `try_read`. Both devices must use the same monotonic clock.
+    fn capture_time(&self) -> Option<Duration> {
+        None
+    }
     /// Stops producing events. Already queued PCM must remain readable until drained.
     fn stop(&mut self);
 }

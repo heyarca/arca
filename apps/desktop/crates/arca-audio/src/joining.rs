@@ -53,10 +53,11 @@ impl Timing {
     }
 }
 
-/// Everything a source had ready at one moment, ending at that moment.
+/// Everything a source had ready at one moment.
 pub(crate) struct Stretch {
     /// Audio is missing before it, so it does not continue the stretch before it.
     pub(crate) gap: bool,
+    pub(crate) captured: Option<Duration>,
     pub(crate) packets: Vec<PcmPacket>,
 }
 
@@ -268,13 +269,17 @@ fn capture(
     let mut gap = true;
     let mut heard = Instant::now();
     while shared.state().wants(request) {
-        let mut packets = Vec::new();
-        let ready = drain(source, &mut packets);
-        if !packets.is_empty() {
-            gap |= heard.elapsed() >= timing.gap;
+        let mut stretch = Stretch {
+            gap,
+            packets: Vec::new(),
+            captured: None,
+        };
+        let ready = drain(source, &mut stretch);
+        if !stretch.packets.is_empty() {
+            stretch.gap |= heard.elapsed() >= timing.gap;
             heard = Instant::now();
             // The next stretch continues this one only when the recorder has room for it.
-            gap = stretches.try_send(Stretch { gap, packets }).is_err();
+            gap = stretches.try_send(stretch).is_err();
             *delivered |= !gap;
             let delivering = *delivered && source.audible();
             let mut state = shared.state();
@@ -297,11 +302,16 @@ fn capture(
 }
 
 /// Takes what is ready now. An error comes after the packets before it.
-fn drain(source: &mut dyn SystemAudioSource, packets: &mut Vec<PcmPacket>) -> io::Result<()> {
-    while packets.len() < STRETCH_PACKETS {
+fn drain(source: &mut dyn SystemAudioSource, stretch: &mut Stretch) -> io::Result<()> {
+    while stretch.packets.len() < STRETCH_PACKETS {
         match source.try_read()? {
             Some(SourceEvent::Pcm(packet)) if packet.samples.is_empty() => break,
-            Some(SourceEvent::Pcm(packet)) => packets.push(packet),
+            Some(SourceEvent::Pcm(packet)) => {
+                if stretch.packets.is_empty() {
+                    stretch.captured = source.capture_time();
+                }
+                stretch.packets.push(packet);
+            }
             Some(SourceEvent::DeviceChanged) => {
                 return Err(io::Error::other("System audio moved to another output"));
             }

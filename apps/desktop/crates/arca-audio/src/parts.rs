@@ -838,6 +838,7 @@ impl PartStore {
         Ok(Part {
             microphone: Track::create(directory, Channel::Microphone)?,
             sound_until: 0,
+            mic_time: None,
             system_audio: None,
             directory: directory.try_clone()?,
         })
@@ -973,6 +974,8 @@ pub(crate) struct Part {
     microphone: Track,
     /// Where the microphone's last packet ended that was not digital silence.
     sound_until: u64,
+    /// Capture time and file position of the latest microphone buffer.
+    mic_time: Option<(Duration, u64)>,
     /// Created with the first sound. A recording nobody else is heard in keeps one track.
     system_audio: Option<Track>,
 }
@@ -993,8 +996,32 @@ impl Part {
         self.microphone.frames - self.sound_until >= SILENT_MICROPHONE
     }
 
-    /// Adds system audio that ends now, at the microphone's last frame. After a gap it is lined up
-    /// with the microphone again, and silence fills the time in between.
+    pub(crate) fn anchor_microphone(&mut self, time: Option<Duration>) {
+        self.mic_time = time.map(|t| (t, self.microphone.frames));
+    }
+
+    /// Anchor new stretches to the same host clock, even if the tap
+    /// worker handed them over several microphone buffers late.
+    fn system_start(&self, captured: Option<Duration>, fallback: u64) -> u64 {
+        let Some(((mic, frame), tap)) = self.mic_time.zip(captured) else {
+            return fallback;
+        };
+        // Bound the correction to the native queue capacity. A bad time
+        // must not create a large sparse file.
+        let delta = mic.abs_diff(tap);
+        if delta > Duration::from_secs(5) {
+            return fallback;
+        }
+        let offset =
+            (delta.as_nanos() as u64 * u64::from(SAMPLE_RATE) + 500_000_000) / 1_000_000_000;
+        if tap < mic {
+            frame.saturating_sub(offset)
+        } else {
+            frame.saturating_add(offset)
+        }
+    }
+
+    /// Add system audio, filling gaps with silence.
     pub(crate) fn join(&mut self, stretches: Vec<Stretch>) -> io::Result<()> {
         // The part begins with the microphone's first frame. Anything earlier has no place in it.
         if self.microphone.frames == 0 {
@@ -1013,7 +1040,10 @@ impl Part {
     fn write_system_audio(&mut self, stretches: Vec<Stretch>) -> io::Result<()> {
         let mut left = stretches.iter().map(Stretch::frames).sum::<u64>();
         for stretch in stretches {
-            let start = self.microphone.frames.saturating_sub(left);
+            let start = self.system_start(
+                stretch.captured,
+                self.microphone.frames.saturating_sub(left),
+            );
             left -= stretch.frames();
             let track = match &mut self.system_audio {
                 Some(track) => {
@@ -1169,6 +1199,7 @@ mod tests {
         Stretch {
             gap,
             packets: vec![packet],
+            captured: None,
         }
     }
 
@@ -1180,6 +1211,30 @@ mod tests {
         let before = samples.iter().take_while(silent).count();
         let after = samples.iter().rev().take_while(silent).count();
         (before, samples.len() - before - after, after)
+    }
+
+    #[test]
+    fn tap_time_is_relative_to_this_part_and_invalid_clocks_use_the_queue_length() {
+        let parent = tempdir().unwrap();
+        let path = prepared(parent.path(), "00000000-0000-4000-8000-000000000001");
+        let store = PartStore::create(&path).unwrap();
+        let mut part = store.new_part().unwrap();
+        part.write(packet(1280)).unwrap();
+        part.anchor_microphone(Some(Duration::from_millis(10_080)));
+        part.write(packet(320)).unwrap();
+        let mut tap = stretch(true, packet(320));
+        tap.captured = Some(Duration::from_millis(10_060));
+        part.join(vec![tap]).unwrap();
+        assert_eq!(heard(path.path()), (960, 320, 0));
+        part.close().unwrap();
+
+        let mut part = store.new_part().unwrap();
+        part.anchor_microphone(Some(Duration::from_millis(17_000)));
+        part.write(packet(1600)).unwrap();
+        let mut tap = stretch(true, packet(320));
+        tap.captured = Some(Duration::from_secs(60_000));
+        part.join(vec![tap]).unwrap();
+        assert_eq!(heard(&path.path().join("part-1")), (1280, 320, 0));
     }
 
     #[test]
