@@ -218,6 +218,9 @@ struct SessionListView: View {
         if selection?.persistentModelID == session.persistentModelID { selection = nil }
         try? FileManager.default.removeItem(at: SessionPaths.directory(for: session.directoryName))
         modelContext.delete(session)
+        // The audio is already gone. Until the store saves by itself, some seconds
+        // later, closing the app would bring the row back with nothing behind it.
+        try? modelContext.save()
     }
 
     /// The compact renderer projects the whole summary before the row's line cap.
@@ -285,6 +288,9 @@ struct SessionListView: View {
             .padding(.top, 3)
         }
         .padding(.vertical, 13)
+        // The empty part of a row opens it too, and brings up its menu.
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
         // Copy without opening the record — the library is where you go
         // when you already know which note you want.
         .contextMenu {
