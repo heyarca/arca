@@ -196,6 +196,74 @@ async fn stop_during_dispatch_interrupts_only_the_matching_run_after_acceptance(
     f.idle().await;
 }
 
+async fn stop_while_sending_over_an_active_reply(mode: &str) {
+    let f = Fixture::new(json!([codex()]));
+    let main = f.main("codex").await;
+    f.rules(json!([
+        {"via":"thread","when":"First","hold":"done","reply":"First reply."},
+        {"via":"thread","when":"Second","reply":"Second reply."}
+    ]));
+    let first = f.say(&main, "First", false).await;
+    f.begun("First").await;
+    let snapshot = f.s.detail(&main).await.unwrap();
+    let active = crate::desktop_chat::active_run(&snapshot).unwrap();
+    assert_eq!(active["userMessageId"], first);
+    let mut body = json!({"text":"Second","messageId":uuid::Uuid::new_v4().to_string()});
+    // Old clients omit the mode, which defaults to start_immediately.
+    if mode == "steer_active" {
+        body["dispatchMode"] = json!({"type":mode,"targetRunId":active["id"]});
+    } else if mode == "queue_after_active" {
+        body["dispatchMode"] = json!({"type":mode});
+    }
+    f.set("holdDispatch", json!({"when":"Second","file":"go"}));
+    let sent = tokio::spawn(turns::send(
+        State(f.s.clone()),
+        Path(main.clone()),
+        None,
+        Json(serde_json::from_value(body).unwrap()),
+    ));
+    until("the second dispatch", || {
+        f.dir.path().join("entered-go").exists()
+    })
+    .await;
+    let second = &f.commands("message.dispatch")[1];
+    assert_eq!(second["deliveryIntent"] == "auto", mode == "steer_active");
+    assert_eq!(
+        second["dispatchMode"]["type"],
+        if mode == "steer_active" {
+            "queue_after_active"
+        } else {
+            mode
+        }
+    );
+    turns::stop(State(f.s.clone()), Path(main.clone()))
+        .await
+        .unwrap();
+    let stops = f.commands("run.interrupt");
+    assert_eq!(stops.len(), 1);
+    assert_eq!(stops[0]["runId"], active["id"]);
+    f.touch("go");
+    assert!(sent.await.unwrap().unwrap().status().is_success());
+    f.touch("done");
+    f.idle().await;
+    assert_eq!(f.commands("run.interrupt").len(), 1);
+}
+
+#[tokio::test]
+async fn stop_during_steer_dispatch_interrupts_the_active_reply() {
+    stop_while_sending_over_an_active_reply("steer_active").await;
+}
+
+#[tokio::test]
+async fn stop_during_queue_dispatch_interrupts_the_active_reply() {
+    stop_while_sending_over_an_active_reply("queue_after_active").await;
+}
+
+#[tokio::test]
+async fn stop_during_default_dispatch_interrupts_the_active_reply() {
+    stop_while_sending_over_an_active_reply("start_immediately").await;
+}
+
 #[tokio::test]
 async fn stopping_a_retry_of_a_finished_message_leaves_the_next_run_alone() {
     let f = Fixture::new(json!([codex()]));
@@ -301,8 +369,8 @@ async fn stop_just_before_dispatch_wins_even_before_the_cancel_signal_is_polled(
     let slot = turns::PendingSend::register(&f.s, "last", false);
     let retry = turns::PendingSend::register(&f.s, "last", false);
     turns::stop(State(f.s.clone()), Path(main)).await.unwrap();
-    assert_eq!(slot.claim(&f.s).unwrap_err().0, "send cancelled");
-    assert_eq!(retry.claim(&f.s).unwrap_err().0, "send cancelled");
+    assert_eq!(slot.claim(&f.s, true).unwrap_err().0, "send cancelled");
+    assert_eq!(retry.claim(&f.s, true).unwrap_err().0, "send cancelled");
 }
 
 #[tokio::test]

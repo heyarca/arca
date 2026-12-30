@@ -221,7 +221,7 @@ enum SendPhase {
     StopAfterDispatch,
 }
 
-/// Each HTTP attempt owns a slot through message.dispatch. Weak entries also cover
+/// Each HTTP attempt owns a slot until claim or the end of its own dispatch. Weak entries also cover
 /// a client leaving the FIFO or failing validation before it gets that far.
 pub(super) struct PendingSend {
     id: String,
@@ -274,23 +274,29 @@ impl PendingSend {
 
     // Stop and dispatch compete under the same lock. Even a Stop during the
     // final synchronous checks wins if it removed the slot before this point.
-    pub(super) fn claim(&self, s: &App) -> Result<()> {
+    pub(super) fn claim(&self, s: &App, starts_new_run: bool) -> Result<()> {
         let mut waiting = s.briefing.conversation.waiting.lock().unwrap();
-        let slot = waiting
-            .iter_mut()
-            .find(|p| std::ptr::eq(p.send.as_ptr(), self))
+        let index = waiting
+            .iter()
+            .position(|p| std::ptr::eq(p.send.as_ptr(), self))
             .ok_or(Failure("send cancelled"))?;
-        slot.phase = SendPhase::Dispatching;
+        if starts_new_run {
+            waiting[index].phase = SendPhase::Dispatching;
+        } else {
+            // Stop still belongs to the active reply while a follow-up is in flight.
+            waiting.remove(index);
+        }
         Ok(())
     }
 
     fn finish(&self, s: &App) -> bool {
         let mut waiting = s.briefing.conversation.waiting.lock().unwrap();
-        let index = waiting
+        waiting
             .iter()
             .position(|p| std::ptr::eq(p.send.as_ptr(), self))
-            .unwrap();
-        matches!(waiting.remove(index).phase, SendPhase::StopAfterDispatch)
+            .is_some_and(|index| {
+                matches!(waiting.remove(index).phase, SendPhase::StopAfterDispatch)
+            })
     }
 }
 
@@ -679,7 +685,8 @@ async fn dispatch(
     }
     if let Some(slot) = pending {
         agent_loop::open_turn(s, id, &mid);
-        slot.claim(s)?;
+        // Older clients can also send StartImmediately while another reply is active.
+        slot.claim(s, immediate && active_run(p).is_none())?;
     }
     let dispatched = rpc.unary("orchestration.dispatchCommand", &command).await;
     // Once claimed the RPC cannot be cancelled. Only interrupt this message's own run.
