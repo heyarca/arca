@@ -2110,7 +2110,11 @@ fn note_engine() -> (
 
     let mut codex = chatgpt();
     codex["models"] = json!([{"slug":"gpt-6.2-sol","isDefault":true}]);
-    let engine = Fixture::new(json!([claude(), codex]));
+    let mut anthropic = claude();
+    anthropic["models"][1]["capabilities"] = json!({"optionDescriptors":[{
+        "id":"effort","type":"select","options":[{"id":"low"}]
+    }]});
+    let engine = Fixture::new(json!([anthropic, codex]));
     let s = service_with_chat(
         engine.s.clone(),
         share::Share::new(Arc::new(share::Offline)),
