@@ -85,7 +85,7 @@ struct OfferView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(height: 180)
+                .frame(height: 218)
             } else {
                 Text(verbatim: offer.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(ink).lineLimit(1)
                 if !offer.summary.isEmpty {
