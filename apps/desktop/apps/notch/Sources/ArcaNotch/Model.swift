@@ -103,6 +103,7 @@ final class NotchModel: ObservableObject {
     func toggleRecording() {
         guard capture?.phase != "stopping" else { return }
         let start = capture == nil
+        if start { offers?.recordingStarted() }
         recordRequested = start
         recordFailure = nil
         send(.record(start: start))

@@ -44,7 +44,6 @@ func send(_ message: Outbound) {
         let info = CGSessionCopyCurrentDictionary() as? [String: Any]
         state.locked = info?["CGSSessionScreenIsLocked"] as? Bool ?? false
         state.inactive = info?["kCGSSessionOnConsoleKey"] as? Bool == false
-        state.asleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
         return state
     }()
     private let hotKey = SnapshotHotKey()
@@ -86,7 +85,7 @@ func send(_ message: Outbound) {
         case .offerSend(let on):
             offerSend = on
             offers?.enabled = on
-            if !on { offers?.dismiss() }
+            if !on { offers?.cancel(); offers?.dismiss() }
         #if DEBUG
         case .press(let id):
             // Dev only, for the Studio proof: a control pressed by id, through the call its button makes.
@@ -112,6 +111,7 @@ func send(_ message: Outbound) {
     /// (Re)builds the panel for the current notch screen; the geometry is fixed per panel.
     private func build() {
         guard let config, let screen = notchScreen() else { return }
+        session.asleep = notchDisplayAsleep(screen.deviceDescription) { CGDisplayIsAsleep($0) != 0 }
         let model = NotchModel(geometry: geometry(of: screen)) { [weak self] message in
             switch message {
             case .startTalk, .stopTalk:
@@ -141,6 +141,7 @@ func send(_ message: Outbound) {
         agent.start()
         offers?.stop()
         let offering = OfferAgent(daemon: daemon, model: model)
+        offering.pending = offers?.pending
         offering.enabled = offerSend
         offering.visible = { [weak next] in next?.offerVisible == true }
         offering.updateSession(session)

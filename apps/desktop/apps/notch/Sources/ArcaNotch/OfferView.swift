@@ -264,7 +264,6 @@ struct OfferView: View {
             Text(copy.offerCardTitle).font(.system(size: 13, weight: .semibold)).foregroundStyle(emberText)
         case "refused":
             Text(copy.offerRefusedTitle).font(.system(size: 13, weight: .semibold)).foregroundStyle(emberText)
-        case "sending": status(copy.offerSending, working: true)
         default:
             Text(agent?.title(for: reply) ?? "").font(.system(size: 13, weight: .semibold)).foregroundStyle(emberText)
         }

@@ -38,6 +38,8 @@ const en = {
   changedNotes: "The notes changed. Check the updated message before sending.",
   legacyApproval: "Approve the current accounts for this message",
   legacyRecord: "This earlier record doesn’t identify the sending account.",
+  connectedMail: "Connected Gmail account",
+  connectedSlack: "Connected Slack account",
   disconnected: "Not connected",
   recordedPdf: "PDF on record · {name}",
   otherVersion: "The previous PDF is from a different version of these notes. Review the new PDF before attaching it.",
@@ -110,9 +112,11 @@ const ko: typeof en = {
   omittedPdf: "본문에서 빠진 주제 {count}개가 PDF에 들어 있어요.",
   omittedOne: "본문에서 빠진 주제 1개가 PDF에 들어 있어요.",
   changedAccount: "연결 계정이 바뀌었어요. Gmail과 Slack 계정을 확인해 주세요.",
-  changedNotes: "회의록이 바뀌었어요. 보내기 전에 새 본문을 확인해 주세요.",
+  changedNotes: "회의록이 바뀌었어요. 다시 확인해 주세요.",
   legacyApproval: "이 계정으로 보낼게요",
   legacyRecord: "이전 기록에는 보낸 계정 정보가 없어요.",
+  connectedMail: "연결된 Gmail 계정",
+  connectedSlack: "연결된 Slack 계정",
   disconnected: "연결 안 됨",
   recordedPdf: "이전 기록에 남은 PDF · {name}",
   otherVersion: "지난번 PDF와 지금 회의록의 버전이 달라요. 새 PDF를 확인한 뒤 첨부해 주세요.",
@@ -135,7 +139,7 @@ type CardState = ShareState & {
   /** The outgoing text, built by the daemon. Null when it does not fit one message. */
   text?: string | null;
   /** A click covering every email can establish the choice even on an older daemon. */
-  approvedPdfName?: string | null;
+  approval?: { meeting: string; pdfName: string | null };
   suggestion?: { title: string; emails: string[] } | null;
   elsewhere?: {
     status?: "upgrade" | "remote" | "claimed" | "uncertain" | "partial" | "failed" | "complete";
@@ -230,6 +234,19 @@ function SlackPicker({ targets, value, onChange, label, none, className = "meeti
   );
 }
 
+// Old daemons omit per-address PDF metadata. Carry our own choice only across status
+// updates for that same approval, never onto another meeting or a different receipt.
+function refreshReceipt(previous: CardState | undefined, next: CardState, meeting: string): CardState {
+  const before = previous?.shared, after = next.shared;
+  if (previous?.approval?.meeting !== meeting || !before || !after || before.approvedAt == null
+    || before.approvedAt !== after.approvedAt || before.subject !== after.subject || before.summary !== after.summary
+    || before.slack?.to !== after.slack?.to || before.withAttachment !== after.withAttachment
+    || before.attachment?.name !== after.attachment?.name || before.accounts?.[0] !== after.accounts?.[0]
+    || before.accounts?.[1] !== after.accounts?.[1] || before.emails.length !== after.emails.length
+    || before.emails.some((d, i) => d.to !== after.emails[i]?.to)) return next;
+  return { ...next, approval: previous.approval };
+}
+
 export function MeetingShareCard({ api, meeting, pdf, notesVersion = pdf?.notesVersion, openLink }: { api: MeetingSharing; meeting: LocalMeeting; pdf?: MeetingPdf; notesVersion?: string; openLink?: (url: string) => Promise<void> }) {
   const { t, lang } = useLanguage();
   const words = copy[lang];
@@ -238,6 +255,8 @@ export function MeetingShareCard({ api, meeting, pdf, notesVersion = pdf?.notesV
   const [previewing, setPreviewing] = useState(false);
   const fileName = pdfName(notes?.title || t("meetingUntitled"));
   const [state, setState] = useState<CardState>();
+  const lastVersion = useRef<string>(undefined);
+  const [updatedNotes, setUpdatedNotes] = useState(false);
   const [approvedLegacy, setApprovedLegacy] = useState<CardState>();
   const [loadFailed, setLoadFailed] = useState(false);
   const [summaryDraft, setSummary] = useState<string>();
@@ -272,7 +291,9 @@ export function MeetingShareCard({ api, meeting, pdf, notesVersion = pdf?.notesV
       const next: CardState = await api.state(meeting.id);
       if (ticket < shownRead.current) return undefined;
       shownRead.current = ticket;
-      setState(next);
+      if (next.notesVersion && lastVersion.current && next.notesVersion !== lastVersion.current) setUpdatedNotes(true);
+      lastVersion.current = next.notesVersion;
+      setState((previous) => refreshReceipt(previous, next, meeting.id));
       setLoadFailed(false);
       if (!next.shared && next.accounts) {
         const previous = firstAccounts.current;
@@ -302,7 +323,7 @@ export function MeetingShareCard({ api, meeting, pdf, notesVersion = pdf?.notesV
     }, () => { if (active) setTargets(undefined); });
     return () => { active = false; };
   }, [api, slackLinked, state?.accounts?.[1]]);
-  const verified = targets?.account === state?.accounts?.[1] ? targets : undefined;
+  const verified = targets?.account?.trim() && targets.account === state?.accounts?.[1] ? targets : undefined;
   const knownSlack = (id: string | null) => !!id && (verified?.me === id || !!verified?.channels.some((c) => c.id === id));
   const slack = knownSlack(selectedSlack) ? selectedSlack : null;
   // After the browser step, read the card again on focus and every 3 s for up to 2 minutes,
@@ -417,7 +438,7 @@ export function MeetingShareCard({ api, meeting, pdf, notesVersion = pdf?.notesV
   }
   async function approve(list: string[], channel: string | null, send: boolean, resendUnknown = false) {
     if (!notes || accountChanged || needsApproval || (channel && !knownSlack(channel)) || (changedNotes && (!shared || attachPdf))) return;
-    setBusy(true); setFailed(false); setConfirming(false);
+    setBusy(true); setFailed(false); setConfirming(false); setUpdatedNotes(false);
     const attachment: ShareAttachment | null = list.length > 0 && attachPdf && pdfState?.status === "ready"
       ? { name: fileName, data: pdfState.pdf.base64, ...(pdf?.notesVersion ? { notesVersion: pdf.notesVersion } : {}) } : null;
     const body: Approval = {
@@ -436,8 +457,9 @@ export function MeetingShareCard({ api, meeting, pdf, notesVersion = pdf?.notesV
       const next = await api.approve(meeting.id, body);
       // Reads started before the approval must not replace the receipt.
       shownRead.current = ++readsStarted.current;
-      const approvedPdfName = next.emails.every((d) => list.includes(d.to)) ? attachment?.name ?? null : undefined;
-      setState((previous) => previous && { ...previous, shared: next, approvedPdfName });
+      const approval = next.emails.length && next.emails.every((d) => list.includes(d.to))
+        ? { meeting: meeting.id, pdfName: attachment?.name ?? null } : undefined;
+      setState((previous) => previous && { ...previous, shared: next, approval });
     } catch {
       setFailed(true);
       // The daemon may have sent some before failing: show what it recorded.
@@ -485,8 +507,8 @@ export function MeetingShareCard({ api, meeting, pdf, notesVersion = pdf?.notesV
         {legacy && !sending && (needsEmail || needsSlack) && (
           <div className="meeting-share-message">
             <p>{words.legacyRecord}</p>
-            {needsEmail && <p>{[t("gmailMemory.title"), state.gmailAddress || accounts?.[0] || words.disconnected].join(" · ")}</p>}
-            {needsSlack && <p>{[t("meetingShareSlack"), accounts?.[1] || words.disconnected].join(" · ")}</p>}
+            {needsEmail && <p>{[t("gmailMemory.title"), accounts?.[0] ? state.gmailAddress?.trim() || words.connectedMail : words.disconnected].join(" · ")}</p>}
+            {needsSlack && <p>{[t("meetingShareSlack"), accounts?.[1] ? state.slackTeam?.trim() || words.connectedSlack : words.disconnected].join(" · ")}</p>}
             <label className="meeting-share-attach">
               <input type="checkbox" checked={!needsApproval}
                 onChange={(e) => setApprovedLegacy(e.currentTarget.checked ? state : undefined)} />
@@ -494,11 +516,12 @@ export function MeetingShareCard({ api, meeting, pdf, notesVersion = pdf?.notesV
             </label>
           </div>
         )}
+        {shared.legacyAttachment && <p className="meeting-share-hint">{words.recordedPdf.replace("{name}", shared.legacyAttachment.name)}</p>}
         {!individualPdf && shared.emails.length > 0 && (
-          sentAttachment ? <p className="meeting-share-hint">{(legacyPdf && state.approvedPdfName !== sentAttachment.name ? words.recordedPdf
+          sentAttachment ? <p className="meeting-share-hint">{(legacyPdf && state.approval?.pdfName !== sentAttachment.name ? words.recordedPdf
             : sent.some((d) => d !== shared.slack) ? words.pdfSentWith : words.approvedPdf).replace("{name}", sentAttachment.name)}</p>
           : legacyPdf ? <p className="meeting-share-hint">{words.legacyPdf}</p>
-          : state.approvedPdfName === null && <p className="meeting-share-hint">{words.noPdf}</p>
+          : state.approval?.pdfName === null && <p className="meeting-share-hint">{words.noPdf}</p>
         )}
         {!sending && (broken.length > 0 || unsent.length > 0 || unconfirmed.length > 0) && (
           <details className="meeting-share-message" open>
@@ -599,12 +622,12 @@ export function MeetingShareCard({ api, meeting, pdf, notesVersion = pdf?.notesV
         : null) : state.canConnect === false ? null : <p className="meeting-share-hint">{t("meetingShareConnectSlack")} <button type="button" className="text-button" onClick={() => void connect("SLACK")}>{words.connect}</button></p>}
       {connectError}
       {accountChanged && <p role="alert">{words.changedAccount}</p>}
-      {changedNotes && <p role="alert">{words.changedNotes}</p>}
+      {(changedNotes || updatedNotes) && <p role="alert">{words.changedNotes}</p>}
       {pdfBlock(state.gmail && attachPdf ? (state.slack && slack !== null ? words.pdfAttached : words.pdfAttachedEmail) : null, sendButton)}
       {pdfChoice}
       {pdfState && state.gmail && edited && !attachPdf && <p className="meeting-share-hint">{words.attachEdited}</p>}
       {sendButton}
-      {failed && <p role="alert">{t("meetingShareError")}</p>}
+      {failed && !changedNotes && !updatedNotes && <p role="alert">{t("meetingShareError")}</p>}
     </section>
   );
 }

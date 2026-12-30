@@ -279,7 +279,12 @@ pub(super) async fn build(s: &MeetingsApp, id: Uuid) -> Result<Built> {
         "connect"
     } else if emails.is_empty() && slack.is_none() {
         "choose"
-    } else if made.is_none() {
+    } else if !valid_subject(&subject) {
+        why = Some("title");
+        "card"
+    } else if made.is_none()
+        || (slack.is_some() && slack_text(&subject, &text).chars().count() > SLACK_LIMIT)
+    {
         // Even without the topics the notes do not fit one message: the person looks at it.
         why = Some("long");
         "card"
@@ -468,10 +473,14 @@ pub(in super::super) async fn shown(
         return Ok(Json(json!({"ok": false})));
     }
     if marker.shown_at.is_none() {
+        let at = now();
+        if !marker.leased(at) {
+            return Ok(Json(json!({"ok": false})));
+        }
         write(
             &marker_path(&s, id),
             &Marker {
-                shown_at: Some(now()),
+                shown_at: Some(at),
                 lease_token: marker.lease_token,
                 lease_until: None,
             },
@@ -587,6 +596,9 @@ pub(in super::super) async fn send(
     if body.retry {
         return Ok(Json(json!({"outcome":"card","reason":"retry"})));
     }
+    if s.capture.try_lock().map_or(true, |slot| slot.is_some()) {
+        return Ok(Json(json!({"outcome":"refused","reason":"recording"})));
+    }
     let offer = match build(&s, id).await? {
         Built::Offer(offer) => offer,
         // Another click, the card or another window got there first.
@@ -626,6 +638,9 @@ pub(in super::super) async fn send(
     match sent {
         Ok(Sent::Done(_)) => report(&s, id, false).await,
         Ok(Sent::Already) => report(&s, id, true).await,
+        Ok(Sent::Changed("recording")) => {
+            Ok(Json(json!({"outcome":"refused","reason":"recording"})))
+        }
         Ok(Sent::Changed("account")) => Ok(Json(json!({"outcome":"card","reason":"account"}))),
         Ok(Sent::Changed(_)) => changed(&s, id).await,
         // The claim is written before anything leaves, so a record means "look at what it says",
@@ -897,6 +912,137 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn recording_owns_the_notch_before_the_send_request() {
+        let dir = tempdir().unwrap();
+        let fake = Arc::new(Fake::default());
+        let s = service_with(dir.path(), Share::new(fake.clone()));
+        let m = complete(&s);
+        let offer = fresh(&s, m.id).await;
+        *s.capture.lock().await = Some(capture::Active::occupying(Uuid::new_v4()));
+        let result = click(&s, m.id, offer["fingerprint"].as_str().unwrap(), false).await;
+        assert_eq!(result["outcome"], "refused");
+        assert!(load(&s, m.id).unwrap().is_none());
+        assert!(sends(&fake).is_empty());
+    }
+
+    #[tokio::test]
+    async fn recording_after_the_claim_stops_the_provider_call() {
+        let dir = tempdir().unwrap();
+        let original = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
+        let m = complete(&original);
+        let fake = Arc::new(Fake {
+            dispatch_claim: Some(original.folder(m.id).join("share.json")),
+            ..Default::default()
+        });
+        let s = service_with(dir.path(), Share::new(fake.clone()));
+        let app = Arc::downgrade(&s);
+        *fake.before_dispatch.lock().unwrap() = Some(Box::new(move || {
+            *app.upgrade().unwrap().capture.try_lock().unwrap() =
+                Some(capture::Active::occupying(Uuid::new_v4()));
+        }));
+        let offer = fresh(&s, m.id).await;
+        let result = click(&s, m.id, offer["fingerprint"].as_str().unwrap(), false).await;
+        assert_eq!(result["outcome"], "failed");
+        assert!(sends(&fake).is_empty());
+    }
+
+    #[tokio::test]
+    async fn recording_during_cloud_verification_stops_the_send_post() {
+        use super::super::tests::{Calls, cloud_server};
+        let dir = tempdir().unwrap();
+        let calls = Calls::default();
+        let base = cloud_server(calls.clone(), Arc::new(true.into())).await;
+        let at_claim = Arc::new(std::sync::OnceLock::<(std::sync::Weak<Meetings>, Uuid)>::new());
+        let app = at_claim.clone();
+        let cloud = Cloud::new(
+            &base,
+            "user-a",
+            "profile",
+            Box::new(move || {
+                // The final account verification reads the device sign-in after the claim.
+                if let Some((service, id)) = app.get() {
+                    let s = service.upgrade().unwrap();
+                    if load(&s, *id)
+                        .unwrap()
+                        .is_some_and(|sh| sh.emails.iter().any(Delivery::in_flight))
+                    {
+                        *s.capture.try_lock().unwrap() =
+                            Some(capture::Active::occupying(Uuid::new_v4()));
+                    }
+                }
+                Some("fixture".into())
+            }),
+        );
+        let s = service_with(dir.path(), Share::new(Arc::new(cloud)));
+        *s.share.owner.lock().unwrap() = Some((Some("ca_g".into()), "me@example.org".into()));
+        let m = complete(&s);
+        at_claim.set((Arc::downgrade(&s), m.id)).unwrap();
+        let offer = fresh(&s, m.id).await;
+        assert_eq!(offer["mode"], "send");
+        let result = click(&s, m.id, offer["fingerprint"].as_str().unwrap(), false).await;
+        assert!(s.capture.try_lock().unwrap().is_some());
+        assert!(
+            !calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| c.0 == "tool:GMAIL_SEND_EMAIL")
+        );
+        assert_eq!(result["outcome"], "failed");
+    }
+
+    #[tokio::test]
+    async fn expired_shown_is_refused_but_a_confirmed_token_can_be_replayed() {
+        let dir = tempdir().unwrap();
+        let s = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
+        let m = complete(&s);
+        let first = read_at(&s, m.id, now() - LEASE_MS).await.unwrap().0;
+        assert_eq!(
+            mark(&s, m.id, first["lease"].as_str().unwrap()).await["ok"],
+            false
+        );
+        let second = get(&s, m.id).await.0;
+        let lease = second["lease"].as_str().unwrap();
+        assert_eq!(mark(&s, m.id, lease).await["ok"], true);
+        assert_eq!(mark(&s, m.id, lease).await["ok"], true);
+    }
+
+    #[tokio::test]
+    async fn escaped_slack_text_including_title_must_fit_before_offering_send() {
+        let dir = tempdir().unwrap();
+        let s = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
+        let mut m = complete(&s);
+        m.notes.as_mut().unwrap().tldr = "&".repeat(2400);
+        s.save(&m).unwrap();
+        assert_eq!(fresh(&s, m.id).await["mode"], "send", "mail alone fits");
+        default_channel(&s, "C0TEAM");
+        assert_eq!(fresh(&s, m.id).await["mode"], "card");
+    }
+
+    #[tokio::test]
+    async fn invalid_subject_goes_to_the_card() {
+        let dir = tempdir().unwrap();
+        let s = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
+        let mut m = complete(&s);
+        for title in ["a\r\nb".to_string(), "x".repeat(301)] {
+            m.notes.as_mut().unwrap().title = title;
+            s.save(&m).unwrap();
+            assert_eq!(fresh(&s, m.id).await["mode"], "card");
+        }
+    }
+
+    #[tokio::test]
+    async fn legacy_reapproval_identifies_the_slack_workspace() {
+        let dir = tempdir().unwrap();
+        let s = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
+        let m = complete(&s);
+        let mut old = legacy_file()["shared"].clone();
+        old["slack"] = json!(Delivery::new("C0TEAM".into()));
+        write(&s.folder(m.id).join("share.json"), &old).unwrap();
+        assert_eq!(state_json(&s, m.id).await.unwrap()["slackTeam"], "Juniper");
+    }
+
+    #[tokio::test]
     async fn one_click_sends_once_even_when_clicked_twice() {
         let dir = tempdir().unwrap();
         let fake = Arc::new(Fake::default());
@@ -940,6 +1086,34 @@ mod tests {
             .unwrap()
             .to_owned();
         assert!(body.starts_with("**Review**\n\nRelease this week.\n\n## Promises"));
+    }
+
+    #[tokio::test]
+    async fn calendar_changes_never_add_an_unapproved_address() {
+        let dir = tempdir().unwrap();
+        let s0 = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
+        let m = with_event(&s0);
+        let s = service_with(
+            dir.path(),
+            Share::new(Arc::new(fake_with_guest("old@example.com", &m))),
+        );
+        let offer = fresh(&s, m.id).await;
+        let card = card_approval(
+            &s,
+            m.id,
+            offer["text"].as_str().unwrap(),
+            &["old@example.com"],
+        );
+        let new = Arc::new(fake_with_guest("new@example.com", &m));
+        let s = service_with(dir.path(), Share::new(new.clone()));
+        let reply = click(&s, m.id, offer["fingerprint"].as_str().unwrap(), false).await;
+        assert_eq!(reply["outcome"], "changed");
+        assert!(sends(&new).is_empty());
+        assert!(matches!(
+            approve_now(&s, m.id, card, Mode::Card).await,
+            Ok(Sent::Done(_))
+        ));
+        assert_eq!(sends(&new), ["GMAIL_SEND_EMAIL:old@example.com"]);
     }
 
     #[tokio::test]
@@ -1293,6 +1467,13 @@ mod tests {
         assert_eq!(state["gmailAddress"], "owner@example.com");
         assert_eq!(receipt["accounts"], state["accounts"]);
         assert_eq!(receipt["emails"][0]["sentAt"], 45);
+        let reopened = state_json(&s, m.id).await.unwrap();
+        assert_eq!(reopened["shared"]["legacyAttachment"], old["attachment"]);
+        assert!(reopened["shared"]["emails"][0].get("attachment").is_none());
+        assert_eq!(
+            reopened["shared"]["emails"][1].get("attachment"),
+            Some(&Value::Null)
+        );
         assert_eq!(
             sends(&fake),
             [
@@ -1421,7 +1602,7 @@ mod tests {
 
     #[tokio::test]
     async fn review_worker_compares_due_body_and_recipient_settings_at_commit() {
-        for edit in ["due", "text", "recipients", "calendar"] {
+        for edit in ["due", "text", "recipients", "calendar", "recording"] {
             let dir = tempdir().unwrap();
             let s0 = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
             let m = with_event(&s0);
@@ -1450,6 +1631,10 @@ mod tests {
                 let mut edited = s.get(m.id).unwrap();
                 let notes = edited.notes.as_mut().unwrap();
                 match edit {
+                    "recording" => {
+                        *s.capture.try_lock().unwrap() =
+                            Some(capture::Active::occupying(Uuid::new_v4()))
+                    }
                     "due" => notes.promises[0].due = Some("2027-01-01".into()),
                     "text" => notes.tldr = "New body".into(),
                     "calendar" => write(

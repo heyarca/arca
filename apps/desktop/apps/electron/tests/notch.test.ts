@@ -52,7 +52,9 @@ describe("the notch helper", () => {
     expect(failed).toEqual({ type: "record-answered", refusal: "microphoneBusy" });
     expect(ask).toEqual({ type: "ask-meetings", value: false });
     expect(offer).toEqual({ type: "offer-send", value: false });
+    control.setOfferSend(true);
     await control.stop(2000);
+    expect(seen().slice(10)).toEqual([{ type: "offer-send", value: true }, { type: "refresh" }]);
     expect(control.child.exitCode).toBe(0);
     // Stopping twice is harmless.
     await control.stop();

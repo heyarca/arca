@@ -213,7 +213,7 @@ public func notesCandidate(_ meetings: [MeetingRow], now: Date) -> MeetingRow? {
 public func notesWorking(_ meetings: [MeetingRow], now: Date) -> MeetingRow? {
     let working: Set<String> = ["queued", "downloading", "transcribing", "writing", "saving"]
     return meetings
-        .filter { working.contains($0.phase) && now.timeIntervalSince1970 * 1000 - $0.createdAt < 12 * 3600 * 1000 }
+        .filter { working.contains($0.phase) && (0..<43_200_000).contains(now.timeIntervalSince1970 * 1000 - $0.createdAt) }
         .max { $0.createdAt < $1.createdAt }
 }
 

@@ -1,6 +1,12 @@
 import AppKit
 import NotchCore
 
+func notchDisplayAsleep(_ description: [NSDeviceDescriptionKey: Any],
+                        isAsleep: (CGDirectDisplayID) -> Bool) -> Bool {
+    guard let id = description[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return true }
+    return isAsleep(id)
+}
+
 /// Shows "Send these notes?" once per meeting when its notes are ready, and carries the click to
 /// the daemon. The daemon decides what is certain and does the one send; this side only waits for
 /// a calm moment, shows what the daemon offered, holds five seconds after the click so it can
@@ -13,10 +19,20 @@ final class OfferAgent {
     var enabled = true
     var visible: () -> Bool = { false }
     private var session = OfferSession()
+    // An acknowledgement can reach the daemon even when its reply is lost. Keep just
+    // that card and token across screen changes until a visible presentation succeeds.
+    struct Pending {
+        let offer: SendOffer
+        let lease: String
+        let createdAt: Double
+    }
+    var pending: Pending?
+    private var generation = 0
 
     func updateSession(_ next: OfferSession) {
         session = next
         if !next.available {
+            generation += 1
             holdTask?.cancel()
             foldTask?.cancel()
             if model.offerReady { model.offer.cancel() } else { model.offer.hidden() }
@@ -29,7 +45,7 @@ final class OfferAgent {
     private var settled: Set<String> = []
     private var lastTry: [String: Date] = [:]
     private var meetingId: String?
-    private var holdTask: Task<Void, Never>?
+    private(set) var holdTask: Task<Void, Never>?
     private var foldTask: Task<Void, Never>?
     private var busy = false
 
@@ -53,19 +69,27 @@ final class OfferAgent {
     /// Looks through the finished meetings of the last day, the oldest first, and shows the first
     /// one that has an offer. One card at a time; the rest wait their turn.
     func considerNext(_ meetings: [MeetingRow], now: Date) async {
-        guard enabled, !busy, !model.offer.visible else { return }
+        guard !busy, calm() else { return }
+        busy = true
+        defer { busy = false }
+        if let pending {
+            if now.timeIntervalSince1970 * 1000 - pending.createdAt < 86_400_000 {
+                _ = await present(pending)
+                return
+            }
+            self.pending = nil
+        }
         for row in offerCandidates(meetings, now: now) {
-            if await consider(row.id) { return }
+            if await consider(row) || pending != nil { return }
         }
     }
 
     /// True when this meeting's card is now on screen.
-    private func consider(_ id: String) async -> Bool {
-        guard !settled.contains(id), calm() else { return false }
+    private func consider(_ row: MeetingRow) async -> Bool {
+        let id = row.id
+        guard !settled.contains(id), enabled, session.available else { return false }
         if let last = lastTry[id], Date().timeIntervalSince(last) < 20 { return false }
         lastTry[id] = Date()
-        busy = true
-        defer { busy = false }
         guard let path = segment(id),
               let result = await daemon.call("GET", "/v3/meetings/\(path)/offer"), result.status == 200,
               let reply = try? JSONDecoder().decode(OfferReply.self, from: result.data) else { return false }
@@ -75,29 +99,38 @@ final class OfferAgent {
             if offerIsSettled(reason: reply.reason) { settled.insert(id) }
             return false
         }
-        // Something may have started while the question was out. The lease runs out by itself.
-        guard calm() else { return false }
+        guard offer.id == id else { return false }
+        return await present(Pending(offer: offer, lease: lease, createdAt: row.createdAt))
+    }
+
+    private func present(_ card: Pending) async -> Bool {
+        let offer = card.offer, id = offer.id
+        guard let path = segment(id), calm() else { return false }
+        let frame = generation
         model.offerReady = false
         meetingId = id
         model.offerShowAll = false
         model.offer.present(offer)
         model.pulse += 1
-        // Marked as shown only once the card is really on screen: one frame later, still the
-        // offer surface (a drop, a question or the panel may have covered it). A lost answer or a
-        // covered card costs nothing; the offer is still there when the lease runs out.
-        try? await Task.sleep(for: .milliseconds(300))
-        guard !Task.isCancelled, enabled, model.offer.visible, meetingId == id,
-              session.canAcknowledge(visible: visible(), surface: model.surface),
-              let shown = await daemon.call("POST", "/v3/meetings/\(path)/offer/shown", body: json(["mode": offer.mode, "lease": lease])),
-              (200..<300).contains(shown.status),
-              let ack = try? JSONDecoder().decode(ShownReply.self, from: shown.data), ack.ok else {
-            if meetingId == id, case .offering? = model.offer.phase { model.offer.dismiss() }
-            return false
+        // Recheck on both sides of the await. A lock followed by an unlock can
+        // otherwise consume a card that is no longer on screen.
+        func onScreen() -> Bool {
+            !Task.isCancelled && enabled && generation == frame && model.capture == nil
+                && model.offer.current == offer && session.canAcknowledge(visible: visible(), surface: model.surface)
         }
+        defer { if !model.offerReady { model.offer.dismiss() } }
+        try? await Task.sleep(for: .milliseconds(300))
+        guard onScreen(), !inCall() else { return false }
+        pending = card
+        let body = json(["mode": offer.mode, "lease": card.lease])
+        guard let shown = await daemon.call("POST", "/v3/meetings/\(path)/offer/shown", body: body),
+              (200..<300).contains(shown.status),
+              let ack = try? JSONDecoder().decode(ShownReply.self, from: shown.data) else { return false }
+        guard ack.ok else { pending = nil; return false }
+        guard onScreen(), !inCall() else { return false }
+        pending = nil
         settled.insert(id)
         model.offerReady = true
-        if !model.offer.visible, !session.available { model.offer.present(offer) }
-        guard session.available else { return true }
         fold(after: 60)
         announce(model.copy.offerAsk + " " + offer.title)
         return true
@@ -106,7 +139,11 @@ final class OfferAgent {
     func recordingStarted() {
         // A new recording owns the notch now. The envelope and the meeting's own card remain.
         switch model.offer.phase {
-        case .offering, .changed: model.offer.dismiss()
+        case .holding, .offering, .changed:
+            holdTask?.cancel()
+            foldTask?.cancel()
+            model.offer.cancel()
+            model.offer.dismiss()
         default: break
         }
     }
@@ -114,7 +151,7 @@ final class OfferAgent {
     // MARK: Clicks
 
     func send() {
-        guard enabled, session.available, visible(), model.offerReady, meetingId != nil,
+        guard enabled, session.available, visible(), model.capture == nil, model.offerReady, meetingId != nil,
               model.offer.tapSend(now: clock()), case .holding(_, let until)? = model.offer.phase else { return }
         foldTask?.cancel()
         hold(until)
@@ -171,7 +208,12 @@ final class OfferAgent {
             while !Task.isCancelled {
                 guard let self else { return }
                 guard self.enabled, self.session.available, self.visible() else { self.cancel(); return }
-                if let due = self.model.offer.tick(now: self.clock()) {
+                if self.clock() >= until {
+                    let status = await self.daemon.captureStatus()
+                    guard !Task.isCancelled else { return }
+                    guard status?.phase == "idle", self.model.capture == nil else { self.recordingStarted(); return }
+                    guard self.enabled, self.session.available, self.visible() else { self.cancel(); return }
+                    guard let due = self.model.offer.tick(now: self.clock()) else { return }
                     await self.fire(due)
                     return
                 }

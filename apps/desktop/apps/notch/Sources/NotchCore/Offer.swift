@@ -135,7 +135,7 @@ public enum OfferPhase: Equatable, Sendable {
     case lost
 }
 
-/// The popup's whole behaviour without a screen. `tapSend` and `due` are the only ways to a send,
+/// The popup's whole behaviour without a screen. `tapSend` and `tick` are the only ways to a send,
 /// and each can succeed once per click.
 public struct OfferFlow: Equatable, Sendable {
     public static let hold: TimeInterval = 5
@@ -179,26 +179,24 @@ public struct OfferFlow: Equatable, Sendable {
         public var fingerprint: String
     }
 
-    public mutating func due() -> Due? {
-        guard case .holding(let offer, _) = phase else { return nil }
-        phase = .sending
-        return Due(fingerprint: offer.fingerprint)
-    }
-
     /// The timer's one question, with the clock handed in: is the hold over? Before the end: nothing.
     /// At the end: the send, once. Long after the end (the process was frozen): the hold is
     /// cancelled and nothing leaves.
     public mutating func tick(now: Date) -> Due? {
-        guard case .holding(_, let until) = phase else { return nil }
+        guard case .holding(let offer, let until) = phase else { return nil }
         if now < until { return nil }
         if now.timeIntervalSince(until) > Self.stale { cancel(); return nil }
-        return due()
+        phase = .sending
+        return Due(fingerprint: offer.fingerprint)
     }
 
     /// The daemon's answer to a send.
     public mutating func reply(_ reply: SendReply) {
         guard case .sending = phase else { return }
         switch reply.outcome {
+        case "sending":
+            // Status polling ended without a final answer.
+            phase = .lost
         case "changed":
             if let offer = reply.offer { phase = .changed(offer) } else { phase = .lost }
         default:

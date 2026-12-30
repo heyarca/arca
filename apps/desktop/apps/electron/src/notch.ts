@@ -144,7 +144,10 @@ export function startNotch(options: NotchOptions): NotchControl {
     setTalk: (phase) => write({ type: "talk", phase }),
     recordAnswered: (refusal) => write({ type: "record-answered", refusal }),
     setAskMeetings: (on) => write({ type: "ask-meetings", value: on }),
-    setOfferSend: (on) => write({ type: "offer-send", value: on }),
+    setOfferSend(on) {
+      write({ type: "offer-send", value: on });
+      if (on) write({ type: "refresh" });
+    },
     async stop(graceMs = 2000) {
       if (child.exitCode !== null || child.signalCode !== null) return;
       const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));

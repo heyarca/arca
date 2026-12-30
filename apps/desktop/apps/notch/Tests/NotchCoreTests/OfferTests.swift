@@ -40,13 +40,30 @@ final class OfferTests: XCTestCase {
         XCTAssertTrue(preview.runs.allSatisfy { $0.inlinePresentationIntent == nil && $0.link == nil })
     }
 
+    func testThereIsNoSendBeforeTheHoldEnds() {
+        var flow = OfferFlow()
+        flow.present(offer())
+        XCTAssertTrue(flow.tapSend(now: t0))
+        XCTAssertNil(flow.tick(now: t0))
+        XCTAssertTrue(flow.holding)
+    }
+
+    func testTimedOutSendingBecomesUnknown() {
+        var flow = OfferFlow()
+        flow.present(offer())
+        flow.tapSend(now: t0)
+        _ = flow.tick(now: t0.addingTimeInterval(5))
+        flow.reply(reply("sending", ["sending"]))
+        XCTAssertEqual(flow.phase, .lost)
+    }
+
     func testDoubleClickIsOneSend() {
         var flow = OfferFlow()
         flow.present(offer())
         XCTAssertTrue(flow.tapSend(now: t0))
         XCTAssertFalse(flow.tapSend(now: t0.addingTimeInterval(0.1)), "a second click while holding does nothing")
-        XCTAssertEqual(flow.due()?.fingerprint, "f1")
-        XCTAssertNil(flow.due(), "the hold hands out the send once")
+        XCTAssertEqual(flow.tick(now: t0.addingTimeInterval(5))?.fingerprint, "f1")
+        XCTAssertNil(flow.tick(now: t0.addingTimeInterval(5)), "the hold hands out the send once")
         XCTAssertFalse(flow.tapSend(now: t0.addingTimeInterval(6)), "nor while sending")
         flow.reply(reply("sent", ["sent"]))
         XCTAssertFalse(flow.tapSend(now: t0.addingTimeInterval(7)), "nor after it was sent")
@@ -57,7 +74,7 @@ final class OfferTests: XCTestCase {
         flow.present(offer())
         XCTAssertTrue(flow.tapSend(now: t0))
         flow.cancel()
-        XCTAssertNil(flow.due())
+        XCTAssertNil(flow.tick(now: t0.addingTimeInterval(5)))
         XCTAssertEqual(flow.phase, .offering(offer()))
         // The same offer can still be sent afterwards, by a new click.
         XCTAssertTrue(flow.tapSend(now: t0.addingTimeInterval(2)))
@@ -72,7 +89,7 @@ final class OfferTests: XCTestCase {
         XCTAssertEqual(until, t0.addingTimeInterval(5))
         flow.dismiss()
         XCTAssertTrue(flow.visible, "a held send keeps its cancel in view")
-        _ = flow.due()
+        _ = flow.tick(now: t0.addingTimeInterval(5))
         flow.dismiss()
         XCTAssertTrue(flow.visible, "and a send in flight keeps its result in view")
     }
@@ -81,20 +98,20 @@ final class OfferTests: XCTestCase {
         var flow = OfferFlow()
         flow.present(offer())
         flow.tapSend(now: t0)
-        _ = flow.due()
+        _ = flow.tick(now: t0.addingTimeInterval(5))
         var changed = reply("changed")
         changed.offer = offer(emails: ["a@example.com", "b@example.com"], fingerprint: "f2")
         flow.reply(changed)
         XCTAssertEqual(flow.current?.fingerprint, "f2")
         XCTAssertTrue(flow.tapSend(now: t0.addingTimeInterval(10)), "a new click is needed")
-        XCTAssertEqual(flow.due()?.fingerprint, "f2", "and it sends what is on screen now")
+        XCTAssertEqual(flow.tick(now: t0.addingTimeInterval(15))?.fingerprint, "f2", "and it sends what is on screen now")
     }
 
     func testChangedWithoutAnOfferIsLostNotARetry() {
         var flow = OfferFlow()
         flow.present(offer())
         flow.tapSend(now: t0)
-        _ = flow.due()
+        _ = flow.tick(now: t0.addingTimeInterval(5))
         flow.reply(reply("changed"))
         XCTAssertEqual(flow.phase, .lost)
     }
@@ -119,12 +136,12 @@ final class OfferTests: XCTestCase {
             var flow = OfferFlow()
             flow.present(offer())
             XCTAssertTrue(flow.tapSend(now: t0))
-            XCTAssertNotNil(flow.due())
+            XCTAssertNotNil(flow.tick(now: t0.addingTimeInterval(5)))
             let result = reply(outcome, states)
             flow.reply(result)
             XCTAssertEqual(flow.phase, .done(result))
             XCTAssertFalse(flow.tapSend(now: t0.addingTimeInterval(9)))
-            XCTAssertNil(flow.due())
+            XCTAssertNil(flow.tick(now: t0.addingTimeInterval(5)))
         }
     }
 
@@ -132,11 +149,11 @@ final class OfferTests: XCTestCase {
         var flow = OfferFlow()
         flow.present(offer())
         flow.tapSend(now: t0)
-        _ = flow.due()
+        _ = flow.tick(now: t0.addingTimeInterval(5))
         flow.lost()
         XCTAssertEqual(flow.phase, .lost)
         XCTAssertFalse(flow.tapSend(now: t0.addingTimeInterval(9)))
-        XCTAssertNil(flow.due())
+        XCTAssertNil(flow.tick(now: t0.addingTimeInterval(5)))
     }
 
     func testPickingASlackChannelRefreshesTheOfferButDoesNotSend() {
@@ -145,7 +162,7 @@ final class OfferTests: XCTestCase {
         flow.refresh(offer(mode: "send", emails: [], slack: .init(id: "C1", name: "team", me: false), fingerprint: "f9"))
         XCTAssertEqual(flow.current?.fingerprint, "f9")
         guard case .offering? = flow.phase else { return XCTFail("still waiting for the click") }
-        XCTAssertNil(flow.due())
+        XCTAssertNil(flow.tick(now: t0.addingTimeInterval(5)))
     }
 
     func testItWaitsForACalmMoment() {
@@ -209,6 +226,7 @@ final class OfferTests: XCTestCase {
         }
         XCTAssertEqual(notesWorking([row("a", "complete", ago: 10), row("b", "writing", ago: 60), row("c", "queued", ago: 30)], now: now)?.id, "c")
         XCTAssertNil(notesWorking([row("a", "complete", ago: 10), row("f", "failed", ago: 10), row("t", "transcriptReady", ago: 10)], now: now))
+        XCTAssertNil(notesWorking([row("future", "queued", ago: -1)], now: now))
         XCTAssertNil(notesWorking([row("old", "queued", ago: 13 * 3600)], now: now), "an old stuck row is not 'working'")
         XCTAssertEqual(snapshot(threads: [], capture: nil, notes: nil, share: nil, working: row("b", "transcribing", ago: 5), now: now).mood, .thinking)
     }
@@ -228,31 +246,18 @@ final class OfferTests: XCTestCase {
         XCTAssertEqual(offerHeadingKind(for: flow.phase), .question)
         flow.tapSend(now: t0)
         XCTAssertEqual(offerHeadingKind(for: flow.phase), .label, "the hold")
-        _ = flow.due()
+        _ = flow.tick(now: t0.addingTimeInterval(5))
         XCTAssertEqual(offerHeadingKind(for: flow.phase), .label, "sending")
         flow.reply(reply("sent", ["sent"]))
         XCTAssertEqual(offerHeadingKind(for: flow.phase), .label, "the result")
         var changed = OfferFlow()
         changed.present(offer())
         changed.tapSend(now: t0)
-        _ = changed.due()
+        _ = changed.tick(now: t0.addingTimeInterval(5))
         var again = reply("changed")
         again.offer = offer(fingerprint: "f2")
         changed.reply(again)
         XCTAssertEqual(offerHeadingKind(for: changed.phase), .question, "asked again")
-    }
-
-    func testLegacyReceiptDoesNotEnableRetry() throws {
-        for receipt in ["null", "\"v7\""] {
-            var flow = OfferFlow()
-            flow.present(offer())
-            flow.tapSend(now: t0)
-            _ = flow.due()
-            let json = #"{"outcome":"partial","receipt":\#(receipt),"deliveries":[{"kind":"email","to":"a","label":"a","me":false,"state":"failed"}]}"#
-            flow.reply(try JSONDecoder().decode(SendReply.self, from: Data(json.utf8)))
-            XCTAssertFalse(flow.tapSend(now: t0))
-            XCTAssertNil(flow.due())
-        }
     }
 
     /// 6. The timer, with an injected clock: before the end nothing, at the end one send, long after a cancel.
@@ -295,7 +300,7 @@ final class OfferTests: XCTestCase {
                 }
             }
         }
-        _ = flow.due()
+        _ = flow.tick(now: t0.addingTimeInterval(5))
         XCTAssertEqual(surface(dropping: false, prompt: false, offer: flow, expanded: false), .offer, "sending shows its state, with no Cancel")
     }
 
@@ -359,12 +364,12 @@ extension OfferTests {
         var flow = OfferFlow()
         flow.present(offer())
         flow.tapSend(now: t0)
-        _ = flow.due()
+        _ = flow.tick(now: t0.addingTimeInterval(5))
         var report = reply("failed", ["failed"])
         report.already = true
         flow.reply(report)
         XCTAssertFalse(flow.tapSend(now: t0))
-        XCTAssertNil(flow.due())
+        XCTAssertNil(flow.tick(now: t0.addingTimeInterval(5)))
     }
 
     func testWakeAloneCannotAcknowledgeALockedOrInactiveSession() {

@@ -58,7 +58,7 @@ final class MeetingAgent {
     private var accepted: String?
     private var calls: [String] = []
     /// A meeting app holds the microphone right now.
-    var inCall: Bool { !calls.isEmpty }
+    var inCall: Bool { !MeetingWatch.calls(micBundles: MicActivity.bundles()).isEmpty }
     var asking = true
 
     init(daemon: Daemon, model: NotchModel) {

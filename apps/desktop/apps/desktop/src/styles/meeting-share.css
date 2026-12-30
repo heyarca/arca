@@ -94,4 +94,4 @@ button.meeting-share-chip { min-height: 30px; padding-inline-end: 10px; border: 
 .meeting-share-attach { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink); }
 .meeting-delivery-pdf { display: block; text-align: start; }
 .meeting-share-message { overflow-wrap: anywhere; }
-.meeting-share-message p { white-space: pre-wrap; max-height: 16rem; overflow-y: auto; }
+.meeting-share-message p { white-space: pre-wrap; }

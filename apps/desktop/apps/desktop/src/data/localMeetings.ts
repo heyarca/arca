@@ -183,8 +183,8 @@ export interface LocalMeetings {
 export interface ShareDelivery { attachment?: PdfRecord | null; to: string; startedAt: number | null; sentAt: number | null; error: string | null; receipt: string | null }
 export type ShareAccounts = [string | null, string | null];
 export type PdfRecord = { name: string; bytes: number; notesVersion?: string };
-export interface SharedNotes { accounts?: ShareAccounts | null; withAttachment?: boolean; leftOut?: number; approvedAt: number | null; subject: string; summary: string; emails: ShareDelivery[]; slack: ShareDelivery | null; attachment?: PdfRecord }
-export interface ShareState { gmailAddress?: string | null; accounts?: ShareAccounts; notesVersion?: string; leftOut?: number; shared: SharedNotes | null; recipients: string[]; slackChannel: string | null; autoSend: boolean; gmail: boolean; slack: boolean }
+export interface SharedNotes { legacyAttachment?: PdfRecord; accounts?: ShareAccounts | null; withAttachment?: boolean; leftOut?: number; approvedAt: number | null; subject: string; summary: string; emails: ShareDelivery[]; slack: ShareDelivery | null; attachment?: PdfRecord }
+export interface ShareState { slackTeam?: string | null; gmailAddress?: string | null; accounts?: ShareAccounts; notesVersion?: string; leftOut?: number; shared: SharedNotes | null; recipients: string[]; slackChannel: string | null; autoSend: boolean; gmail: boolean; slack: boolean }
 export interface ShareSettings { autoSend: boolean; recipients: "attendees" | "me"; slackChannel: string | null }
 export interface SlackTargets { account?: string; connected: boolean; me: string | null; channels: { id: string; name: string }[] }
 /** The meeting as a PDF, attached to each email (Slack gets the text only). */

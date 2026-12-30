@@ -10,10 +10,10 @@ final class Daemon: @unchecked Sendable {
     /// Sends wait for the engine to take the turn, which can start it first: a longer quiet limit.
     private let sends: URLSession
 
-    init(port: Int, bearer: String) {
+    init(port: Int, bearer: String, configuration: URLSessionConfiguration = .ephemeral) {
         base = "http://127.0.0.1:\(port)"
         self.bearer = bearer
-        let config = URLSessionConfiguration.ephemeral
+        let config = configuration
         config.timeoutIntervalForRequest = 5
         config.httpMaximumConnectionsPerHost = 2
         config.urlCache = nil
@@ -41,6 +41,12 @@ final class Daemon: @unchecked Sendable {
         guard let (data, response) = try? await (slow ? sends : session).data(for: request),
               let http = response as? HTTPURLResponse else { return nil }
         return (http.statusCode, data)
+    }
+
+    func captureStatus() async -> Capture? {
+        guard let response = await call("POST", "/v3/meetings/capture/status", body: Data("{}".utf8)),
+              response.status == 200 else { return nil }
+        return try? JSONDecoder().decode(Capture.self, from: response.data)
     }
 
     func get(_ path: String) async -> Data? {
@@ -142,13 +148,13 @@ final class Poller {
         if !value { nudge() }
     }
 
-    private func tick(urgent: Bool) async {
+    func tick(urgent: Bool) async {
         let now = Date()
         // First, because the thread list can wait for the engine, and Record has to answer at once.
         if urgent || now.timeIntervalSince(captureAt) >= (capture?.active == true ? 6 : 10) {
             captureAt = now
-            let result = await daemon.call("POST", "/v3/meetings/capture/status", body: Data("{}".utf8))
-            capture = result.flatMap { $0.status == 200 ? try? JSONDecoder().decode(Capture.self, from: $0.data) : nil }
+            capture = await daemon.captureStatus()
+            if capture?.phase != "idle" { model.offers?.recordingStarted() }
             if capture?.active == true { lastCaptureAt = now }
             show(now)
         }
@@ -165,7 +171,7 @@ final class Poller {
             }
             // The share state is read only when it can matter: not while a recording runs and not when
             // the offer is switched off (the "notes ready" badge then waits for the next calm moment).
-            let offerOn = model.offers?.enabled ?? false
+            let offerOn = model.offers?.enabled == true && capture?.phase == "idle"
             if offerOn, model.capture == nil, let candidate = notesCandidate(model.recent, now: now), now.timeIntervalSince(shareMissingAt) > 600 {
                 let result = await daemon.call("GET", "/v3/meetings/\(candidate.id)/share")
                 if result?.status == 404 { shareMissingAt = now }
@@ -204,7 +210,7 @@ final class Poller {
 
     private func show(_ now: Date) {
         let candidate = notesCandidate(model.recent, now: now)
-        let shareState = candidate != nil && share?.id == candidate?.id ? share?.state : nil
+        let shareState = capture?.phase == "idle" && candidate != nil && share?.id == candidate?.id ? share?.state : nil
         model.apply(snapshot(threads: threads, asking: asking, mainId: mainId, capture: capture, notes: candidate, share: shareState,
                              working: notesWorking(model.recent, now: now), now: now))
     }
