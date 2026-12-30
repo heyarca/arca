@@ -146,7 +146,7 @@ async fn route_rejects_foreign_closed_and_phone_answers_before_changing_anything
             .is_err()
     );
     assert!(
-        let _ = ownership::answer(
+        ownership::answer(
             State(s.clone()),
             Path(a.id),
             Some(Extension(super::super::idle::FromPhone)),
@@ -287,7 +287,7 @@ async fn all_mine_is_atomic_and_updates_the_ledger_and_detail_immediately() {
     let req = json!({"receiptIds":ids,"answer":"mine"});
     for _ in 0..2 {
         assert!(
-            let _ = ownership::answer(
+            ownership::answer(
                 State(s.clone()),
                 Path(m.id),
                 None,
