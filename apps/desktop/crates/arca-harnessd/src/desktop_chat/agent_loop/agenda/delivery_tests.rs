@@ -137,6 +137,89 @@ async fn renderer_reload_reads_the_stored_message_after_the_classifier_finishes(
 }
 
 #[tokio::test]
+async fn local_stop_succeeds_even_if_the_snapshot_fails_or_stalls() {
+    for snapshot in ["fail", "release-snapshot"] {
+        let (f, main, _, first) = waiting().await;
+        f.set("snapshot", json!(snapshot));
+        let result = tokio::time::timeout(
+            Duration::from_millis(2500),
+            turns::stop(State(f.s.clone()), Path(main)),
+        )
+        .await;
+        f.touch("release-snapshot");
+        f.touch("release");
+        assert!(f.dir.path().join("entered-snapshot").exists());
+        assert!(result.unwrap().unwrap().status().is_success());
+        assert_eq!(first.await.unwrap().unwrap_err().0, "send cancelled");
+        f.idle().await;
+        assert!(f.commands("message.dispatch").is_empty());
+        assert!(f.commands("run.interrupt").is_empty());
+    }
+}
+
+#[tokio::test]
+async fn stop_during_dispatch_interrupts_only_the_matching_run_after_acceptance() {
+    let f = Fixture::new(json!([codex()]));
+    let main = f.main("codex").await;
+    f.rules(json!([{"via":"thread","when":"Thanks","hold":"done","reply":"Welcome."}]));
+    f.set("holdDispatch", json!({"when":"Thanks","file":"go"}));
+    let mid = uuid::Uuid::new_v4().to_string();
+    let sent = tokio::spawn(send(
+        f.s.clone(),
+        main.clone(),
+        mid.clone(),
+        false,
+        "Thanks",
+    ));
+    until("the held dispatch", || {
+        f.dir.path().join("entered-go").exists()
+    })
+    .await;
+    turns::stop(State(f.s.clone()), Path(main.clone()))
+        .await
+        .unwrap();
+    assert!(f.commands("run.interrupt").is_empty());
+    f.touch("go");
+    sent.await.unwrap().unwrap();
+    let snapshot = f.s.detail(&main).await.unwrap();
+    let run = snapshot["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["userMessageId"] == mid)
+        .unwrap();
+    assert_eq!(run["status"], "interrupted");
+    let stops = f.commands("run.interrupt");
+    assert_eq!(stops.len(), 1);
+    assert_eq!(stops[0]["runId"], run["id"]);
+    f.touch("done");
+    f.idle().await;
+}
+
+#[tokio::test]
+async fn stopping_a_retry_of_a_finished_message_leaves_the_next_run_alone() {
+    let f = Fixture::new(json!([codex()]));
+    let main = f.main("codex").await;
+    f.rules(json!([
+        {"via":"thread","when":"First","reply":"Done."},
+        {"via":"thread","when":"Later","hold":"done","reply":"Welcome."}
+    ]));
+    let first = f.say(&main, "First", false).await;
+    f.idle().await;
+    f.say(&main, "Later", false).await;
+    f.begun("Later").await;
+    let guard = f.s.briefing.conversation.sending.lock().await;
+    let mut retry = Box::pin(send(f.s.clone(), main.clone(), first, false, "First"));
+    assert!(futures_util::poll!(&mut retry).is_pending());
+    turns::stop(State(f.s.clone()), Path(main)).await.unwrap();
+    assert_eq!(retry.await.unwrap_err().0, "send cancelled");
+    assert!(f.commands("run.interrupt").is_empty());
+    drop(guard);
+    f.touch("done");
+    f.idle().await;
+}
+
+#[tokio::test]
 async fn stop_during_classification_never_dispatches_after_release() {
     let (f, main, _, first) = waiting().await;
     assert!(

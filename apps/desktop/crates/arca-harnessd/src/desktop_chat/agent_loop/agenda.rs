@@ -101,6 +101,10 @@ pub(in crate::desktop_chat) async fn requested(
     selection: Option<&Selection>,
     text: &str,
 ) -> Option<Result<Window>> {
+    // Detect shortcuts without resolving their dates until the local zone is known.
+    if !intent::possible(text) {
+        return None;
+    }
     let now = s.briefing.clock().now_ms();
     let failed = Some(Err(Failure("calendar not checked")));
     let Some((_, settings)) = s.briefing.settings() else {
@@ -464,6 +468,15 @@ mod tests {
             "DROP TABLE briefing_settings",
         ] {
             db.execute_batch(sql).unwrap();
+            assert!(
+                requested(&f.s, &main, None, "Explain binary trees.")
+                    .await
+                    .is_none()
+            );
+            assert!(matches!(
+                requested(&f.s, &main, None, "When is my next meeting?").await,
+                Some(Err(Failure("calendar not checked")))
+            ));
             assert!(matches!(
                 requested(&f.s, &main, None, "Show my calendar").await,
                 Some(Err(Failure("calendar not checked")))
