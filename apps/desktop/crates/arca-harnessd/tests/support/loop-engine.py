@@ -290,6 +290,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.output({"projects": [{"archivedAt": None, **p} for p in fixture()["projects"]],
                              "threads": [shell_row(t) for t in threads.values()]})
         else:
+            snapshot = fixture().get("snapshot")
+            if snapshot:
+                (profile / "entered-snapshot").touch()
+                if snapshot == "fail":
+                    return self.output(None, 503)
+                wait_for(snapshot, lambda: True)
             with lock:
                 entry = threads.get(url.path.rsplit("/", 1)[1])
                 if entry:
