@@ -1177,11 +1177,11 @@ pub(super) fn persist(s: &Meetings, m: &mut Meeting) -> Result<()> {
             (person, None)
         } else if anonymous(&p.who) {
             (ownership::unassigned(brain)?, Some(ownership::UNCLEAR))
-        } else if ownership::candidate(&p.who, &owners) {
+        } else {
             match assignment(s, participants, &p.who, &owners)? {
-                Attendee::Known(id) if id != *owner => (id, None),
-                Attendee::Ambiguous => (ownership::unassigned(brain)?, Some(ownership::UNCLEAR)),
-                _ => match ownership::decide(
+                Attendee::Known(id) if id != *owner || !participants.is_empty() => (id, None),
+                Attendee::Ambiguous => (participants_topic(brain, m.id)?, Some(ownership::UNCLEAR)),
+                _ if ownership::candidate(&p.who, &owners) => match ownership::decide(
                     p.who.trim(),
                     &owners,
                     lines.get(p.segment).copied(),
@@ -1193,10 +1193,6 @@ pub(super) fn persist(s: &Meetings, m: &mut Meeting) -> Result<()> {
                         (ownership::unassigned(brain)?, Some(reason))
                     }
                 },
-            }
-        } else {
-            match assignment(s, participants, &p.who, &owners)? {
-                Attendee::Ambiguous => (ownership::unassigned(brain)?, Some(ownership::UNCLEAR)),
                 _ => (side(p.who.trim())?, None),
             }
         };
@@ -1206,6 +1202,7 @@ pub(super) fn persist(s: &Meetings, m: &mut Meeting) -> Result<()> {
         };
         let to = match named.filter(|to| *to != who) {
             Some(to) => to,
+            None if who == participants_topic(brain, m.id)? => ownership::unassigned(brain)?,
             None => participants_topic(brain, m.id)?,
         };
         sides.extend([who.clone(), to.clone()]);
