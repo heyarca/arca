@@ -498,17 +498,6 @@ pub(super) fn ask(brain: &BrainStore, promise: &str, reason: &str) -> super::Res
 
 pub(super) const UNCLEAR: &str = "the recording does not establish the owner";
 
-pub(super) fn suggested_owner<'a>(
-    promise: &'a super::Promise,
-    owners: &[String],
-    known: impl FnOnce(&str) -> bool,
-) -> Option<&'a str> {
-    promise
-        .proposed_owner
-        .as_deref()
-        .filter(|name| !notes::placeholder_with(name, known) && !proposes_me(name, owners))
-}
-
 fn voice_number(name: &str) -> Option<usize> {
     let name = super::participants::normalized(name);
     let number = ["speaker", "화자", "발화자", "참석자"]
