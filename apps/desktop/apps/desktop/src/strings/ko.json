@@ -1913,6 +1913,7 @@
   "miDocuments": "가져온 문서",
   "todosTitle": "할 일",
   "ownershipVoice": "누구 목소리인가요?",
+  "ownershipGroupedQuestion": "이 일들은 누가 하기로 했나요?",
   "ownershipQuestion": "누가 하기로 했나요?",
   "questOwnership": "확인할 녹음",
   "ownershipName": "이름을 입력하거나 목록에서 골라 주세요",

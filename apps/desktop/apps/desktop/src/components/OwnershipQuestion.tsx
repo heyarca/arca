@@ -39,12 +39,15 @@ export function OwnershipQuestion({ receipts, answer, refresh, memory, settling,
   if (!question) return null;
   const { id, action, segment, quote, voice, suggestedName, meFirst } = question;
   const receiptIds = question.receiptIds ?? [id];
+  const actions = question.actions ?? [action];
   const mine = <button type="button" disabled={busy}
     onClick={() => void save({ receiptIds, answer: "mine" })}>{t("ownershipMine")}</button>;
   return <section className="swiftLib-card ownership-question" aria-labelledby={title} aria-busy={busy}>
-    <header><h3 id={title}>{t(voice ? "ownershipVoice" : "ownershipQuestion")}</h3></header>
+    <header><h3 id={title}>{t(voice ? "ownershipVoice" : actions.length > 1 ? "ownershipGroupedQuestion" : "ownershipQuestion")}</h3></header>
       <div role="group" aria-label={action} className="ownership-row" key={id}>
-        <p>{action}</p>
+        {actions.length > 1
+          ? <ul className="ownership-actions">{actions.map((item, index) => <li key={receiptIds[index]}>{item}</li>)}</ul>
+          : <p>{action}</p>}
         {segment !== undefined && quote && <button type="button" className="ownership-said" onClick={() => showLine(segment)}><q>{quote}</q></button>}
         {editing === id ? <form onSubmit={event => {
           event.preventDefault();

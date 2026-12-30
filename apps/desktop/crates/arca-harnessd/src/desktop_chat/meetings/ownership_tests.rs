@@ -727,7 +727,7 @@ async fn dominant_mic_is_only_a_suggestion_and_other_channels_are_not() {
     let template = list.remove(0);
     for i in [0, 20, 24] {
         let mut note = template.clone();
-        note.who = "Speaker 1".into();
+        note.who = "Unknown".into();
         note.segment = i;
         note.what = format!("Follow up on project {i}");
         list.push(note);
@@ -1322,5 +1322,119 @@ fn system_only_given_voice_keeps_the_guest_on_the_roster() {
             Some(s.chat.memory.owner.as_str())
         );
         assert_eq!(owed_by_name(&s, &saved), "Unassigned");
+    }
+}
+
+#[tokio::test]
+async fn voice_questions_group_by_proposal_and_only_matching_items_follow_a_rename() {
+    for (owner, guest, self_label, first, second) in [
+        ("Dana Lee", "Ari Finch", "Me", "Speaker 1", "Speaker 2"),
+        ("박지현", "김유나", "나", "화자 1", "화자 2"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let s = app(dir.path());
+        write(&s.dir.join("preferences.json"), &json!({"ownerName":owner})).unwrap();
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        let mut line = m.segments[0].clone();
+        line.start_ms += 4000;
+        line.end_ms += 4000;
+        m.segments.push(line);
+        let labels = serde_json::from_value(json!([
+            {"key":"owner","name":""},{"key":"guest","name":""}
+        ]))
+        .unwrap();
+        speakers::save(
+            &s,
+            m.id,
+            &speakers::archive_annotations(&m, labels).unwrap(),
+        )
+        .unwrap();
+        let templates = &mut m.notes.as_mut().unwrap().promises;
+        let template = templates.remove(0);
+        for (i, proposal) in [owner, self_label, owner, self_label, second, first]
+            .into_iter()
+            .enumerate()
+        {
+            let mut item = template.clone();
+            item.segment = 1;
+            item.who = second.into();
+            item.proposed_owner = Some(proposal.into());
+            item.what = format!("Follow up on item {i}");
+            templates.push(item);
+        }
+        notes::persist(&s, &mut m).unwrap();
+        s.save(&m).unwrap();
+        let view = detail(State(s.clone()), Path(m.id), None).await.unwrap().0;
+        let questions = view["ownership"].as_array().unwrap();
+        assert_eq!(questions.len(), 3);
+        assert_eq!(questions[0]["voice"], false);
+        assert_eq!(questions[0]["meFirst"], true);
+        assert_eq!(questions[0]["actions"].as_array().unwrap().len(), 4);
+        assert_eq!(questions[1]["voice"], true);
+        assert_eq!(questions[2]["voice"], false);
+        assert_eq!(questions[2]["meFirst"], false);
+
+        let request = json!({"receiptIds":questions[0]["receiptIds"],"answer":"mine"});
+        ownership::answer(
+            State(s.clone()),
+            Path(m.id),
+            None,
+            Json(serde_json::from_value(request).unwrap()),
+        )
+        .await
+        .unwrap();
+        let mut m = s.get(m.id).unwrap();
+        let turns = speakers::ownership_turns(&s, &m).unwrap();
+        assert_eq!(turns[1].1, None);
+        let notes = &m.notes.as_ref().unwrap().promises;
+        assert!(
+            notes[..4]
+                .iter()
+                .all(|p| p.voice_name.is_none() && p.voice_promisor.is_none())
+        );
+        let view = detail(State(s.clone()), Path(m.id), None).await.unwrap().0;
+        assert_eq!(view["ownership"].as_array().unwrap().len(), 2);
+
+        speakers::name_voice(&s, m.id, &turns[1].0, guest).unwrap();
+        notes::persist(&s, &mut m).unwrap();
+        s.save(&m).unwrap();
+        let view = detail(State(s.clone()), Path(m.id), None).await.unwrap().0;
+        let promises = view["meeting"]["notes"]["promises"].as_array().unwrap();
+        assert!(promises[..4].iter().all(|p| p["ownerConfirmed"] == true));
+        assert_eq!(promises[4]["who"], guest);
+        assert_eq!(promises[5]["unclearWhose"], true);
+    }
+}
+
+#[tokio::test]
+async fn explicitly_named_owner_voice_preserves_a_given_name_guest() {
+    for (owner, given, me) in [("Dana Lee", "Dana", "Me"), ("박지현", "지현", "나")] {
+        let dir = tempfile::tempdir().unwrap();
+        let s = app(dir.path());
+        write(&s.dir.join("preferences.json"), &json!({"ownerName":owner})).unwrap();
+        let mut m = given_voice_meeting(&s, given, "mic", me);
+        // Both voices came through a single microphone.
+        m.segments[1].channel = Some("mic".into());
+        let labels = serde_json::from_value(json!([
+            {"key":"guest","name":""},{"key":"owner","name":""}
+        ]))
+        .unwrap();
+        speakers::save(
+            &s,
+            m.id,
+            &speakers::archive_annotations(&m, labels).unwrap(),
+        )
+        .unwrap();
+        let turns = speakers::ownership_turns(&s, &m).unwrap();
+        speakers::name_voice(&s, m.id, &turns[0].0, given).unwrap();
+        speakers::name_voice(&s, m.id, &turns[1].0, me).unwrap();
+        m.participants = Some(vec![transcript_roster(given)]);
+        notes::persist(&s, &mut m).unwrap();
+        s.save(&m).unwrap();
+        assert_eq!(m.participants.as_ref().unwrap()[0].name, given);
+        assert_eq!(owed_by_name(&s, &m), "Unassigned");
+        let view = detail(State(s.clone()), Path(m.id), None).await.unwrap().0;
+        assert_eq!(view["ownership"][0]["meFirst"], true);
     }
 }

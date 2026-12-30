@@ -37,7 +37,7 @@ export type PersonRef = { name: string; email?: string | null };
 export type LocalDetail = { notesVersion?: string; ownership?: OwnershipReceipt[]; meeting: LocalMeeting; localOnly?: boolean; downloaded: number; total: number; diagram?: DiagramSpec | null; diagramStale?: boolean; diagramNeedsDraw?: boolean; drawing?: boolean; snapshots?: MeetingSnapshot[]; speakers?: MeetingSpeakers | null; actionRevision?: string; noteModel?: MeetingModel | null; canResummarize?: boolean; canCorrectNotes?: boolean; noteCorrectionUndoable?: boolean; promiseStates?: Record<string, PromiseStateHead> };
 export type OwnershipReceipt = { id: string; promiseId: string; action: string; reason: string;
   /** The line it was heard in, when the recording kept it. */
-  segment?: number; quote?: string; receiptIds?: string[]; voice?: boolean; suggestedName?: string | null; meFirst?: boolean };
+  segment?: number; quote?: string; receiptIds?: string[]; actions?: string[]; voice?: boolean; suggestedName?: string | null; meFirst?: boolean };
 export type OwnershipAnswer = { receiptIds: string[] } & (
   | { answer: "mine" | "notTodo" }
   | { answer: "person"; personId: string }

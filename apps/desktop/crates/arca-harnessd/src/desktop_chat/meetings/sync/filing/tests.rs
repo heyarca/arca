@@ -818,3 +818,30 @@ async fn phone_channel_labels_and_conflicting_named_voice_stay_unassigned() {
     }
     assert_eq!(ledger_rows(&s).len(), 5);
 }
+
+#[tokio::test]
+async fn phone_owner_proposal_does_not_name_the_unnamed_voice() {
+    let (s, _dir) = mac().await;
+    let mut wire = recording(
+        0,
+        &[json!({"id":REPORT,"text":"Send draft","assigneeName":"본인","evidence":[2.0]})],
+    );
+    wire["segments"][0]["speakerKey"] = json!("voice-one");
+    let wire = put(&s, &wire).await;
+    let id = Uuid::parse_str(wire["uid"].as_str().unwrap()).unwrap();
+    let view = detail(State(s.clone()), Path(id), None).await.unwrap().0;
+    let question = &view["ownership"][0];
+    assert_eq!(question["voice"], false);
+    assert_eq!(question["meFirst"], true);
+    let request = json!({"receiptIds":question["receiptIds"],"answer":"mine"});
+    ownership::answer(
+        State(s.clone()),
+        Path(id),
+        None,
+        Json(serde_json::from_value(request).unwrap()),
+    )
+    .await
+    .unwrap();
+    let m = s.get(id).unwrap();
+    assert_eq!(speakers::ownership_turns(&s, &m).unwrap()[0].1, None);
+}

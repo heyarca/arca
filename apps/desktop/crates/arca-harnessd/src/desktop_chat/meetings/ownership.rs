@@ -95,13 +95,14 @@ pub(super) async fn answer(
     let people = notes::saved_role_names(&s)?;
     let known = |key: &str| notes::exact_role_name(attendees, &people, key);
     let turns = super::speakers::ownership_turns(&s, &m)?;
+    let ordinals = super::speakers::ordinals(&s, &m);
+    let group = |id: &str| question_group(&m, id, &turns, &ordinals, &owners, known);
     let voice = ids
         .first()
-        .and_then(|id| voice_for(&m, id, &turns, &owners, known))
-        .filter(|voice| {
-            ids.iter()
-                .all(|id| voice_for(&m, id, &turns, &owners, known) == Some(*voice))
-        });
+        .and_then(|id| group(id))
+        .filter(|group| group.proposal == Proposal::Voice)
+        .filter(|first| ids.iter().all(|id| group(id).as_ref() == Some(first)))
+        .map(|group| group.voice);
     let person_id = match input.answer {
         Answer::Mine => Some(s.chat.memory.owner.clone()),
         Answer::NotTodo => None,
@@ -279,44 +280,61 @@ pub(super) fn named(who: &str) -> &str {
     }
 }
 
-fn voice_for<'a>(
+#[derive(Eq, Hash, PartialEq)]
+enum Proposal {
+    Voice,
+    Owner,
+    Number(usize),
+    Person(String),
+}
+
+#[derive(Eq, Hash, PartialEq)]
+struct QuestionGroup<'a> {
+    voice: &'a str,
+    proposal: Proposal,
+}
+
+fn question_evidence<'a>(m: &'a super::Meeting, receipt: &str) -> Option<(usize, Option<&'a str>)> {
+    if let Some(note) = m
+        .notes
+        .iter()
+        .flat_map(|note| &note.promises)
+        .find(|item| item.receipt.as_deref() == Some(receipt))
+    {
+        return Some((
+            note.segment,
+            note.proposed_owner
+                .as_deref()
+                .or_else(|| (!notes::anonymous(&note.who)).then_some(note.who.as_str())),
+        ));
+    }
+    super::sync::filing::unassigned_voice_segment(m, receipt)
+}
+
+fn question_group<'a>(
     m: &super::Meeting,
     receipt: &str,
     turns: &'a [(String, Option<String>)],
+    ordinals: &[Option<usize>],
     owners: &[String],
-    known: impl Fn(&str) -> bool + Copy,
-) -> Option<&'a str> {
-    let native = m
-        .notes
-        .iter()
-        .flat_map(|n| &n.promises)
-        .find(|p| p.receipt.as_deref() == Some(receipt));
-    let index = if let Some(note) = native {
-        if note.voice_promisor.is_none()
-            && (!notes::anonymous_with(&note.who, known)
-                || suggested_owner(note, owners, known).is_some()
-                || note
-                    .proposed_owner
-                    .as_deref()
-                    .is_some_and(|name| proposes_me(name, owners))
-                    && turns.get(note.segment).is_some_and(|turn| turn.1.is_some()))
-        {
-            return None;
-        }
-        note.segment
-    } else {
-        let (segment, proposal) = super::sync::filing::unassigned_voice_segment(m, receipt)?;
-        if proposal.is_some_and(|name| {
-            !notes::anonymous_with(name, known)
-                && (!proposes_me(name, owners)
-                    || turns.get(segment).is_some_and(|turn| turn.1.is_some()))
-        }) {
-            return None;
-        }
-        segment
+    known: impl Fn(&str) -> bool,
+) -> Option<QuestionGroup<'a>> {
+    let (segment, proposal) = question_evidence(m, receipt)?;
+    let voice = turns.get(segment)?.0.as_str();
+    if voice.starts_with("source:") {
+        return None;
+    }
+    let proposal = match proposal {
+        None => Proposal::Voice,
+        Some(name) if proposes_me(name, owners) => Proposal::Owner,
+        Some(name) => match voice_number(name) {
+            Some(number) if ordinals.get(segment) == Some(&Some(number)) => Proposal::Voice,
+            Some(number) => Proposal::Number(number),
+            None if notes::anonymous_with(name, known) => Proposal::Voice,
+            None => Proposal::Person(super::participants::normalized(name)),
+        },
     };
-    let voice = &turns.get(index)?.0;
-    (!voice.starts_with("source:")).then_some(voice.as_str())
+    Some(QuestionGroup { voice, proposal })
 }
 
 fn suggest_me(m: &super::Meeting, index: usize, turns: &[(String, Option<String>)]) -> bool {
@@ -356,6 +374,7 @@ pub(super) fn project(
     let people = notes::saved_role_names(s).unwrap_or_default();
     let attendees = m.participants.as_deref().unwrap_or_default();
     let known = |key: &str| notes::exact_role_name(attendees, &people, key);
+    let ordinals = super::speakers::ordinals(s, m);
     let mut groups = std::collections::HashMap::new();
     let mut questions: Vec<(serde_json::Value, SourceSpan)> = vec![];
     for action in meeting["notes"]["promises"]
@@ -375,42 +394,51 @@ pub(super) fn project(
             && matches!(head.status.as_str(), "open" | "snoozed")
         {
             let review_id = format!("{}/{}", r.id, r.created_seq);
-            let voice = voice_for(m, &id, &turns, &owners, known);
-            let group = voice.map(|voice| *groups.entry(voice).or_insert(questions.len()));
-            if let Some(index) = group
-                && let Some((question, _)) = questions.get_mut(index)
-            {
+            let group = question_group(m, &id, &turns, &ordinals, &owners, known);
+            let voice = group
+                .as_ref()
+                .is_some_and(|group| group.proposal == Proposal::Voice);
+            let proposed_number = group.as_ref().and_then(|group| match group.proposal {
+                Proposal::Number(number) => Some(number),
+                _ => None,
+            });
+            let index = group.map(|group| *groups.entry(group).or_insert(questions.len()));
+            if let Some((question, _)) = index.and_then(|index| questions.get_mut(index)) {
                 if let Some(ids) = question["receiptIds"].as_array_mut() {
                     ids.push(json!(review_id));
                 }
+                if let Some(actions) = question["actions"].as_array_mut() {
+                    actions.push(action["what"].clone());
+                }
                 continue;
             }
-            let note = m
-                .notes
-                .iter()
-                .flat_map(|n| &n.promises)
-                .find(|p| p.receipt.as_deref() == Some(&id));
-            let suggested = note.and_then(|p| suggested_owner(p, &owners, known));
-            let segment = note.map(|p| p.segment).or_else(|| {
-                super::sync::filing::unassigned_voice_segment(m, &id).map(|(segment, _)| segment)
+            let evidence = question_evidence(m, &id);
+            let proposal = evidence.and_then(|(_, proposal)| proposal);
+            let suggested = proposal.filter(|name| {
+                !notes::placeholder_with(name, known) && !proposes_me(name, &owners)
             });
-            let me_first = note
-                .and_then(|p| p.proposed_owner.as_deref())
-                .or_else(|| {
-                    super::sync::filing::unassigned_voice_segment(m, &id)
-                        .and_then(|(_, proposal)| proposal)
+            let me_first = if let Some(number) = proposed_number {
+                ordinals.iter().zip(&turns).any(|(ordinal, (id, label))| {
+                    *ordinal == Some(number)
+                        && !id.starts_with("source:")
+                        && label
+                            .as_deref()
+                            .is_some_and(|name| owner_voice_name(name, &owners))
                 })
-                .is_some_and(|name| proposes_me(name, &owners))
-                || segment.is_some_and(|index| {
-                    turns
-                        .get(index)
-                        .and_then(|turn| turn.1.as_deref())
-                        .is_some_and(|name| proposes_me(name, &owners))
-                        || voice.is_some() && suggest_me(m, index, &turns)
-                });
+            } else {
+                proposal.is_some_and(|name| proposes_me(name, &owners))
+                    || evidence.is_some_and(|(segment, _)| {
+                        turns
+                            .get(segment)
+                            .and_then(|turn| turn.1.as_deref())
+                            .is_some_and(|name| proposes_me(name, &owners))
+                            || voice && suggest_me(m, segment, &turns)
+                    })
+            };
             let question = json!({
-                "id":review_id,"receiptIds":[review_id],"promiseId":id,"reason":r.reason,"action":action["what"],
-                "voice":voice.is_some(),"suggestedName":suggested,"meFirst":me_first,
+                "id":review_id,"receiptIds":[review_id],"promiseId":id,"reason":r.reason,
+                "action":action["what"],"actions":[action["what"]],
+                "voice":voice,"suggestedName":suggested,"meFirst":me_first,
             });
             questions.push((question, head.span.clone()));
         }
@@ -491,8 +519,21 @@ fn voice_number(name: &str) -> Option<usize> {
 }
 
 fn proposes_me(name: &str, owners: &[String]) -> bool {
-    !name.trim().is_empty()
-        && (candidate(name, owners) || super::participants::normalized(name) == "본인")
+    !name.trim().is_empty() && (candidate(name, owners) || self_word(name))
+}
+
+fn self_word(name: &str) -> bool {
+    matches!(
+        super::participants::normalized(name).as_str(),
+        "me" | "i" | "myself" | "owner" | "나" | "저" | "본인" | "제가" | "저는" | "제"
+    )
+}
+
+fn owner_voice_name(name: &str, owners: &[String]) -> bool {
+    self_word(name)
+        || owners
+            .iter()
+            .any(|owner| super::super::people_identity::full_assignment(name, owner))
 }
 
 fn existing_person(
@@ -503,10 +544,7 @@ fn existing_person(
 ) -> super::Result<arca_brain::PersonLookup> {
     use arca_brain::PersonLookup;
     let owner = &s.chat.memory.owner;
-    if matches!(
-        super::participants::normalized(name).as_str(),
-        "me" | "i" | "myself" | "owner" | "나" | "저" | "본인" | "제가" | "저는" | "제"
-    ) {
+    if self_word(name) {
         return Ok(PersonLookup::Known(owner.clone()));
     }
     match notes::assignment(s, roster, name, owners)? {
@@ -537,13 +575,13 @@ pub(super) struct Voices<'a> {
 }
 
 impl Voices<'_> {
-    fn has_namesake(&self, name: &str, except: Option<&str>) -> bool {
+    fn has_namesake(&self, name: &str, owners: &[String], except: Option<&str>) -> bool {
         let mut found = except;
         for (id, label) in self.turns {
             if id.starts_with("source:")
-                || !label
-                    .as_deref()
-                    .is_some_and(|label| shares_voice_name(name, label))
+                || !label.as_deref().is_some_and(|label| {
+                    shares_voice_name(name, label) || owner_voice_name(label, owners)
+                })
             {
                 continue;
             }
@@ -650,7 +688,7 @@ pub(super) fn discard_owner_rows(
     for row in roster.iter() {
         let remove = row.transcript_only()
             && is_owner_given(&row.name, owners)
-            && !voices.has_namesake(&row.name, None)
+            && !voices.has_namesake(&row.name, owners, None)
             && !voices.has_system_only_name(&row.name)
             && !competing_person(s, roster, owners, &row.name)?;
         keep.push(!remove);
@@ -671,7 +709,7 @@ fn voice_person_lookup(
     use arca_brain::PersonLookup;
     if is_owner_given(name, owners) {
         if voices.system_only(id)
-            || voices.has_namesake(name, Some(id))
+            || voices.has_namesake(name, owners, Some(id))
             || competing_person(s, roster, owners, name)?
         {
             return Ok(PersonLookup::Ambiguous);
