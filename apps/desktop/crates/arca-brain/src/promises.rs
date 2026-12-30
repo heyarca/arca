@@ -16,6 +16,7 @@ use crate::model::{
     Citation, Commit, DueSpec, NewPromise, Promise, PromiseHistoryRow, PromiseState, PromiseStatus,
     SourceSpan, WriteOutcome, derived_id,
 };
+use crate::person_views::MEMBERS;
 use crate::store::{BrainStore, bad_stored};
 
 pub(crate) const PROMISE_COLUMNS: &str = "id, commitment_key, promisor_id, beneficiary_id, \
@@ -64,7 +65,7 @@ pub(crate) fn fetch_promise_tx(
     tx: &Transaction<'_>,
     promise_id: &str,
 ) -> Result<Option<Promise>, BrainError> {
-    let statement = format!("SELECT {PROMISE_COLUMNS} FROM current_promises WHERE id = ?1");
+    let statement = format!("SELECT {PROMISE_COLUMNS} FROM page_promises WHERE id = ?1");
     tx.query_row(&statement, params![promise_id], promise_from_row)
         .optional()
         .map_err(BrainError::from)
@@ -79,8 +80,8 @@ pub(crate) fn list_promises_tx(
     let rows = match entity_id {
         Some(entity_id) => {
             let statement = format!(
-                "SELECT {PROMISE_COLUMNS} FROM current_promises \
-                 WHERE promisor_id = ?1 OR beneficiary_id = ?1 {order}"
+                "SELECT {PROMISE_COLUMNS} FROM page_promises \
+                 WHERE original_promisor IN {MEMBERS} OR original_beneficiary IN {MEMBERS} {order}"
             );
             tx.prepare(&statement)
                 .map_err(BrainError::from)?
@@ -90,7 +91,8 @@ pub(crate) fn list_promises_tx(
                 .map_err(BrainError::from)?
         }
         None => {
-            let statement = format!("SELECT {PROMISE_COLUMNS} FROM current_promises {order}");
+            let table = crate::person_views::promise_table(crate::person_views::has_joins(tx)?);
+            let statement = format!("SELECT {PROMISE_COLUMNS} FROM {table} {order}");
             tx.prepare(&statement)
                 .map_err(BrainError::from)?
                 .query_map([], promise_from_row)
@@ -694,13 +696,15 @@ impl BrainStore {
         self.with_tx(|tx, _| {
             let mut statement = tx.prepare(&format!(
                 "SELECT {PROMISE_COLUMNS}, EXISTS (
-                    SELECT 1 FROM promise_history h WHERE h.promise_id = current_promises.id
+                    SELECT 1 FROM promise_history h WHERE h.promise_id = page_promises.id
                       AND (h.due_at IS NOT NULL OR h.due_local_date IS NOT NULL)
-                ) AS had_deadline FROM current_promises WHERE id IN (SELECT value FROM json_each(?1))"
+                ) AS had_deadline FROM page_promises WHERE id IN (SELECT value FROM json_each(?1))"
             ))?;
-            let rows = statement.query_map(params![ids], |row| {
-                Ok((promise_from_row(row)?, row.get("had_deadline")?))
-            })?.collect::<Result<_, _>>()?;
+            let rows = statement
+                .query_map(params![ids], |row| {
+                    Ok((promise_from_row(row)?, row.get("had_deadline")?))
+                })?
+                .collect::<Result<_, _>>()?;
             Ok(rows)
         })
     }

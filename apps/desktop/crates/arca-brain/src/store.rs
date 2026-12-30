@@ -98,7 +98,7 @@ where
     )
 }
 
-fn column_exists(tx: &Transaction<'_>, table: &str, column: &str) -> Result<bool, BrainError> {
+fn column_exists(tx: &Connection, table: &str, column: &str) -> Result<bool, BrainError> {
     let mut statement = tx
         .prepare(&format!("PRAGMA table_info({table})"))
         .map_err(BrainError::from)?;
@@ -229,7 +229,18 @@ impl BrainStore {
         // Tables added after schema v3 that need no migration: created when missing.
         conn.execute_batch(crate::notes::NOTES_TABLE)?;
         conn.execute_batch(crate::person_merges::SCHEMA_V1)?;
-        conn.execute_batch(crate::person_merges::LINK_SCHEMA_V1)?;
+        // Older clients move observations to the survivor. Their redirects must
+        // remain irreversible, including ones they add after opening this store.
+        if !column_exists(&conn, "entity_redirects", "reversible")? {
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            if !column_exists(&tx, "entity_redirects", "reversible")? {
+                tx.execute_batch(
+                    "ALTER TABLE entity_redirects ADD COLUMN reversible INTEGER NOT NULL DEFAULT 0",
+                )?;
+            }
+            tx.commit()?;
+        }
+        crate::person_views::install(&conn)?;
         Ok(BrainStore {
             conn: Mutex::new(conn),
             subscribers: Mutex::new(Vec::new()),
@@ -280,6 +291,9 @@ impl BrainStore {
         let tx = conn.transaction()?;
         let mut context = TxContext::default();
         let result = body(&tx, &mut context)?;
+        for id in std::mem::take(&mut context.entity_ids) {
+            context.touch(&crate::entities::resolve_redirect_tx(&tx, &id)?);
+        }
         tx.commit()?;
         if let Some(event) = context.into_event() {
             self.publish(event);

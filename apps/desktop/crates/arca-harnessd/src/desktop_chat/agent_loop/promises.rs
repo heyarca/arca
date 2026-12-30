@@ -44,11 +44,15 @@ impl Signals {
         for r in rows {
             for participant in r.participants.iter().filter(|p| !owner(&p.name)) {
                 let Some(id) = emails
-                    .entry(&participant.email)
+                    .entry((&participant.name, &participant.email))
                     .or_insert_with(|| {
                         memory
                             .store
-                            .person_id_by_email(&participant.email)
+                            .person_by_confirmed_email(
+                                &participant.name,
+                                &participant.email,
+                                &memory.owner,
+                            )
                             .ok()
                             .flatten()
                     })

@@ -483,6 +483,7 @@ fn apply(
     if wire["segments"].as_array().is_some_and(Vec::is_empty) && !m.segments.is_empty() {
         wire["segments"] = prev["segments"].clone();
     }
+    let previous_participants = m.participants.clone();
     let roster_edits = if let Some(rows) =
         wire.get_mut("participants").and_then(Value::as_array_mut)
         && (fresh || m.participants.is_none() || prev["participants"].as_array() != Some(rows))
@@ -566,12 +567,16 @@ fn apply(
             actions_wire::accept(s, &m, &wire[actions_wire::KEY], before, heads)?;
     }
     // Never persist edits from a PUT whose actions failed the revision check.
+    if previous_participants != m.participants {
+        notes::link_participants(s, &mut m)?;
+    }
     if let Some(edits) = roster_edits {
         participants::save_overrides(s, id, &edits)?;
     }
     if let Some(edits) = speaker_edits {
         speakers::save(s, id, &edits)?;
     }
+    let segments_changed = changed("segments");
     let previous = m.relay.take();
     m.relay = Some(Replica {
         local_author: recorded_origin,
@@ -584,6 +589,15 @@ fn apply(
             None => None,
         },
     });
+    if !fresh
+        && local_author
+        && segments_changed
+        && m.notes
+            .as_ref()
+            .is_some_and(|notes| !notes.promises.is_empty())
+    {
+        notes::persist(s, &mut m)?;
+    }
     let projection = project(s, &m);
     if let Some(replica) = &mut m.relay {
         replica.projection = projection;
@@ -814,6 +828,47 @@ mod tests {
     use super::*;
     use crate::desktop_chat::meetings::tests::{fixture, service_with};
 
+    #[test]
+    fn m2_phone_email_edits_keep_the_saved_id_and_withdraw_old_evidence() {
+        let folder = tempfile::tempdir().unwrap();
+        let s = service_with(folder.path(), share::Share::new(Arc::new(share::Offline)));
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        m.participants = Some(
+            serde_json::from_value(json!([
+                {"name":"Jordan","source":"typed","email":"wrong@example.test"}
+            ]))
+            .unwrap(),
+        );
+        notes::link_participants(&s, &mut m).unwrap();
+        s.save(&m).unwrap();
+        let saved = m.participants.as_ref().unwrap()[0]
+            .person_id
+            .clone()
+            .unwrap();
+        for address in [Some("right@example.test"), None] {
+            let before = document(&s, &m);
+            let mut edit = before.clone();
+            edit["participants"][0]["email"] = json!(address);
+            edit["participants"][0]["emailOrigin"] = json!("typed");
+            edit["participants"][0]["personId"] = json!("untrusted");
+            m = apply(&s, m.id, edit, Some(m), Some(&before), &Default::default()).unwrap();
+            assert_eq!(
+                m.participants.as_ref().unwrap()[0].person_id.as_ref(),
+                Some(&saved)
+            );
+            let active = s
+                .brain()
+                .list_aliases(&saved)
+                .unwrap()
+                .into_iter()
+                .filter(|a| a.valid_to.is_none())
+                .map(|a| a.lookup_key)
+                .collect::<Vec<_>>();
+            assert_eq!(active, address.into_iter().collect::<Vec<_>>());
+        }
+    }
+
     #[tokio::test]
     async fn phone_contact_requires_the_same_email_as_the_local_page() {
         use crate::desktop_chat::agent_loop::{promises::Signals, recordings};
@@ -845,7 +900,8 @@ mod tests {
             )
             .unwrap();
             let participant = &saved.participants.as_ref().unwrap()[0];
-            assert!(participant.person_id.is_none());
+            let bound = participant.person_id.as_ref().expect("phone roster page");
+            assert_eq!(bound == &ari, expected.is_some());
             assert_eq!(participant.email.as_deref(), Some(email));
             let rows = recordings::all(folder.path());
             let signals = Signals::read(&s.chat.memory, &[], &rows);
@@ -951,6 +1007,8 @@ mod tests {
         original.phase = Phase::Complete;
         original.choice.timezone = "Pacific/Kiritimati".into();
         original.notes.as_mut().unwrap().promises.push(Promise {
+            proposed_owner: None,
+            voice_promisor: None,
             who: "Alex".into(),
             what: "Review minutes".into(),
             beneficiary: None,

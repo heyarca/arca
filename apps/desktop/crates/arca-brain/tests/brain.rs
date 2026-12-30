@@ -1879,7 +1879,7 @@ fn a_promise_between_the_pair_blocks_the_join_without_losing_history() {
 }
 
 #[test]
-fn chained_joins_reconcile_roles_and_employers_and_restore_earlier_claims() {
+fn chained_joins_keep_all_employers_and_only_the_latest_role() {
     let s = store();
     let a = person(&s, "a", "Avery");
     let b = person(&s, "b", "Avery Bell");
@@ -1934,7 +1934,12 @@ fn chained_joins_reconcile_roles_and_employers_and_restore_earlier_claims() {
     s.merge_entities(&commit("join-a"), &a.id, &b.id, &source.id)
         .unwrap();
     let first = s.latest_person_merge(&b.id).unwrap().unwrap();
-    assert_eq!(current(&a.id), original_b.clone().map(|row| row.id));
+    let first_page = vec![
+        original_a[1].id.clone(),
+        original_b[0].id.clone(),
+        original_b[1].id.clone(),
+    ];
+    assert_eq!(current(&a.id), first_page);
     assert!(
         s.claims_as_of(&a.id, BASE + 1, original_b[1].recorded_from)
             .unwrap()
@@ -1943,28 +1948,53 @@ fn chained_joins_reconcile_roles_and_employers_and_restore_earlier_claims() {
         "a read made before the join must not include the survivor's unrelated claims"
     );
     assert_eq!(
-        s.claim_history_for_subject(&a.id)
-            .unwrap()
-            .into_iter()
-            .map(|(claim, end)| (claim.id, end))
-            .collect::<Vec<_>>(),
-        original_a.clone().map(|claim| (claim.id, Some(BASE + 1))),
+        s.claims_for_subject(&a.id, None).unwrap()[0].valid_to,
+        Some(BASE + 1)
+    );
+    assert_eq!(
+        s.claims_as_of(&a.id, BASE + 1, original_b[1].recorded_from)
+            .unwrap(),
+        original_a
     );
 
     s.merge_entities(&commit("join-b"), &b.id, &c.id, &source.id)
         .unwrap();
     let second = s.latest_person_merge(&c.id).unwrap().unwrap();
-    assert_eq!(current(&a.id), original_c.map(|row| row.id));
+    assert_eq!(
+        current(&a.id),
+        vec![
+            original_a[1].id.clone(),
+            original_b[1].id.clone(),
+            original_c[0].id.clone(),
+            original_c[1].id.clone()
+        ]
+    );
     assert!(
         matches!(s.undo_person_merge(&commit("too-early"), &c.id, first),
         Err(arca_brain::BrainError::Conflict(message)) if message == "Undo the more recent join first.")
     );
     let new = observe("fourth", &a.id, BASE + 3);
-    assert_eq!(current(&c.id), new.clone().map(|row| row.id));
+    assert_eq!(
+        current(&c.id),
+        vec![
+            original_a[1].id.clone(),
+            original_b[1].id.clone(),
+            original_c[1].id.clone(),
+            new[0].id.clone(),
+            new[1].id.clone()
+        ]
+    );
     s.undo_person_merge(&commit("undo-b"), &c.id, second)
         .unwrap();
-    assert_eq!(current(&b.id), original_b.clone().map(|row| row.id));
-    assert_eq!(current(&c.id), new.map(|row| row.id));
+    assert_eq!(current(&b.id), first_page);
+    assert_eq!(
+        current(&c.id),
+        vec![
+            original_c[1].id.clone(),
+            new[0].id.clone(),
+            new[1].id.clone()
+        ]
+    );
     s.undo_person_merge(&commit("undo-a"), &b.id, first)
         .unwrap();
     assert_eq!(s.claims_for_subject(&a.id, None).unwrap(), original_a);
@@ -2057,7 +2087,8 @@ fn a_join_change_names_the_user_command_and_notifies_counterparties() {
     let change = feed.try_recv().unwrap();
     assert_eq!(change.command_id.as_deref(), Some("cmd-join"));
     assert_eq!(change.seq, Some(seq));
-    for id in [&a.id, &b.id, &other.id, &signal_peer.id] {
+    assert!(!change.entity_ids.contains(&a.id));
+    for id in [&b.id, &other.id, &signal_peer.id] {
         assert!(change.entity_ids.contains(id));
     }
     s.dismiss_same_person(&commit("dismiss"), &a.id, &b.id)
@@ -2092,7 +2123,7 @@ fn a_join_change_names_the_user_command_and_notifies_counterparties() {
 }
 
 #[test]
-fn cross_person_signal_blocks_join_without_recording_the_review_event() {
+fn cross_person_signal_is_hidden_only_while_joined() {
     let s = store();
     let a = person(&s, "a", "Remy Cole");
     let b = person(&s, "b", "Remy");
@@ -2120,14 +2151,32 @@ fn cross_person_signal_blocks_join_without_recording_the_review_event() {
         source_ref: serde_json::Value::Null,
         content_hash: "blocked-join".into(),
     };
-    assert!(matches!(
-        s.merge_people_with_event(&commit("join"), &b.id, &a.id, &commit("join-event"), review),
-        Err(arca_brain::BrainError::Conflict(_))
-    ));
-    assert!(
+    s.merge_people_with_event(&commit("join"), &b.id, &a.id, &commit("join-event"), review)
+        .unwrap();
+    assert_eq!(
         s.import_events(EventChannel::User, "local", Some("blocked-join"), false, 1)
             .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        s.get_dossier_as_of(&a.id, BASE)
+            .unwrap()
+            .recent_signals
             .is_empty()
+    );
+    s.undo_person_merge(
+        &commit("undo"),
+        &a.id,
+        s.latest_person_merge(&a.id).unwrap().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        s.get_dossier_as_of(&b.id, BASE)
+            .unwrap()
+            .recent_signals
+            .len(),
+        1
     );
     assert_eq!(s.get_entity(&b.id).unwrap(), b);
 }
@@ -3169,7 +3218,12 @@ fn meeting_email_distinguishes_namesakes_and_links_old_names_after_a_join() {
             name,
             email,
             (&owner.id, false),
-            Some((saved, &source.id, BASE)),
+            Some(arca_brain::MeetingPerson {
+                saved: Some(saved),
+                row: "participant",
+                event: &source.id,
+                at: BASE,
+            }),
         )
         .unwrap()
     };
@@ -3178,11 +3232,11 @@ fn meeting_email_distinguishes_namesakes_and_links_old_names_after_a_join() {
         "second-email",
         "Perry Knox",
         Some("second@example.test"),
-        &a.id,
+        "",
     );
     assert_ne!(a.id, b.id);
     assert_eq!(
-        resolve("repeat", "Perry", Some(" FIRST@example.test "), &b.id),
+        resolve("repeat", "Perry", Some(" FIRST@example.test "), ""),
         a
     );
     assert!(!s.list_aliases(&a.id).unwrap()[0].verified);
@@ -3213,12 +3267,17 @@ fn an_unbound_email_cannot_claim_a_namesakes_page() {
             name,
             email,
             (&owner.id, false),
-            Some((saved, &source.id, BASE)),
+            Some(arca_brain::MeetingPerson {
+                saved: Some(saved),
+                row: "participant",
+                event: &source.id,
+                at: BASE,
+            }),
         )
         .unwrap()
     };
     let name_only = resolve("chat", None, "");
-    let email_page = resolve("calendar", Some(address), &name_only.id);
+    let email_page = resolve("calendar", Some(address), "");
     assert_ne!(name_only, email_page);
     assert!(s.list_aliases(&name_only.id).unwrap().is_empty());
     let aliases = s.list_aliases(&email_page.id).unwrap();
@@ -3249,9 +3308,89 @@ fn an_unbound_email_cannot_claim_a_namesakes_page() {
         .unwrap();
     assert_eq!(s.list_aliases(&email_page.id).unwrap(), aliases);
     assert!(s.list_aliases(&name_only.id).unwrap().is_empty());
-    assert_eq!(
-        resolve("calendar-undone", Some(address), &name_only.id),
-        email_page
-    );
+    assert_eq!(resolve("calendar-undone", Some(address), ""), email_page);
     assert_eq!(resolve("chat-undone", None, ""), name_only);
 }
+
+#[test]
+fn document_questions_prioritize_matching_content_terms() {
+    let s = store();
+    let meeting = event(&s, "ranking-event", BASE);
+    let spans = [
+        ("decoy", "Did they file that? They said that they did."),
+        (
+            "answer",
+            "The observatory team studied several designs before sharing the aurora report.",
+        ),
+    ];
+    for (key, text) in spans {
+        s.add_search_doc(
+            &commit(&format!("ranking-{key}")),
+            NewSearchDoc {
+                event_id: meeting.id.clone(),
+                span_key: key.into(),
+                normalized_text: text.into(),
+            },
+        )
+        .unwrap();
+    }
+
+    let hits = s
+        .search_documents("Did they share that aurora report?")
+        .unwrap();
+    assert_eq!(hits[0].span_key, "answer");
+    assert_eq!(s.search_documents("they").unwrap()[0].span_key, "decoy");
+}
+
+#[test]
+fn short_hangul_terms_rank_documents_by_coverage() {
+    let s = store();
+    let meeting = event(&s, "short-hangul-event", BASE);
+    for (span, text) in [
+        ("name", "다온"),
+        ("topic", "회의"),
+        ("both", "회의 일정 담당은 다온"),
+    ] {
+        s.add_search_doc(
+            &commit(&format!("short-hangul-{span}")),
+            NewSearchDoc {
+                event_id: meeting.id.clone(),
+                span_key: span.into(),
+                normalized_text: text.into(),
+            },
+        )
+        .unwrap();
+    }
+
+    let hits = s.search_documents("다온이 회의를").unwrap();
+    let spans: Vec<_> = hits.iter().map(|hit| hit.span_key.as_str()).collect();
+    assert_eq!(spans, ["both", "name", "topic"]);
+}
+
+#[test]
+fn short_hangul_gets_coverage_in_a_mixed_query() {
+    let s = store();
+    let meeting = event(&s, "mixed-hangul-event", BASE);
+    for (span, text) in [
+        ("decoy", "QA staging"),
+        ("both", "누리가 인수인계한 서비스의 staging"),
+        ("unrelated", "QA"),
+    ] {
+        s.add_search_doc(
+            &commit(&format!("mixed-hangul-{span}")),
+            NewSearchDoc {
+                event_id: meeting.id.clone(),
+                span_key: span.into(),
+                normalized_text: text.into(),
+            },
+        )
+        .unwrap();
+    }
+
+    let hits = s.search_documents("누리의 staging QA").unwrap();
+    let spans: Vec<_> = hits.iter().map(|hit| hit.span_key.as_str()).collect();
+    assert_eq!(spans, ["both", "decoy"]);
+}
+
+#[path = "same_person/mod.rs"]
+mod same_person;

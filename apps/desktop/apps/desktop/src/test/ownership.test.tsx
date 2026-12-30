@@ -20,7 +20,7 @@ function setup() {
   return { answer, notes, index };
 }
 
-it("Quests groups uncertain promises, hides both directions and opens the recording for All mine", async () => {
+it("Quests groups uncertain promises, hides both directions and opens the recording for one question at a time", async () => {
   startOnAgent();
   const { answer, notes, index } = setup();
   expect(openOwnerPromises(index)).toEqual([]);
@@ -32,10 +32,10 @@ it("Quests groups uncertain promises, hides both directions and opens the record
   expect(panel.queryByText(notes.promises[0]!.what)).toBeNull();
   fireEvent.click(panel.getByText(notes.title));
   const group = within(await screen.findByRole("region", { name: en.ownershipQuestion }));
-  expect(group.getAllByRole("group")).toHaveLength(2);
-  fireEvent.click(group.getByRole("button", { name: en.ownershipAllMine }));
-  expect(answer).toHaveBeenCalledExactlyOnceWith("sample-meeting", { receiptIds: ["question-task-0", "question-task-1"], answer: "mine" });
-  await waitFor(() => expect(screen.queryByText(en.ownershipQuestion)).toBeNull());
+  expect(group.getAllByRole("group")).toHaveLength(1);
+  fireEvent.click(group.getByRole("button", { name: en.ownershipMine }));
+  expect(answer).toHaveBeenCalledExactlyOnceWith("sample-meeting", { receiptIds: ["question-task-0"], answer: "mine" });
+  await waitFor(() => expect(group.getByRole("group", { name: notes.promises[1]!.what })).toBeTruthy());
 });
 
 it.each([["Casey", { answer: "person", personId: "someone" }], ["Robin", { answer: "named", personName: "Robin" }]] as const)(
@@ -54,9 +54,9 @@ it.each([[en.ownershipNotTodo, "notTodo"], [en.ownershipMine, "mine"]])("answers
   const item = { ...notes.promises[0]!, who: "Me" };
   expect(canHandOff(item, null)).toBe(false);
   expect(canCalendar(item, null)).toBe(false);
-  fireEvent.click((await screen.findAllByText(label!))[1]!);
-  expect(answer).toHaveBeenCalledWith("sample-meeting", { receiptIds: ["question-task-1"], answer: choice });
-  await waitFor(() => expect(screen.queryByText(en.ownershipAllMine)).toBeNull());
+  fireEvent.click(await screen.findByText(label!));
+  expect(answer).toHaveBeenCalledWith("sample-meeting", { receiptIds: ["question-task-0"], answer: choice });
+  await waitFor(() => expect(screen.getByRole("group", { name: notes.promises[1]!.what })).toBeTruthy());
 });
 
 it("shows the words an item was heard in, only where the recording kept them, and opens the transcript there", async () => {

@@ -71,6 +71,21 @@ pub(super) async fn answer(
         &payload,
     );
     let brain = s.brain();
+    if brain
+        .review_answer_replayed(&command)
+        .map_err(notes::brain_error)?
+    {
+        return Ok(Json(true));
+    }
+    let owners = names(&s);
+    let turns = super::speakers::ownership_turns(&s, &m)?;
+    let voice = ids
+        .first()
+        .and_then(|id| voice_for(&m, id, &turns, &owners))
+        .filter(|voice| {
+            ids.iter()
+                .all(|id| voice_for(&m, id, &turns, &owners) == Some(*voice))
+        });
     let person_id = match input.answer {
         Answer::Mine => Some(s.chat.memory.owner.clone()),
         Answer::NotTodo => None,
@@ -85,23 +100,15 @@ pub(super) async fn answer(
             Some(person_id)
         }
         Answer::Named { person_name } => {
-            let owners = names(&s);
             let name = person_name.trim();
             if name.is_empty()
                 || name.chars().count() > 160
                 || name.contains(char::is_control)
-                || candidate(name, &owners)
+                || notes::anonymous(name)
             {
                 return Err(super::Failure("enter another person's name"));
             }
-            // Reject stale requests before creating a person page. The transaction
-            // below also checks every row, and recognizes a lost response.
-            if brain
-                .review_answer_replayed(&command)
-                .map_err(notes::brain_error)?
-            {
-                return Ok(Json(true));
-            }
+            // Reject stale requests before creating a person page.
             let heads = super::promises::heads(&s, &m)?;
             let open = brain
                 .list_open_reviews(Some(KIND))
@@ -115,11 +122,13 @@ pub(super) async fn answer(
                 return Err(super::Failure("ownership question is closed"));
             }
             Some(
-                s.chat
-                    .memory
-                    .person(&owners, name, None, None)
-                    .map_err(notes::brain_error)?
-                    .id,
+                notes::voice_person(
+                    &s,
+                    m.participants.as_deref().unwrap_or_default(),
+                    name,
+                    &owners,
+                )?
+                .ok_or(super::Failure("choose a person from this meeting"))?,
             )
         }
     };
@@ -139,6 +148,18 @@ pub(super) async fn answer(
     brain
         .answer_promise_reviews(&command, &ids, person_id.as_deref(), nobody.as_deref())
         .map_err(notes::brain_error)?;
+    if let Some((voice, person)) = voice.zip(person_id.as_deref()) {
+        let name = if person == s.chat.memory.owner {
+            "Me".to_owned()
+        } else {
+            brain
+                .get_entity(person)
+                .map_err(notes::brain_error)?
+                .display_name
+        };
+        super::speakers::name_voice(&s, id, voice, &name)?;
+        s.refresh_index(&m)?;
+    }
     Ok(Json(true))
 }
 
@@ -206,17 +227,65 @@ pub(super) fn named(who: &str) -> &str {
     }
 }
 
+fn voice_for<'a>(
+    m: &super::Meeting,
+    receipt: &str,
+    turns: &'a [(String, Option<String>)],
+    owners: &[String],
+) -> Option<&'a str> {
+    let native = m
+        .notes
+        .iter()
+        .flat_map(|n| &n.promises)
+        .find(|p| p.receipt.as_deref() == Some(receipt));
+    let index = if let Some(note) = native {
+        if !notes::anonymous(&note.who) || suggested_owner(note, owners).is_some() {
+            return None;
+        }
+        note.segment
+    } else {
+        super::sync::filing::unassigned_voice_segment(m, receipt)?
+    };
+    let voice = &turns.get(index)?.0;
+    (!voice.starts_with("source:")).then_some(voice.as_str())
+}
+
+fn suggest_me(m: &super::Meeting, index: usize, turns: &[(String, Option<String>)]) -> bool {
+    let Some((voice, _)) = turns.get(index) else {
+        return false;
+    };
+    let lines: Vec<_> = m.segments.iter().map(Line::from).collect();
+    let mut all = 0;
+    let mut matching = 0;
+    for (line, (id, _)) in lines.iter().zip(turns) {
+        if line.channel == Channel::Microphone
+            && !line.text.trim().is_empty()
+            && !id.starts_with("source:")
+        {
+            all += 1;
+            matching += usize::from(id == voice);
+        }
+    }
+    all > 0
+        && matching * 5 >= all * 4
+        && decide("Me", &[], lines.get(index).copied(), &lines, None) == Decision::Mine
+}
+
 /// Marks each item of the shown note with the ledger's answer and returns the open questions,
 /// with the words they are about. The saved note and the phone's document stay as they are.
 pub(super) fn project(
     s: &Meetings,
     heads: &super::promises::Heads,
+    m: &super::Meeting,
     meeting: &mut serde_json::Value,
 ) -> serde_json::Value {
     use serde_json::json;
     let answers = Answers::read(s, heads);
     let reviews = s.brain().list_open_reviews(Some(KIND)).unwrap_or_default();
-    let mut questions = vec![];
+    let turns = super::speakers::ownership_turns(s, m).unwrap_or_default();
+    let owners = names(s);
+    let mut groups = std::collections::HashMap::new();
+    let mut questions: Vec<(serde_json::Value, SourceSpan)> = vec![];
     for action in meeting["notes"]["promises"]
         .as_array_mut()
         .into_iter()
@@ -233,8 +302,31 @@ pub(super) fn project(
             && let Some(head) = heads.get(&id)
             && matches!(head.status.as_str(), "open" | "snoozed")
         {
-            let question =
-                json!({"id":r.id,"promiseId":id,"reason":r.reason,"action":action["what"]});
+            let voice = voice_for(m, &id, &turns, &owners);
+            let group = voice.map(|voice| *groups.entry(voice).or_insert(questions.len()));
+            if let Some(index) = group
+                && let Some((question, _)) = questions.get_mut(index)
+            {
+                if let Some(ids) = question["receiptIds"].as_array_mut() {
+                    ids.push(json!(r.id));
+                }
+                continue;
+            }
+            let note = m
+                .notes
+                .iter()
+                .flat_map(|n| &n.promises)
+                .find(|p| p.receipt.as_deref() == Some(&id));
+            let suggested = note.and_then(|p| suggested_owner(p, &owners));
+            let segment = note
+                .map(|p| p.segment)
+                .or_else(|| super::sync::filing::unassigned_voice_segment(m, &id));
+            let me_first =
+                voice.is_some() && segment.is_some_and(|index| suggest_me(m, index, &turns));
+            let question = json!({
+                "id":r.id,"receiptIds":[r.id],"promiseId":id,"reason":r.reason,"action":action["what"],
+                "voice":voice.is_some(),"suggestedName":suggested,"meFirst":me_first,
+            });
             questions.push((question, head.span.clone()));
         }
     }
@@ -289,6 +381,123 @@ pub(super) fn ask(brain: &BrainStore, promise: &str, reason: &str) -> super::Res
         )
         .map(|row| !row.value.resolved)
         .map_err(notes::brain_error)
+}
+
+pub(super) const UNCLEAR: &str = "the recording does not establish the owner";
+
+pub(super) fn suggested_owner<'a>(
+    promise: &'a super::Promise,
+    owners: &[String],
+) -> Option<&'a str> {
+    promise
+        .proposed_owner
+        .as_deref()
+        .filter(|name| !notes::placeholder(name) && !candidate(name, owners))
+}
+
+pub(super) fn reconcile_voice(
+    s: &Meetings,
+    meeting: super::Uuid,
+    voice_promisor: &mut Option<String>,
+    row: &arca_brain::Promise,
+    named: Option<&str>,
+) -> super::Result<String> {
+    let brain = s.brain();
+    let current = &row.promisor_id;
+    if !matches!(row.status, PromiseStatus::Open | PromiseStatus::Snoozed) {
+        return Ok(current.clone());
+    }
+    let entity = brain.get_entity(current).map_err(notes::brain_error)?;
+    let unassigned = entity.kind == EntityKind::Topic && entity.display_name == "Unassigned";
+    if unassigned {
+        if !ask(brain, &row.id, UNCLEAR)? {
+            return Ok(current.clone());
+        }
+        if let Some(person) = named {
+            let nobody = (row.beneficiary_id == person)
+                .then(|| notes::participants_topic(brain, meeting))
+                .transpose()?;
+            let command = notes::commit(&format!("ownership/{}/voice", row.id), person);
+            brain
+                .answer_promise_reviews(
+                    &command,
+                    std::slice::from_ref(&row.id),
+                    Some(person),
+                    nobody.as_deref(),
+                )
+                .map_err(notes::brain_error)?;
+            *voice_promisor = Some(person.to_owned());
+            return Ok(person.to_owned());
+        }
+    } else if let Some(person) = named
+        && person != current
+        && voice_promisor.as_deref() == Some(current)
+    {
+        let nobody = (row.beneficiary_id == person)
+            .then(|| notes::participants_topic(brain, meeting))
+            .transpose()?;
+        let command = notes::commit(
+            &format!("ownership/{}/voice/{}", row.id, super::Uuid::new_v4()),
+            person,
+        );
+        brain
+            .change_voice_promisor(&command, &row.id, person, nobody.as_deref())
+            .map_err(notes::brain_error)?;
+        *voice_promisor = Some(person.to_owned());
+        return Ok(person.to_owned());
+    }
+    Ok(current.clone())
+}
+
+/// Recover skipped note items once. Receipt keys make a partial run safe to retry.
+pub(super) fn recover_notes(s: &Meetings) -> super::Result<()> {
+    let marker = s.dir.join("promise-note-recovery-v1.json");
+    if marker.exists() {
+        return Ok(());
+    }
+    let cutoff = super::now() - 30 * 24 * 60 * 60 * 1000;
+    let brain = s.brain();
+    let open_reviews = s
+        .chat
+        .memory
+        .review_ids()
+        .ok_or(super::Failure("could not read ownership questions"))?;
+    let unassigned = brain
+        .list_promises(None)
+        .map_err(notes::brain_error)?
+        .into_iter()
+        .filter(|p| {
+            matches!(p.status, PromiseStatus::Open | PromiseStatus::Snoozed)
+                && !open_reviews.contains(&p.id)
+        })
+        .filter(|p| {
+            brain
+                .get_entity(&p.promisor_id)
+                .is_ok_and(|e| e.kind == EntityKind::Topic && e.display_name == "Unassigned")
+        })
+        .map(|p| p.id)
+        .collect::<std::collections::HashSet<_>>();
+    let mut meetings = Vec::new();
+    for id in s.ids()? {
+        let m = s.get(id)?;
+        if m.created_at >= cutoff
+            && !m.is_swift_import()
+            && matches!(m.phase, super::Phase::Complete)
+            && let Some(note) = m.notes.as_ref()
+            && note.promises.iter().any(|p| {
+                notes::anonymous(&p.who)
+                    || p.receipt.as_ref().is_some_and(|id| unassigned.contains(id))
+            })
+        {
+            meetings.push(m);
+        }
+    }
+    meetings.sort_by_key(|m| std::cmp::Reverse((m.created_at, m.id)));
+    for mut m in meetings {
+        notes::persist(s, &mut m)?;
+        s.save(&m)?;
+    }
+    super::write(&marker, &true)
 }
 
 pub(super) fn backfill(s: &Meetings) -> super::Result<()> {
@@ -481,7 +690,7 @@ pub(super) fn decide(
     if lines.iter().any(|line| {
         line.channel == Channel::System
             && normalized(line.text).len() >= 6
-            && line.at_ms.abs_diff(cited.at_ms) <= 8_000
+            && line.at_ms.abs_diff(cited.at_ms) <= 30_000
             && echo(&normalized_citation, &normalized(line.text))
     }) {
         return Decision::Ask("the microphone line is echoed from the system channel");
@@ -617,6 +826,24 @@ mod tests {
             ),
             Decision::Ask(_)
         ));
+    }
+
+    #[test]
+    fn echo_at_23_seconds_and_deliberate_repetition_need_review() {
+        let lines = call_lines();
+        for (offset, expected) in [(23_000, false), (31_000, true), (5_000, false)] {
+            let mut sample = lines.clone();
+            let cited = sample[20];
+            sample.push(Line {
+                channel: Channel::System,
+                at_ms: cited.at_ms - offset,
+                ..cited
+            });
+            assert_eq!(
+                decide("Dana", &names(), Some(cited), &sample, None) == Decision::Mine,
+                expected
+            );
+        }
     }
 
     #[test]

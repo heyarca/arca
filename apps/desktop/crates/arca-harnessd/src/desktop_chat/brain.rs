@@ -249,20 +249,23 @@ impl Memory {
         owners: &[String],
         name: &str,
         email: Option<&str>,
-        observation: Option<(&str, &str, i64)>,
+        observation: Option<arca_brain::MeetingPerson<'_>>,
     ) -> std::result::Result<Entity, BrainError> {
         let email = email.map(str::trim).filter(|value| !value.is_empty());
         let key = arca_brain::person_name_key(name);
         let exact_owner = owners
             .iter()
             .any(|owner| super::people_identity::full_owner_match(&key, owner));
-        if exact_owner && email.is_none() {
-            return self.store.get_entity(&self.owner);
-        }
-        let identity = match email {
-            Some(email) => format!("email\u{1f}{}", email.trim().to_lowercase()),
-            None => format!("{key}\u{1f}{}", name.trim()),
-        };
+        // The directory decides whether two observations belong together.
+        // Only retrying this observation may replay the page-creation receipt.
+        let identity = format!(
+            "{key}\u{1f}{}\u{1f}{}\u{1f}{}",
+            name.trim(),
+            email.unwrap_or_default().to_lowercase(),
+            observation
+                .map(|o| format!("{}/{}", o.event, o.row))
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
+        );
         self.store.resolve_person(
             &commit("person", &identity),
             name,
@@ -1041,15 +1044,18 @@ TURN>>>"#,
 
     pub fn entity_json(&self, id: &str) -> std::result::Result<Value, BrainError> {
         let d = self.store.get_dossier(id)?;
-        let mut history = Vec::new();
-        for (claim, merge_end) in self.store.claim_history_for_subject(id)? {
-            let mut row = self.claim_json(&claim);
-            if let Some(end) = merge_end {
-                row["validTo"] = json!(end);
-                row["superseded"] = json!(false);
-            }
-            history.push(row);
-        }
+        let history: Vec<_> = self
+            .store
+            .claims_for_subject(id, None)?
+            .iter()
+            .filter(|claim| claim.recorded_to.is_some() || claim.valid_to.is_some())
+            .filter(|claim| {
+                self.store
+                    .claim_is_visible(&claim.id, i64::MAX)
+                    .unwrap_or(false)
+            })
+            .map(|claim| self.claim_json(claim))
+            .collect();
         let events: Vec<Value> = self
             .store
             .entity_episodes(id, 40)?

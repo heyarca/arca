@@ -10,6 +10,7 @@ use crate::entities::{ENTITY_COLUMNS, entity_from_row};
 use crate::error::BrainError;
 use crate::events::{EVENT_COLUMNS, event_from_row};
 use crate::model::{Claim, Entity, Event, Promise};
+use crate::person_views::MEMBERS;
 use crate::promises::{PROMISE_COLUMNS, promise_from_row};
 use crate::store::BrainStore;
 
@@ -46,27 +47,30 @@ pub struct ActivityLinks {
     pub claims: std::collections::HashMap<String, Vec<String>>,
 }
 
-/// Current-knowledge claims with a surviving supporting evidence row.
-const VISIBLE: &str = "claims.recorded_to IS NULL AND EXISTS ( \
-     SELECT 1 FROM claim_evidence ce WHERE ce.claim_id = claims.id AND ce.polarity = 'supports' \
-       AND NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id = ce.event_id))";
-
 impl BrainStore {
     /// Every entity not merged away, newest interaction first, plus open and
     /// snoozed promises and the visible decisions (newest first).
     pub fn memory_index(&self) -> Result<MemoryIndex, BrainError> {
         self.with_tx(|tx, _| {
+            let joined = crate::person_views::has_joins(tx)?;
+            let promises_view = crate::person_views::promise_table(joined);
+            let member_filter = if !joined {
+                "= entities.id"
+            } else {
+                "IN (SELECT entities.id UNION ALL SELECT id FROM mapping WHERE page = entities.id)"
+            };
             let mut statement = tx.prepare(&format!(
-                "SELECT {ENTITY_COLUMNS},
+                "WITH mapping AS MATERIALIZED (SELECT * FROM redirects)
+                 SELECT {ENTITY_COLUMNS},
                    (SELECT max(e.occurred_at) FROM event_entities ee JOIN events e ON e.id = ee.event_id
-                    WHERE ee.entity_id = entities.id
+                    WHERE ee.entity_id {member_filter}
                       AND NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id = e.id)) AS last_at,
-                   (SELECT claims.object_entity_id FROM claims WHERE claims.subject_id = entities.id
-                      AND claims.predicate = 'works_at' AND claims.valid_to IS NULL AND {VISIBLE}
-                    ORDER BY claims.valid_from DESC LIMIT 1) AS org_id,
-                   (SELECT json_extract(claims.value_json, '$') FROM claims WHERE claims.subject_id = entities.id
-                      AND claims.predicate = 'role' AND claims.valid_to IS NULL AND {VISIBLE}
-                    ORDER BY claims.valid_from DESC LIMIT 1) AS role
+                   (SELECT claims.object_entity_id FROM supported_claims AS claims WHERE claims.subject_id {member_filter}
+                      AND claims.predicate = 'works_at' AND claims.valid_to IS NULL
+                    ORDER BY claims.valid_from DESC, claims.recorded_from DESC, claims.id DESC LIMIT 1) AS org_id,
+                   (SELECT json_extract(claims.value_json, '$') FROM supported_claims AS claims WHERE claims.subject_id {member_filter}
+                      AND claims.predicate = 'role' AND claims.valid_to IS NULL
+                    ORDER BY claims.valid_from DESC, claims.recorded_from DESC, claims.id DESC LIMIT 1) AS role
                  FROM entities
                  WHERE NOT EXISTS (SELECT 1 FROM entity_redirects r
                                    WHERE r.from_id = entities.id AND r.recorded_to IS NULL)
@@ -102,27 +106,27 @@ impl BrainStore {
             }
             let promises = tx
                 .prepare(&format!(
-                    "SELECT {PROMISE_COLUMNS} FROM current_promises WHERE status IN ('open','snoozed')
+                    "SELECT {PROMISE_COLUMNS} FROM {promises_view} WHERE status IN ('open','snoozed')
                      ORDER BY (due_at IS NULL), due_at, due_local_date, seq, id"
                 ))?
                 .query_map([], promise_from_row)?
                 .collect::<Result<Vec<_>, _>>()?;
-            let claims: Vec<Claim> = tx
+            let claims: Vec<(Claim,String)> = tx
                 .prepare(&format!(
-                    "SELECT {CLAIM_COLUMNS} FROM claims WHERE predicate = 'decision' AND {VISIBLE}
+                    "SELECT {CLAIM_COLUMNS}, original_subject FROM visible_claims WHERE predicate = 'decision'
                      ORDER BY valid_from DESC, recorded_from DESC, id"
                 ))?
-                .query_map([], claim_from_row)?
+                .query_map([], |r| Ok((claim_from_row(r)?, r.get("original_subject")?)))?
                 .collect::<Result<Vec<_>, _>>()?;
             let mut decisions = Vec::with_capacity(claims.len());
-            for claim in claims {
+            for (claim, original) in claims {
                 let replaced_by = match claim.valid_to {
                     None => None,
                     Some(end) => tx
                         .query_row(
-                            "SELECT id FROM claims WHERE subject_id = ?1 AND slot_key = ?2
+                            "SELECT id FROM visible_claims WHERE original_subject = ?1 AND slot_key = ?2
                                AND recorded_to IS NULL AND valid_from = ?3 AND id <> ?4 LIMIT 1",
-                            params![claim.subject_id, claim.slot_key, end, claim.id],
+                            params![original, claim.slot_key, end, claim.id],
                             |row| row.get(0),
                         )
                         .optional()?,
@@ -130,7 +134,10 @@ impl BrainStore {
                 decisions.push(Decision { claim, replaced_by });
             }
             let claim_count: i64 = tx.query_row(
-                &format!("SELECT count(*) FROM claims WHERE {VISIBLE}"),
+                "SELECT (SELECT count(*) FROM supported_claims WHERE predicate <> 'role')
+                    + (SELECT count(DISTINCT coalesce(r.page, c.subject_id)) FROM supported_claims c
+                       LEFT JOIN redirects r ON r.id = c.subject_id
+                       WHERE c.predicate = 'role' AND c.valid_to IS NULL)",
                 [],
                 |row| row.get(0),
             )?;
@@ -150,11 +157,11 @@ impl BrainStore {
             let rows = tx
                 .prepare(&format!(
                     "SELECT {ENTITY_COLUMNS} FROM entities WHERE id <> ?1 AND id IN (
-                       SELECT object_entity_id FROM claims WHERE subject_id = ?1
-                         AND object_entity_id IS NOT NULL AND valid_to IS NULL AND {VISIBLE}
+                       SELECT object_entity_id FROM visible_claims AS claims WHERE original_subject IN {MEMBERS}
+                         AND object_entity_id IS NOT NULL AND valid_to IS NULL
                        UNION
-                       SELECT subject_id FROM claims WHERE object_entity_id = ?1
-                         AND valid_to IS NULL AND {VISIBLE})
+                       SELECT subject_id FROM visible_claims AS claims WHERE original_object IN {MEMBERS}
+                         AND valid_to IS NULL)
                      ORDER BY kind, display_name, id"
                 ))?
                 .query_map(params![entity_id], entity_from_row)?
@@ -169,7 +176,7 @@ impl BrainStore {
             let rows = tx
                 .prepare(&format!(
                     "SELECT {ENTITY_COLUMNS} FROM entities WHERE id IN (
-                       SELECT entity_id FROM event_entities WHERE event_id = ?1)
+                       SELECT entity_id FROM page_events WHERE event_id = ?1)
                      ORDER BY kind, display_name, id"
                 ))?
                 .query_map(params![event_id], entity_from_row)?
@@ -187,12 +194,12 @@ impl BrainStore {
             let rows = tx
                 .prepare(&format!(
                     "SELECT {EVENT_COLUMNS} FROM events WHERE id IN (
-                       SELECT event_id FROM event_entities WHERE entity_id = ?1
+                       SELECT event_id FROM event_entities WHERE entity_id IN {MEMBERS}
                        UNION SELECT ce.event_id FROM claim_evidence ce
                          JOIN claims c ON c.id = ce.claim_id
-                         WHERE (c.subject_id = ?1 OR c.object_entity_id = ?1) AND ce.polarity = 'supports'
+                         WHERE (c.subject_id IN {MEMBERS} OR c.object_entity_id IN {MEMBERS}) AND ce.polarity = 'supports'
                        UNION SELECT source_event_id FROM promises
-                         WHERE promisor_id = ?1 OR beneficiary_id = ?1)
+                         WHERE promisor_id IN {MEMBERS} OR beneficiary_id IN {MEMBERS})
                        AND NOT EXISTS (SELECT 1 FROM event_revocations er WHERE er.event_id = events.id)
                      ORDER BY occurred_at DESC, id LIMIT ?2"
                 ))?
@@ -216,7 +223,7 @@ impl BrainStore {
                 Ok(map)
             };
             Ok(ActivityLinks {
-                entities: links("SELECT event_id,entity_id FROM event_entities WHERE event_id IN (SELECT value FROM json_each(?1))")?,
+                entities: links("SELECT DISTINCT event_id,entity_id FROM page_events WHERE event_id IN (SELECT value FROM json_each(?1))")?,
                 claims: links("SELECT event_id,claim_id FROM claim_evidence WHERE event_id IN (SELECT value FROM json_each(?1))")?,
             })
         })
@@ -296,7 +303,7 @@ impl BrainStore {
         self.with_tx(|tx, _| {
             let rows = tx
                 .prepare(&format!(
-                    "SELECT {CLAIM_COLUMNS} FROM claims WHERE predicate = ?1 AND {VISIBLE}
+                    "SELECT {CLAIM_COLUMNS} FROM visible_claims AS claims WHERE predicate = ?1
                      ORDER BY valid_from DESC, id"
                 ))?
                 .query_map(params![predicate.as_str()], claim_from_row)?
@@ -335,8 +342,8 @@ impl BrainStore {
         self.with_tx(|tx, _| {
             let rows = tx
                 .prepare(&format!(
-                    "SELECT {CLAIM_COLUMNS} FROM claims
-                     WHERE value_json LIKE ?1 ESCAPE '\\' AND {VISIBLE}
+                    "SELECT {CLAIM_COLUMNS} FROM visible_claims AS claims
+                     WHERE value_json LIKE ?1 ESCAPE '\\'
                      ORDER BY valid_from DESC, id LIMIT ?2"
                 ))?
                 .query_map(params![pattern, crate::SEARCH_LIMIT as i64], claim_from_row)?

@@ -295,18 +295,7 @@ impl Shared {
     async fn engine_decode(&self, s: &MeetingsApp, pcm: &[u8]) -> Result<Value> {
         let language = self.state.lock().ok().and_then(|state| state.language);
         let mut slot = self.worker.lock().await;
-        let mut worker = inference::TalkDecoder::installed(s, slot.take(), language).await?;
-        let value = match worker.transcribe(pcm).await {
-            Ok(value) => value,
-            Err(_) => {
-                // The idle expiry can win the race between try_wait and write.
-                drop(worker);
-                worker = inference::TalkDecoder::installed(s, None, language).await?;
-                worker.transcribe(pcm).await?
-            }
-        };
-        *slot = Some(worker);
-        Ok(value)
+        inference::TalkDecoder::decode(s, &mut slot, pcm, language, false).await
     }
 
     #[cfg(test)]
@@ -417,9 +406,9 @@ async fn round(
     let mut lines = Vec::new();
     let mut provisional = Vec::new();
     let mut clipped = false;
-    let unavailable = !inference::local_ready(s) || *failures >= MAX_FAILURES;
+    let unavailable = !inference::local_ready(s).await || *failures >= MAX_FAILURES;
     let download = if unavailable {
-        inference::live_download(s)
+        inference::live_download(s).await
     } else {
         None
     };
@@ -862,7 +851,7 @@ pub(super) mod tests {
         fs::create_dir_all(helper.parent().unwrap()).unwrap();
         fs::write(helper, b"unused").unwrap();
         let lock = s.model_dir.join("model.lock");
-        let needed = inference::live_download(&s);
+        let needed = inference::live_download(&s).await;
         assert_eq!(needed, Some(inference::MODEL_BYTES));
         assert!(
             install(id, Some(Extension(super::super::super::idle::FromPhone)))
@@ -878,8 +867,8 @@ pub(super) mod tests {
             .set_len(inference::MODEL_BYTES)
             .unwrap();
         assert!(install(id, None).await.unwrap().0);
-        assert!(inference::local_ready(&s));
-        assert!(inference::live_download(&s).is_none());
+        assert!(inference::local_ready(&s).await);
+        assert!(inference::live_download(&s).await.is_none());
         assert!(s.live.worker.lock().await.is_none());
         assert!(s.talk_worker.lock().await.is_none());
         *s.capture.lock().await = None;
@@ -933,7 +922,7 @@ pub(super) mod tests {
             .unwrap()
             .set_len(inference::MODEL_BYTES)
             .unwrap();
-        assert!(inference::local_ready(&s));
+        assert!(inference::local_ready(&s).await);
         fs::remove_file(model).unwrap();
         assert!(s.live.engine_decode(&s, &[5; 100]).await.is_err());
         assert!(
@@ -1537,7 +1526,7 @@ pub(super) mod tests {
         };
         let axum::Json(started) = command("start").await.unwrap();
         let id: Uuid = serde_json::from_value(started["sessionId"].clone()).unwrap();
-        assert!(!inference::local_ready(&s));
+        assert!(!inference::local_ready(&s).await);
         let mut progress = [0u64; 2];
         let mut failures = 0u32;
         // A round that meets the frame loop on the capture slot is discarded.

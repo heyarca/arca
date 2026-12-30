@@ -546,6 +546,30 @@ fn view(s: &Meetings, m: &Meeting, annotations: &Annotations, pending: bool) -> 
     }
 }
 
+pub(super) fn ownership_turns(s: &Meetings, m: &Meeting) -> Result<Vec<(String, Option<String>)>> {
+    let annotations = load(s, m.id)?;
+    let keys = keys(m);
+    let inherited = inherited(m);
+    Ok(keys
+        .iter()
+        .zip(resolved(m, &keys, &annotations))
+        .map(|(key, speaker)| {
+            let named = speaker.edited
+                || annotations.turn_names.contains_key(key)
+                || inherited
+                    .get(key)
+                    .is_some_and(|turn| turn["speakerName"].is_string());
+            (speaker.id, speaker.name.filter(|_| named))
+        })
+        .collect())
+}
+
+pub(super) fn name_voice(s: &Meetings, id: Uuid, voice: &str, name: &str) -> Result<()> {
+    let mut annotations = load(s, id)?;
+    annotations.names.insert(voice.to_owned(), name.to_owned());
+    save(s, id, &annotations)
+}
+
 pub(super) fn detail(s: &Meetings, m: &Meeting) -> Result<View> {
     display(s, m, false)
 }
@@ -681,6 +705,18 @@ pub(super) struct Rename {
     name: String,
 }
 
+fn save_voice_effects(s: &Meetings, mut m: Meeting) -> Result<()> {
+    if m.notes.is_some() && sync::locally_authored(&m) && !m.is_swift_import() {
+        notes::persist(s, &mut m)?;
+        return s.save(&m);
+    }
+    if m.relay.is_some() && !sync::locally_authored(&m) {
+        sync::filing::file(s, &mut m)?;
+        return s.save(&m);
+    }
+    s.refresh_index(&m)
+}
+
 pub(super) async fn rename(
     State(s): State<MeetingsApp>,
     Path(id): Path<Uuid>,
@@ -704,6 +740,9 @@ pub(super) async fn rename(
         return Err(Failure("speaker is not part of this transcript"));
     }
     let name = speaker_name(&request.name)?;
+    if !name.is_empty() && notes::anonymous(name) {
+        return Err(Failure("enter a person's name"));
+    }
     if name.is_empty() {
         annotations.names.remove(&request.speaker_id);
     } else {
@@ -712,8 +751,9 @@ pub(super) async fn rename(
             .insert(request.speaker_id, name.to_owned());
     }
     save(&s, id, &annotations)?;
-    s.refresh_index(&m)?;
-    Ok(Json(view(&s, &m, &annotations, separating(&s, id))))
+    let updated = view(&s, &m, &annotations, separating(&s, id));
+    save_voice_effects(&s, m)?;
+    Ok(Json(updated))
 }
 
 const TEMP_PREFIX: &str = "speaker-work-";
@@ -822,7 +862,7 @@ pub(super) async fn resplit(
             });
             annotations.analysis = Some(Analysis::Complete);
             save(&s, id, &annotations)?;
-            s.refresh_index(&m)?;
+            save_voice_effects(&s, m)?;
             Ok(Json(Outcome::Split { count }))
         }
     }
@@ -1053,6 +1093,18 @@ fn write_timings(output: impl std::io::Write, segments: &[Segment], track: Fallb
     .map_err(|_| Failure("could not prepare speaker timing"))
 }
 
+fn nemotron_fallback(stderr: &[u8]) -> Option<&'static str> {
+    stderr
+        .split(|&byte| byte == b'\n')
+        .find_map(|line| match line {
+            b"arca-nemotron-fallback:checksum" => Some("checksum"),
+            b"arca-nemotron-fallback:load" => Some("load"),
+            b"arca-nemotron-fallback:inference" => Some("inference"),
+            b"arca-nemotron-fallback:untrusted" => Some("untrusted"),
+            _ => None,
+        })
+}
+
 async fn analyze(
     s: &Meetings,
     m: &Meeting,
@@ -1067,7 +1119,8 @@ async fn analyze(
         let prepared = tokio::task::spawn_blocking(move || prepare(&folder, audio))
             .await
             .map_err(|_| Failure("could not prepare recording audio"))??;
-        let limit = Duration::from_secs((m.duration_ms / 3000).clamp(45, 1200));
+        // A cold Core ML load can take tens of seconds before inference and a possible fallback.
+        let limit = Duration::from_secs((m.duration_ms / 3000).clamp(75, 1200));
         // Only timestamps and a system-audio flag cross stdin. An unnamed file
         // avoids the command line limit and a full pipe if the helper exits early.
         let mut timing = tempfile::tempfile_in(s.folder(m.id))?;
@@ -1081,11 +1134,13 @@ async fn analyze(
                 .arg("--turns")
                 .stdin(timing)
                 .kill_on_drop(true)
-                .stderr(std::process::Stdio::null())
                 .output(),
         )
         .await
         .map_err(|_| Failure("local diarizer timed out"))??;
+        if let Some(reason) = nemotron_fallback(&output.stderr) {
+            eprintln!("Arca meetings: Nemotron fallback ({reason})");
+        }
         if !output.status.success() {
             return Err(Failure("local diarizer failed"));
         }
@@ -1389,6 +1444,21 @@ mod tests {
         fake::{FixtureSource, ManualClock},
     };
     use tempfile::tempdir;
+
+    #[test]
+    fn only_an_allowlisted_nemotron_fallback_reason_can_reach_the_log() {
+        assert_eq!(
+            nemotron_fallback(b"unrelated native log\narca-nemotron-fallback:checksum\n"),
+            Some("checksum")
+        );
+        for message in [
+            &b"arca-nemotron-fallback:checksum /private/audio.wav"[..],
+            b"arca-nemotron-fallback:other",
+            b"prefix arca-nemotron-fallback:load",
+        ] {
+            assert_eq!(nemotron_fallback(message), None);
+        }
+    }
 
     fn segment(start_ms: i64, end_ms: i64, channel: Option<&str>, text: &str) -> Segment {
         Segment {

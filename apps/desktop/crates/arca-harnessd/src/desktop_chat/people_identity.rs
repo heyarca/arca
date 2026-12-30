@@ -14,13 +14,107 @@ pub(super) fn full_owner_match(key: &str, owner: &str) -> bool {
     let owner = person_name_key(&owner.replace(',', " "));
     let full = owner.contains(' ')
         || (owner.chars().count() >= 3 && owner.chars().all(|c| ('가'..='힣').contains(&c)));
-    full && (key == owner || {
-        let mut input: Vec<_> = key.split_whitespace().collect();
-        let mut owner: Vec<_> = owner.split_whitespace().collect();
-        input.sort_unstable();
-        owner.sort_unstable();
-        input == owner
-    })
+    full && arca_brain::same_person_name(key, &owner)
+}
+
+fn without_titles(name: &str) -> String {
+    let name = super::agent_loop::normalize_name(name);
+    const TITLES: [&str; 21] = [
+        "님",
+        "씨",
+        "대표",
+        "대표님",
+        "팀장",
+        "팀장님",
+        "매니저",
+        "매니저님",
+        "이사",
+        "이사님",
+        "실장",
+        "실장님",
+        "과장",
+        "과장님",
+        "부장",
+        "부장님",
+        "선배",
+        "선배님",
+        "pm",
+        "ceo",
+        "cto",
+    ];
+    let mut tokens: Vec<&str> = name.split(' ').collect();
+    while tokens.len() > 1 && tokens.last().is_some_and(|last| TITLES.contains(last)) {
+        tokens.pop();
+    }
+    let name = tokens.join(" ");
+    // A comma makes the family name explicit. Do not guess from a final word alone.
+    if let Some((family, first)) = name.split_once(',')
+        && !first.contains(',')
+        && !family.trim().is_empty()
+        && !first.trim().is_empty()
+    {
+        return format!("{} {}", first.trim(), family.trim());
+    }
+    name
+}
+
+// Try the written name first. A real Korean name may itself end in 님 or 씨.
+fn without_suffix(name: &str) -> Option<&str> {
+    if name.chars().all(|c| ('가'..='힣').contains(&c)) && name.chars().count() >= 3 {
+        name.strip_suffix(['님', '씨'])
+    } else {
+        None
+    }
+}
+
+pub(super) fn exact_assignment(name: &str, other: &str) -> bool {
+    let name = without_titles(name);
+    let other = without_titles(other);
+    arca_brain::same_person_name(&name, &other)
+        || without_suffix(&name) == Some(other.as_str())
+        || without_suffix(&other) == Some(name.as_str())
+}
+
+pub(super) fn full_assignment(name: &str, owner: &str) -> bool {
+    let owner = without_titles(owner);
+    let name = without_titles(name);
+    full_owner_match(&name, &owner)
+        || without_suffix(&name).is_some_and(|n| full_owner_match(n, &owner))
+}
+
+pub(super) fn given_assignment(short: &str, full: &str) -> bool {
+    let short = without_titles(short);
+    let full = without_titles(full);
+    let compact;
+    let full = if full.contains(' ') && full.chars().all(|c| c == ' ' || ('가'..='힣').contains(&c))
+    {
+        compact = full.replace(' ', "");
+        compact.as_str()
+    } else {
+        full.as_str()
+    };
+    arca_brain::given_name(full)
+        .is_some_and(|given| short == given || without_suffix(&short) == Some(given))
+}
+
+pub(super) fn short_assignment(name: &str, other: &str) -> bool {
+    given_assignment(name, other) || given_assignment(other, name)
+}
+
+pub(super) fn assignment_matches(name: &str, owner: &str) -> bool {
+    if exact_assignment(name, owner) {
+        return true;
+    }
+    let name = without_titles(name);
+    let owner = without_titles(owner);
+    // The phone accepts either order for a two-word assignment to a one-word profile.
+    if !owner.contains(' ') && name.contains(' ') {
+        let mut words = name.split(' ');
+        return words.clone().count() == 2
+            && owner.chars().count() >= 2
+            && words.any(|w| w == owner);
+    }
+    short_assignment(&name, &owner)
 }
 
 #[derive(Deserialize)]
@@ -43,7 +137,6 @@ fn reply(result: std::result::Result<Value, BrainError>) -> Response {
         Err(BrainError::Conflict(message)) => {
             let code = match message.as_str() {
                 "These people have a promise between them." => "personPromiseConflict",
-                "These people have overlapping relationship records." => "personSignalConflict",
                 "Undo the more recent join first." => "personUndoNewerFirst",
                 "This join has changed." => "personUndoConflict",
                 _ => "idempotencyConflict",

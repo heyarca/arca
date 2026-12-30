@@ -35,15 +35,15 @@ export function OwnershipQuestion({ receipts, answer, refresh, memory, settling,
     edit(id);
     void memory?.().then(index => setPeople(index.entries.filter(p => p.kind === "person" && p.id !== index.ownerId)), () => setPeople([]));
   }
+  const question = receipts[0];
+  if (!question) return null;
+  const { id, action, segment, quote, voice, suggestedName, meFirst } = question;
+  const receiptIds = question.receiptIds ?? [id];
+  const mine = <button type="button" disabled={busy}
+    onClick={() => void save({ receiptIds, answer: "mine" })}>{t("ownershipMine")}</button>;
   return <section className="swiftLib-card ownership-question" aria-labelledby={title} aria-busy={busy}>
-    <header>
-      <h3 id={title}>{t("ownershipQuestion")}</h3>
-      {receipts.length > 1 && <button type="button" disabled={busy}
-        onClick={() => void save({ receiptIds: receipts.map(r => r.id), answer: "mine" })}>{t("ownershipAllMine")}</button>}
-    </header>
-    {receipts.map(({ id, action, segment, quote }) => {
-      const receiptIds = [id];
-      return <div role="group" aria-label={action} className="ownership-row" key={id}>
+    <header><h3 id={title}>{t(voice ? "ownershipVoice" : "ownershipQuestion")}</h3></header>
+      <div role="group" aria-label={action} className="ownership-row" key={id}>
         <p>{action}</p>
         {segment !== undefined && quote && <button type="button" className="ownership-said" onClick={() => showLine(segment)}><q>{quote}</q></button>}
         {editing === id ? <form onSubmit={event => {
@@ -60,12 +60,14 @@ export function OwnershipQuestion({ receipts, answer, refresh, memory, settling,
           <button type="submit" disabled={busy || !name.trim()}>{t("ownershipSave")}</button>
           <button type="button" disabled={busy} onClick={() => edit(undefined)}>{t("cancel")}</button>
         </form> : <div>
-          <button type="button" disabled={busy} onClick={() => void save({ receiptIds, answer: "mine" })}>{t("ownershipMine")}</button>
+          {suggestedName && <button type="button" disabled={busy}
+            onClick={() => void save({ receiptIds, answer: "named", personName: suggestedName })}>{suggestedName}</button>}
+          {meFirst && mine}
           <button type="button" disabled={busy} onClick={() => choose(id)}>{t("ownershipSomeoneElse")}</button>
+          {!meFirst && mine}
           <button type="button" disabled={busy} onClick={() => void save({ receiptIds, answer: "notTodo" })}>{t("ownershipNotTodo")}</button>
         </div>}
-      </div>;
-    })}
+      </div>
     {failed && <p role="alert">{t("ownershipFailed")}</p>}
   </section>;
 }

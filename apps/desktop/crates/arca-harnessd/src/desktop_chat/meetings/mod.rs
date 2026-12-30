@@ -119,6 +119,10 @@ struct Promise {
     who: String,
     what: String,
     beneficiary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    proposed_owner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    voice_promisor: Option<String>,
     due: Option<String>,
     #[serde(
         default,
@@ -254,6 +258,9 @@ struct Meetings {
     recording_action: Arc<Mutex<()>>,
     talk_worker: Mutex<Option<inference::TalkDecoder>>,
     speaker_worker: Mutex<()>,
+    /// Whether this Mac can run the Nano speech model. Asked once (inference/nano.rs).
+    nano: tokio::sync::OnceCell<bool>,
+    nano_retry: Arc<Mutex<Option<std::time::Instant>>>,
     /// Automatic passes that outlived the first summary's waiting budget.
     separating: std::sync::Mutex<std::collections::HashSet<Uuid>>,
     capture: Mutex<Option<capture::Active>>,
@@ -523,6 +530,8 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
         recording_action: Default::default(),
         talk_worker: Mutex::new(None),
         speaker_worker: Mutex::new(()),
+        nano: Default::default(),
+        nano_retry: Default::default(),
         separating: Default::default(),
         capture: Mutex::new(None),
         scribe_binding: Default::default(),
@@ -593,13 +602,19 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
     // The saved audio-retention policy applies on its own, like the Swift app's janitor.
-    sync::filing::library(&app, false);
     if let Err(error) = ownership::backfill(&app) {
         eprintln!(
             "Arca meetings: could not classify existing promise ownership ({})",
             error.0
         );
     }
+    if let Err(error) = ownership::recover_notes(&app) {
+        eprintln!(
+            "Arca meetings: could not recover promise questions ({})",
+            error.0
+        );
+    }
+    sync::filing::library(&app, false);
     retention::autorun(&app);
     gmail::autorun(&app);
     let gmail = gmail::router(app.clone());
@@ -990,7 +1005,7 @@ async fn detail(
     phone: Option<Extension<super::idle::FromPhone>>,
 ) -> Result<Json<Value>> {
     let m = s.get(id)?;
-    let downloaded = fs::metadata(s.model_dir.join("download.part")).map_or(0, |m| m.len());
+    let (downloaded, total) = inference::progress(&s.model_dir);
     // Finished notes get their one diagram in the background (a no-op once it is cached).
     diagram::ensure(&s, &m, false);
     let (diagram, drawing, diagram_stale, needs_draw) = diagram::for_detail(&s, &m);
@@ -1006,9 +1021,9 @@ async fn detail(
     if let Some(view) = &speakers {
         meeting["segments"] = view.segments(&m);
     }
-    let mut detail = json!({"meeting":meeting,"localOnly":m.is_swift_import(),"downloaded":downloaded,"total":inference::MODEL_BYTES,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":heads});
+    let mut detail = json!({"meeting":meeting,"localOnly":m.is_swift_import(),"downloaded":downloaded,"total":total,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":heads});
     if m.notes.is_some() {
-        detail["ownership"] = ownership::project(&s, &heads, &mut detail["meeting"]);
+        detail["ownership"] = ownership::project(&s, &heads, &m, &mut detail["meeting"]);
     }
     if phone.is_none() && !m.is_swift_import() && m.notes.is_some() {
         detail["summaryLength"] = json!(notes::length(&s));
@@ -1374,6 +1389,8 @@ mod tests {
             recording_action: Default::default(),
             talk_worker: Mutex::new(None),
             speaker_worker: Mutex::new(()),
+            nano: Default::default(),
+            nano_retry: Default::default(),
             separating: Default::default(),
             capture: Mutex::new(None),
             scribe_binding: Default::default(),
@@ -1419,6 +1436,8 @@ mod tests {
                 topics: vec![],
                 decisions: vec!["We decided to ship.".into()],
                 promises: vec![Promise {
+                    proposed_owner: None,
+                    voice_promisor: None,
                     who: "Mina".into(),
                     what: "Send report".into(),
                     beneficiary: Some("Alex".into()),
@@ -2648,6 +2667,8 @@ mod tests {
             text: "Alex will book the venue for the offsite.".into(),
         });
         m.notes.as_mut().unwrap().promises.push(Promise {
+            proposed_owner: None,
+            voice_promisor: None,
             who: "Alex".into(),
             what: "Book the venue".into(),
             beneficiary: Some("Mina".into()),

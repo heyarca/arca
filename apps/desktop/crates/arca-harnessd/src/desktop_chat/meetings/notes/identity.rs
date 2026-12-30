@@ -468,6 +468,41 @@ fn answers_for_another(
             .any(|other| !same_person(&other, name) && accepts(&request.text, &reply.text, &other))
 }
 
+pub(super) fn standalone_role(name: &str) -> bool {
+    let name = name.trim().trim_end_matches("님");
+    let english = name.strip_prefix("the ").unwrap_or(name);
+    matches!(
+        english,
+        "developer"
+            | "client"
+            | "customer"
+            | "manager"
+            | "designer"
+            | "engineer"
+            | "lead"
+            | "project manager"
+            | "team lead"
+            | "sales rep"
+    ) || matches!(
+        name,
+        "개발 담당"
+            | "개발 담당자"
+            | "개발담당"
+            | "개발담당자"
+            | "개발자"
+            | "담당"
+            | "담당자"
+            | "고객"
+            | "고객사"
+            | "팀장"
+            | "대표"
+            | "기획자"
+            | "디자이너"
+            | "영업 담당"
+            | "기획 담당"
+    )
+}
+
 pub(super) fn supported(
     m: &Meeting,
     voices: &[Option<usize>],
@@ -479,7 +514,11 @@ pub(super) fn supported(
     let Some(row) = m.segments.get(index) else {
         return false;
     };
-    if name.is_empty() || name.chars().count() > 254 || owner.chars().any(char::is_control) {
+    if standalone_role(&name)
+        || name.is_empty()
+        || name.chars().count() > 254
+        || owner.chars().any(char::is_control)
+    {
         return false;
     }
     let number = |i: usize| voices.get(i).copied().flatten();

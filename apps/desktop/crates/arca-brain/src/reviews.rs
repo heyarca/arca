@@ -98,20 +98,40 @@ impl BrainStore {
         promise_id: &str,
         promisor_id: &str,
     ) -> Result<WriteOutcome<Promise>, BrainError> {
+        self.change_voice_promisor(commit, promise_id, promisor_id, None)
+    }
+
+    pub fn change_voice_promisor(
+        &self,
+        commit: &Commit,
+        promise_id: &str,
+        promisor_id: &str,
+        nobody: Option<&str>,
+    ) -> Result<WriteOutcome<Promise>, BrainError> {
         self.with_tx(|tx, context| {
-            let current = fetch_promise_tx(tx, promise_id)?
+            let mut current = fetch_promise_tx(tx, promise_id)?
                 .ok_or_else(|| BrainError::NotFound(format!("promise {promise_id}")))?;
+            let beneficiary = current.beneficiary_id.clone();
+            if beneficiary == promisor_id
+                && let Some(nobody) = nobody
+            {
+                current.beneficiary_id = nobody.to_owned();
+            }
             validate_promisor(tx, &current, promisor_id)?;
             let receipt = self.record_commit_tx(tx, context, commit)?;
             if receipt.replayed {
                 return Ok(WriteOutcome::existing(current));
             }
             tx.execute(
-                "UPDATE promises SET promisor_id = ?1 WHERE id = ?2",
-                params![promisor_id, promise_id],
+                "UPDATE promises SET promisor_id = ?1, beneficiary_id = ?2 WHERE id = ?3",
+                params![promisor_id, current.beneficiary_id, promise_id],
             )?;
             context.touch(promisor_id);
             context.touch(&current.promisor_id);
+            if beneficiary != current.beneficiary_id {
+                context.touch(&beneficiary);
+                context.touch(&current.beneficiary_id);
+            }
             let updated = fetch_promise_tx(tx, promise_id)?
                 .ok_or_else(|| BrainError::Internal("updated promise is missing".into()))?;
             Ok(WriteOutcome::fresh(updated))

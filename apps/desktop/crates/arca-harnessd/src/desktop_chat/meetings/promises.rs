@@ -110,6 +110,10 @@ pub(super) fn effective_notes(s: &Meetings, m: &Meeting) -> Result<Option<Notes>
     Ok(m.notes.clone().map(|mut notes| {
         notes.promises = sync::effective_actions(m, &heads);
         ownership::name_answers(s, &heads, &mut notes.promises);
+        for promise in &mut notes.promises {
+            promise.proposed_owner = None;
+            promise.voice_promisor = None;
+        }
         notes
     }))
 }

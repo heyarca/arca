@@ -1,4 +1,7 @@
 use super::*;
+use crate::desktop_chat::people_identity::{
+    exact_assignment, full_assignment, given_assignment, short_assignment,
+};
 mod deadline;
 pub(super) mod identity;
 mod reconcile;
@@ -40,37 +43,52 @@ struct Replacements {
 
 pub(super) const EVIDENCE: &str = "Read turns in order. Keep only the latest accepted version of each fact, amount, unit, owner and deadline. A handoff cancels the earlier assignment. A question, backchannel, objection or tentative proposal is not a decision. Keep unresolved questions separate. Speaker numbers are anonymous within this recording. A channel is not a person. Do not attribute uncertain speech or infer who recorded the meeting.";
 
-fn anonymous(who: &str) -> bool {
+pub(super) fn anonymous(who: &str) -> bool {
     let key = normalized(who);
-    matches!(
-        key.as_str(),
-        "unknown"
-            | "unassigned"
-            | "speaker"
-            | "microphone"
-            | "system audio"
-            | "그"
-            | "그녀"
-            | "미정"
-            | "미확인"
-            | "담당자"
-            | "화자"
-            | "마이크"
-            | "시스템 오디오"
-            | "null"
-    ) || ["speaker", "화자", "발화자", "참석자"]
-        .iter()
-        .any(|prefix| {
-            key.strip_prefix(prefix)
-                .is_some_and(|n| n.trim().parse::<usize>().is_ok())
-        })
+    key.is_empty()
+        || key.parse::<usize>().is_ok()
+        || identity::standalone_role(&key)
+        || matches!(
+            key.as_str(),
+            "unknown"
+                | "unassigned"
+                | "speaker"
+                | "microphone"
+                | "system audio"
+                | "그"
+                | "그녀"
+                | "미정"
+                | "미확인"
+                | "담당자"
+                | "화자"
+                | "마이크"
+                | "시스템 오디오"
+                | "null"
+        )
+        || ["speaker", "화자", "발화자", "참석자"]
+            .iter()
+            .any(|prefix| {
+                key.strip_prefix(prefix)
+                    .is_some_and(|n| n.trim().parse::<usize>().is_ok())
+            })
 }
 
-fn placeholder(name: &str) -> bool {
+pub(super) fn placeholder(name: &str) -> bool {
     anonymous(name)
         || matches!(
             normalized(name).as_str(),
-            "me" | "myself" | "i" | "we" | "나" | "저" | "제가" | "저는" | "제" | "본인" | "우리"
+            "owner"
+                | "me"
+                | "myself"
+                | "i"
+                | "we"
+                | "나"
+                | "저"
+                | "제가"
+                | "저는"
+                | "제"
+                | "본인"
+                | "우리"
         )
 }
 
@@ -144,6 +162,7 @@ fn attribution(draft: &mut Draft, m: &Meeting, voices: &[Option<usize>]) {
             || ambiguous(&p.who)
             || !identity::supported(m, voices, p.segment, &p.who, &draft.participants)
         {
+            p.proposed_owner = (!placeholder(&p.who)).then(|| p.who.clone());
             p.who = match (voice, ko) {
                 (Some(n), true) => format!("화자 {n}"),
                 (Some(n), false) => format!("Speaker {n}"),
@@ -780,6 +799,8 @@ pub(super) fn parse_note_text(raw: &str, indices: std::ops::Range<usize>) -> Res
             .and_then(|n| usize::try_from(n).ok())
             .filter(|n| indices.contains(n));
         if let Some(item) = p.as_object_mut() {
+            item.remove("proposed_owner");
+            item.remove("voice_promisor");
             if cited.is_none() {
                 item.insert("due".into(), Value::Null);
             }
@@ -813,7 +834,7 @@ pub(super) fn brain_error(_: arca_brain::BrainError) -> Failure {
     Failure("could not save meeting to the local brain")
 }
 
-fn recording_event(s: &MeetingsApp, m: &Meeting) -> Result<arca_brain::Event> {
+fn recording_event(s: &Meetings, m: &Meeting) -> Result<arca_brain::Event> {
     let id = m.id.to_string();
     let digest =
         hash(&serde_json::to_string(&m.segments).map_err(|_| Failure("invalid transcript"))?);
@@ -849,7 +870,7 @@ pub(super) fn participants_topic(brain: &arca_brain::BrainStore, id: Uuid) -> Re
         .map_err(brain_error)
 }
 
-fn link(s: &MeetingsApp, id: Uuid, event: &str, entity: &str) -> Result<()> {
+fn link(s: &Meetings, id: Uuid, event: &str, entity: &str) -> Result<()> {
     s.brain()
         .link_event_entity(
             &commit(&format!("{id}/mentions/{entity}"), entity),
@@ -861,8 +882,8 @@ fn link(s: &MeetingsApp, id: Uuid, event: &str, entity: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn link_participants(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
-    if m.is_swift_import() || m.participants.as_ref().is_none_or(Vec::is_empty) {
+pub(super) fn link_participants(s: &Meetings, m: &mut Meeting) -> Result<()> {
+    if m.is_swift_import() || m.participants.is_none() {
         return Ok(());
     }
     let event = recording_event(s, m)?;
@@ -870,13 +891,47 @@ pub(super) fn link_participants(s: &MeetingsApp, m: &mut Meeting) -> Result<()> 
     resolve_participants(s, m, &event.id, &owners)
 }
 
+pub(super) fn refresh_roster(s: &Meetings, m: &mut Meeting) -> Result<()> {
+    if m.is_swift_import() {
+        return Ok(());
+    }
+    let id = m.id.to_string();
+    if s.brain()
+        .import_events(EventChannel::Recording, "local", Some(&id), false, 1)
+        .map_err(brain_error)?
+        .is_empty()
+    {
+        return Ok(());
+    }
+    link_participants(s, m)
+}
+
 fn resolve_participants(
-    s: &MeetingsApp,
+    s: &Meetings,
     m: &mut Meeting,
     event: &str,
     owners: &[String],
 ) -> Result<()> {
-    for p in m.participants.iter_mut().flatten() {
+    if s.brain().event_is_revoked(event).map_err(brain_error)? {
+        return Ok(());
+    }
+    let rows: Vec<_> = m
+        .participants
+        .iter()
+        .flatten()
+        .map(|p| participants::row_id(m.id, p).to_string())
+        .collect();
+    let roster = m
+        .participants
+        .iter()
+        .flatten()
+        .zip(&rows)
+        .filter_map(|(p, row)| Some((row.as_str(), p.email.as_deref()?)))
+        .collect::<Vec<_>>();
+    s.brain()
+        .retain_meeting_emails(event, &roster)
+        .map_err(brain_error)?;
+    for (p, row) in m.participants.iter_mut().flatten().zip(&rows) {
         let id = s
             .chat
             .memory
@@ -884,11 +939,12 @@ fn resolve_participants(
                 owners,
                 &p.name,
                 p.email.as_deref(),
-                Some((
-                    p.person_id.as_deref().unwrap_or_default(),
+                Some(arca_brain::MeetingPerson {
+                    saved: p.person_id.as_deref(),
+                    row,
                     event,
-                    m.created_at,
-                )),
+                    at: m.created_at,
+                }),
             )
             .map_err(brain_error)?
             .id;
@@ -906,7 +962,156 @@ fn resolve_participants(
     Ok(())
 }
 
-pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
+/// An ambiguous roster still rules out automatic assignment to the owner.
+pub(super) enum Attendee {
+    Absent,
+    Ambiguous,
+    Known(String),
+}
+
+fn attendee_id(s: &Meetings, participants: &[Participant], name: &str) -> Result<Attendee> {
+    one_page(
+        s,
+        participants
+            .iter()
+            .filter(|p| exact_assignment(name, &p.name)),
+    )
+}
+
+fn one_page<'a>(
+    s: &Meetings,
+    participants: impl Iterator<Item = &'a Participant>,
+) -> Result<Attendee> {
+    let mut page = None;
+    for participant in participants {
+        let Some(id) = &participant.person_id else {
+            return Ok(Attendee::Ambiguous);
+        };
+        let id = s.brain().canonical_id(id).map_err(brain_error)?;
+        if page.as_ref().is_some_and(|other| other != &id) {
+            return Ok(Attendee::Ambiguous);
+        }
+        page = Some(id);
+    }
+    Ok(page.map_or(Attendee::Absent, Attendee::Known))
+}
+
+/// Only widen a name after ruling out an exact roster, owner or directory match.
+pub(super) fn assignment(
+    s: &Meetings,
+    participants: &[Participant],
+    name: &str,
+    owners: &[String],
+) -> Result<Attendee> {
+    let exact = attendee_id(s, participants, name)?;
+    if !matches!(exact, Attendee::Absent) {
+        return Ok(exact);
+    }
+    let owner = &s.chat.memory.owner;
+    if owners.iter().any(|o| full_assignment(name, o)) {
+        return Ok(Attendee::Known(owner.clone()));
+    }
+    let mut shorter = participants
+        .iter()
+        .filter(|p| {
+            short_assignment(name, &p.name)
+                || owners.iter().any(|o| {
+                    // A known full spelling can identify the given name in a reversed roster row.
+                    full_assignment(&p.name, o) && given_assignment(name, o)
+                })
+        })
+        .peekable();
+    if shorter.peek().is_none() {
+        return Ok(Attendee::Absent);
+    }
+    // Leave an existing name to the ordinary directory path, which also
+    // handles confirmed aliases and namesakes. This probe creates no page.
+    if s.brain()
+        .person_is_owner(name, (owner, false))
+        .map_err(brain_error)?
+        .is_some()
+    {
+        return Ok(Attendee::Absent);
+    }
+    let mut eligible = Vec::new();
+    for row in shorter {
+        if given_assignment(&row.name, name) {
+            // A short roster label must not erase the surname on its saved page.
+            if let Some(id) = &row.person_id
+                && !page_allows_name(s, id, name, owners)?
+            {
+                continue;
+            }
+        } else if owners.iter().any(|o| given_assignment(name, o))
+            && !owners.iter().any(|o| same_full_name(&row.name, o))
+        {
+            // A different full name in the room shares the recorder's given name.
+            return Ok(Attendee::Ambiguous);
+        }
+        eligible.push(row);
+    }
+    one_page(s, eligible.into_iter())
+}
+
+fn same_full_name(name: &str, other: &str) -> bool {
+    exact_assignment(name, other)
+        || (name.chars().all(|c| c == ' ' || ('가'..='힣').contains(&c))
+            && exact_assignment(&name.replace(' ', ""), &other.replace(' ', "")))
+}
+
+fn page_allows_name(s: &Meetings, id: &str, name: &str, owners: &[String]) -> Result<bool> {
+    let page = s.brain().get_entity(id).map_err(brain_error)?;
+    if page.id == s.chat.memory.owner {
+        return Ok(owners.iter().any(|o| same_full_name(name, o))
+            || !owners.iter().any(|o| full_assignment(o, o)));
+    }
+    let aliases = s.brain().list_aliases(&page.id).map_err(brain_error)?;
+    let at = now();
+    let active = aliases.iter().filter(|a| {
+        a.kind == arca_brain::AliasKind::Name
+            && a.valid_from <= at
+            && a.valid_to.is_none_or(|end| end > at)
+    });
+    let names = std::iter::once(&page.display_name).chain(active.map(|a| &a.lookup_key));
+    let mut known = false;
+    for n in names {
+        if same_full_name(name, n) {
+            return Ok(true);
+        }
+        known |= full_assignment(n, n);
+    }
+    Ok(!known)
+}
+
+pub(super) fn voice_person(
+    s: &Meetings,
+    attendees: &[Participant],
+    name: &str,
+    owners: &[String],
+) -> Result<Option<String>> {
+    if anonymous(name) {
+        return Ok(None);
+    }
+    if matches!(
+        normalized(name).as_str(),
+        "me" | "owner" | "나" | "저" | "본인"
+    ) {
+        return Ok(Some(s.chat.memory.owner.clone()));
+    }
+    match assignment(s, attendees, name, owners)? {
+        Attendee::Ambiguous => Ok(None),
+        Attendee::Known(id) => Ok(Some(id)),
+        Attendee::Absent => Ok(Some(
+            s.chat
+                .memory
+                .person(owners, name, None, None)
+                .map_err(brain_error)?
+                .id,
+        )),
+    }
+}
+
+pub(super) fn persist(s: &Meetings, m: &mut Meeting) -> Result<()> {
     if m.is_swift_import() {
         return Err(Failure("the imported recording is already saved"));
     }
@@ -914,82 +1119,89 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     let brain = s.brain();
     let id = m.id.to_string();
     let owner = &s.chat.memory.owner;
-    let owner_names = ownership::names(s);
-    resolve_participants(s, m, &event.id, &owner_names)?;
+    let owners = super::super::people_identity::owner_names(&s.chat);
+    resolve_participants(s, m, &event.id, &owners)?;
+    let participants = m.participants.as_deref().unwrap_or_default();
+    let side = |name: &str| -> Result<String> {
+        match assignment(s, participants, name, &owners)? {
+            Attendee::Known(id) => Ok(id),
+            Attendee::Ambiguous => participants_topic(brain, m.id),
+            Attendee::Absent => Ok(s
+                .chat
+                .memory
+                .person(&owners, name, None, None)
+                .map_err(brain_error)?
+                .id),
+        }
+    };
+    let voices = speakers::ownership_turns(s, m)?;
     let notes = m.notes.as_mut().ok_or(Failure("missing notes"))?;
     let lines: Vec<_> = m.segments.iter().map(ownership::Line::from).collect();
     // Promises this meeting already wrote, by commitment key. The ledger is
     // the durable record, so this holds even when the receipt never reached
     // meeting.json (a crash between the Brain write and the meeting save).
-    let saved: std::collections::BTreeMap<String, (String, [String; 2])> = brain
+    let saved: std::collections::BTreeMap<String, arca_brain::Promise> = brain
         .list_promises(None)
         .map_err(brain_error)?
         .into_iter()
-        .map(|p| (p.commitment_key, (p.id, [p.promisor_id, p.beneficiary_id])))
+        .map(|p| (p.commitment_key.clone(), p))
         .collect();
     // The two sides of every promise this meeting saved, for its page links.
     let mut sides: Vec<String> = Vec::new();
     for (i, p) in notes.promises.iter_mut().enumerate() {
         let key = format!("{id}/promise/{i}");
-        // A retry keeps what an earlier save wrote rather than resolving the
-        // names again against a directory that may have changed since.
-        if let Some((existing, both)) = saved.get(&key) {
-            if brain
-                .get_entity(&both[0])
-                .is_ok_and(|e| e.kind == EntityKind::Topic && e.display_name == "Unassigned")
-            {
-                ownership::ask(
-                    brain,
-                    existing,
-                    "the recording does not establish the owner",
-                )?;
-            }
-            p.receipt = Some(existing.clone());
-            sides.extend(both.iter().cloned());
+        let suggestion = ownership::suggested_owner(p, &owners);
+        let voice_name = (anonymous(&p.who) && suggestion.is_none())
+            .then(|| voices.get(p.segment)?.1.as_deref())
+            .flatten()
+            .filter(|name| !anonymous(name));
+        let voice_person = voice_name
+            .map(|name| voice_person(s, participants, name, &owners))
+            .transpose()?
+            .flatten();
+        if let Some(existing) = saved.get(&key) {
+            p.receipt = Some(existing.id.clone());
+            let who = ownership::reconcile_voice(
+                s,
+                m.id,
+                &mut p.voice_promisor,
+                existing,
+                voice_person.as_deref(),
+            )?;
+            sides.extend([who, existing.beneficiary_id.clone()]);
             continue;
         }
         let source = m.segments.get(p.segment);
-        let (who, ask_reason) = if ownership::candidate(&p.who, &owner_names) {
-            match ownership::decide(
-                p.who.trim(),
-                &owner_names,
-                lines.get(p.segment).copied(),
-                &lines,
-                None,
-            ) {
-                ownership::Decision::Mine => (owner.clone(), None),
-                ownership::Decision::Ask(reason) => (ownership::unassigned(brain)?, Some(reason)),
-            }
+        let (who, ask_reason) = if let Some(person) = voice_person {
+            p.voice_promisor = Some(person.clone());
+            (person, None)
         } else if anonymous(&p.who) {
-            // Numbered speakers stay in the note. A clear offer from an
-            // unlabelled speaker can be saved pending a local owner answer.
-            if !matches!(p.who.as_str(), "Unknown" | "미확인")
-                || !source.is_some_and(|line| identity::explicit_offer(&line.text))
-            {
-                continue;
+            (ownership::unassigned(brain)?, Some(ownership::UNCLEAR))
+        } else if ownership::candidate(&p.who, &owners) {
+            match assignment(s, participants, &p.who, &owners)? {
+                Attendee::Known(id) if id != *owner => (id, None),
+                Attendee::Ambiguous => (ownership::unassigned(brain)?, Some(ownership::UNCLEAR)),
+                _ => match ownership::decide(
+                    p.who.trim(),
+                    &owners,
+                    lines.get(p.segment).copied(),
+                    &lines,
+                    None,
+                ) {
+                    ownership::Decision::Mine => (owner.clone(), None),
+                    ownership::Decision::Ask(reason) => {
+                        (ownership::unassigned(brain)?, Some(reason))
+                    }
+                },
             }
-            (
-                ownership::unassigned(brain)?,
-                Some("the recording does not establish the owner"),
-            )
         } else {
-            (
-                s.chat
-                    .memory
-                    .person(&owner_names, p.who.trim(), None, None)
-                    .map_err(brain_error)?
-                    .id,
-                None,
-            )
+            match assignment(s, participants, &p.who, &owners)? {
+                Attendee::Ambiguous => (ownership::unassigned(brain)?, Some(ownership::UNCLEAR)),
+                _ => (side(p.who.trim())?, None),
+            }
         };
         let named = match p.beneficiary.as_deref().map(str::trim) {
-            Some(name) if !name.is_empty() && !anonymous(name) => Some(
-                s.chat
-                    .memory
-                    .person(&owner_names, name, None, None)
-                    .map_err(brain_error)?
-                    .id,
-            ),
+            Some(name) if !name.is_empty() && !anonymous(name) => Some(side(name)?),
             _ => None,
         };
         let to = match named.filter(|to| *to != who) {

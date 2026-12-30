@@ -1906,6 +1906,7 @@
   "miNoticeUnavailable": "{name} · skipped because Arca couldn't reach it.",
   "miDocuments": "Imported documents",
   "todosTitle": "To-dos",
+  "ownershipVoice": "Whose voice is this?",
   "ownershipQuestion": "Who said they would do this?",
   "questOwnership": "Recordings to review",
   "ownershipName": "Type a name or choose a person",
@@ -2125,6 +2126,5 @@
   "memoryUndoJoin": "Undo join",
   "memoryJoinPromiseConflict": "These people have a promise between them. Their pages are still separate.",
   "memoryUndoNewerFirst": "Undo the more recent join first.",
-  "memoryUndoConflict": "The join has changed. Refresh the page and undo the latest join.",
-  "memoryJoinSignalConflict": "These people have overlapping relationship records. Their pages are still separate."
+  "memoryUndoConflict": "The join has changed. Refresh the page and undo the latest join."
 }

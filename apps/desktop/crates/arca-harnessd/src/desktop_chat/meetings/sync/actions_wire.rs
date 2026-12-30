@@ -444,6 +444,8 @@ pub(super) fn effective(m: &Meeting, items: Vec<Value>) -> Vec<Promise> {
                 .or_else(|| cited(m, &item))
                 .unwrap_or_default();
             Some(Promise {
+                proposed_owner: None,
+                voice_promisor: None,
                 who,
                 what,
                 due_segment: original

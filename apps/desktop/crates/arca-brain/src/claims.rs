@@ -14,6 +14,7 @@ use crate::model::{
     Claim, ClaimCorrection, ClaimEvidence, ClaimEvidenceInput, ClaimPredicate, Commit, NewClaim,
     Provenance, WriteOutcome, derived_id,
 };
+use crate::person_views::MEMBERS;
 use crate::store::{BrainStore, bad_stored};
 
 pub(crate) const CLAIM_COLUMNS: &str = "id, slot_key, subject_id, predicate, object_entity_id, \
@@ -64,18 +65,13 @@ pub(crate) fn fetch_claim_tx(
 }
 
 /// Chat's entity-scoped slots use a unit separator after the subject ID.
-pub(crate) fn person_claim_slot(key: &str, subject: &str, canonical: &str) -> String {
+fn person_claim_slot(key: &str, subject: &str, canonical: &str) -> String {
     let Some((prefix, tail)) = key.split_once('\u{1f}') else {
         return key.to_owned();
     };
     if prefix != subject {
         return key.to_owned();
     }
-    let tail = if tail.starts_with("works_at\u{1f}") {
-        "works_at"
-    } else {
-        tail
-    };
     format!("{canonical}\u{1f}{tail}")
 }
 
@@ -89,8 +85,9 @@ pub(crate) fn fetch_open_slot_claim_tx(
         &format!(
             "SELECT {CLAIM_COLUMNS} FROM claims
              WHERE subject_id = ?1 AND slot_key = ?2 AND recorded_to IS NULL
-               AND (valid_to IS NULL OR valid_to > ?3)
-             ORDER BY valid_from DESC, id LIMIT 1"
+               AND (valid_to IS NULL OR valid_to > ?3) AND {support}
+             ORDER BY valid_from DESC, id LIMIT 1",
+            support = crate::person_views::SUPPORTED
         ),
         params![subject_id, slot_key, starts_before_or_at],
         claim_from_row,
@@ -397,13 +394,7 @@ impl BrainStore {
         let body = claim_index_body(input.value.as_ref());
         self.with_tx(|tx, context| {
             let canonical = crate::entities::resolve_redirect_tx(tx, subject_id)?;
-            if canonical != subject_id || tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM entity_redirects WHERE to_id = ?1 AND recorded_to IS NULL)
-                 OR EXISTS(SELECT 1 FROM claims WHERE subject_id = ?1 AND slot_key = ?2)",
-                params![canonical, format!("{canonical}\u{1f}works_at")], |row| row.get::<_, bool>(0),
-            )? {
-                input.slot_key = person_claim_slot(&input.slot_key, subject_id, &canonical);
-            }
+            input.slot_key = person_claim_slot(&input.slot_key, subject_id, &canonical);
             let subject_id = canonical.as_str();
             canonical_object(tx, &mut input.object_entity_id)?;
             if fetch_entity_tx(tx, subject_id)?.is_none() {
@@ -423,7 +414,14 @@ impl BrainStore {
             validate_evidence_refs(tx, &input.evidence)?;
             let receipt = self.record_commit_tx(tx, context, commit)?;
             if receipt.replayed {
-                return match fetch_claim_tx(tx, &claim_id)? {
+                return match tx
+                    .query_row(
+                        "SELECT * FROM page_claims WHERE id = ?1",
+                        [&claim_id],
+                        claim_from_row,
+                    )
+                    .optional()?
+                {
                     Some(existing) => Ok(WriteOutcome::existing(existing)),
                     None => Err(BrainError::Internal(format!(
                         "commit {} replayed but its claim is missing",
@@ -512,7 +510,7 @@ impl BrainStore {
                     "the claim changed between validation and the write transaction".to_string(),
                 ));
             }
-            if fresh_old.recorded_to.is_some() {
+            if fresh_old.recorded_to.is_some() || !visible_support_tx(tx, claim_id, i64::MAX)? {
                 return Err(BrainError::Conflict(format!(
                     "claim {claim_id} is already superseded"
                 )));
@@ -532,7 +530,14 @@ impl BrainStore {
             validate_evidence_refs(tx, &correction.evidence)?;
             let receipt = self.record_commit_tx(tx, context, commit)?;
             if receipt.replayed {
-                return match fetch_claim_tx(tx, &new_id)? {
+                return match tx
+                    .query_row(
+                        "SELECT * FROM page_claims WHERE id = ?1",
+                        [&new_id],
+                        claim_from_row,
+                    )
+                    .optional()?
+                {
                     Some(existing) => Ok(WriteOutcome::existing(existing)),
                     None => Err(BrainError::Internal(format!(
                         "commit {} replayed but its correction is missing",
@@ -541,10 +546,19 @@ impl BrainStore {
                 };
             }
             let new_valid_from = correction.valid_from.unwrap_or(receipt.recorded_at);
+            let subject = crate::entities::resolve_redirect_tx(tx, &fresh_old.subject_id)?;
+            let slot = person_claim_slot(&fresh_old.slot_key, &fresh_old.subject_id, &subject);
+            // A correction made on the combined page belongs to its survivor.
+            // Never close the member's original fact.
+            let replaces = if subject == fresh_old.subject_id {
+                Some(fresh_old.clone())
+            } else {
+                fetch_open_slot_claim_tx(tx, &subject, &slot, new_valid_from)?
+            };
             let corrected = Claim {
                 id: new_id.clone(),
-                slot_key: fresh_old.slot_key.clone(),
-                subject_id: fresh_old.subject_id.clone(),
+                slot_key: slot,
+                subject_id: subject,
                 predicate: fresh_old.predicate,
                 object_entity_id: correction.object_entity_id,
                 value: correction.value,
@@ -562,14 +576,16 @@ impl BrainStore {
             for entry in &correction.evidence {
                 insert_claim_evidence_tx(tx, &corrected.id, receipt.seq, entry)?;
             }
-            supersede_open_claim_tx(
-                tx,
-                receipt.seq,
-                &fresh_old,
-                &corrected.id,
-                new_valid_from,
-                &body,
-            )?;
+            if let Some(previous) = replaces {
+                supersede_open_claim_tx(
+                    tx,
+                    receipt.seq,
+                    &previous,
+                    &corrected.id,
+                    new_valid_from,
+                    &body,
+                )?;
+            }
             context.touch(&corrected.subject_id);
             if let Some(object_id) = &corrected.object_entity_id {
                 context.touch(object_id);
@@ -633,6 +649,17 @@ impl BrainStore {
                     evidence.event_id, span_json, polarity
                 )));
             }
+            // A forgotten row can regain support only while its slot is free.
+            // Adding a citation must not resurrect a second current value.
+            if evidence.polarity == crate::EvidencePolarity::Supports
+                && claim.recorded_to.is_none()
+                && claim.valid_to.is_none()
+                && !visible_support_tx(tx, claim_id, i64::MAX)?
+                && fetch_open_slot_claim_tx(tx, &claim.subject_id, &claim.slot_key, i64::MAX)?
+                    .is_some()
+            {
+                return Err(BrainError::Conflict("This fact has been replaced.".into()));
+            }
             insert_claim_evidence_tx(tx, claim_id, receipt.seq, &evidence)?;
             context.touch(&claim.subject_id);
             if let Some(object_id) = &claim.object_entity_id {
@@ -656,57 +683,33 @@ impl BrainStore {
     ) -> Result<Vec<Claim>, BrainError> {
         self.with_tx(|tx, _| {
             let subject_id = crate::entities::resolve_redirect_tx(tx, subject_id)?;
-            let claims = match provenance {
-                Some(provenance) => tx
-                    .prepare(&format!(
-                        "SELECT {CLAIM_COLUMNS} FROM claims
-                         WHERE subject_id = ?1 AND provenance = ?2
-                         ORDER BY recorded_from, valid_from, id"
-                    ))
-                    .map_err(BrainError::from)?
-                    .query_map(params![subject_id, provenance.as_str()], claim_from_row)
-                    .map_err(BrainError::from)?
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(BrainError::from)?,
-                None => tx
-                    .prepare(&format!(
-                        "SELECT {CLAIM_COLUMNS} FROM claims
-                         WHERE subject_id = ?1
-                         ORDER BY recorded_from, valid_from, id"
-                    ))
-                    .map_err(BrainError::from)?
-                    .query_map(params![subject_id], claim_from_row)
-                    .map_err(BrainError::from)?
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(BrainError::from)?,
-            };
-            Ok(claims)
-        })
-    }
-
-    /// Person-join history is kept as original rows, with the join receipt closing
-    /// older observations. Expose their earlier validity interval to the page.
-    pub fn claim_history_for_subject(
-        &self,
-        subject_id: &str,
-    ) -> Result<Vec<(Claim, Option<i64>)>, BrainError> {
-        self.with_tx(|tx, _| {
-            let subject_id = crate::entities::resolve_redirect_tx(tx, subject_id)?;
             let mut statement = tx.prepare(&format!(
-                "SELECT {CLAIM_COLUMNS}, (
-                    SELECT winner.valid_from FROM claims winner
-                    WHERE winner.id = claims.superseded_by AND winner.valid_from > claims.valid_from
-                      AND EXISTS (
-                        SELECT 1 FROM person_merge_moves_v1 WHERE seq = claims.recorded_to
-                      )
-                 ) AS merge_end
-                 FROM claims WHERE subject_id = ?1
-                   AND (recorded_to IS NOT NULL OR valid_to IS NOT NULL)
+                "WITH roles AS (
+                    SELECT id, lead(valid_from) OVER timeline AS next_start,
+                           lead(recorded_from) OVER timeline AS next_seq
+                    FROM supported_claims WHERE subject_id IN {MEMBERS}
+                      AND predicate = 'role' AND valid_to IS NULL
+                    WINDOW timeline AS (ORDER BY valid_from, recorded_from, id)
+                 )
+                 SELECT {CLAIM_COLUMNS}, r.next_start, r.next_seq FROM page_claims
+                 LEFT JOIN roles r USING(id)
+                 WHERE original_subject IN {MEMBERS} AND (?2 IS NULL OR provenance = ?2)
                  ORDER BY recorded_from, valid_from, id"
             ))?;
-            let rows = statement.query_map([subject_id], |row| {
-                Ok((claim_from_row(row)?, row.get("merge_end")?))
-            })?;
+            let rows = statement.query_map(
+                params![subject_id, provenance.map(|p| p.as_str())],
+                |row| {
+                    let mut claim = claim_from_row(row)?;
+                    if let Some(end) = row.get::<_, Option<i64>>("next_start")? {
+                        if end > claim.valid_from {
+                            claim.valid_to = Some(end);
+                        } else {
+                            claim.recorded_to = row.get("next_seq")?;
+                        }
+                    }
+                    Ok(claim)
+                },
+            )?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
     }
@@ -721,23 +724,37 @@ impl BrainStore {
         known_seq: i64,
     ) -> Result<Vec<Claim>, BrainError> {
         self.with_tx(|tx, _| {
-            let subject_id = crate::person_merges::person_at_seq(tx, subject_id, known_seq)?;
-            let claims = tx
-                .prepare(&format!(
-                    "SELECT {CLAIM_COLUMNS} FROM claims
-                     WHERE subject_id = ?1
-                       AND valid_from <= ?2
-                       AND (valid_to IS NULL OR ?2 < valid_to)
-                       AND recorded_from <= ?3
-                       AND (recorded_to IS NULL OR ?3 < recorded_to)
-                       AND {VISIBLE_CLAIM_SUPPORT}
-                     ORDER BY predicate, valid_from, id"
-                ))
-                .map_err(BrainError::from)?
-                .query_map(params![subject_id, valid_as_of, known_seq], claim_from_row)
-                .map_err(BrainError::from)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(BrainError::from)?;
+            let members = crate::person_views::membership(
+                "recorded_from <= ?3 AND (recorded_to IS NULL OR recorded_to > ?3)",
+            );
+            let mut stmt = tx.prepare(&format!(
+                "{members}, target(page) AS (
+                    SELECT coalesce((SELECT page FROM members WHERE id = ?1), ?1)
+                 )
+                 SELECT claims.*, (SELECT page FROM target) AS subject,
+                        coalesce(o.page, claims.object_entity_id) AS object
+                 FROM claims LEFT JOIN members o ON o.id = claims.object_entity_id
+                 WHERE claims.subject_id IN (SELECT page FROM target UNION ALL
+                     SELECT id FROM members WHERE page = (SELECT page FROM target))
+                   AND valid_from <= ?2 AND (valid_to IS NULL OR ?2 < valid_to)
+                   AND recorded_from <= ?3 AND (recorded_to IS NULL OR ?3 < recorded_to)
+                   AND {VISIBLE_CLAIM_SUPPORT}
+                 ORDER BY predicate, valid_from, recorded_from, claims.id"
+            ))?;
+            let mut claims = stmt
+                .query_map(params![subject_id, valid_as_of, known_seq], |r| {
+                    let mut claim = claim_from_row(r)?;
+                    claim.subject_id = r.get("subject")?;
+                    claim.object_entity_id = r.get("object")?;
+                    Ok(claim)
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let newest = claims
+                .iter()
+                .rfind(|c| c.predicate == ClaimPredicate::Role)
+                .map(|c| c.id.clone());
+            claims
+                .retain(|c| c.predicate != ClaimPredicate::Role || Some(&c.id) == newest.as_ref());
             Ok(claims)
         })
     }
@@ -745,8 +762,13 @@ impl BrainStore {
     /// One claim by id, including superseded and evidence-revoked rows.
     pub fn get_claim(&self, claim_id: &str) -> Result<Claim, BrainError> {
         self.with_tx(|tx, _| {
-            fetch_claim_tx(tx, claim_id)?
-                .ok_or_else(|| BrainError::NotFound(format!("claim {claim_id}")))
+            tx.query_row(
+                "SELECT * FROM page_claims WHERE id = ?1",
+                [claim_id],
+                claim_from_row,
+            )
+            .optional()?
+            .ok_or_else(|| BrainError::NotFound(format!("claim {claim_id}")))
         })
     }
 

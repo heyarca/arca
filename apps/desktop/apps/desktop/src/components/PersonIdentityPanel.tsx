@@ -22,6 +22,7 @@ export function PersonIdentityPanel({ id, index, ownerName, load, review, onChan
   const pickButton = useRef<HTMLButtonElement>(null);
 
   const active = useRef(false);
+  const submitting = useRef(false);
   useLayoutEffect(() => {
     active.current = true;
     return () => { active.current = false; };
@@ -47,6 +48,8 @@ export function PersonIdentityPanel({ id, index, ownerName, load, review, onChan
   }, [picking]);
 
   async function submit(input: PersonReview) {
+    if (submitting.current) return;
+    submitting.current = true;
     setPending(true);
     setError("");
     try {
@@ -62,10 +65,10 @@ export function PersonIdentityPanel({ id, index, ownerName, load, review, onChan
       if (!active.current) return;
       const code = (failure as { code?: string } | null)?.code;
       setError(t(code === "personPromiseConflict" ? "memoryJoinPromiseConflict" :
-        code === "personSignalConflict" ? "memoryJoinSignalConflict" :
         code === "personUndoConflict" ? "memoryUndoConflict" :
         code === "personUndoNewerFirst" ? "memoryUndoNewerFirst" : "loadError"));
     } finally {
+      submitting.current = false;
       if (active.current) setPending(false);
     }
   }

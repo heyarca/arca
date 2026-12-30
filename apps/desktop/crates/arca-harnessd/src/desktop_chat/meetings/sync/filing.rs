@@ -4,6 +4,9 @@
 //! does not say what is done, so an old recording files only what is still ahead.
 use super::super::ownership;
 use super::*;
+use crate::desktop_chat::people_identity::{
+    assignment_matches, exact_assignment, full_assignment, given_assignment,
+};
 use arca_brain::{
     DueSpec, EventChannel, EventTrust, NewEvent, NewPromise, PromiseStatus, SourceSpan,
 };
@@ -16,6 +19,8 @@ pub(in super::super) struct FiledItem {
     pub(in super::super) receipt: String,
     /// Whose it was then. The owner's own name can change; only the phone gives it away.
     assignee: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    voice_promisor: Option<String>,
 }
 
 fn ledger(_: arca_brain::BrainError) -> Failure {
@@ -29,7 +34,7 @@ fn owner_names(s: &Meetings, wire: &Value) -> Result<Vec<String>> {
     let aliases = memory.store.list_aliases(&memory.owner).map_err(ledger)?;
     let mut names: Vec<String> = aliases
         .into_iter()
-        .filter(|alias| alias.valid_to.is_none())
+        .filter(|alias| alias.kind == arca_brain::AliasKind::Name && alias.valid_to.is_none())
         .map(|alias| alias.lookup_key)
         .chain(s.chat.briefing.display_name())
         .chain(s.prefs()?.owner_name)
@@ -60,7 +65,11 @@ fn only_voice(wire: &Value) -> Option<String> {
     }
     let found = normalized(found?);
     let mut others = wire["participants"].as_array().into_iter().flatten();
-    let someone_else = others.any(|p| p["name"].as_str().is_some_and(|n| normalized(n) == found));
+    let someone_else = others.any(|p| {
+        p["name"]
+            .as_str()
+            .is_some_and(|n| assignment_matches(&found, n))
+    });
     (!someone_else).then_some(found)
 }
 
@@ -92,20 +101,70 @@ fn unnamed(name: &str) -> bool {
 
 /// Eligibility for filing is broader than evidence that this is the owner's.
 fn is_mine(assignee: Option<&str>, owners: &[String]) -> bool {
-    ownership::candidate(assignee.unwrap_or_default(), owners)
+    const SELF: [&str; 5] = ["me", "owner", "나", "저", "본인"];
+    let whole = normalized(assignee.unwrap_or_default());
+    if whole.is_empty() || owners.iter().any(|owner| assignment_matches(&whole, owner)) {
+        return true;
+    }
+    let mut list = whole;
+    for separator in [
+        " and ", " 및 ", "&", "/", "·", "+", ";", "，", "、", "／", "＆",
+    ] {
+        list = list.replace(separator, ",");
+    }
+    list.split(',').map(normalized).any(|name| {
+        SELF.contains(&name.as_str())
+            || (!name.is_empty() && owners.iter().any(|owner| assignment_matches(&name, owner)))
+    })
 }
 
 fn commit(m: &Meeting, item: Uuid, change: &str) -> arca_brain::Commit {
     notes::commit(&format!("{}/phone/{item}/{change}", m.id), change)
 }
 
+pub(in super::super) fn unassigned_voice_segment(m: &Meeting, receipt: &str) -> Option<usize> {
+    let replica = m.relay.as_ref()?;
+    let (id, filed) = replica
+        .filed
+        .as_ref()?
+        .iter()
+        .find(|(_, item)| item.receipt == receipt)?;
+    if filed
+        .assignee
+        .as_deref()
+        .is_some_and(|name| !notes::placeholder(name))
+    {
+        return None;
+    }
+    let items = actions_wire::decode(&replica.wire[actions_wire::KEY])?;
+    let item = items
+        .iter()
+        .find(|item| actions_wire::id(item) == Some(*id))?;
+    actions_wire::cited(m, item)
+}
+
 /// Brings the ledger in line with the phone's list. Every write is keyed by the item, so an
 /// upload that is sent again after a crash files nothing twice.
-pub(super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
+pub(in super::super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
     let Some(replica) = m.relay.as_ref().filter(|_| !locally_authored(m)) else {
         return Ok(());
     };
     let owners = owner_names(s, &replica.wire)?;
+    // A phone roster can include the recorder by given name. Interpret this
+    // locally for filing only, without changing the participant's saved page.
+    let mut roster = m.participants.clone().unwrap_or_default();
+    let full_in_room = roster
+        .iter()
+        .any(|p| owners.iter().any(|o| full_assignment(&p.name, o)));
+    for p in &mut roster {
+        if p.email.is_none()
+            && owners.iter().any(|o| {
+                exact_assignment(&p.name, o) || (!full_in_room && given_assignment(&p.name, o))
+            })
+        {
+            p.person_id = Some(s.chat.memory.owner.clone());
+        }
+    }
     let items = actions_wire::decode(&replica.wire[actions_wire::KEY]).unwrap_or_default();
     let before = replica.filed.clone().unwrap_or_default();
     let receipts: Vec<&str> = before.values().map(|item| item.receipt.as_str()).collect();
@@ -119,21 +178,48 @@ pub(super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
         |p: &arca_brain::Promise| matches!(p.status, PromiseStatus::Open | PromiseStatus::Snoozed);
     let recent = is_recent(m);
     let evidence = ownership::phone_evidence(&replica.wire, &items, &owners);
+    let turns = speakers::ownership_turns(s, m)?;
     let mut filed = Filed::new();
     for item in &items {
         let text = item["text"].as_str().unwrap_or_default().trim();
         let assignee = item["assigneeName"].as_str();
+        let attendee = notes::assignment(s, &roster, assignee.unwrap_or_default(), &owners)?;
+        let mine_now = match &attendee {
+            notes::Attendee::Known(person) => person == &s.chat.memory.owner,
+            notes::Attendee::Ambiguous => false,
+            notes::Attendee::Absent => {
+                let name = assignee.unwrap_or_default();
+                s.brain()
+                    .person_is_owner(name, (&s.chat.memory.owner, false))
+                    .map_err(ledger)?
+                    .unwrap_or_else(|| is_mine(assignee, &owners))
+            }
+        };
+        let voice = if assignee.is_none_or(|name| notes::placeholder(name)) {
+            actions_wire::cited(m, item)
+                .and_then(|index| turns.get(index))
+                .and_then(|turn| turn.1.as_deref())
+        } else {
+            None
+        };
+        let needs_review = assignee.is_some_and(notes::anonymous);
         let Some(id) = actions_wire::id(item).filter(|id| {
             let mine = match before.get(id) {
-                Some(filed) => filed.assignee.as_deref() == assignee || is_mine(assignee, &owners),
-                None => (recent || is_ahead(m, item)) && is_mine(assignee, &owners),
+                Some(filed) => {
+                    (matches!(attendee, notes::Attendee::Absent)
+                        && filed.assignee.as_deref() == assignee)
+                        || mine_now
+                }
+                None => {
+                    (recent || is_ahead(m, item)) && (mine_now || needs_review || voice.is_some())
+                }
             };
             !text.is_empty() && mine
         }) else {
             continue;
         };
         let current = before.get(&id).and_then(|item| known.get(&item.receipt));
-        let decision = if assignee.is_none_or(|name| name.trim().is_empty()) {
+        let decision = if assignee.is_none_or(notes::anonymous) {
             ownership::Decision::Ask("the phone item names nobody")
         } else {
             evidence.clone()
@@ -142,10 +228,20 @@ pub(super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
             Some(promise) => promise.clone(),
             None => add(s, m, id, item, text, &decision)?,
         };
+        let mut voice_promisor = before.get(&id).and_then(|item| item.voice_promisor.clone());
+        let person = voice
+            .map(|name| notes::voice_person(s, &roster, name, &owners))
+            .transpose()?
+            .flatten();
+        if person.is_some() || (needs_review && promise.promisor_id != s.chat.memory.owner) {
+            ownership::reconcile_voice(s, m.id, &mut voice_promisor, &promise, person.as_deref())?;
+        }
         // A later transcript can reveal a second voice. A resolved review is
         // an explicit answer and always wins over that automatic decision.
         if open(&promise)
             && promise.promisor_id == s.chat.memory.owner
+            && person.is_none()
+            && voice_promisor.is_none()
             && let ownership::Decision::Ask(reason) = decision
             && ownership::ask(s.brain(), &promise.id, reason)?
         {
@@ -169,6 +265,7 @@ pub(super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
         let item = FiledItem {
             receipt: promise.id,
             assignee: assignee.map(str::to_owned),
+            voice_promisor,
         };
         filed.insert(id, item);
     }

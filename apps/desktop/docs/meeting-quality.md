@@ -18,12 +18,14 @@ Build the daemon and the two local engines:
 ```sh
 cargo build --release --locked -p arca-harnessd
 sh apps/electron/scripts/build-whisper.sh
-mkdir -p /tmp/arca-engines
+rm -rf /tmp/arca-engines && mkdir /tmp/arca-engines
 cp -R apps/electron/resources/whisper /tmp/arca-engines/
 node apps/electron/scripts/stage-speaker-diarizer.mjs /tmp/arca-engines/speaker-diarizer
 ```
 
 The speech model is `ggml-large-v3-turbo-q5_0.bin`. Its address is in `crates/arca-harnessd/src/desktop_chat/meetings/inference.rs`. The replay script refuses any other file.
+
+The folder above does not contain the helper for Cohere Nano, so the replay measures Whisper on every Mac. The results below are Whisper's too.
 
 Then turn the recordings into transcripts. They must be mono WAV files with 16 kHz, 16 bits and at most 128 MiB:
 
