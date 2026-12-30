@@ -607,10 +607,13 @@ fn show_uncertain(turns: &mut [Speaker], keys: &[String], annotations: &Annotati
             && let Some(voice) = annotations.uncertain_turns.get(key)
             && let Some(speaker) = annotations.voices.get(voice)
         {
-            turn.clone_from(speaker);
-            if let Some(name) = annotations.names.get(voice) {
-                turn.name = Some(name.clone());
-            }
+            // Keep the original identity and source for the existing rename action.
+            turn.name = annotations
+                .names
+                .get(voice)
+                .or(speaker.name.as_ref())
+                .cloned();
+            turn.number = speaker.number;
             turn.uncertain = true;
         }
     }
@@ -1664,7 +1667,7 @@ mod tests {
 
         let local = display(&s, &m, true).unwrap();
         assert!(local.turns[1].uncertain);
-        assert_eq!(local.turns[1].id, local.turns[0].id);
+        assert_eq!(local.turns[1].id, "source:mixed");
         assert_eq!(local.segments(&m)[1]["speakerUncertain"], true);
         let (turns, segments) = export(&s, &m, true).unwrap();
         assert_eq!(turns[1]["uncertain"], true);
@@ -1696,13 +1699,30 @@ mod tests {
             "Unknown"
         );
 
+        let _ = rename(
+            State(s.clone()),
+            Path(m.id),
+            Json(Rename {
+                revision: local.revision,
+                speaker_id: local.turns[1].id.clone(),
+                name: "Rae".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        let edited = display(&s, &m, true).unwrap();
+        assert_eq!(edited.turns[1].name.as_deref(), Some("Rae"));
+        assert!(!edited.turns[1].uncertain);
+        assert_eq!(edited.turns[0].name, local.turns[0].name);
+        assert_eq!(edited.turns[0].id, local.turns[0].id);
+        assert_eq!(ordinals(&s, &m), [Some(1), None, Some(2)]);
+
         let previous = resolved(&m, &keys, &annotations);
         assert!(matches!(
             assign(&m, &prepared, &spans, &previous, &mut annotations, false),
             Assignment::Split(2)
         ));
-        save(&s, m.id, &annotations).unwrap();
-        assert!(!display(&s, &m, true).unwrap().turns[1].uncertain);
+        assert!(!annotations.uncertain_turns.contains_key(&keys[1]));
         assert_eq!(ordinals(&s, &m), [Some(1), None, Some(2)]);
     }
 

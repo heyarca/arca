@@ -6,7 +6,7 @@ import "../styles/meeting-speakers.css";
 
 export function speakerLabel(speaker: MeetingSpeaker | undefined, channel: string | null, t: Translate) {
   if (speaker?.name) return speaker.name;
-  if (speaker?.fallback === "numbered") return t("meetingSpeakerNumbered").replace("{number}", String(speaker.number));
+  if (speaker?.number != null) return t("meetingSpeakerNumbered").replace("{number}", String(speaker.number));
   if (speaker?.fallback === "microphone" || (!speaker && (channel === "mic" || channel === "microphone"))) return t("meetingMic");
   if (speaker?.fallback === "system" || (!speaker && (channel === "system" || channel === "systemAudio"))) return t("meetingSystem");
   return t("meetingSpeakerMixed");
@@ -19,10 +19,10 @@ export function SpeakerLabel({ speaker, channel, onEdit }: {
 }) {
   const { t } = useLanguage();
   const name = speakerLabel(speaker, channel, t);
-  if (speaker?.uncertain) return <span className="swiftLib-segmentName">{t("meetingSpeakerUncertain").replace("{name}", name)}</span>;
+  const label = speaker?.uncertain ? t("meetingSpeakerUncertain").replace("{name}", name) : name;
   return onEdit ? <button type="button" className="swiftLib-segmentName meeting-speaker-name" aria-haspopup="dialog"
-    aria-label={t("meetingSpeakerEdit").replace("{name}", name)} onClick={onEdit}>{name}</button>
-    : <span className="swiftLib-segmentName">{name}</span>;
+    aria-label={t("meetingSpeakerEdit").replace("{name}", label)} onClick={onEdit}>{label}</button>
+    : <span className="swiftLib-segmentName">{label}</span>;
 }
 
 type Editor = { speaker: MeetingSpeaker; revision: string };
@@ -37,7 +37,10 @@ export function useSpeakerControls(api: LocalMeetings, id: string, view: Meeting
     : view?.resplit === "noEngine" ? "meetingSpeakerNoEngine"
     : view?.resplit === "processing" ? "meetingSpeakerProcessing" : null;
   const edit = (speaker: MeetingSpeaker) => {
-    if (view?.editable && api.renameSpeaker && !splitting) setEditing({ speaker, revision: view.revision });
+    if (view?.editable && api.renameSpeaker && !splitting) {
+      const target = speaker.uncertain ? { ...speaker, name: null, number: null, uncertain: false } : speaker;
+      setEditing({ speaker: target, revision: view.revision });
+    }
   };
   async function split() {
     if (!view || !api.resplitSpeakers) return;

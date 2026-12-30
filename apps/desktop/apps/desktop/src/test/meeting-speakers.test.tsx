@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { LocalMeeting, LocalMeetings, MeetingSpeaker, MeetingSpeakers } from "../data/localMeetings";
 import { LocalLibrary } from "../screens/LocalMeetings";
 import { catalogs } from "../strings/catalog";
@@ -37,12 +37,15 @@ function makeApi(speakers: MeetingSpeakers): LocalMeetings {
   };
 }
 
-it("renames one identity without changing the text or conflating the other track", async () => {
+beforeEach(() => {
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
   HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
     this.open = false;
     this.dispatchEvent(new Event("close"));
   };
+});
+
+it("renames one identity without changing the text or conflating the other track", async () => {
   const api = makeApi({ turns, revision: "v1", editable: true, resplit: "noAudio" });
   mount(api);
   fireEvent.click(await screen.findByRole("tab", { name: en.transcript }));
@@ -74,11 +77,18 @@ it("reports no matched voices without claiming a split or changing identities", 
   expect(screen.getByRole("button", { name: "Edit speaker: Microphone" })).toBeTruthy();
 });
 
-it("marks a suggested speaker without offering to rename the voice from that line", async () => {
-  const voice: MeetingSpeaker = { id: "voice:1", name: null, edited: false, fallback: "numbered", number: 1 };
-  const api = makeApi({ turns: [voice, { ...voice, uncertain: true }], revision: "v1", editable: true, resplit: "ready" });
+it("edits the original source of an uncertain line without renaming the suggested voice", async () => {
+  const voice: MeetingSpeaker = { id: "voice:1", name: "Alex", edited: true, fallback: "numbered", number: 1 };
+  const api = makeApi({ turns: [voice, { ...turns[1], name: "Alex", number: 1, uncertain: true }], revision: "v1", editable: true, resplit: "ready" });
   mount(api);
   fireEvent.click(await screen.findByRole("tab", { name: en.transcript }));
-  expect(screen.getByText("Speaker 1 (uncertain)")).toBeTruthy();
-  expect(screen.getAllByRole("button", { name: "Edit speaker: Speaker 1" })).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Edit speaker: Alex (uncertain)" }));
+  const dialog = await screen.findByRole("dialog", { name: en.meetingSpeakerEditTitle });
+  const input = within(dialog).getByRole<HTMLInputElement>("textbox", { name: en.meetingSpeakerName });
+  expect(input.value).toBe("");
+  expect(input.placeholder).toBe("Computer audio");
+  fireEvent.change(input, { target: { value: "Rae" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: en.meetingSpeakerSave }));
+  await vi.waitFor(() => expect(api.renameSpeaker).toHaveBeenCalledWith("m1", "v1", "source:system", "Rae"));
+  expect(screen.getByRole("button", { name: "Edit speaker: Alex" })).toBeTruthy();
 });
