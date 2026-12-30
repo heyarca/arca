@@ -4,7 +4,7 @@ export interface Commitment { receipt?: string | null; who: string; what: string
 export interface LocalMeeting extends Pick<MeetingRow, "id" | "createdAt" | "phase" | "provider" | "model"> {
   participants?: { name: string; email: string | null; source: "calendar" | "transcript" | "legacy"; personId: string | null; confirmed?: boolean }[];
   segments: { startMs: number; endMs: number; text: string; channel: string | null; speaker?: string; speakerNumber?: number }[];
-  notes: { title: string; tldr: string; topics: { title: string; body: string }[]; decisions: string[]; promises: Commitment[] } | null;
+  notes: { writerModel?: string; title: string; tldr: string; topics: { title: string; body: string }[]; decisions: string[]; promises: Commitment[] } | null;
   durationMs: number; transcriptionMs: number; notesMs: number; error: string | null;
   transcription?: "local" | "elevenLabs" | "mixed";
   /** Parts of the recording that have audio but no transcript. */

@@ -68,6 +68,10 @@ pub(super) fn undecided(p: &Value) -> bool {
         && p["usageLimits"].is_null()
 }
 
+pub(super) fn supports_toolless(p: &Value) -> bool {
+    matches!(p["driver"].as_str(), Some("codex" | "claudeAgent"))
+}
+
 /// Custom endpoints are not subscriptions for meeting notes, even when general chat
 /// allows a loopback gateway marked subscription-only.
 pub(super) fn meeting_subscription(p: &Value) -> bool {

@@ -616,6 +616,8 @@
   "meetingNoSpeech": "No speech was found in this recording.",
   "meetingNotesWaiting": "The transcript is saved, but the notes could not be written. Try again.",
   "meetingNotesNeedAi": "The transcript is saved. Connect an AI subscription, and Arca can write the notes.",
+  "meetingNotesWrittenBy": "Written by {model}",
+  "meetingNotesConnectClaude": "Connect Claude for fuller notes",
   "meetingNotesConnect": "Connect an AI",
   "meetingNotesChooseModel": "Choose a model",
   "meetingMissingPart": "Part of this recording has no transcript: {times}. The audio is still saved.",

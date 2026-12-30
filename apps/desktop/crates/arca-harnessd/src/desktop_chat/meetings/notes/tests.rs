@@ -1429,7 +1429,7 @@ fn api_key() -> Value {
 }
 fn signed_out() -> Value {
     json!({"instanceId":"codex","driver":"codex","enabled":true,"installed":true,"status":"ready",
-        "auth":{"status":"unauthenticated"},"models":[{"slug":"gpt-everyday","isDefault":true}]})
+        "auth":{"status":"unauthenticated"},"models":[{"slug":"gpt-6-luna","isDefault":true}]})
 }
 
 /// A recording whose transcript is saved, processed with these providers signed in.
@@ -1458,7 +1458,7 @@ fn outcomes(s: &MeetingsApp) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn someone_with_only_chatgpt_gets_notes_from_its_own_default_model() {
+async fn someone_with_only_chatgpt_gets_notes_from_the_supported_subscription() {
     let dir = tempdir().unwrap();
     let s = service(dir.path());
     let m = finish(&s, json!([api_key(), chatgpt()])).await;
@@ -1466,10 +1466,80 @@ async fn someone_with_only_chatgpt_gets_notes_from_its_own_default_model() {
     assert_eq!(m.provider.as_deref(), Some("codex"));
     // Not the usage-billed row, though the provider prefers that one too.
     assert_eq!(m.model.as_deref(), Some("gpt-everyday"));
-    assert_eq!(m.notes.unwrap().title, "Report");
+    let note = m.notes.unwrap();
+    assert_eq!(note.title, "Report");
+    assert_eq!(note.writer_model.as_deref(), Some("gpt-everyday"));
     // Using what is connected is not a choice the person made.
     assert!(s.note_model().unwrap().is_none());
     assert_eq!(outcomes(&s), ["notes"]);
+}
+
+#[tokio::test]
+async fn an_unranked_subscription_uses_its_first_unmetered_model() {
+    let dir = tempdir().unwrap();
+    let s = service(dir.path());
+    let grok = json!({"instanceId":"grok","driver":"grok","enabled":true,"installed":true,
+        "status":"ready","auth":{"status":"authenticated","type":"cached_token"},
+        "models":[{"slug":"grok-other"}]});
+    let m = finish(&s, json!([grok])).await;
+    assert_eq!(m.provider.as_deref(), Some("grok"));
+    assert_eq!(m.model.as_deref(), Some("grok-other"));
+}
+
+#[tokio::test]
+async fn retry_prefers_another_instance_even_when_the_first_has_sonnet() {
+    let mut anthropic = claude();
+    anthropic["models"] = json!([
+        {"slug":DEFAULT_NOTE_MODEL},
+        {"slug":"claude-sonnet-5-6","isDefault":true}
+    ]);
+    let mut codex = chatgpt();
+    codex["models"] = json!([{"slug":"gpt-6.2-sol","isDefault":true}]);
+    for (providers, expected) in [
+        (json!([anthropic, codex]), "gpt-6.2-sol"),
+        (json!([anthropic]), "claude-sonnet-5-6"),
+    ] {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let routes = routes(&json!({"providers":providers}), None);
+        let mut attempted = Vec::new();
+        let (winner, ()) = try_routes(&s.chat, routes, |route| {
+            attempted.push(route.model.model);
+            std::future::ready(if attempted.len() == 1 {
+                Err(NoteAttempt::Model(Failure(
+                    "provider run ended without completion",
+                )))
+            } else {
+                Ok(())
+            })
+        })
+        .await
+        .unwrap();
+        assert_eq!(attempted, [DEFAULT_NOTE_MODEL, expected]);
+        assert_eq!(winner.model.model, expected);
+    }
+}
+
+#[tokio::test]
+async fn local_failure_and_shutdown_do_not_try_another_model() {
+    for closing in [false, true] {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let routes = routes(&json!({"providers":[claude(), chatgpt()]}), None);
+        let mut calls = 0;
+        let result: std::result::Result<(_, ()), _> = try_routes(&s.chat, routes, |_| {
+            calls += 1;
+            std::future::ready(if closing {
+                s.chat.engine_child.close();
+                Err(NoteAttempt::Model(Failure("engine connection failed")))
+            } else {
+                Err(Failure("could not save the note").into())
+            })
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(calls, 1);
+    }
 }
 
 #[tokio::test]
@@ -1479,6 +1549,86 @@ async fn the_usual_model_wins_wherever_it_is_connected() {
     let m = finish(&s, json!([chatgpt(), claude()])).await;
     assert_eq!(m.provider.as_deref(), Some("claudeAgent"));
     assert_eq!(m.model.as_deref(), Some(DEFAULT_NOTE_MODEL));
+}
+
+#[test]
+fn automatic_routes_rank_connected_models_and_explicit_effort() {
+    let mut codex = chatgpt();
+    codex["models"] = json!([
+        {"slug":"gpt-6-luna","isDefault":true},
+        {"slug":"gpt-6.1-terra","capabilities":{"optionDescriptors":[
+            {"id":"effort","type":"select","options":[{"id":"medium"}]}
+        ]}},
+        {"slug":"gpt-6.2-sol","capabilities":{"optionDescriptors":[
+            {"id":"effort","type":"select","options":[{"id":"low"}]}
+        ]}}
+    ]);
+    let mut anthropic = claude();
+    anthropic["models"] = json!([{"slug":"claude-sonnet-5-6"}]);
+    let catalog = json!({"providers":[codex, api_key(), anthropic]});
+    let choices = routes(&catalog, None);
+    assert_eq!(
+        choices
+            .iter()
+            .map(|r| (r.model.model.as_str(), r.selection().reasoning))
+            .collect::<Vec<_>>(),
+        [
+            ("claude-sonnet-5-6", None),
+            ("gpt-6.2-sol", None),
+            ("gpt-6.2-sol", Some("low".into())),
+            ("gpt-6.1-terra", Some("medium".into())),
+            ("gpt-6-luna", None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_failed_later_part_starts_one_fresh_note_on_the_next_model() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let dir = tempdir().unwrap();
+    let s = service(dir.path());
+    *s.note_catalog.lock().unwrap() = Some(json!({"providers":[claude(), chatgpt()]}));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    s.set_model_call(move |prompt| {
+        let attempt = seen.fetch_add(1, Ordering::SeqCst);
+        if attempt == 1 {
+            return Err(Failure("engine I/O failed"));
+        }
+        if attempt == 2 {
+            assert!(!prompt.contains("Discard this summary"));
+        }
+        let title = if attempt == 0 {
+            "Discard this title"
+        } else {
+            "Report"
+        };
+        let tldr = if attempt == 0 {
+            "Discard this summary"
+        } else {
+            "Synthetic summary."
+        };
+        Ok(json!({"title":title,"tldr":tldr,"topics":[],"decisions":[],"promises":[]}).to_string())
+    });
+    let mut m = fixture(&s);
+    m.notes = None;
+    m.phase = Phase::Writing;
+    m.segments[0].text = "Synthetic first part. ".repeat(3500);
+    let mut second = m.segments[0].clone();
+    second.start_ms = 2_000;
+    second.end_ms = 3_000;
+    second.text = "Synthetic second part. ".repeat(3500);
+    m.segments.push(second);
+    s.save(&m).unwrap();
+    run_job(&s, &mut m, NotesRun::Automatic).await;
+    let saved = s.get(m.id).unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
+    assert_eq!(outcomes(&s), ["notes"]);
+    assert_eq!(saved.model.as_deref(), Some("gpt-everyday"));
+    let note = saved.notes.unwrap();
+    assert_eq!(note.title, "Report");
+    assert_eq!(note.writer_model.as_deref(), Some("gpt-everyday"));
 }
 
 #[tokio::test]
@@ -1502,7 +1652,7 @@ async fn a_saved_choice_that_is_unavailable_is_never_replaced() {
         let dir = tempdir().unwrap();
         let s = service(dir.path());
         let path = s.dir.join("note-model.json");
-        let choice = br#"{"provider":"codex","model":"gpt-everyday"}"#;
+        let choice = br#"{"provider":"codex","model":"gpt-6-luna"}"#;
         fs::write(&path, choice).unwrap();
         let m = finish(&s, providers).await;
         assert!(m.phase == Phase::TranscriptReady);
@@ -1544,16 +1694,22 @@ async fn sign_ins_the_engine_still_checks_are_waited_for() {
         };
         async move { Ok(json!({"providers": providers})) }
     };
-    assert_eq!(route(None, read).await.unwrap().model, DEFAULT_NOTE_MODEL);
+    assert_eq!(
+        route(None, false, read).await.unwrap()[0].model.model,
+        DEFAULT_NOTE_MODEL
+    );
     // One that never answers does not hold the notes back for good.
     let read = || async { Ok(json!({"providers":[starting, chatgpt()]})) };
-    assert_eq!(route(None, read).await.unwrap().model, "gpt-everyday");
+    assert_eq!(
+        route(None, false, read).await.unwrap()[0].model.model,
+        "gpt-everyday"
+    );
 }
 
 #[tokio::test]
 async fn an_engine_problem_can_be_retried_and_its_text_stays_out_of_the_recording() {
     let read = || async { Err(Failure("Provider said: I will send the report.")) };
-    let stopped = route(None, read).await.unwrap_err();
+    let stopped = route(None, false, read).await.unwrap_err();
     assert_eq!(stopped.step, NextStep::TryAgain);
     assert_eq!(stopped.reason, NOTES_NOT_WRITTEN);
     assert_eq!(stopped.log, "the AI provider reported an error");
@@ -1940,4 +2096,168 @@ async fn a_generated_note_says_at_once_that_memory_is_owed_its_decisions() {
     let decisions = &s.chat.memory.index_json().unwrap()["decisions"];
     assert_eq!(decisions.as_array().unwrap().len(), 1);
     assert_eq!(decisions[0]["value"], "We decided to wait.");
+}
+
+const PRIVATE_PROVIDER_ERROR: &str = "Provider allowance exhausted: sample private detail";
+
+fn note_engine() -> (
+    crate::desktop_chat::agent_loop::fixture::Fixture,
+    MeetingsApp,
+    Meeting,
+) {
+    use crate::desktop_chat::agent_loop::fixture::Fixture;
+    use crate::desktop_chat::meetings::tests::service_with_chat;
+
+    let mut codex = chatgpt();
+    codex["models"] = json!([{"slug":"gpt-6.2-sol","isDefault":true}]);
+    let mut anthropic = claude();
+    anthropic["models"][1]["capabilities"] = json!({"optionDescriptors":[{
+        "id":"effort","type":"select","options":[{"id":"low"}]
+    }]});
+    let engine = Fixture::new(json!([anthropic, codex]));
+    let s = service_with_chat(
+        engine.s.clone(),
+        share::Share::new(Arc::new(share::Offline)),
+    );
+    let mut m = fixture(&s);
+    m.notes = None;
+    (m.provider, m.model) = (None, None);
+    m.phase = Phase::Writing;
+    s.save(&m).unwrap();
+    (engine, s, m)
+}
+
+fn model_reply() -> Value {
+    json!({"when":"I will send the report.","reply":json!({
+        "title":"Report","tldr":"- It goes out.","topics":[],"decisions":[],"promises":[]
+    }).to_string()})
+}
+
+#[tokio::test]
+async fn engine_rejections_fall_back_once_and_save_the_actual_writer() {
+    for boundary in ["orchestration.launchThread", "message.dispatch", "run"] {
+        let (engine, s, mut m) = note_engine();
+        if boundary == "run" {
+            engine.rules(
+                json!([{"when":"I will send the report.","provider":"claudeAgent",
+                "fail":PRIVATE_PROVIDER_ERROR}, model_reply()]),
+            );
+        } else {
+            engine.set(
+                "reject",
+                json!([{"kind":boundary,"provider":"claudeAgent",
+                "message":PRIVATE_PROVIDER_ERROR}]),
+            );
+            engine.rules(json!([model_reply()]));
+        }
+        run_job(&s, &mut m, NotesRun::Automatic).await;
+        let saved = s.get(m.id).unwrap();
+        assert!(
+            saved.phase == Phase::Complete,
+            "{boundary}: {:?}",
+            saved.error
+        );
+        assert_eq!(saved.provider.as_deref(), Some("codex"));
+        assert_eq!(
+            saved.notes.unwrap().writer_model.as_deref(),
+            Some("gpt-6.2-sol")
+        );
+        assert_eq!(outcomes(&s), ["notes"]);
+        let launches = engine.requests("orchestration.launchThread");
+        assert_eq!(launches.len(), 2);
+        assert_eq!(launches[0]["modelSelection"]["instanceId"], "claudeAgent");
+        assert_eq!(launches[1]["modelSelection"]["instanceId"], "codex");
+        let sends = engine.requests("orchestration.dispatchCommand");
+        let sends: Vec<_> = sends
+            .iter()
+            .filter(|row| row["type"] == "message.dispatch")
+            .collect();
+        assert_eq!(
+            sends.len(),
+            if boundary == "orchestration.launchThread" {
+                1
+            } else {
+                2
+            }
+        );
+        assert!(
+            !serde_json::to_string(&m)
+                .unwrap()
+                .contains(PRIVATE_PROVIDER_ERROR)
+        );
+    }
+}
+
+#[tokio::test]
+async fn two_engine_rejections_keep_the_transcript_and_allow_a_new_note_attempt() {
+    let (engine, s, mut m) = note_engine();
+    engine.set(
+        "reject",
+        json!(["claudeAgent", "codex"].map(|provider| json!({
+            "kind":"message.dispatch","provider":provider,"message":PRIVATE_PROVIDER_ERROR
+        }))),
+    );
+    run_job(&s, &mut m, NotesRun::Automatic).await;
+    let mut saved = s.get(m.id).unwrap();
+    assert!(saved.phase == Phase::TranscriptReady);
+    assert_eq!(saved.next_step, Some(NextStep::TryAgain));
+    assert_eq!(saved.error.as_deref(), Some(NOTES_NOT_WRITTEN));
+    assert_eq!(saved.segments[0].text, "I will send the report.");
+    assert!(saved.notes.is_none());
+    assert_eq!(engine.requests("orchestration.launchThread").len(), 2);
+    assert_eq!(outcomes(&s), ["transcript"]);
+    engine.set("reject", json!([]));
+    engine.rules(json!([model_reply()]));
+    run_job(&s, &mut saved, NotesRun::Automatic).await;
+    let saved = s.get(m.id).unwrap();
+    assert!(saved.phase == Phase::Complete);
+    assert_eq!(
+        saved.notes.unwrap().writer_model.as_deref(),
+        Some(DEFAULT_NOTE_MODEL)
+    );
+    assert_eq!(outcomes(&s), ["transcript", "notes"]);
+}
+
+#[tokio::test]
+async fn local_shutdown_or_calendar_change_stops_before_note_dispatch() {
+    for closing in [false, true] {
+        let (engine, s, mut m) = note_engine();
+        engine.set("holdSubscribe", json!("send-note"));
+        let mut context = Context::load(&s, &m).await.unwrap();
+        context.event = Some(json!({"source":"MACCALENDAR","choice":null}));
+        context.check(&s.chat).unwrap();
+        let change = async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while !engine.dir.path().join("entered-send-note").exists() {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("note subscribes to its first thread");
+            if closing {
+                s.chat.engine_child.close();
+            } else {
+                fs::write(
+                    engine.dir.path().join("calendar-choices.json"),
+                    json!({
+                        "MACCALENDAR":{"id":null,"generation":uuid::Uuid::new_v4(),"name":null}
+                    })
+                    .to_string(),
+                )
+                .unwrap();
+                assert!(context.check(&s.chat).is_err());
+            }
+            fs::write(engine.dir.path().join("send-note"), "").unwrap();
+        };
+        let (result, ()) = tokio::join!(generate(&s, &mut m, None, &context), change);
+        assert!(result.is_err());
+        assert!(m.notes.is_none());
+        assert_eq!(engine.requests("orchestration.launchThread").len(), 1);
+        assert!(
+            engine
+                .requests("orchestration.dispatchCommand")
+                .iter()
+                .all(|row| row["type"] != "message.dispatch")
+        );
+    }
 }

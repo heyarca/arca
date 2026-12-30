@@ -17,7 +17,7 @@ mod blocks;
 mod context;
 mod draft;
 #[cfg(test)]
-mod fixture;
+pub(super) mod fixture;
 mod main_chat;
 pub(super) mod models;
 mod news;

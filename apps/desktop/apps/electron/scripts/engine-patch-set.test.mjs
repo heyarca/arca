@@ -16,7 +16,7 @@ async function fixture(t) {
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   for (const [name, value] of Object.entries({
     t3: "binary", "binMain.mjs": "entry", REVISION: "8bbdd3366783449884645243a5b77666cb00844b",
-    ARCA_GIT_CARD: "1", ARCA_TOOLLESS: "2", ARCA_CODEX_FOLLOW_THROUGH: "1", ARCA_UNDO_TURN_START: "1",
+    ARCA_GIT_CARD: "1", ARCA_TOOLLESS: "3", ARCA_CODEX_FOLLOW_THROUGH: "1", ARCA_UNDO_TURN_START: "1",
   })) await fs.writeFile(path.join(dir, name), value);
   await fs.chmod(path.join(dir, "t3"), 0o755);
   return dir;
