@@ -263,15 +263,16 @@ pub(in crate::desktop_chat) fn interests(
     let mut sources = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for keyword in interest_keywords(&settings.interests) {
-        let claims = memory.store.search_claims(&keyword).unwrap_or_default();
+        let kinds = [
+            arca_brain::ClaimPredicate::Note,
+            arca_brain::ClaimPredicate::Preference,
+        ];
+        let claims = memory
+            .store
+            .search_claims_only(&keyword, &kinds)
+            .unwrap_or_default();
         let fresh = claims
             .into_iter()
-            .filter(|c| {
-                matches!(
-                    c.predicate,
-                    arca_brain::ClaimPredicate::Note | arca_brain::ClaimPredicate::Preference
-                )
-            })
             .filter_map(|c| {
                 let text = claim_text(memory, &c);
                 (!text.trim().is_empty()).then_some((c.id, text))

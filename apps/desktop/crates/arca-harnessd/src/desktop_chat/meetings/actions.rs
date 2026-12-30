@@ -569,11 +569,13 @@ pub(super) async fn resummarize(
         diagram::before_resummarize(&s, id, notes)?;
     }
     let replaced = notes.clone();
+    let decisions_changed = notes.decisions != decisions;
     notes.tldr = summary;
     notes.decisions = decisions;
     for (index, body) in topics {
         notes.topics[index].body = body;
     }
+    current.decisions_filed |= decisions_changed;
     let previous = current.participants.clone();
     context.collect(
         &mut current,
@@ -601,6 +603,7 @@ pub(super) async fn resummarize(
         corrections::remember(&s, &replaced, &current)?;
     }
     s.save(&current)?;
+    decisions::follow(&s, &current);
     Ok(Json(true))
 }
 
@@ -1151,6 +1154,40 @@ mod tests {
         let restored = s.get(m.id).unwrap().notes.unwrap();
         assert_eq!(restored.tldr, tldr);
         assert_eq!(restored.decisions, decisions);
+    }
+
+    #[tokio::test]
+    async fn resummary_replaces_the_decision_in_memory() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        notes::persist(&s, &mut m).unwrap();
+        m.phase = Phase::Complete;
+        s.save(&m).unwrap();
+        let notes = m.notes.as_ref().unwrap();
+        let reply = repeated_summary(&arca_hashline::tag(1, &notes.tldr), &notes.decisions[0]);
+        s.set_model_call(move |_| Ok(reply.clone()));
+        let Json(changed) = resummarize(
+            State(s.clone()),
+            Path(m.id),
+            None,
+            Json(Resummarize {
+                expected_revision: revision(&m).unwrap(),
+                expected_note_model: None,
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(changed);
+        let decisions = s
+            .brain()
+            .claims_by_predicate(arca_brain::ClaimPredicate::Decision)
+            .unwrap();
+        assert_eq!(decisions.len(), 1);
+        assert_eq!(
+            decisions[0].value,
+            Some(json!({"text": "Ship the report this Friday."}))
+        );
     }
 
     #[tokio::test]

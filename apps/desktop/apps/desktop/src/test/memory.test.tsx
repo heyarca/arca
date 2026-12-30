@@ -228,7 +228,7 @@ describe("Memory spec 2026-12-01", () => {
     const day = (key: string, extra: Partial<MemoryDay> = {}): MemoryDay => ({ day: key, key, summary: null, episodes: [turn(key)], people: [], promises: [], decisions: [], ...extra });
     const pages: Record<string, MemoryDay[]> = {
       "": [day("2026-11-30", { episodes: [turn("e1"), turn("e2"), { ...turn("e3"), title: "Tax filing" }], people: [{ id: "late", name: "Late Lee" }],
-        promises: [promise("p-late", "late", "me", at(-1))], decisions: [decision("d-new", "We decided to launch on Friday.", at(-2))] }), day("2026-11-29", { summary: "Quiet day." })],
+        promises: [promise("p-late", "late", "me", at(-1))], decisions: [decision("d-new", "We decided to launch on Friday.", at(-2)), decision("d-gone", "We decided to wait.", at(-2))] }), day("2026-11-29", { summary: "Quiet day." })],
       "2026-11-29": [day("2026-10-02")],
     };
     render(<App data={{ ...memoryData({ index: index() }), memoryDays: async (before) => ({ days: pages[before ?? ""] ?? [] }) }} />);
@@ -244,6 +244,9 @@ describe("Memory spec 2026-12-01", () => {
     fireEvent.click(list.getByRole("button", { name: /November 30/ }));
     const page = within(screen.getByRole("article"));
     expect(page.getByRole("button", { name: "We decided to launch on Friday." })).toBeTruthy();
+    // Edited since this day was read: still told, but there is no page to open any more.
+    expect(page.getByText("We decided to wait.")).toBeTruthy();
+    expect(page.queryByRole("button", { name: "We decided to wait." })).toBeNull();
     expect(page.getByRole("button", { name: /Tax filing/ })).toBeTruthy();
     fireEvent.click(page.getByRole("button", { name: "Late Lee" }));
     expect(await page.findByRole("heading", { name: "Late Lee" })).toBeTruthy();

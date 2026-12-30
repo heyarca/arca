@@ -630,7 +630,7 @@ function BiographyPage({ day, index, snap, onOpen }: {
     {brain?.summary && <p className="memory-day-summary">{brain.summary}</p>}
     {brain && brain.episodes.length > 0 && <Section title={t("memoryHappened")}>{brain.episodes.map((e) => <EpisodeRow key={e.eventId} episode={e} onDay />)}</Section>}
     {brain && brain.decisions.length > 0 && <Section title={t("memoryDecisions")}>{brain.decisions.map((d) => <PageRow key={d.id} title={d.value} struck={d.replacedBy !== null}
-      onOpen={() => onOpen({ kind: "decision", id: d.id })} />)}</Section>}
+      onOpen={index?.decisions.some((open) => open.id === d.id) ? () => onOpen({ kind: "decision", id: d.id }) : undefined} />)}</Section>}
     {promises.length > 0 && <Section title={t("memoryPromises")}>{promises.map((p) => <PageRow key={p.id} title={p.action} struck={p.status === "done"} detail={line(p)} overdue={isOverdue(p)}
       onOpen={index?.promises.some((open) => open.id === p.id) ? () => onOpen({ kind: "promise", id: p.id }) : undefined} />)}</Section>}
     {notes.length > 0 && <Section title={t("memoryNotes")}>{notes.map((n) => <PageRow key={n.id} title={dailyNoteTitle(n, t)}

@@ -1950,3 +1950,22 @@ fn role_labels_are_anonymous_but_a_full_name_with_a_role_word_is_supported() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_generated_note_says_at_once_that_memory_is_owed_its_decisions() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    m.notes = None;
+    let context = Context::load(&s, &m).await.unwrap();
+    let raw = r#"{"title":"Plan","tldr":"Summary","decisions":["We decided to wait."],"topics":[],"promises":[]}"#;
+    let draft = parse_note_text(raw, 0..1).unwrap();
+    keep(&s, &mut m, &context, draft).unwrap();
+    // The first save of the draft failed; the error handler's save went through.
+    m.phase = Phase::Failed;
+    s.save(&m).unwrap();
+    let _router = router(s.chat.clone()).unwrap();
+    let decisions = &s.chat.memory.index_json().unwrap()["decisions"];
+    assert_eq!(decisions.as_array().unwrap().len(), 1);
+    assert_eq!(decisions[0]["value"], "We decided to wait.");
+}

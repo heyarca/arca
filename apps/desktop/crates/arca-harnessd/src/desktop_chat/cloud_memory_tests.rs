@@ -646,3 +646,55 @@ async fn a_real_extraction_keeps_only_the_citation_and_short_public_fields() {
         assert_eq!(text(raw, 200).as_deref(), sent, "{raw}");
     }
 }
+
+#[tokio::test]
+async fn device_only_recording_decisions_stay_local_and_prior_copies_are_retracted() {
+    use crate::desktop_chat::meetings::tests::save_test_decision;
+
+    let (dir, c, f) = fixture().await;
+    let private_text = "Keep the zircon prototype.";
+    let public_text = "Use glass for the panel.";
+    save_test_decision(dir.path(), private_text, true);
+    let public = save_test_decision(dir.path(), public_text, false);
+    let decisions = || c.briefing.memory.index_json().unwrap()["decisions"].clone();
+    let key_for = |value: &str| {
+        let decisions = decisions();
+        let row = decisions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["value"] == value)
+            .unwrap();
+        format!("claim:{}", row["id"].as_str().unwrap())
+    };
+    let private_key = key_for(private_text);
+    let public_key = key_for(public_text);
+
+    start(&c).await;
+    {
+        let f = f.lock().unwrap();
+        assert!(!f.rows.contains_key(&private_key));
+        assert_eq!(f.rows[&public_key]["body"]["text"], public_text);
+    }
+
+    let file = dir
+        .path()
+        .join("meetings")
+        .join(public.to_string())
+        .join("meeting.json");
+    let mut meeting: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    meeting["deviceOnly"] = json!(true);
+    save(&file, &meeting).unwrap();
+    c.tick().await.unwrap();
+
+    assert_eq!(decisions().as_array().unwrap().len(), 2);
+    let f = f.lock().unwrap();
+    assert_eq!(f.rows[&public_key]["deleted"], true);
+    assert!(f.rows[&public_key]["body"].is_null());
+    assert!(!f.rows.contains_key(&private_key));
+    assert!(
+        f.bodies
+            .iter()
+            .all(|body| !body.to_string().contains(private_text))
+    );
+}

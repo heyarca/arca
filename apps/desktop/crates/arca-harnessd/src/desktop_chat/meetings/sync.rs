@@ -453,6 +453,7 @@ fn apply(
         model: None,
         thread: None,
         notes: None,
+        decisions_filed: false,
         transcription_ms: 0,
         transcription: None,
         notes_ms: 0,
@@ -552,6 +553,7 @@ fn apply(
         if changed("decisionsJSON")
             && let Some(decisions) = decisions
         {
+            m.decisions_filed |= local_author && n.decisions != decisions;
             n.decisions = decisions;
         }
         if written && m.phase == Phase::TranscriptReady {
@@ -605,6 +607,7 @@ fn apply(
     filing::file(s, &mut m)?;
     fs::create_dir_all(s.folder(id))?;
     s.save(&m)?;
+    decisions::follow(s, &m);
     Ok(m)
 }
 
@@ -827,6 +830,40 @@ pub(super) async fn exchange(
 mod tests {
     use super::*;
     use crate::desktop_chat::meetings::tests::{fixture, service_with};
+
+    #[test]
+    fn relay_edits_update_local_decisions_without_filing_phone_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+        let mut m = fixture(&s);
+        notes::persist(&s, &mut m).unwrap();
+        m.phase = Phase::Complete;
+        s.save(&m).unwrap();
+        let id = m.id;
+        let previous = document(&s, &m);
+        let mut incoming = previous.clone();
+        incoming["decisionsJSON"] = json!(STANDARD.encode(br#"["Use titanium."]"#));
+        apply(
+            &s,
+            id,
+            incoming.clone(),
+            Some(m),
+            Some(&previous),
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            s.chat.memory.index_json().unwrap()["decisions"][0]["value"],
+            "Use titanium."
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let other = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+        apply(&other, id, incoming, None, None, &Default::default()).unwrap();
+        assert_eq!(
+            other.chat.memory.index_json().unwrap()["decisions"],
+            json!([])
+        );
+    }
 
     #[test]
     fn m2_phone_email_edits_keep_the_saved_id_and_withdraw_old_evidence() {

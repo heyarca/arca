@@ -15,6 +15,7 @@ mod actions;
 mod auto_yes;
 mod capture;
 mod corrections;
+mod decisions;
 mod device;
 mod diagram;
 mod draft;
@@ -213,6 +214,10 @@ struct Meeting {
     model: Option<String>,
     thread: Option<String>,
     notes: Option<Notes>,
+    /// These notes' decisions belong in Memory (decisions.rs). Saved with the notes, so a write
+    /// Memory refused is still known to be owed. Unset on notes older than that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    decisions_filed: bool,
     transcription_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     transcription: Option<scribe::Processing>,
@@ -479,6 +484,7 @@ impl Meetings {
             model: None,
             thread: None,
             notes: None,
+            decisions_filed: false,
             transcription_ms: 0,
             transcription: None,
             notes_ms: 0,
@@ -573,6 +579,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
                 if m.is_swift_import() {
                     continue;
                 }
+                decisions::follow(&app, &m);
                 if m.phase == Phase::Writing {
                     let reason = if m.thread.is_some() {
                         "Notes interrupted. Check the saved AI thread before requesting another run."
@@ -1266,7 +1273,7 @@ async fn process_notes(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use tempfile::tempdir;
 
@@ -1447,6 +1454,7 @@ mod tests {
                     receipt: None,
                 }],
             }),
+            decisions_filed: false,
             transcription_ms: 10,
             transcription: None,
             notes_ms: 30,
@@ -1456,6 +1464,23 @@ mod tests {
             next_step: None,
             error: None,
         }
+    }
+
+    pub(in crate::desktop_chat) fn save_test_decision(
+        path: &FsPath,
+        text: &str,
+        private: bool,
+    ) -> Uuid {
+        let s = service(path);
+        let mut m = fixture(&s);
+        let notes = m.notes.as_mut().unwrap();
+        notes.promises.clear();
+        notes.decisions = vec![text.into()];
+        m.device_only = private;
+        notes::persist(&s, &mut m).unwrap();
+        m.phase = Phase::Complete;
+        s.save(&m).unwrap();
+        m.id
     }
 
     #[tokio::test]
