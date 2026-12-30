@@ -1688,7 +1688,7 @@ mod tests {
             json!({"expectedRevision":actions::revision(&m).unwrap(),"expectedNoteModel":null}),
         )
         .unwrap();
-        actions::resummarize(State(s.clone()), Path(m.id), None, Json(input))
+        let _ = actions::resummarize(State(s.clone()), Path(m.id), None, Json(input))
             .await
             .unwrap();
         assert_eq!(
