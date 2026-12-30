@@ -13,5 +13,5 @@ thiserror = "2.0"
 uuid = { version = "1", features = ["v5"] }
 
 [dev-dependencies]
-rusqlite = { version = "=0.43.0", features = ["bundled", "load_extension"] }
+rusqlite = { version = "=0.43.0", features = ["bundled", "load_extension", "trace"] }
 tempfile = "3"
