@@ -41,7 +41,7 @@ pub const SEARCH_LIMIT: usize = 20;
 /// FTS5 trigram tokens need at least three characters; shorter queries fall
 /// back to prefix matching over display names and aliases.
 pub const FTS_MIN_QUERY_CHARS: usize = 3;
-/// Depth cap when following an open redirect chain during a merge.
+/// Legacy client traversal limit. Page membership follows the entire chain.
 pub const MERGE_MAX_REDIRECT_DEPTH: usize = 8;
 /// Embedding dimension of the initial vector index configuration.
 pub const EMBEDDING_DIMENSION: usize = 384;
