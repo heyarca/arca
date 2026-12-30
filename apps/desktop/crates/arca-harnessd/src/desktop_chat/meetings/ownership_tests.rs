@@ -146,7 +146,7 @@ async fn route_rejects_foreign_closed_and_phone_answers_before_changing_anything
             .is_err()
     );
     assert!(
-        ownership::answer(
+        let _ = ownership::answer(
             State(s.clone()),
             Path(a.id),
             Some(Extension(super::super::idle::FromPhone)),
@@ -287,7 +287,7 @@ async fn all_mine_is_atomic_and_updates_the_ledger_and_detail_immediately() {
     let req = json!({"receiptIds":ids,"answer":"mine"});
     for _ in 0..2 {
         assert!(
-            ownership::answer(
+            let _ = ownership::answer(
                 State(s.clone()),
                 Path(m.id),
                 None,
@@ -457,7 +457,7 @@ async fn answering_a_voice_keeps_the_third_person_promise_open() {
     assert_eq!(questions[1]["suggestedName"], "Dana");
 
     let request = json!({"receiptIds":questions[0]["receiptIds"],"answer":"mine"});
-    ownership::answer(
+    let _ = ownership::answer(
         State(s.clone()),
         Path(m.id),
         None,
@@ -509,7 +509,7 @@ async fn named_voice_keeps_the_same_receipt_when_renamed_removed_and_restored() 
     for (name, expected) in [("Dana", "Dana"), ("", "Dana"), ("Ari", "Ari")] {
         let before = serde_json::to_value(speakers::detail(&s, &m).unwrap()).unwrap();
         let edit = json!({"revision":before["revision"],"speakerId":id,"name":name});
-        speakers::rename(
+        let _ = speakers::rename(
             State(s.clone()),
             Path(m.id),
             Json(serde_json::from_value(edit).unwrap()),
