@@ -1680,7 +1680,7 @@ fn change_feed_publishes_affected_entities_in_commit_order() {
 }
 
 #[test]
-fn merge_entities_moves_the_graph_and_drops_cross_pairs() {
+fn merge_entities_preserves_the_graph_and_undo_restores_rows() {
     let s = store();
     let alice = person(&s, "p-1", "Alice A");
     let bob = person(&s, "p-2", "Bob B");
@@ -1759,27 +1759,6 @@ fn merge_entities_moves_the_graph_and_drops_cross_pairs() {
         weight: Some(2),
     })
     .unwrap();
-    s.add_signal(SignalInput {
-        viewer_id: alice.id.clone(),
-        person_id: bob.id.clone(),
-        kind: SignalKind::Take,
-        event_id: meeting.id.clone(),
-        occurred_at: BASE,
-        reply_to_event_id: None,
-        reply_ms: None,
-        weight: Some(1),
-    })
-    .unwrap();
-
-    let cross = open_promise(
-        &s,
-        "pr-1",
-        &alice.id,
-        &bob.id,
-        "Cross promise",
-        &meeting.id,
-        None,
-    );
     let to_owner = open_promise(
         &s,
         "pr-2",
@@ -1830,17 +1809,8 @@ fn merge_entities_moves_the_graph_and_drops_cross_pairs() {
         "the promise owed to the owner moved"
     );
     assert_eq!(dossier.open_promises_as_promisor[0].id, to_owner.id);
-    assert_eq!(
-        dossier.recent_signals.len(),
-        1,
-        "signals between the sides were removed"
-    );
+    assert_eq!(dossier.recent_signals.len(), 1, "signals follow the merge");
     assert_eq!(dossier.recent_signals[0].viewer_id, owner.id);
-
-    // The cross promise is gone from the ledger entirely: the doc's ledger
-    // has no retraction status, so the merge re-derives the pair away.
-    let ledger = s.list_promises(None).unwrap();
-    assert!(ledger.iter().all(|p| p.id != cross.id));
 
     // Re-merging onto the same target replays; a different target conflicts.
     let replay = s
@@ -1853,11 +1823,460 @@ fn merge_entities_moves_the_graph_and_drops_cross_pairs() {
     let self_merge = s.merge_entities(&commit("mg-3"), &bob.id, &bob.id, &meeting.id);
     assert!(self_merge.is_err());
 
-    // The merged name is no longer searchable; the survivor is.
-    let search = s.search("Alice A").unwrap();
-    assert!(search.entities.is_empty());
-    let search_bob = s.search("Bob B").unwrap();
-    assert_eq!(search_bob.entities.len(), 1);
+    assert_eq!(s.search("Alice A").unwrap().entities, vec![bob.clone()]);
+    assert_eq!(s.get_entity(&alice.id).unwrap(), bob);
+
+    let after = open_promise(
+        &s,
+        "after",
+        &alice.id,
+        &carol.id,
+        "New commitment",
+        &meeting.id,
+        None,
+    );
+    assert_eq!(after.promisor_id, bob.id);
+    let seq = s.latest_person_merge(&bob.id).unwrap().unwrap();
+    s.undo_person_merge(&commit("undo"), &bob.id, seq).unwrap();
+    s.undo_person_merge(&commit("undo"), &bob.id, seq).unwrap();
+    assert_eq!(s.get_entity(&alice.id).unwrap(), alice);
+    assert_eq!(s.search("Alice A").unwrap().entities, vec![alice.clone()]);
+    assert_eq!(
+        s.list_aliases(&alice.id).unwrap()[0].lookup_key,
+        "alice@example.test"
+    );
+    assert_eq!(s.claims_for_subject(&alice.id, None).unwrap().len(), 2);
+    let dossier = s.get_dossier_as_of(&alice.id, BASE + 86_400_000).unwrap();
+    assert_eq!(dossier.recent_signals.len(), 1);
+    assert_eq!(dossier.recent_events[0].roles, vec![EventRole::Attendee]);
+    assert_eq!(s.list_promises(Some(&alice.id)).unwrap(), vec![to_owner]);
+    assert_eq!(s.list_promises(Some(&bob.id)).unwrap(), vec![after]);
+}
+
+#[test]
+fn a_promise_between_the_pair_blocks_the_join_without_losing_history() {
+    let s = store();
+    let a = person(&s, "a", "Remy Cole");
+    let b = person(&s, "b", "Remy");
+    let source = event(&s, "source", BASE);
+    let cross = open_promise(
+        &s,
+        "cross",
+        &a.id,
+        &b.id,
+        "Send the draft",
+        &source.id,
+        None,
+    );
+    let history = s.promise_history(&cross.id).unwrap();
+    assert!(matches!(
+        s.merge_entities(&commit("join"), &b.id, &a.id, &source.id),
+        Err(arca_brain::BrainError::Conflict(_))
+    ));
+    assert_eq!(s.list_promises(None).unwrap(), vec![cross.clone()]);
+    assert_eq!(s.promise_history(&cross.id).unwrap(), history);
+    assert_eq!(s.get_entity(&b.id).unwrap(), b);
+}
+
+#[test]
+fn chained_joins_keep_all_employers_and_only_the_latest_role() {
+    let s = store();
+    let a = person(&s, "a", "Avery");
+    let b = person(&s, "b", "Avery Bell");
+    let c = person(&s, "c", "Avery C Bell");
+    let source = event(&s, "source", BASE);
+    let observe = |tag: &str, subject: &str, at: i64| {
+        let org = s
+            .create_entity(&commit(&format!("org-{tag}")), EntityKind::Org, tag)
+            .unwrap()
+            .value;
+        let role = fact_claim(
+            &s,
+            &format!("role-{tag}"),
+            subject,
+            &format!("{subject}\u{1f}role"),
+            ClaimPredicate::Role,
+            json!(tag),
+            at,
+            &source.id,
+        );
+        let edge = s
+            .add_claim(
+                &commit(&format!("edge-{tag}")),
+                subject,
+                NewClaim {
+                    slot_key: format!("{subject}\u{1f}works_at\u{1f}{}", org.id),
+                    predicate: ClaimPredicate::WorksAt,
+                    object_entity_id: Some(org.id),
+                    value: None,
+                    valid_from: Some(at),
+                    confidence: 1.0,
+                    provenance: Provenance::User,
+                    source_event_id: source.id.clone(),
+                    evidence: vec![evidence(&source.id)],
+                },
+            )
+            .unwrap()
+            .value;
+        [role, edge]
+    };
+    let current = |id: &str| {
+        s.claims_for_subject(id, None)
+            .unwrap()
+            .into_iter()
+            .filter(|claim| claim.valid_to.is_none() && claim.recorded_to.is_none())
+            .map(|claim| claim.id)
+            .collect::<Vec<_>>()
+    };
+    let original_a = observe("first", &a.id, BASE);
+    let original_b = observe("second", &b.id, BASE + 1);
+    let original_c = observe("third", &c.id, BASE + 2);
+    s.merge_entities(&commit("join-a"), &a.id, &b.id, &source.id)
+        .unwrap();
+    let first = s.latest_person_merge(&b.id).unwrap().unwrap();
+    let first_page = vec![
+        original_a[1].id.clone(),
+        original_b[0].id.clone(),
+        original_b[1].id.clone(),
+    ];
+    assert_eq!(current(&a.id), first_page);
+    assert!(
+        s.claims_as_of(&a.id, BASE + 1, original_b[1].recorded_from)
+            .unwrap()
+            .iter()
+            .all(|claim| original_b.iter().all(|other| other.id != claim.id)),
+        "a read made before the join must not include the survivor's unrelated claims"
+    );
+    assert_eq!(
+        s.claims_for_subject(&a.id, None).unwrap()[0].valid_to,
+        Some(BASE + 1)
+    );
+    assert_eq!(
+        s.claims_as_of(&a.id, BASE + 1, original_b[1].recorded_from)
+            .unwrap(),
+        original_a
+    );
+
+    s.merge_entities(&commit("join-b"), &b.id, &c.id, &source.id)
+        .unwrap();
+    let second = s.latest_person_merge(&c.id).unwrap().unwrap();
+    assert_eq!(
+        current(&a.id),
+        vec![
+            original_a[1].id.clone(),
+            original_b[1].id.clone(),
+            original_c[0].id.clone(),
+            original_c[1].id.clone()
+        ]
+    );
+    assert!(
+        matches!(s.undo_person_merge(&commit("too-early"), &c.id, first),
+        Err(arca_brain::BrainError::Conflict(message)) if message == "Undo the more recent join first.")
+    );
+    let new = observe("fourth", &a.id, BASE + 3);
+    assert_eq!(
+        current(&c.id),
+        vec![
+            original_a[1].id.clone(),
+            original_b[1].id.clone(),
+            original_c[1].id.clone(),
+            new[0].id.clone(),
+            new[1].id.clone()
+        ]
+    );
+    s.undo_person_merge(&commit("undo-b"), &c.id, second)
+        .unwrap();
+    assert_eq!(current(&b.id), first_page);
+    assert_eq!(
+        current(&c.id),
+        vec![
+            original_c[1].id.clone(),
+            new[0].id.clone(),
+            new[1].id.clone()
+        ]
+    );
+    s.undo_person_merge(&commit("undo-a"), &b.id, first)
+        .unwrap();
+    assert_eq!(s.claims_for_subject(&a.id, None).unwrap(), original_a);
+    assert_eq!(s.claims_for_subject(&b.id, None).unwrap(), original_b);
+}
+
+#[test]
+fn a_join_chooses_the_newest_role_with_unrevoked_support() {
+    let s = store();
+    let a = person(&s, "a", "Avery");
+    let b = person(&s, "b", "Avery Bell");
+    let original = event(&s, "original", BASE);
+    let support = event(&s, "support", BASE);
+    let add = |tag: &str, subject: &str, at: i64, source: &str, evidence_id: &str| {
+        s.add_claim(
+            &commit(tag),
+            subject,
+            NewClaim {
+                slot_key: format!("{subject}\u{1f}role"),
+                predicate: ClaimPredicate::Role,
+                object_entity_id: None,
+                value: Some(json!(tag)),
+                valid_from: Some(at),
+                confidence: 1.0,
+                provenance: Provenance::User,
+                source_event_id: source.into(),
+                evidence: vec![evidence(evidence_id)],
+            },
+        )
+        .unwrap()
+        .value
+    };
+    let visible = add("visible", &a.id, BASE, &original.id, &support.id);
+    add("revoked", &b.id, BASE + 1, &support.id, &original.id);
+    s.revoke_event(&commit("revoke"), &original.id).unwrap();
+    s.merge_entities(&commit("join"), &a.id, &b.id, &support.id)
+        .unwrap();
+    let facts = s.get_dossier_as_of(&b.id, BASE + 1).unwrap().facts;
+    assert_eq!(facts.len(), 1);
+    assert_eq!(facts[0].id, visible.id);
+}
+
+#[test]
+fn a_join_change_names_the_user_command_and_notifies_counterparties() {
+    let s = store();
+    let a = person(&s, "a", "Avery");
+    let b = person(&s, "b", "Avery Bell");
+    let other = person(&s, "other", "Zoe");
+    let signal_peer = person(&s, "signal-peer", "Mira");
+    let source = event(&s, "source", BASE);
+    open_promise(
+        &s,
+        "promise",
+        &a.id,
+        &other.id,
+        "Share the notes",
+        &source.id,
+        None,
+    );
+    s.add_signal(SignalInput {
+        viewer_id: signal_peer.id.clone(),
+        person_id: a.id.clone(),
+        kind: SignalKind::Give,
+        event_id: source.id,
+        occurred_at: BASE,
+        reply_to_event_id: None,
+        reply_ms: None,
+        weight: Some(2),
+    })
+    .unwrap();
+    let mut feed = s.subscribe();
+    let review = NewEvent {
+        channel: EventChannel::User,
+        source_account: "local".into(),
+        source_object: "join-review".into(),
+        source_revision: "1".into(),
+        segment_key: "person-review".into(),
+        thread_key: None,
+        occurred_at: BASE,
+        trust: EventTrust::Direct,
+        source_ref: json!(null),
+        content_hash: "join-review".into(),
+    };
+    s.dismiss_same_person(&commit("dismiss"), &a.id, &b.id)
+        .unwrap();
+    feed.try_recv().unwrap();
+    s.merge_people_with_event(&commit("join"), &a.id, &b.id, &commit("join-event"), review)
+        .unwrap();
+    let seq = s.latest_person_merge(&b.id).unwrap().unwrap();
+    let change = feed.try_recv().unwrap();
+    assert_eq!(change.command_id.as_deref(), Some("cmd-join"));
+    assert_eq!(change.seq, Some(seq));
+    assert!(!change.entity_ids.contains(&a.id));
+    for id in [&b.id, &other.id, &signal_peer.id] {
+        assert!(change.entity_ids.contains(id));
+    }
+    s.dismiss_same_person(&commit("dismiss"), &a.id, &b.id)
+        .unwrap();
+    assert!(feed.try_recv().is_err());
+    let input = NewAlias {
+        kind: AliasKind::Name,
+        namespace: "test".into(),
+        lookup_key: "Avie".into(),
+        verified: false,
+        valid_from: BASE,
+        valid_to: None,
+    };
+    let source = event(&s, "alias-event", BASE);
+    let written = s
+        .add_alias(&commit("alias"), &a.id, input.clone(), &source.id)
+        .unwrap()
+        .value;
+    feed.try_recv().unwrap();
+    s.undo_person_merge(&commit("undo"), &b.id, seq).unwrap();
+    let change = feed.try_recv().unwrap();
+    for id in [&a.id, &b.id, &other.id, &signal_peer.id] {
+        assert!(change.entity_ids.contains(id));
+    }
+    assert_eq!(
+        s.add_alias(&commit("alias"), &a.id, input, &source.id)
+            .unwrap()
+            .value,
+        written
+    );
+    assert!(feed.try_recv().is_err());
+}
+
+#[test]
+fn cross_person_signal_is_hidden_only_while_joined() {
+    let s = store();
+    let a = person(&s, "a", "Remy Cole");
+    let b = person(&s, "b", "Remy");
+    let source = event(&s, "source", BASE);
+    s.add_signal(SignalInput {
+        viewer_id: a.id.clone(),
+        person_id: b.id.clone(),
+        kind: SignalKind::Give,
+        event_id: source.id,
+        occurred_at: BASE,
+        reply_to_event_id: None,
+        reply_ms: None,
+        weight: Some(2),
+    })
+    .unwrap();
+    let review = NewEvent {
+        channel: EventChannel::User,
+        source_account: "local".into(),
+        source_object: "blocked-join".into(),
+        source_revision: "1".into(),
+        segment_key: "person-review".into(),
+        thread_key: None,
+        occurred_at: BASE,
+        trust: EventTrust::Direct,
+        source_ref: serde_json::Value::Null,
+        content_hash: "blocked-join".into(),
+    };
+    s.merge_people_with_event(&commit("join"), &b.id, &a.id, &commit("join-event"), review)
+        .unwrap();
+    assert_eq!(
+        s.import_events(EventChannel::User, "local", Some("blocked-join"), false, 1)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        s.get_dossier_as_of(&a.id, BASE)
+            .unwrap()
+            .recent_signals
+            .is_empty()
+    );
+    s.undo_person_merge(
+        &commit("undo"),
+        &a.id,
+        s.latest_person_merge(&a.id).unwrap().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        s.get_dossier_as_of(&b.id, BASE)
+            .unwrap()
+            .recent_signals
+            .len(),
+        1
+    );
+    assert_eq!(s.get_entity(&b.id).unwrap(), b);
+}
+
+#[test]
+fn same_person_review_reattaches_57_of_88_promises_in_a_196_person_store() {
+    let s = store();
+    let owner = person(&s, "owner", "Me");
+    let other = person(&s, "other", "Remy Cole");
+    let other_two = person(&s, "other-2", "Ariel Gray");
+    let names = ["Nari Blake", "Nari", "나유림", "유림"];
+    let duplicates: Vec<_> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| person(&s, &format!("variant-{i}"), name))
+        .collect();
+    for i in 0..189 {
+        person(&s, &format!("person-{i}"), &format!("Guest {i}"));
+    }
+    let source = event(&s, "source", BASE);
+    for i in 0..88 {
+        let promisor = if i < 57 {
+            &duplicates[i % 4].id
+        } else {
+            &other_two.id
+        };
+        open_promise(
+            &s,
+            &format!("promise-{i}"),
+            promisor,
+            &other.id,
+            "Send the draft",
+            &source.id,
+            None,
+        );
+    }
+    let ledger = s.list_promises(None).unwrap();
+    let people = s.list_people().unwrap();
+    let owner_names = vec!["Nari Blake".to_owned(), "나유림".to_owned()];
+    assert_eq!(
+        s.same_person_candidate(&duplicates[1].id, &owner.id, &owner_names)
+            .unwrap(),
+        Some(owner.clone())
+    );
+    s.dismiss_same_person(&commit("different"), &owner.id, &duplicates[1].id)
+        .unwrap();
+    assert_ne!(
+        s.same_person_candidate(&duplicates[1].id, &owner.id, &owner_names)
+            .unwrap(),
+        Some(owner.clone())
+    );
+    println!(
+        "before: {} people, {} promises, {} attached to owner",
+        people.len(),
+        ledger.len(),
+        s.list_promises(Some(&owner.id)).unwrap().len()
+    );
+    assert_eq!(
+        (
+            people.len(),
+            ledger.len(),
+            s.list_promises(Some(&owner.id)).unwrap().len()
+        ),
+        (196, 88, 0)
+    );
+    let mut joins = Vec::new();
+    for (i, duplicate) in duplicates.iter().enumerate() {
+        s.merge_entities(
+            &commit(&format!("join-{i}")),
+            &duplicate.id,
+            &owner.id,
+            &source.id,
+        )
+        .unwrap();
+        joins.push(s.latest_person_merge(&owner.id).unwrap().unwrap());
+    }
+    let after = (
+        s.list_people().unwrap().len(),
+        s.list_promises(None).unwrap().len(),
+        s.list_promises(Some(&owner.id)).unwrap().len(),
+    );
+    println!(
+        "joined: {} people, {} promises, {} attached to owner",
+        after.0, after.1, after.2
+    );
+    assert_eq!(after, (192, 88, 57));
+    for seq in joins.into_iter().rev() {
+        s.undo_person_merge(&commit(&format!("undo-{seq}")), &owner.id, seq)
+            .unwrap();
+    }
+    assert_eq!(s.list_people().unwrap(), people);
+    assert_eq!(s.list_promises(None).unwrap(), ledger);
+    let restored = s.list_promises(Some(&owner.id)).unwrap();
+    assert!(restored.is_empty());
+    println!(
+        "undone: {} people, {} promises, {} attached to owner; person and promise rows identical",
+        people.len(),
+        ledger.len(),
+        restored.len()
+    );
 }
 
 #[test]
@@ -2787,3 +3206,191 @@ fn a_legacy_collection_with_foreign_reactions_is_not_claimed() {
     assert!(BrainStore::open_for_owner(&path, "other").is_err());
     assert!(BrainStore::open_for_owner(&path, "first").is_ok());
 }
+
+#[test]
+fn meeting_email_distinguishes_namesakes_and_links_old_names_after_a_join() {
+    let s = store();
+    let owner = person(&s, "owner-mail-test", "Me");
+    let source = event(&s, "email-test", BASE);
+    let resolve = |tag: &str, name: &str, email: Option<&str>, saved: &str| {
+        s.resolve_person(
+            &commit(tag),
+            name,
+            email,
+            (&owner.id, false),
+            Some(arca_brain::MeetingPerson {
+                saved: Some(saved),
+                row: "participant",
+                event: &source.id,
+                at: BASE,
+            }),
+        )
+        .unwrap()
+    };
+    let a = resolve("first-email", "perry knox", Some("first@example.test"), "");
+    let b = resolve(
+        "second-email",
+        "Perry Knox",
+        Some("second@example.test"),
+        "",
+    );
+    assert_ne!(a.id, b.id);
+    assert_eq!(
+        resolve("repeat", "Perry", Some(" FIRST@example.test "), ""),
+        a
+    );
+    assert!(!s.list_aliases(&a.id).unwrap()[0].verified);
+    assert!(
+        s.same_person_candidate(&a.id, &owner.id, &[])
+            .unwrap()
+            .is_none()
+    );
+    let no_email = resolve("ambiguous", "Perry Knox", None, "");
+    assert!(no_email.id != a.id && no_email.id != b.id);
+    let old = person(&s, "short-perry", "Perry");
+    s.merge_entities(&commit("confirmed-perry"), &old.id, &a.id, &source.id)
+        .unwrap();
+    assert_eq!(resolve("from-old-name", "Perry", None, ""), a);
+    assert_eq!(resolve("from-old-id", "Perry", None, &old.id), a);
+}
+
+#[test]
+fn an_unbound_email_cannot_claim_a_namesakes_page() {
+    let s = store();
+    let owner = person(&s, "owner-mail-test", "Me");
+    let source = event(&s, "email-observation", BASE);
+    let name = "Ari Finch";
+    let address = "ari@example.test";
+    let resolve = |tag: &str, email: Option<&str>, saved: &str| {
+        s.resolve_person(
+            &commit(tag),
+            name,
+            email,
+            (&owner.id, false),
+            Some(arca_brain::MeetingPerson {
+                saved: Some(saved),
+                row: "participant",
+                event: &source.id,
+                at: BASE,
+            }),
+        )
+        .unwrap()
+    };
+    let name_only = resolve("chat", None, "");
+    let email_page = resolve("calendar", Some(address), "");
+    assert_ne!(name_only, email_page);
+    assert!(s.list_aliases(&name_only.id).unwrap().is_empty());
+    let aliases = s.list_aliases(&email_page.id).unwrap();
+    assert_eq!(aliases.len(), 1);
+    assert_eq!(aliases[0].lookup_key, address);
+    assert!(!aliases[0].verified);
+    assert_eq!(
+        s.same_person_candidate(&name_only.id, &owner.id, &[])
+            .unwrap(),
+        Some(email_page.clone())
+    );
+    assert_eq!(resolve("chat-later", None, ""), name_only);
+    assert_eq!(resolve("chat-again", None, ""), name_only);
+
+    s.merge_entities(
+        &commit("join-ari"),
+        &email_page.id,
+        &name_only.id,
+        &source.id,
+    )
+    .unwrap();
+    assert_eq!(
+        resolve("calendar-joined", Some(address), &email_page.id),
+        name_only
+    );
+    let join = s.latest_person_merge(&name_only.id).unwrap().unwrap();
+    s.undo_person_merge(&commit("undo-ari"), &name_only.id, join)
+        .unwrap();
+    assert_eq!(s.list_aliases(&email_page.id).unwrap(), aliases);
+    assert!(s.list_aliases(&name_only.id).unwrap().is_empty());
+    assert_eq!(resolve("calendar-undone", Some(address), ""), email_page);
+    assert_eq!(resolve("chat-undone", None, ""), name_only);
+}
+
+#[test]
+fn document_questions_prioritize_matching_content_terms() {
+    let s = store();
+    let meeting = event(&s, "ranking-event", BASE);
+    let spans = [
+        ("decoy", "Did they file that? They said that they did."),
+        (
+            "answer",
+            "The observatory team studied several designs before sharing the aurora report.",
+        ),
+    ];
+    for (key, text) in spans {
+        s.add_search_doc(
+            &commit(&format!("ranking-{key}")),
+            NewSearchDoc {
+                event_id: meeting.id.clone(),
+                span_key: key.into(),
+                normalized_text: text.into(),
+            },
+        )
+        .unwrap();
+    }
+
+    let hits = s
+        .search_documents("Did they share that aurora report?")
+        .unwrap();
+    assert_eq!(hits[0].span_key, "answer");
+    assert_eq!(s.search_documents("they").unwrap()[0].span_key, "decoy");
+}
+
+#[test]
+fn short_hangul_terms_rank_documents_by_coverage() {
+    let s = store();
+    let meeting = event(&s, "short-hangul-event", BASE);
+    for (span, text) in [
+        ("name", "다온"),
+        ("topic", "회의"),
+        ("both", "회의 일정 담당은 다온"),
+    ] {
+        s.add_search_doc(
+            &commit(&format!("short-hangul-{span}")),
+            NewSearchDoc {
+                event_id: meeting.id.clone(),
+                span_key: span.into(),
+                normalized_text: text.into(),
+            },
+        )
+        .unwrap();
+    }
+
+    let hits = s.search_documents("다온이 회의를").unwrap();
+    let spans: Vec<_> = hits.iter().map(|hit| hit.span_key.as_str()).collect();
+    assert_eq!(spans, ["both", "name", "topic"]);
+}
+
+#[test]
+fn short_hangul_gets_coverage_in_a_mixed_query() {
+    let s = store();
+    let meeting = event(&s, "mixed-hangul-event", BASE);
+    for (span, text) in [
+        ("decoy", "QA staging"),
+        ("both", "누리가 인수인계한 서비스의 staging"),
+        ("unrelated", "QA"),
+    ] {
+        s.add_search_doc(
+            &commit(&format!("mixed-hangul-{span}")),
+            NewSearchDoc {
+                event_id: meeting.id.clone(),
+                span_key: span.into(),
+                normalized_text: text.into(),
+            },
+        )
+        .unwrap();
+    }
+
+    let hits = s.search_documents("누리의 staging QA").unwrap();
+    let spans: Vec<_> = hits.iter().map(|hit| hit.span_key.as_str()).collect();
+    assert_eq!(spans, ["both", "decoy"]);
+}
+
+#[path = "same_person/mod.rs"]
+mod same_person;

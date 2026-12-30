@@ -73,7 +73,7 @@ pub(in crate::desktop_chat) fn owner_names(
         .list_aliases(&memory.owner)
         .unwrap_or_default()
         .into_iter()
-        .filter(|a| a.valid_to.is_none())
+        .filter(|a| a.kind == arca_brain::AliasKind::Name && a.valid_to.is_none())
         .map(|a| a.lookup_key);
     std::iter::once(settings.display_name.clone())
         .chain(account_name(state))

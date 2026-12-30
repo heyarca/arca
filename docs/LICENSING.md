@@ -36,7 +36,7 @@ a license grant. See the [signing procedure](cla-setup.md).
   and [Watch font notices](../apps/mobile/ArcaVoiceWatch/Fonts/) with their assets.
 - The desktop app bundles Fluid Inference's Core ML conversion of NVIDIA
   Nemotron 3 Diarization under the [OpenMDW 1.1 license](https://openmdw.ai/license/1-1/).
-  The license text, upstream model card and conversion notices ship with the
+  The license text, Fluid Inference model card and conversion notes ship with the
   pinned model in `speaker-diarizer/models/nemotron`. Community-1 models and
   their CC BY 4.0 notices ship alongside it.
 - The desktop app removes speaker playback from the microphone with

@@ -3,6 +3,9 @@
 //! leaves the open promises when the phone removes it or gives it to someone else. The phone
 //! does not say what is done, so an old recording files only what is still ahead.
 use super::*;
+use crate::desktop_chat::people_identity::{
+    assignment_matches, exact_assignment, full_assignment, given_assignment,
+};
 use arca_brain::{
     DueSpec, EventChannel, EventTrust, NewEvent, NewPromise, PromiseStatus, SourceSpan,
 };
@@ -28,7 +31,7 @@ fn owner_names(s: &Meetings, wire: &Value) -> Result<Vec<String>> {
     let aliases = memory.store.list_aliases(&memory.owner).map_err(ledger)?;
     let mut names: Vec<String> = aliases
         .into_iter()
-        .filter(|alias| alias.valid_to.is_none())
+        .filter(|alias| alias.kind == arca_brain::AliasKind::Name && alias.valid_to.is_none())
         .map(|alias| alias.lookup_key)
         .chain(s.chat.briefing.display_name())
         .chain(s.prefs()?.owner_name)
@@ -59,7 +62,11 @@ fn only_voice(wire: &Value) -> Option<String> {
     }
     let found = normalized(found?);
     let mut others = wire["participants"].as_array().into_iter().flatten();
-    let someone_else = others.any(|p| p["name"].as_str().is_some_and(|n| normalized(n) == found));
+    let someone_else = others.any(|p| {
+        p["name"]
+            .as_str()
+            .is_some_and(|n| assignment_matches(&found, n))
+    });
     (!someone_else).then_some(found)
 }
 
@@ -94,7 +101,7 @@ fn unnamed(name: &str) -> bool {
 fn is_mine(assignee: Option<&str>, owners: &[String]) -> bool {
     const SELF: [&str; 5] = ["me", "owner", "나", "저", "본인"];
     let whole = normalized(assignee.unwrap_or_default());
-    if whole.is_empty() || owners.contains(&whole) {
+    if whole.is_empty() || owners.iter().any(|owner| assignment_matches(&whole, owner)) {
         return true;
     }
     let mut list = whole;
@@ -105,88 +112,8 @@ fn is_mine(assignee: Option<&str>, owners: &[String]) -> bool {
     }
     list.split(',').map(normalized).any(|name| {
         SELF.contains(&name.as_str())
-            || (!name.is_empty() && owners.iter().any(|owner| names_owner(&name, owner)))
+            || (!name.is_empty() && owners.iter().any(|owner| assignment_matches(&name, owner)))
     })
-}
-
-fn names_owner(name: &str, owner: &str) -> bool {
-    const TITLES: [&str; 21] = [
-        "님",
-        "씨",
-        "대표",
-        "대표님",
-        "팀장",
-        "팀장님",
-        "매니저",
-        "매니저님",
-        "이사",
-        "이사님",
-        "실장",
-        "실장님",
-        "과장",
-        "과장님",
-        "부장",
-        "부장님",
-        "선배",
-        "선배님",
-        "pm",
-        "ceo",
-        "cto",
-    ];
-    if name == owner {
-        return true;
-    }
-    let mut tokens: Vec<&str> = name.split(' ').collect();
-    while tokens.len() > 1 && tokens.last().is_some_and(|last| TITLES.contains(last)) {
-        tokens.pop();
-    }
-    if tokens.join(" ") == owner || same_name(&tokens, owner) {
-        return true;
-    }
-    // "민성님", after the name as written, which may end in 님 or 씨 itself.
-    match tokens.as_slice() {
-        [only] if hangul(only) && only.chars().count() >= 3 => only
-            .strip_suffix(['님', '씨'])
-            .is_some_and(|name| same_name(&[name], owner)),
-        _ => false,
-    }
-}
-
-fn same_name(tokens: &[&str], owner: &str) -> bool {
-    let own: Vec<&str> = owner.split(' ').collect();
-    // "Dana Lee" and "Lee Dana".
-    let (mut here, mut there) = (tokens.to_vec(), own.clone());
-    here.sort_unstable();
-    there.sort_unstable();
-    if here == there {
-        return true;
-    }
-    match (tokens, own.as_slice()) {
-        // 박민성 and 민성, whichever of the two is written out.
-        ([a], [b]) if hangul(a) && hangul(b) => given(b) == Some(*a) || given(a) == Some(*b),
-        // "Dana" for Dana Lee. An initial or a surname alone is not enough.
-        ([a], [first, _, ..]) => first.chars().count() >= 2 && a == first,
-        // An owner set up as just "Dana".
-        ([_, _], [b]) => b.chars().count() >= 2 && tokens.contains(b),
-        _ => false,
-    }
-}
-
-fn hangul(name: &str) -> bool {
-    !name.is_empty() && name.chars().all(|c| ('가'..='힣').contains(&c))
-}
-
-/// 박민성 → 민성, 남궁민수 → 민수. None when the given name cannot be told apart.
-fn given(full: &str) -> Option<&str> {
-    const COMPOUND: [&str; 8] = [
-        "남궁", "제갈", "선우", "황보", "독고", "사공", "서문", "동방",
-    ];
-    let compound = COMPOUND.iter().any(|surname| full.starts_with(surname));
-    match (full.chars().count(), compound) {
-        (3, false) => full.char_indices().nth(1).map(|(at, _)| &full[at..]),
-        (4, true) => full.char_indices().nth(2).map(|(at, _)| &full[at..]),
-        _ => None,
-    }
 }
 
 fn commit(m: &Meeting, item: Uuid, change: &str) -> arca_brain::Commit {
@@ -200,6 +127,21 @@ pub(super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
         return Ok(());
     };
     let owners = owner_names(s, &replica.wire)?;
+    // A phone roster can include the recorder by given name. Interpret this
+    // locally for filing only, without changing the participant's saved page.
+    let mut roster = m.participants.clone().unwrap_or_default();
+    let full_in_room = roster
+        .iter()
+        .any(|p| owners.iter().any(|o| full_assignment(&p.name, o)));
+    for p in &mut roster {
+        if p.email.is_none()
+            && owners.iter().any(|o| {
+                exact_assignment(&p.name, o) || (!full_in_room && given_assignment(&p.name, o))
+            })
+        {
+            p.person_id = Some(s.chat.memory.owner.clone());
+        }
+    }
     let items = actions_wire::decode(&replica.wire[actions_wire::KEY]).unwrap_or_default();
     let before = replica.filed.clone().unwrap_or_default();
     let receipts: Vec<&str> = before.values().map(|item| item.receipt.as_str()).collect();
@@ -216,10 +158,26 @@ pub(super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
     for item in &items {
         let text = item["text"].as_str().unwrap_or_default().trim();
         let assignee = item["assigneeName"].as_str();
+        let attendee = notes::assignment(s, &roster, assignee.unwrap_or_default(), &owners)?;
+        let mine_now = match &attendee {
+            notes::Attendee::Known(person) => person == &s.chat.memory.owner,
+            notes::Attendee::Ambiguous => false,
+            notes::Attendee::Absent => {
+                let name = assignee.unwrap_or_default();
+                s.brain()
+                    .person_is_owner(name, (&s.chat.memory.owner, false))
+                    .map_err(ledger)?
+                    .unwrap_or_else(|| is_mine(assignee, &owners))
+            }
+        };
         let Some(id) = actions_wire::id(item).filter(|id| {
             let mine = match before.get(id) {
-                Some(filed) => filed.assignee.as_deref() == assignee || is_mine(assignee, &owners),
-                None => (recent || is_ahead(m, item)) && is_mine(assignee, &owners),
+                Some(filed) => {
+                    (matches!(attendee, notes::Attendee::Absent)
+                        && filed.assignee.as_deref() == assignee)
+                        || mine_now
+                }
+                None => (recent || is_ahead(m, item)) && mine_now,
             };
             !text.is_empty() && mine
         }) else {

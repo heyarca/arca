@@ -55,9 +55,9 @@ async fn go(f: &Fixture, ids: &[&str], ask: &Ask, cap: usize) {
         f.home.clone(),
         f.memory.clone(),
         sources(ids),
+        Vec::new(),
         ask,
-        Duration::ZERO,
-        cap,
+        (Duration::ZERO, cap),
     )
     .await;
     f.imp.running.store(false, Ordering::SeqCst);

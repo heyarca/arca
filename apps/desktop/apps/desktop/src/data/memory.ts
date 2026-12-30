@@ -111,10 +111,19 @@ export type MemoryDay = {
   decisions: MemoryDecision[];
 };
 
+export type PersonIdentity = {
+  suggestion: { id: string; name: string } | null;
+  aliases: string[];
+  undo: number | null;
+};
+export type PersonReview = { action: "join" | "dismiss"; other: string } | { action: "undo"; seq: number };
+
 export interface MemoryData {
   memorySequence?(): Promise<number>;
   memoryIndex(): Promise<MemoryIndex>;
   memoryEntity(id: string): Promise<MemoryPage>;
+  personIdentity?(id: string): Promise<PersonIdentity>;
+  reviewPerson?(id: string, review: PersonReview): Promise<{ id: string }>;
   memorySearch(query: string): Promise<{ claims: MemoryClaim[] }>;
   /** Writings are the person's own words; highlights are quotes saved from an assistant reply. */
   memoryWritings?(): Promise<{ writings: MemoryClaim[]; highlights?: MemoryClaim[] }>;
