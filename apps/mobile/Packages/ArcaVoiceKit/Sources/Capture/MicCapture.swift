@@ -2,6 +2,7 @@ import Accelerate
 import Foundation
 import AVFoundation
 import ArcaVoiceCore
+import Synchronization
 #if os(iOS)
 import UIKit
 import CallKit
@@ -12,53 +13,43 @@ import CallKit
 /// Self-healing by design. A tap installed once and never touched again is not a
 /// recording: a phone call, Siri, a headset unplug, a Bluetooth handoff, or a
 /// media-services reset each tear the engine's graph out from under it, and the
-/// callback simply stops firing while the UI keeps counting. This class watches
-/// for every one of those events, rebuilds the session/graph/tap into the *same*
-/// output file, and reports what it could not fix through `onHealth` so the
-/// recording surface can stop pretending.
+/// callback simply stops firing while the UI keeps counting. `MicRecovery`
+/// decides when to start again; this class tells it what happens, starts a new
+/// engine into the *same* output file when asked, and reports through `onHealth`
+/// so the recording surface can stop pretending.
 final class MicCapture: @unchecked Sendable {
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
+    /// The engine before this one. It may still be posting a notice on its own
+    /// queue, and letting go of it there can deadlock (`AVAudioEngine.h`).
+    private var previousEngine: AVAudioEngine?
     private var writer: ChannelWriter?
+    /// What the microphone delivered, even if the disk then refused it.
+    private let buffersArrived = Atomic<Int>(0)
+    /// Tells the news from the engine that runs now from what a replaced one
+    /// still had to say.
+    private var startID = 0
     #if os(macOS)
     private var previousDefaultInput: AudioDeviceID?
     #endif
 
     /// Every engine/tap mutation runs here — interruption notifications arrive
-    /// on whatever thread posted them, and two overlapping rebuilds would race.
+    /// on whatever thread posted them, and two overlapping starts would race.
     private let queue = DispatchQueue(label: "com.thezone.arca.miccapture")
     private var observers: [NSObjectProtocol] = []
     private var onBuffer: ((CapturedBuffer) -> Void)?
     private var onHealth: ((CaptureHealth) -> Void)?
-    /// True between `start()` and `stop()` — recovery only runs inside that window.
-    private var isRunning = false
-    private var recoveryAttempts = 0
     private var lastReported: CaptureHealth?
-    /// Collapses bursts of notifications (an unplug posts route-change *and*
-    /// configuration-change) into one rebuild.
-    private var recoveryGeneration = 0
-
-    /// Dead-input watchdog. A real microphone never delivers exact zeros — even
-    /// a muted room has a noise floor — so a run of digitally silent buffers
-    /// means the device behind the engine isn't a microphone at all: a virtual
-    /// loopback (BlackHole, Zoom/Teams audio device) nobody is feeding, or an
-    /// aggregate with no live input. A 66-minute call once recorded 3,993 s of
-    /// zeros this way and nobody knew until the transcript came back empty.
-    private var silentSeconds: Double = 0
-    private var silenceEscalated = false
-    private var silenceNotified = false
-    /// Disk-write watchdog, render-thread state like the silence counters.
-    private var diskFailureNotified = false
+    #if os(macOS)
     private var pinnedToBuiltIn = false
-    private static let digitalSilenceThreshold: Float = 1e-6
-    private static let silenceGrace: Double = 6
+    #endif
 
-    /// ~4.5 minutes of retrying in place before declaring this capture dead —
-    /// `ContinuousCapture` then closes the file and opens a fresh capture into
-    /// the same recording, so this ends a part, never the recording. The budget
-    /// resets on every fresh event, so a 20-minute phone call still resumes:
-    /// its `.ended` interruption arms a brand-new budget.
-    private static let maxRecoveryAttempts = 20
-    private static let maxRetryDelay: TimeInterval = 15
+    /// Only used on `queue`.
+    private lazy var recovery = MicRecovery(
+        after: { [queue] delay, work in queue.asyncAfter(deadline: .now() + delay, execute: work) },
+        engineRunning: { [weak self] in self?.engine.isRunning == true },
+        buffersArrived: { [weak self] in self?.buffersArrived.load(ordering: .relaxed) ?? 0 },
+        startEngine: { [weak self] in try self?.startNewEngine() },
+        report: { [weak self] in self?.report($0) })
 
     static func requestPermission() async -> Bool {
         await AVAudioApplication.requestRecordPermission()
@@ -128,136 +119,134 @@ final class MicCapture: @unchecked Sendable {
             throw CaptureError.formatUnavailable
         }
 
-        // Created once and reused across every recovery: the file the user is
-        // recording into must survive an interruption, not restart. The writer
-        // resamples whatever format the hardware comes back with into the file's
-        // own format, so a route change mid-recording is not fatal.
-        let writer = try ChannelWriter(channel: .microphone, directory: directory, sourceFormat: format)
-        self.writer = writer
-
         do {
-            try startEngine()
+            // Created once and reused by every later engine: the file the user is
+            // recording into must survive an interruption, not restart. The writer
+            // resamples whatever format the hardware comes back with into the file's
+            // own format, so a route change mid-recording is not fatal.
+            writer = try ChannelWriter(channel: .microphone, directory: directory, sourceFormat: format)
+            // On the queue like every later start, so the first sound can't be
+            // reported before anything waits for it.
+            try queue.sync {
+                try startEngine()
+                recovery.begin()
+            }
         } catch {
             CaptureTrace.log("mic: engine start failed — \(error)")
             restoreDefaultInputIfNeeded()
             releaseSessionClaim()
             throw error
         }
-        isRunning = true
-        report(.capturing)
         registerObservers()
-        CaptureTrace.log("mic: engine started — capturing")
+        CaptureTrace.log("mic: engine started, waiting for sound")
     }
 
     // MARK: - Engine lifecycle
 
     /// Installs the tap against the input's *current* format and starts the
-    /// engine. Safe to call repeatedly — an existing tap is removed first.
+    /// engine. Must only run on `queue`.
     private func startEngine() throws {
         guard let writer else { throw CaptureError.formatUnavailable }
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0 else { throw CaptureError.formatUnavailable }
-        input.removeTap(onBus: 0)
+        startID += 1
+        let start = startID
+        let watch = SoundWatch()
         let handler = onBuffer
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
-            if let captured = writer.write(buffer) {
-                handler?(captured)
+            // A buffer nothing can be made of is as good as none.
+            guard let self, let captured = writer.write(buffer) else { return }
+            buffersArrived.add(1, ordering: .relaxed)
+            handler?(captured)
+            if let news = watch.hear(peak: Self.peak(of: buffer),
+                                     seconds: Double(buffer.frameLength) / buffer.format.sampleRate,
+                                     saved: writer.writeError == nil) {
+                queue.async { self.pass(on: news, from: start) }
             }
-            self?.observeDisk(writer)
-            self?.observeLevel(buffer)
         }
         engine.prepare()
         try engine.start()
     }
 
-    // MARK: - Disk watchdog
-
-    /// Runs on the render thread. A full disk makes every write fail while the
-    /// microphone keeps delivering, so without this the timer would keep
-    /// counting over audio that is going nowhere.
-    private func observeDisk(_ writer: ChannelWriter) {
-        let failing = writer.writeError != nil
-        guard failing != diskFailureNotified else { return }
-        diskFailureNotified = failing
-        if failing {
-            CaptureTrace.log("mic: audio write failing — \(writer.writeError.map { "\($0)" } ?? "?")")
-            queue.async { [self] in
-                report(.interrupted(reason: L(
-                    "저장 공간이 부족해서 녹음이 저장되지 않고 있어요. 공간을 비우면 이어서 저장해요.",
-                    "Storage is full, so audio isn't being saved. Free up space to keep recording.")))
-            }
-        } else {
-            CaptureTrace.log("mic: audio writes recovered")
-            queue.async { [self] in report(.capturing) }
-        }
+    /// Always a new engine: one that stopped, or that runs without delivering,
+    /// has nothing worth keeping, and its input can still be set to a format the
+    /// hardware no longer has. Must only run on `queue`.
+    private func startNewEngine() throws {
+        #if os(iOS)
+        try activateSession()
+        #endif
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        previousEngine = engine
+        engine = AVAudioEngine()
+        #if os(macOS)
+        if pinnedToBuiltIn { pinToBuiltIn() }
+        #endif
+        try startEngine()
     }
 
-    // MARK: - Dead-input watchdog
+    // MARK: - What arrives
 
-    /// Runs on the render thread: one peak scan per buffer, nothing else.
-    private func observeLevel(_ buffer: AVAudioPCMBuffer) {
-        guard !silenceEscalated, let channels = buffer.floatChannelData else { return }
-        let frames = vDSP_Length(buffer.frameLength)
-        guard frames > 0 else { return }
+    /// Runs on the audio thread: one scan per buffer.
+    private static func peak(of buffer: AVAudioPCMBuffer) -> Float {
+        // What can't be read isn't called silence.
+        guard let channels = buffer.floatChannelData, buffer.frameLength > 0 else { return 1 }
         var peak: Float = 0
         for channel in 0..<Int(buffer.format.channelCount) {
             var channelPeak: Float = 0
-            vDSP_maxmgv(channels[channel], 1, &channelPeak, frames)
+            vDSP_maxmgv(channels[channel], 1, &channelPeak, vDSP_Length(buffer.frameLength))
             peak = max(peak, channelPeak)
         }
-        if peak > Self.digitalSilenceThreshold {
-            silentSeconds = 0
-            if silenceNotified {
-                silenceNotified = false
-                queue.async { [self] in report(.capturing) }
-            }
-            return
-        }
-        silentSeconds += Double(buffer.frameLength) / buffer.format.sampleRate
-        guard silentSeconds >= Self.silenceGrace else { return }
-        silenceEscalated = true
-        queue.async { [self] in handleDeadInput() }
+        return peak
     }
 
-    /// Must only run on `queue`. First strike: switch to the built-in mic and
-    /// rebuild into the same file. Second strike (already built-in, still
-    /// zeros): tell the user, once, and keep recording — it might be a hardware
-    /// mute that they can lift.
+    /// Must only run on `queue`.
+    private func pass(on news: SoundWatch.News, from start: Int) {
+        guard start == startID, recovery.active else { return }
+        CaptureTrace.log("mic: \(news)")
+        switch news {
+        case .sound:
+            recovery.soundArrived(.capturing)
+        case .notSaved:
+            recovery.soundArrived(.interrupted(reason: L(
+                "저장 공간이 부족해서 녹음이 저장되지 않고 있어요. 공간을 비우면 이어서 저장해요.",
+                "Storage is full, so audio isn't being saved. Free up space to keep recording.")))
+        case .zeros:
+            handleDeadInput()
+        }
+    }
+
+    /// First strike: switch to the built-in mic, into the same file. Second
+    /// strike (already built-in, still zeros): tell the user and keep recording
+    /// — it might be a hardware mute that they can lift.
     private func handleDeadInput() {
-        guard isRunning else { return }
         #if os(macOS)
-        if MicInputPolicy.onSilence(silentSeconds: Self.silenceGrace, grace: Self.silenceGrace,
+        if MicInputPolicy.onSilence(silentSeconds: SoundWatch.silenceGrace, grace: SoundWatch.silenceGrace,
                                     alreadyBuiltIn: pinnedToBuiltIn,
                                     builtInAvailable: Self.builtInInputDevice() != nil) == .switchToBuiltIn {
             let previousName = Self.currentDefaultInput().map(Self.deviceName) ?? "?"
-            CaptureTrace.log("mic: \(Int(Self.silenceGrace))s of digital silence from '\(previousName)' — switching to built-in")
-            report(.interrupted(
-                reason: "'\(previousName)'에서 소리가 안 들어와서 내장 마이크로 바꿨어요"))
-            engine.inputNode.removeTap(onBus: 0)
-            if engine.isRunning { engine.stop() }
-            pinToBuiltIn()
-            silentSeconds = 0
-            silenceEscalated = false
-            recovery(resetEngine: true)
+            CaptureTrace.log("mic: digital silence from '\(previousName)' — switching to built-in")
+            report(.interrupted(reason: L(
+                "'\(previousName)'에서 소리가 안 들어와서 내장 마이크로 바꿨어요",
+                "No sound came from '\(previousName)', so I switched to the built-in microphone")))
+            pinnedToBuiltIn = true
+            recovery.startNow()
             return
         }
         #endif
-        guard !silenceNotified else { return }
-        silenceNotified = true
-        silentSeconds = 0
-        silenceEscalated = false
-        CaptureTrace.log("mic: still digital silence on the active input — notifying")
-        report(Self.deadInputHealth)
+        recovery.soundArrived(Self.deadInputHealth)
     }
 
-    fileprivate static var deadInputHealth: CaptureHealth {
+    static var deadInputHealth: CaptureHealth {
         #if os(iOS)
         .interrupted(reason: L(
             "마이크에서 소리가 들어오지 않아요. 이어폰이나 블루투스 기기가 연결되어 있으면 연결을 끊고, 내장 마이크를 사용해 보세요.",
             "No sound is coming from the microphone. If earphones or a Bluetooth device is connected, disconnect it to try the built-in microphone."))
         #else
-        .interrupted(reason: "마이크에서 소리가 들어오지 않아요. 시스템 설정 › 사운드 › 입력을 확인해주세요.")
+        .interrupted(reason: L(
+            "마이크에서 소리가 들어오지 않아요. 시스템 설정 › 사운드 › 입력을 확인해주세요.",
+            "No sound is coming from the microphone. Check System Settings › Sound › Input."))
         #endif
     }
 
@@ -368,7 +357,7 @@ final class MicCapture: @unchecked Sendable {
         #endif
     }
 
-    // MARK: - Interruption / route-change recovery
+    // MARK: - What happens to the microphone
 
     private func registerObservers() {
         let center = NotificationCenter.default
@@ -378,10 +367,11 @@ final class MicCapture: @unchecked Sendable {
         ) { [weak self] note in
             guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            let cause = note.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt ?? 0
             let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
                 .contains(.shouldResume)
-            self?.handleInterruption(began: type == .began, shouldResume: shouldResume)
+            self?.handleInterruption(began: type == .began, cause: cause, shouldResume: shouldResume)
         })
         observers.append(center.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil
@@ -393,59 +383,55 @@ final class MicCapture: @unchecked Sendable {
         observers.append(center.addObserver(
             forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil
         ) { [weak self] _ in
-            self?.resumeIfStalled()
+            self?.tellRecovery { $0.appBecameActive() }
         })
         observers.append(center.addObserver(
             forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil
         ) { [weak self] _ in
             // Everything — session, engine, graph — is invalid after this.
-            self?.scheduleRecovery(
-                reason: "오디오가 다시 시작돼서 녹음을 다시 연결하고 있어요",
-                resetEngine: true)
+            self?.tellRecovery {
+                $0.engineLost(reason: L("오디오가 다시 시작돼서 녹음을 다시 연결하고 있어요.",
+                                        "The phone's audio restarted. Reconnecting the recording."))
+            }
         })
         #endif
         observers.append(center.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
-        ) { [weak self] _ in
-            // The engine drops its render graph when the hardware format changes;
-            // the tap installed against the old format never fires again.
-            self?.scheduleRecovery(
-                reason: "오디오 장치가 바뀌어서 녹음을 다시 연결하고 있어요",
-                resetEngine: true)
+            forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil
+        ) { [weak self] note in
+            // The engine stops itself when the hardware format changes; the tap
+            // installed against the old format never fires again.
+            guard let changed = note.object.map({ ObjectIdentifier($0 as AnyObject) }) else { return }
+            self?.handleConfigurationChange(of: changed)
         })
     }
 
-    #if os(iOS)
-    private func handleInterruption(began: Bool, shouldResume: Bool) {
+    private func tellRecovery(_ news: @escaping @Sendable (MicRecovery) -> Void) {
+        queue.async { [self] in news(recovery) }
+    }
+
+    /// Playback and voice chat have engines of their own, which post the same notice.
+    private func handleConfigurationChange(of changed: ObjectIdentifier) {
         queue.async { [self] in
-            guard isRunning else { return }
+            guard changed == ObjectIdentifier(engine) else { return }
+            recovery.engineLost(reason: L("오디오 장치가 바뀌어서 녹음을 다시 연결하고 있어요.",
+                                          "The audio device changed. Reconnecting the recording."))
+        }
+    }
+
+    #if os(iOS)
+    private func handleInterruption(began: Bool, cause: UInt, shouldResume: Bool) {
+        queue.async { [self] in
+            guard recovery.active else { return }
             if began {
-                CaptureTrace.log("mic: interruption began")
+                CaptureTrace.log("mic: interruption began (reason \(cause))")
                 engine.pause()
-                report(.interrupted(
-                    reason: "통화나 Siri가 마이크를 쓰고 있어요. 끝나면 이어서 녹음해요."))
+                recovery.interruptionBegan()
             } else {
                 // `.shouldResume` is advisory for playback; a recording always
                 // tries, because the cost of not trying is losing the meeting.
                 CaptureTrace.log("mic: interruption ended (shouldResume=\(shouldResume))")
-                recoveryAttempts = 0
-                recovery(resetEngine: false)
+                recovery.interruptionEnded()
             }
-        }
-    }
-
-    /// Coming back to the app is the one moment iOS always lets a recording
-    /// reclaim the microphone. A call that ended while ARCA was suspended may
-    /// never have delivered its "interruption ended", and a retry budget spent
-    /// in the background may have run dry — either way the user is looking at a
-    /// recording that should be running, so try again with a fresh budget.
-    private func resumeIfStalled() {
-        queue.async { [self] in
-            guard isRunning, !engine.isRunning else { return }
-            CaptureTrace.log("mic: app became active with the engine down — recovering")
-            recoveryGeneration += 1
-            recoveryAttempts = 0
-            recovery(resetEngine: false)
         }
     }
 
@@ -453,71 +439,15 @@ final class MicCapture: @unchecked Sendable {
         switch reason {
         case .oldDeviceUnavailable, .newDeviceAvailable, .override,
              .categoryChange, .routeConfigurationChange:
-            scheduleRecovery(
-                reason: "오디오 출력이 바뀌어서 녹음을 다시 연결하고 있어요",
-                resetEngine: false)
+            tellRecovery {
+                let inputs = AVAudioSession.sharedInstance().currentRoute.inputs.map(\.portType.rawValue)
+                $0.routeChanged("reason \(reason.rawValue), input \(inputs.joined(separator: "+"))")
+            }
         default:
             break
         }
     }
     #endif
-
-    /// Debounced entry point: several notifications describing one physical
-    /// event collapse into a single rebuild.
-    private func scheduleRecovery(reason: String, resetEngine: Bool) {
-        queue.async { [self] in
-            guard isRunning else { return }
-            recoveryGeneration += 1
-            let generation = recoveryGeneration
-            recoveryAttempts = 0
-            report(.interrupted(reason: reason))
-            queue.asyncAfter(deadline: .now() + 0.3) { [self] in
-                guard generation == recoveryGeneration else { return }
-                recovery(resetEngine: resetEngine)
-            }
-        }
-    }
-
-    /// Rebuilds session → engine → tap. Must only run on `queue`.
-    private func recovery(resetEngine: Bool) {
-        guard isRunning else { return }
-        #if os(iOS)
-        do {
-            try activateSession()
-        } catch {
-            retryRecovery(resetEngine: resetEngine, error: error)
-            return
-        }
-        #endif
-        engine.inputNode.removeTap(onBus: 0)
-        if engine.isRunning { engine.stop() }
-        if resetEngine { engine.reset() }
-        silentSeconds = 0
-        silenceEscalated = false
-        do {
-            try startEngine()
-            recoveryAttempts = 0
-            report(.capturing)
-            CaptureTrace.log("mic: capture recovered, still writing to the same file")
-        } catch {
-            retryRecovery(resetEngine: resetEngine, error: error)
-        }
-    }
-
-    private func retryRecovery(resetEngine: Bool, error: Error) {
-        recoveryAttempts += 1
-        guard recoveryAttempts <= Self.maxRecoveryAttempts else {
-            CaptureTrace.log("mic: recovery gave up after \(recoveryAttempts) tries — \(error)")
-            report(.stopped(
-                reason: "마이크를 다시 열지 못했어요 (\(error.localizedDescription))"))
-            return
-        }
-        let delay = min(Self.maxRetryDelay, pow(2, Double(recoveryAttempts - 1)) * 0.5)
-        CaptureTrace.log("mic: recovery attempt \(recoveryAttempts) failed (\(error)), retrying in \(delay)s")
-        queue.asyncAfter(deadline: .now() + delay) { [self] in
-            recovery(resetEngine: resetEngine)
-        }
-    }
 
     private func report(_ health: CaptureHealth) {
         guard lastReported != health else { return }
@@ -616,18 +546,17 @@ final class MicCapture: @unchecked Sendable {
     #endif
 
     func stop() -> (url: URL, duration: TimeInterval)? {
-        // Close the recovery window first: a route change firing during teardown
-        // must not resurrect the engine after the file has been handed off.
-        queue.sync {
-            isRunning = false
-            recoveryGeneration += 1
-        }
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
         observers = []
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        // On the queue, so a start that is under way ends first and none
+        // follows: nothing may write once the file has been handed off.
+        queue.sync {
+            recovery.stop()
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+        }
         restoreDefaultInputIfNeeded()
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)

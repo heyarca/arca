@@ -32,12 +32,14 @@ final class ChannelWriter: @unchecked Sendable {
     private let processingFormat: AVAudioFormat
     private let converter = BufferConverter()
     private var framesWritten: AVAudioFramePosition = 0
-    /// Set once a write fails (disk full, file yanked). Surfaced so the
-    /// recording UI can stop claiming to record over nothing.
-    private(set) var writeError: Error?
+    private var lastError: Error?
     /// `write` runs on the audio thread and `close` on whoever stops the
     /// recording; a buffer landing mid-close must not touch a closed file.
     private let lock = NSLock()
+
+    /// Set once a write fails (disk full, file yanked). Surfaced so the
+    /// recording UI can stop claiming to record over nothing.
+    var writeError: Error? { lock.withLock { lastError } }
 
     init(channel: CaptureChannel, directory: URL, sourceFormat: AVAudioFormat) throws {
         self.channel = channel
@@ -72,9 +74,9 @@ final class ChannelWriter: @unchecked Sendable {
         do {
             try file.write(from: converted)
             framesWritten += AVAudioFramePosition(converted.frameLength)
-            writeError = nil
+            lastError = nil
         } catch {
-            writeError = error
+            lastError = error
         }
         // Still handed to the live transcriber: the words on screen are worth
         // keeping even while the disk refuses the audio.

@@ -113,6 +113,15 @@ public final class BackgroundUploader: NSObject, @unchecked Sendable {
         }
     }
 
+    /// Takes back what an earlier launch handed to iOS for a recording that is
+    /// being deleted. Its answers would be kept for nobody.
+    public func cancelUploads(recording: String) {
+        session.getAllTasks { tasks in
+            for task in tasks where UploadResultCache.Key(taskDescription: task.taskDescription)?
+                .belongs(to: recording) == true { task.cancel() }
+        }
+    }
+
     /// Stored by the app delegate; called once the session says it has delivered
     /// everything it finished while the app was suspended or terminated.
     public func setLaunchCompletionHandler(_ handler: @escaping @Sendable () -> Void) {

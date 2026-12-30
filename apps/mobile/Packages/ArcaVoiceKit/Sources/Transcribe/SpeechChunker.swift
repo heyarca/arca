@@ -229,6 +229,7 @@ enum SpeechChunker {
             currentSamples = 0
             current = nil
             currentURL = nil
+            TranscriptionProgress.alive()
         }
 
         mutating func finish() throws -> [Chunk] {

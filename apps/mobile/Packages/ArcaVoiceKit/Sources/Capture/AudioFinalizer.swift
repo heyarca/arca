@@ -75,6 +75,26 @@ public enum AudioFinalizer {
         return Double(file.length) / file.processingFormat.sampleRate
     }
 
+    /// Whether `url` opens and holds no samples: a capture that started and
+    /// never heard anything. Its size says nothing — an empty CAF is 4 KB, the
+    /// m4a made from it 12 KB. False for a file that won't open; that one is
+    /// damaged, not empty.
+    public static func isEmpty(_ url: URL) -> Bool {
+        (try? AVAudioFile(forReading: url))?.length == 0
+    }
+
+    /// The size in bytes of the largest packet in a file, which its index
+    /// knows. Nil when it can't be opened.
+    public static func largestPacket(of url: URL) -> Int? {
+        var file: AudioFileID?
+        guard AudioFileOpenURL(url as CFURL, .readPermission, 0, &file) == noErr, let file else { return nil }
+        defer { AudioFileClose(file) }
+        var largest: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioFileGetProperty(file, kAudioFilePropertyMaximumPacketSize, &size, &largest) == noErr else { return nil }
+        return Int(largest)
+    }
+
     /// Encodes `caf` to an m4a next to it and returns the m4a's URL. Throws —
     /// leaving any existing m4a and the CAF untouched — if the result can't be
     /// verified.
@@ -101,10 +121,14 @@ public enum AudioFinalizer {
                                                 frameCapacity: chunkFrames) else {
                 throw FinalizeError.unreadableSource("no buffer")
             }
+            var buffers = 0
             while source.framePosition < source.length {
                 try source.read(into: buffer, frameCount: chunkFrames)
                 guard buffer.frameLength > 0 else { break }
                 try output.write(from: try converter.convert(buffer, to: output.processingFormat))
+                buffers += 1
+                // Every few minutes of audio: hours of it take a while on an old phone.
+                if buffers % 256 == 0 { TranscriptionProgress.alive() }
             }
             output.close()
         } catch {

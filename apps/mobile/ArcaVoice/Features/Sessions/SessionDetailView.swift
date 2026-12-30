@@ -192,6 +192,7 @@ struct SessionDetailView: View {
         let directory = root.appendingPathComponent(deletion.uid, isDirectory: true)
         guard directory.deletingLastPathComponent().path == root.path,
               directory.resolvingSymlinksInPath().path == directory.path else { return }
+        FinalPassRunner.cancel(deleting: deletion.uid)
         let files = FileManager.default
         do {
             let attributes = try files.attributesOfItem(atPath: directory.path)
@@ -378,6 +379,11 @@ struct SessionDetailView: View {
                     }
                     .disabled(isResummarizing || session.segments.isEmpty)
                     resplitButton
+                    if FinalPassRunner.canTranscribeAgain(session) {
+                        Button { transcribeAgain() } label: {
+                            Label(L("정확하게 다시 받아쓰기", "Transcribe again"), systemImage: "arrow.trianglehead.2.clockwise")
+                        }
+                    }
                     Button { copyTranscript() } label: {
                         Label(L("받아쓰기 복사하기", "Copy transcript"), systemImage: "doc.on.doc")
                     }
@@ -905,10 +911,16 @@ struct SessionDetailView: View {
             defer { isResummarizing = false }
             do {
                 _ = try await SessionResummarizer.resummarize(session, using: summarizer)
+                FinalPassRunner.rememberNotes(of: session)
             } catch {
                 resummarizeError = error.localizedDescription
             }
         }
+    }
+
+    private func transcribeAgain() {
+        FinalPassRunner.retry(record: session, ownerName: AppServices.shared.ownerName,
+                              languageHints: TranscriptionPrefs.languageHints, userInitiated: true)
     }
 
     private func copyTranscript() {

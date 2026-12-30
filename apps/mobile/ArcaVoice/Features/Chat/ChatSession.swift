@@ -787,6 +787,8 @@ enum CloudModelSetup {
         guard await ArcaCloud.enrollIfNeeded(refreshProviderGrant: refreshProviderGrant),
               AccountStore.currentAccountId() == accountID, ArcaVoiceApp.activeAccountId == accountID else { return false }
         AccountDefaults.set(true, for: key)
+        // New access can come with minutes. A key of the user's own needs none.
+        CloudMonthlyLimit().lift()
         PassRetryScheduler.shared.keysChanged()
         return true
     }

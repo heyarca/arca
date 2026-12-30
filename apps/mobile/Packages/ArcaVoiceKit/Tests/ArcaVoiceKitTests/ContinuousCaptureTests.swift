@@ -138,11 +138,13 @@ import ArcaVoiceCore
         engine.session(0).healthOut.yield(.stopped(reason: "dead"))
         await waitUntil { engine.sessionCount == 2 }
         try await Task.sleep(for: .milliseconds(50))
+        // A part that opened may still bring no sound. Saying that it does is
+        // up to the part.
+        engine.session(1).healthOut.yield(.capturing)
+        try await Task.sleep(for: .milliseconds(50))
         _ = try await capture.stop()
         let events = await seen.value
-        #expect(!events.contains { if case .stopped = $0 { true } else { false } })
-        #expect(events.contains(.interrupted(reason: ContinuousCapture.restartReason)))
-        #expect(events.last == .capturing)
+        #expect(events == [.interrupted(reason: ContinuousCapture.restartReason), .capturing])
     }
 
     @Test func keepsRetryingFarPastTheOldBudget() async throws {

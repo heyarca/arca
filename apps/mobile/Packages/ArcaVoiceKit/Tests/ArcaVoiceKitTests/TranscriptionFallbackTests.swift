@@ -106,6 +106,27 @@ private func makeAudioFile() throws -> URL {
         #expect(fallbackCalls.count == 0)
     }
 
+    /// What the fallback wrote for a primary that failed is for the meantime.
+    /// It was taken for the accurate transcript, and nobody asked again.
+    @Test(arguments: [
+        (Result<Transcript, StubError>.failure(.cloudOutage), Result<Transcript, StubError>.success(transcript(["on-device"])), 1),
+        // It listened and heard nothing, which is an answer.
+        (.success(transcript([])), .success(transcript(["on-device"])), 0),
+        (.success(transcript(["cloud text"])), .success(transcript(["on-device"])), 0),
+        (.failure(.cloudOutage), .failure(.onDeviceUnavailable), 0),
+    ])
+    fileprivate func saysWhenItStoodInForAFailure(_ cloud: Result<Transcript, StubError>,
+                                                  _ device: Result<Transcript, StubError>, _ expected: Int) async throws {
+        let takeovers = Counter()
+        let chain = FallbackTranscriber(
+            primary: StubTranscriber(result: cloud, calls: Counter()),
+            fallback: StubTranscriber(result: device, calls: Counter()),
+            onTakeover: { takeovers.increment() })
+        _ = try? await chain.transcribe(fileURL: URL(fileURLWithPath: "/dev/null"),
+                                        channel: .microphone, hints: TranscriptHints())
+        #expect(takeovers.count == expected)
+    }
+
     @Test func treatsAnEmptyCloudResultAsAFailure() async throws {
         // Whisper returning zero segments on real speech was the single most
         // common way a session ended up with no transcript at all.
