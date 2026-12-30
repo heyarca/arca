@@ -195,10 +195,16 @@ impl Service {
 }
 pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     use std::io::Read;
-    let [dir, binary, owner] = args.as_slice() else {
-        return Err(Error::Config(
-            "desktop chat requires profile, bundled executable and owner".into(),
-        ));
+    // The last argument is where the shell keeps this account's folder. It differs from the
+    // profile only when an earlier beta moved the folder and left a link behind.
+    let (dir, binary, owner, account) = match args.as_slice() {
+        [dir, binary, owner] => (dir, binary, owner, dir),
+        [dir, binary, owner, account] => (dir, binary, owner, account),
+        _ => {
+            return Err(Error::Config(
+                "desktop chat requires profile, bundled executable and owner".into(),
+            ));
+        }
     };
     let state = PathBuf::from(dir);
     let mut key = String::new();
@@ -243,7 +249,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     let _notes = notes::spawn(app.clone());
     let routes = chat_router(app.clone());
     #[cfg(target_os = "macos")]
-    let routes = routes.merge(meetings::router(app.clone())?);
+    let routes = routes.merge(meetings::account_router(app.clone(), account.as_ref())?);
     let relay_chat = routes.clone().layer(axum::middleware::from_fn_with_state(
         app.clone(),
         idle::relay_request,

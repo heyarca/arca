@@ -375,14 +375,14 @@ impl Share {
     }
     /// A signed-in account sends through Arca's server; the signed-out Mac user, through the
     /// Composio links the Swift app keeps in ~/.arca/connections.json.
-    pub(super) fn for_owner(owner: &str, state: &FsPath) -> Self {
+    pub(super) fn for_owner(owner: &str, account: &FsPath) -> Self {
         if owner == "local" {
             return Self::composio();
         }
         Self::new(Arc::new(Cloud::new(
             ARCA_CLOUD,
             owner,
-            state
+            account
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or_default(),

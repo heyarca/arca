@@ -29,11 +29,14 @@ export async function startBundledChat(resources: string, profile: string, owner
   const scope = createHash("sha256").update(owner ? JSON.stringify([owner.organizationId, owner.userId]) : "local").digest("hex");
   // Resolve the OS-provided app data anchor, not the account-specific children.
   await mkdir(profile, { recursive: true, mode: 0o700 });
-  const state = await accountState(join(await realpath(profile), "chat", scope));
+  const account = join(await realpath(profile), "chat", scope);
+  const state = await accountState(account);
   await mkdir(state, { recursive: true, mode: 0o700 });
   const bearer = randomBytes(32).toString("hex");
   const child = spawn(join(resources, "harnessd", "arca-harnessd"), [
     "--desktop-chat", state, join(resources, "engine", "t3"), owner?.userId ?? "local",
+    // Its name is the account's Gmail profile and the speech models are next to it, also after a move.
+    account,
   ], {
     env: { ...process.env, PATH: [...searchDirs(process.env), join(codexDirectory(profile), "bin")].join(delimiter) },
     stdio: ["pipe", "pipe", "pipe"],
