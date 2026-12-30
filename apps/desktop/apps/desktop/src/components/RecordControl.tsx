@@ -28,7 +28,10 @@ export function RecordingHints({ recording, className, micOnly = "recordErrorSys
   return <>
     {recording.microphoneSilent && <p className={className} role="status">{t("recordMicrophoneSilent")}</p>}
     {recording.systemAudio === false && <p className={className} role="status">{t(micOnly)}</p>}
-    {download && <p className={className}>{modelProgress(download.downloaded, download.total, lang, t("meetingSpeechDownloading"))}</p>}
+    <p className={download ? className : "visually-hidden"} role={download ? "status" : undefined} aria-live="polite" aria-atomic="true">
+      <span className="visually-hidden">{download ? t("meetingSpeechDownloading") : ""}</span>
+      {download && <span aria-hidden="true">{modelProgress(download.downloaded, download.total, lang, t("meetingSpeechDownloading"))}</span>}
+    </p>
   </>;
 }
 

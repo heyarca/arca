@@ -54,7 +54,8 @@ impl Engine {
                 s,
                 false,
                 language,
-                install_model(&s.model_dir, || Ok(())),
+                BYTES,
+                install_model(&s.model_dir, FOREGROUND_SPEED, || Ok(())),
             )
             .await
             {
@@ -62,7 +63,14 @@ impl Engine {
                 Err(e) => eprintln!("Arca meetings: using Whisper ({})", e.0),
             }
         }
-        prefetch::Prefetch::download(s, false, language, model(&s.model_dir, || Ok(()))).await?;
+        prefetch::Prefetch::download(
+            s,
+            false,
+            language,
+            MODEL_BYTES,
+            model(&s.model_dir, || Ok(())),
+        )
+        .await?;
         Ok(Self::Whisper)
     }
 
@@ -210,17 +218,22 @@ fn complete(folder: &FsPath, files: &[File]) -> bool {
     })
 }
 
+pub(super) const PREFETCH_SPEED: &str = "1";
+pub(super) const FOREGROUND_SPEED: &str = "270000";
+
 pub(super) async fn install_model(
     dir: &FsPath,
+    minimum_speed: &str,
     start: impl FnOnce() -> Result<()>,
 ) -> Result<PathBuf> {
-    install(dir, &FILES, start).await
+    install(dir, &FILES, minimum_speed, start).await
 }
 
 /// The model folder. It gets its name only after every file in it has passed its check.
 async fn install(
     dir: &FsPath,
     files: &[File],
+    minimum_speed: &str,
     start: impl FnOnce() -> Result<()>,
 ) -> Result<PathBuf> {
     let folder = dir.join(FOLDER);
@@ -228,7 +241,7 @@ async fn install(
         return Ok(folder);
     }
     start()?;
-    let _lock = lock(dir).await?;
+    let lock = lock(dir).await?;
     if complete(&folder, files) {
         return Ok(folder);
     }
@@ -240,13 +253,14 @@ async fn install(
     for file in files {
         let path = staging.join(file.name);
         // A stalled connection should release the profile lock so Whisper can take over.
-        let patience = ["--speed-limit", "1", "--speed-time", "60"];
+        let patience = ["--speed-limit", minimum_speed, "--speed-time", "60"];
         fetch_verified(
             &format!("{SOURCE}/{}", file.name),
             &path,
             file.bytes,
             file.sha256,
             &patience,
+            &lock,
         )
         .await?;
     }

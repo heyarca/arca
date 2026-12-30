@@ -54,21 +54,28 @@ async fn model(dir: &FsPath, start: impl FnOnce() -> Result<()>) -> Result<PathB
     }
     #[cfg(not(test))]
     {
-        let _lock = lock;
         let tmp = dir.join("download.part");
-        fetch_verified(URL, &tmp, MODEL_BYTES, HASH, &[]).await?;
+        fetch_verified(URL, &tmp, MODEL_BYTES, HASH, &[], &lock).await?;
         fs::rename(tmp, &path)?;
         Ok(path)
     }
 }
 
 #[cfg(not(test))]
-async fn fetch(url: &str, path: &FsPath, bytes: u64, limits: &[&str], resume: bool) -> Result<()> {
+async fn fetch(
+    url: &str,
+    path: &FsPath,
+    bytes: u64,
+    limits: &[&str],
+    resume: bool,
+    lock: &fs::File,
+) -> Result<()> {
     let mut command = Command::new("/usr/bin/curl");
     if resume {
         command.args(["--continue-at", "-"]);
     }
-    let output = command
+    let lock = lock.try_clone()?;
+    let mut child = command
         .kill_on_drop(true)
         .args([
             "-q",
@@ -90,8 +97,23 @@ async fn fetch(url: &str, path: &FsPath, bytes: u64, limits: &[&str], resume: bo
         .arg("--output")
         .arg(path)
         .arg(url)
-        .status()
-        .await?;
+        .spawn()?;
+    // Keep the file lock until curl has exited, even if the caller cancels the transfer.
+    let (waiting, mut cancelled) = tokio::sync::oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        let _lock = lock;
+        tokio::select! {
+            result = child.wait() => result,
+            _ = &mut cancelled => {
+                child.kill().await?;
+                Err(std::io::Error::from(std::io::ErrorKind::Interrupted))
+            }
+        }
+    });
+    let output = task
+        .await
+        .map_err(|_| Failure("speech model download failed"))??;
+    drop(waiting);
     match output.code() {
         Some(0) => {}
         Some(33 | 36) => return Err(NO_RANGE),
@@ -108,6 +130,7 @@ async fn fetch(
     _bytes: u64,
     _limits: &[&str],
     resume: bool,
+    _lock: &fs::File,
 ) -> Result<()> {
     use std::io::{Seek, SeekFrom};
     let name = url.rsplit('/').next().unwrap();
@@ -135,6 +158,7 @@ async fn fetch_verified(
     bytes: u64,
     hash: &'static str,
     limits: &[&str],
+    lock: &fs::File,
 ) -> Result<()> {
     let mut existing = path.metadata().map_or(0, |m| m.len());
     if existing == bytes && verify(path, bytes, hash).await.is_ok() {
@@ -146,11 +170,11 @@ async fn fetch_verified(
     }
     let dir = path.parent().ok_or(Failure("missing model folder"))?;
     resources::check_space(dir, bytes - existing)?;
-    match fetch(url, path, bytes, limits, existing > 0).await {
+    match fetch(url, path, bytes, limits, existing > 0, lock).await {
         Err(e) if e.0 == NO_RANGE.0 && existing > 0 => {
             resources::check_space(dir, bytes - existing)?;
             fs::remove_file(path)?;
-            fetch(url, path, bytes, limits, false).await?;
+            fetch(url, path, bytes, limits, false, lock).await?;
         }
         outcome => outcome?,
     }
@@ -617,7 +641,10 @@ impl Transcriber<'_> {
                 s,
                 self.recording,
                 requested,
-                nano::install_model(&s.model_dir, || start_download(s, m)),
+                nano::BYTES,
+                nano::install_model(&s.model_dir, nano::FOREGROUND_SPEED, || {
+                    start_download(s, m)
+                }),
             )
             .await;
             finish_download(s, m)?;
@@ -1275,6 +1302,7 @@ async fn take_over(s: &MeetingsApp, m: &mut Meeting, recording: bool) -> Result<
         s,
         recording,
         nano::requested_language(s),
+        MODEL_BYTES,
         model(&s.model_dir, || start_download(s, m)),
     )
     .await;
@@ -1514,7 +1542,14 @@ impl TalkDecoder {
         let weights = match installed_model(s) {
             Some(weights) => weights,
             None if allow_download => {
-                prefetch::Prefetch::download(s, false, None, model(&s.model_dir, || Ok(()))).await?
+                prefetch::Prefetch::download(
+                    s,
+                    false,
+                    None,
+                    MODEL_BYTES,
+                    model(&s.model_dir, || Ok(())),
+                )
+                .await?
             }
             None => return Err(Failure("no local speech model")),
         };
@@ -1610,13 +1645,20 @@ pub(super) async fn prepare_live(s: &MeetingsApp) -> Result<()> {
                 s,
                 true,
                 requested,
-                nano::install_model(&s.model_dir, || Ok(())),
+                nano::BYTES,
+                nano::install_model(&s.model_dir, nano::FOREGROUND_SPEED, || Ok(())),
             )
             .await?;
         }
         Some(MODEL_BYTES) => {
-            prefetch::Prefetch::download(s, true, requested, model(&s.model_dir, || Ok(())))
-                .await?;
+            prefetch::Prefetch::download(
+                s,
+                true,
+                requested,
+                MODEL_BYTES,
+                model(&s.model_dir, || Ok(())),
+            )
+            .await?;
         }
         _ => {}
     }

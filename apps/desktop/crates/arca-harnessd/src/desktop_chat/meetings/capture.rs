@@ -219,20 +219,21 @@ async fn settle(
         _ = &mut gone => Err(nobody_waits()),
     };
     if started.is_ok() {
-        inference::prefetch::Prefetch::warm(&s, true);
         if let Some(active) = s
             .capture
             .lock()
             .await
             .as_mut()
             .filter(|active| active.id == id && !active.ending)
-            && matches!(active.approval, scribe::Approval::Local)
         {
-            active.ahead = Some(inference::ahead::Job::start(s.clone(), capture_path));
+            inference::prefetch::Prefetch::warm(&s, true);
+            if matches!(active.approval, scribe::Approval::Local) {
+                active.ahead = Some(inference::ahead::Job::start(s.clone(), capture_path));
+            }
+            s.live.begin(id);
+            live::spawn(s.clone(), id);
+            tokio::spawn(supervise(s.clone(), id, worker.clone()));
         }
-        s.live.begin(id);
-        live::spawn(s.clone(), id);
-        tokio::spawn(supervise(s.clone(), id, worker.clone()));
         tokio::select! {
             () = worker.joined() => {}
             () = tokio::time::sleep(JOIN_GRACE) => {}
@@ -257,6 +258,7 @@ async fn withdraw(s: &MeetingsApp, id: Uuid, worker: &Worker) {
         && active.id == id
     {
         active.ending = true;
+        s.prefetch.recording_ended();
     }
     worker.discard().await;
     let mut slot = s.capture.lock().await;
@@ -311,6 +313,7 @@ async fn stop(s: &MeetingsApp, choice: Choice) -> Result<Json<Value>> {
     let (id, worker) = (active.id, active.worker.clone());
     let heard = active.phase() != Phase::Starting;
     active.ending = true;
+    s.prefetch.recording_ended();
     drop(slot);
     announce();
     let s = s.clone();
@@ -956,6 +959,33 @@ mod tests {
         assert_eq!(fs::read_dir(sessions(&app).path()).unwrap().count(), 1);
         assert_eq!(run(&app, "stop").await.unwrap().0, json!(id));
         assert!(interruptions(&app).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_microphone_that_settles_after_stop_does_not_request_a_model() {
+        let mic = Fake::default();
+        let (app, _temp) = service(&[(&mic, None)]);
+        let id = Uuid::new_v4();
+        let dir = sessions(&app).create(&id.to_string()).unwrap();
+        let capture_path = dir.path().to_owned();
+        let worker = Worker::start(app.capture_recorder.get().unwrap()(true), dir).unwrap();
+        let mut active = Active::occupying(id);
+        active.worker = worker.clone();
+        *app.capture.lock().await = Some(active);
+        worker.started().await.unwrap();
+        assert_eq!(run(&app, "stop").await.unwrap().0, json!(id));
+        let (_asking, gone) = oneshot::channel();
+        settle(
+            app.clone(),
+            id,
+            worker.clone(),
+            device::Admission::snapshot(&app),
+            capture_path,
+            gone,
+        )
+        .await
+        .unwrap();
+        assert!(!app.prefetch.recording_requested());
     }
 
     #[tokio::test]

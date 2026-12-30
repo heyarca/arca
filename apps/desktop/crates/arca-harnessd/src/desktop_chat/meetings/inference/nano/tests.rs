@@ -418,7 +418,11 @@ async fn a_model_gets_its_name_only_after_every_file_passed() {
         if let Some(weights) = weights {
             fs::write(dir.join("served/weights.bin"), weights).unwrap();
         }
-        assert!(install(dir, &files, || Ok(())).await.is_err());
+        assert!(
+            install(dir, &files, FOREGROUND_SPEED, || Ok(()))
+                .await
+                .is_err()
+        );
         assert!(!folder.exists());
         assert_eq!(
             fs::read(dir.join(STAGING).join("index.json")).unwrap(),
@@ -430,7 +434,12 @@ async fn a_model_gets_its_name_only_after_every_file_passed() {
     fs::create_dir(&folder).unwrap();
     fs::write(folder.join("index.json"), "hello").unwrap();
     fs::write(dir.join(STAGING).join("weights.bin"), "ab").unwrap();
-    assert_eq!(install(dir, &files, || Ok(())).await.unwrap(), folder);
+    assert_eq!(
+        install(dir, &files, FOREGROUND_SPEED, || Ok(()))
+            .await
+            .unwrap(),
+        folder
+    );
     assert_eq!(fs::read(folder.join("weights.bin")).unwrap(), b"abc");
     assert!(complete(&folder, &files) && !dir.join(STAGING).exists());
     assert_eq!(fs::read(dir.join(WHISPER)).unwrap(), b"kept");
@@ -446,8 +455,13 @@ async fn an_installed_model_does_not_wait_for_the_download_of_the_other() {
         .await
         .unwrap();
     assert_eq!(whisper.unwrap(), dir.join(WHISPER));
-    let nano =
-        tokio::time::timeout(soon, install(dir, &FILES, || panic!("Nano is installed"))).await;
+    let nano = tokio::time::timeout(
+        soon,
+        install(dir, &FILES, FOREGROUND_SPEED, || {
+            panic!("Nano is installed")
+        }),
+    )
+    .await;
     assert_eq!(nano.unwrap().unwrap(), dir.join(FOLDER));
 }
 
@@ -610,10 +624,11 @@ async fn paused_models_only_download_for_a_recording_with_no_engine() {
         "speech model checksum mismatch"
     );
     let s = mac.s.clone();
-    let needed = prefetch::Prefetch::download(&s, true, None, async {
+    let needed = prefetch::Prefetch::download(&s, true, None, BYTES, async {
         let status = prefetch::get(State(s.clone()), None).await.unwrap().0;
         assert_eq!(status["paused"], true);
         assert_eq!(status["downloading"], true);
+        assert_eq!(prefetch::progress(&s).unwrap()["total"], BYTES);
         Err(Failure("test transfer ended"))
     })
     .await;
@@ -621,7 +636,7 @@ async fn paused_models_only_download_for_a_recording_with_no_engine() {
     let status = prefetch::get(State(s.clone()), None).await.unwrap().0;
     assert_eq!(status["downloading"], false);
     let mut called = false;
-    let _ = prefetch::Prefetch::download(&s, false, None, async {
+    let _ = prefetch::Prefetch::download(&s, false, None, BYTES, async {
         called = true;
         Err(Failure("test transfer ended"))
     })

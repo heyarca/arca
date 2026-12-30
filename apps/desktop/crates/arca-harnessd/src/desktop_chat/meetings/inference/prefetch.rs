@@ -1,5 +1,5 @@
 use super::*;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 const PAUSE_FILE: &str = "prefetch-paused";
@@ -18,7 +18,9 @@ struct Status {
 #[derive(Default)]
 pub(in super::super) struct Prefetch {
     total: AtomicU64,
-    needed: AtomicUsize,
+    foreground: tokio::sync::Mutex<()>,
+    foreground_total: AtomicU64,
+    foreground_started: tokio::sync::Notify,
     recording_request: std::sync::atomic::AtomicBool,
 }
 
@@ -32,25 +34,39 @@ impl Prefetch {
             .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
+    #[cfg(test)]
+    pub(in super::super) fn recording_requested(&self) -> bool {
+        self.recording_request.load(Ordering::Relaxed)
+    }
+
+    async fn wait_for_foreground(&self) {
+        while self.foreground_total.load(Ordering::Relaxed) == 0 {
+            self.foreground_started.notified().await;
+        }
+    }
+
     pub(super) async fn download(
         s: &MeetingsApp,
         recording: bool,
         requested: Option<&'static str>,
+        total: u64,
         fetch: impl Future<Output = Result<PathBuf>>,
     ) -> Result<PathBuf> {
+        let _foreground = s.prefetch.foreground.lock().await;
         let required = recording && Engine::installed(s, requested).await.is_none();
         if Self::paused(s) && !required {
             return Err(Failure("speech model download is paused"));
         }
-        struct Pending<'a>(&'a AtomicUsize);
+        struct Pending<'a>(&'a AtomicU64);
         impl Drop for Pending<'_> {
             fn drop(&mut self) {
-                self.0.fetch_sub(1, Ordering::Relaxed);
+                self.0.store(0, Ordering::Relaxed);
             }
         }
+        s.prefetch.foreground_total.store(total, Ordering::Relaxed);
+        s.prefetch.foreground_started.notify_one();
+        let _pending = Pending(&s.prefetch.foreground_total);
         if required {
-            s.prefetch.needed.fetch_add(1, Ordering::Relaxed);
-            let _pending = Pending(&s.prefetch.needed);
             return fetch.await;
         }
         tokio::select! {
@@ -68,6 +84,9 @@ impl Prefetch {
             s.prefetch
                 .recording_request
                 .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        if s.prefetch.foreground_total.load(Ordering::Relaxed) != 0 {
+            return;
         }
         let Ok(mut retry) = s.nano_retry.clone().try_lock_owned() else {
             return;
@@ -99,9 +118,13 @@ impl Prefetch {
             if !required() && !resources::permitted(&s, "network").await && !required() {
                 return;
             }
+            let foreground_waiting = || s.prefetch.foreground_total.load(Ordering::Relaxed) != 0;
+            if foreground_waiting() {
+                return;
+            }
             let fetch = async {
                 if nano {
-                    nano::install_model(&s.model_dir, || Ok(())).await
+                    nano::install_model(&s.model_dir, nano::PREFETCH_SPEED, || Ok(())).await
                 } else {
                     model(&s.model_dir, || Ok(())).await
                 }
@@ -113,6 +136,7 @@ impl Prefetch {
             );
             let result = tokio::select! {
                 result = fetch => Some(result),
+                () = s.prefetch.wait_for_foreground() => None,
                 () = async {
                     loop {
                         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -123,9 +147,9 @@ impl Prefetch {
                 } => None,
             };
             total.store(0, std::sync::atomic::Ordering::Relaxed);
-            *retry = result
-                .is_some_and(|r| r.is_err())
-                .then(|| Instant::now() + RETRY);
+            if let Some(result) = result {
+                *retry = result.is_err().then(|| Instant::now() + RETRY);
+            }
         });
     }
 }
@@ -135,9 +159,9 @@ async fn state(s: &MeetingsApp) -> Status {
     let nano_ready = nano::Nano::installed(s, requested).await.is_some();
     let whisper_ready = installed_model(s).is_some();
     let wants_nano = nano::helper(s, requested).await.is_some();
-    let foreground = s.prefetch.needed.load(Ordering::Relaxed) != 0;
-    let (downloaded, total) = if foreground && s.model_dir.join("download.part").is_file() {
-        whisper_progress(&s.model_dir)
+    let progress = download_progress(s);
+    let (downloaded, total) = if let Some(progress) = progress {
+        progress
     } else if wants_nano {
         if nano_ready {
             (nano::BYTES, nano::BYTES)
@@ -153,7 +177,7 @@ async fn state(s: &MeetingsApp) -> Status {
     };
     Status {
         paused: Prefetch::paused(s),
-        downloading: foreground || s.prefetch.total.load(Ordering::Relaxed) != 0,
+        downloading: progress.is_some(),
         downloaded: downloaded.min(total),
         total,
         ready: nano_ready || (!wants_nano && whisper_ready),
@@ -199,11 +223,23 @@ pub(in super::super) async fn set(
     Ok(Json(json!(state(&s).await)))
 }
 
+fn download_progress(s: &Meetings) -> Option<(u64, u64)> {
+    let background = s.prefetch.total.load(Ordering::Relaxed);
+    let foreground = s.prefetch.foreground_total.load(Ordering::Relaxed);
+    Some(
+        match if foreground == 0 {
+            background
+        } else {
+            foreground
+        } {
+            nano::BYTES => nano::downloading(&s.model_dir).unwrap_or((0, nano::BYTES)),
+            MODEL_BYTES => whisper_progress(&s.model_dir),
+            _ => return None,
+        },
+    )
+}
+
 pub(in super::super) fn progress(s: &Meetings) -> Option<Value> {
-    let (downloaded, total) = match s.prefetch.total.load(std::sync::atomic::Ordering::Relaxed) {
-        nano::BYTES => nano::downloading(&s.model_dir).unwrap_or((0, nano::BYTES)),
-        MODEL_BYTES => whisper_progress(&s.model_dir),
-        _ => return None,
-    };
+    let (downloaded, total) = download_progress(s)?;
     Some(json!({"downloaded": downloaded.min(total), "total": total}))
 }
