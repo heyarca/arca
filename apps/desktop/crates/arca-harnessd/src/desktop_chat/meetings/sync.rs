@@ -535,6 +535,7 @@ fn apply(
     // them here; they would stop this Mac from writing the real ones.
     if fresh || written || m.notes.is_some() {
         let n = m.notes.get_or_insert_with(|| Notes {
+            writer_model: None,
             title: String::new(),
             tldr: String::new(),
             topics: vec![],
@@ -715,7 +716,7 @@ pub(super) async fn exchange(
     let id = stable_id(uid)?;
     // Existing clients already handle stale get/put with this response. No remote tombstone
     // goes out: this Mac simply declines to re-import a recording its owner deleted here.
-    if recording_tools::is_deleted(&s, id)? {
+    if (op == "put" && s.share.sending(id)) || recording_tools::is_deleted(&s, id)? {
         return Ok(Json(json!({"conflict":true})));
     }
     let old = if s.folder(id).join("meeting.json").try_exists()? {

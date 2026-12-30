@@ -354,6 +354,7 @@ mod tests {
 
     fn notes() -> Notes {
         Notes {
+            writer_model: None,
             title: "Review".into(),
             tldr: "Ship Friday.".into(),
             topics: vec![Topic {

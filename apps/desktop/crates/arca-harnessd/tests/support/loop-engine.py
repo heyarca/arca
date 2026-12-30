@@ -77,9 +77,10 @@ def find(rows, key, value):
     return next((row for row in rows if row.get(key) == value), None)
 
 
-def rule_for(text, via):
+def rule_for(text, via, provider=None):
     for rule in fixture().get("rules", []):
-        if rule["when"] in text and rule.get("via", via) == via:
+        if (rule["when"] in text and rule.get("via", via) == via
+                and rule.get("provider", provider) == provider):
             return rule
     # Background jobs that read a turn for asks and memory find nothing.
     return {"reply": "{}" if "one JSON object only" in text else "OK."}
@@ -131,7 +132,8 @@ def perform(thread_id, run_id, text):
         emit(thread_id, "turn-item.updated", row)
         return row
 
-    rule = rule_for(text.split("</arca-context>")[-1], "thread")
+    rule = rule_for(text.split("</arca-context>")[-1], "thread",
+                    threads[thread_id]["thread"]["modelSelection"]["instanceId"])
     if "hold" in rule:
         wait_for(rule["hold"], current)
     with lock:
@@ -361,8 +363,18 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             with (profile / "engine-requests.jsonl").open("a") as log:
                 log.write(json.dumps({"tag": tag, "payload": payload}) + "\n")
+        kind = payload.get("type") if tag == "orchestration.dispatchCommand" else tag
+        selection = payload.get("modelSelection", {})
+        for rejection in fixture().get("reject", []):
+            if kind == rejection["kind"] and selection.get("instanceId") == rejection["provider"]:
+                fail(rejection["message"])
+                return
+        hold = fixture().get("holdSubscribe") if tag == "orchestration.subscribeThread" else None
+        if hold:
+            (profile / ("entered-" + hold)).touch()
+            wait_for(hold, lambda: True)
         if tag == "orchestration.toollessTurn":
-            rule = rule_for(payload["text"], "call")
+            rule = rule_for(payload["text"], "call", payload["instanceId"])
             if "hold" in rule:
                 (profile / ("entered-" + rule["hold"])).touch()
                 wait_for(rule["hold"], lambda: True)

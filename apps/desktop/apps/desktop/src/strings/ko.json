@@ -616,6 +616,8 @@
   "meetingNoSpeech": "녹음에서 말소리를 찾지 못했어요.",
   "meetingNotesWaiting": "전사문은 저장했는데 회의록을 작성하지 못했어요. 다시 시도해 주세요.",
   "meetingNotesNeedAi": "전사문은 저장했어요. AI 구독을 연결하면 회의록을 만들 수 있어요.",
+  "meetingNotesWrittenBy": "{model} 작성",
+  "meetingNotesConnectClaude": "Claude를 연결하면 더 자세한 회의록을 쓸 수 있어요",
   "meetingNotesConnect": "AI 연결하기",
   "meetingNotesChooseModel": "모델 고르기",
   "meetingMissingPart": "전사하지 못한 부분이 있어요: {times}. 녹음 오디오는 그대로 있어요.",

@@ -52,6 +52,12 @@ pub(in crate::desktop_chat) fn choices(s: &Service) -> Option<Choices> {
         })
         .then_some(map)
 }
+/// Serialize the final local recipient check and first save with connect/disconnect.
+/// The callback only reads local choices and writes the receipt.
+pub(super) fn with_stable_choices<T>(s: &Service, commit: impl FnOnce() -> Result<T>) -> Result<T> {
+    let _guard = s.calendar.links.attempts.lock().map_err(|_| STALE)?;
+    commit()
+}
 pub(in crate::desktop_chat) fn enabled(c: &Choices, k: &str) -> bool {
     c.get(k).is_none_or(|v| v.id.is_some())
 }
@@ -762,6 +768,9 @@ mod tests {
         impl Connections for Held {
             fn connected(&self, k: &str) -> bool {
                 k == "GMAIL"
+            }
+            fn account(&self, k: &str) -> Option<String> {
+                self.connected(k).then(|| "held-gmail".into())
             }
             async fn tool(
                 &self,

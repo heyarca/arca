@@ -55,7 +55,7 @@ async function fixture(t, { revision = commit, missingCalendarEntitlement = fals
       const files = {
         "release-build.json": JSON.stringify({ commit: revision }), "app.asar": "fixture",
         "engine/REVISION": markers.pin, "engine/ARCA_PATCH_SET": markers.fingerprint, "engine/ARCA_GIT_CARD": "1",
-        "engine/ARCA_TOOLLESS": "2", "engine/ARCA_CODEX_FOLLOW_THROUGH": "1", "engine/ARCA_UNDO_TURN_START": "1",
+        "engine/ARCA_TOOLLESS": "3", "engine/ARCA_CODEX_FOLLOW_THROUGH": "1", "engine/ARCA_UNDO_TURN_START": "1",
         "engine/binMain.mjs": "fixture", "engine/node_modules/node-pty/package.json": "{}",
         "harnessd/arca-harnessd": "", "harnessd/arca-calendar-helper": "", "harnessd/arca-talk-model": "",
         "notch/arca-notch": "", "notch/arca-character-body.png": "fixture", "screen-snapshot": "",
@@ -163,4 +163,17 @@ test("fails a release with same-size Nemotron weight corruption and intact pins"
   const result = await inspectRelease(release, dependencies);
   assert.equal(result.pass, false);
   assert.equal(result.checks["nemotron-resources"].reason, `Nemotron checksum mismatch: ${weights}`);
+});
+
+test("the notch release scan rejects an early proof hook and unreadable input", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "notch-scan-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const binary = join(root, "notch");
+  const check = () => execFileSync("bash", [join(import.meta.dirname, "check-notch-release.sh"), binary], { stdio: "pipe" });
+  assert.throws(check);
+  const padding = "ordinary strings\n".repeat(100000);
+  await writeFile(binary, padding);
+  check();
+  await writeFile(binary, "ARCA_NOTCH_PROOF\n" + padding);
+  assert.throws(check);
 });

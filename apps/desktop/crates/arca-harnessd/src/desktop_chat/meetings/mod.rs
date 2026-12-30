@@ -140,6 +140,12 @@ struct Promise {
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Notes {
+    #[serde(
+        default,
+        rename = "writerModel",
+        skip_serializing_if = "Option::is_none"
+    )]
+    writer_model: Option<String>,
     title: String,
     tldr: String,
     topics: Vec<Topic>,
@@ -513,6 +519,14 @@ impl Meetings {
     }
     #[cfg(test)]
     fn set_model_call(&self, call: impl Fn(String) -> Result<String> + Send + Sync + 'static) {
+        let mut catalog = self.note_catalog.lock().unwrap();
+        if catalog.is_none() {
+            *catalog = Some(json!({"providers": [{
+                "instanceId":"claudeAgent","driver":"claudeAgent","enabled":true,"installed":true,"status":"ready",
+                "auth":{"status":"authenticated","type":"max"},
+                "models":[{"slug":DEFAULT_NOTE_MODEL,"isDefault":true}]
+            }]}));
+        }
         let _ = self.model_call.set(Arc::new(call));
     }
 }
@@ -757,6 +771,26 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
                 .layer(DefaultBodyLimit::max(share::MAX_APPROVAL_BYTES)),
         )
         .route(
+            "/v3/meetings/{id}/offer",
+            get(share::offer::read).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/v3/meetings/{id}/offer/shown",
+            post(share::offer::shown).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/v3/meetings/{id}/offer/send",
+            post(share::offer::send).layer(DefaultBodyLimit::max(32 * 1024)),
+        )
+        .route(
+            "/v3/meetings/{id}/offer/status",
+            get(share::offer::status).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/v3/meetings/{id}/offer/slack",
+            post(share::offer::slack).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
             "/v3/meetings/capture/snapshot",
             post(snapshots::upload).layer(DefaultBodyLimit::max(snapshots::MAX_BODY)),
         )
@@ -909,8 +943,40 @@ fn language_setting(value: &Value) -> Result<Option<String>> {
         _ => Err(Failure("invalid meeting settings")),
     }
 }
-async fn recent(State(s): State<MeetingsApp>) -> Result<Json<Vec<Value>>> {
-    indexed_rows(&s, 3, "")
+#[derive(Deserialize)]
+struct RecentQuery {
+    #[serde(default)]
+    offers: bool,
+}
+async fn recent(
+    State(s): State<MeetingsApp>,
+    Query(query): Query<RecentQuery>,
+) -> Result<Json<Vec<Value>>> {
+    if !query.offers {
+        return indexed_rows(&s, 3, "");
+    }
+    let at = now();
+    let rows = s
+        .recent
+        .read()
+        .map_err(|_| Failure("could not read local meetings"))?;
+    let mut candidates = vec![];
+    for (&(created, id), entry) in rows.iter().rev() {
+        if created < at - share::offer::FRESH_FOR {
+            break;
+        }
+        if !entry.local_only
+            && entry.row["phase"] == "complete"
+            && share::offer::blocked(&s, id, at).is_none()
+            && !s.folder(id).join("share.json").try_exists()?
+        {
+            candidates.push(entry.row.clone());
+            if candidates.len() == 32 {
+                break;
+            }
+        }
+    }
+    Ok(Json(candidates))
 }
 #[derive(Default, Deserialize)]
 struct LibraryQuery {
@@ -1040,6 +1106,7 @@ async fn detail(
         detail["ownership"] = ownership::project(&s, &heads, &m, &mut detail["meeting"]);
     }
     if phone.is_none() && !m.is_swift_import() && m.notes.is_some() {
+        detail["notesVersion"] = json!(share::notes_version(&meeting["notes"]));
         detail["summaryLength"] = json!(notes::length(&s));
     }
     // A malformed preference blocks model work, but must not hide the saved transcript.
@@ -1359,6 +1426,10 @@ pub(super) mod tests {
         service_with(path, share::Share::new(Arc::new(share::Offline)))
     }
     pub(super) fn service_with(path: &FsPath, share: share::Share) -> MeetingsApp {
+        service_as(path, share, "local")
+    }
+    /// The same service for a signed-in owner: the only kind that can start connecting.
+    pub(super) fn service_as(path: &FsPath, share: share::Share, owner: &str) -> MeetingsApp {
         let memory = Arc::new(
             super::super::brain::Memory::open(
                 &path.join("brain.sqlite3"),
@@ -1369,7 +1440,7 @@ pub(super) mod tests {
         let chat = Arc::new(Service {
             voice_sessions: Default::default(),
             state: path.to_owned(),
-            owner: "local".into(),
+            owner: owner.into(),
             binary: path.join("unused"),
             git_card_engine: false,
             checkpoint_writes: Default::default(),
@@ -1446,6 +1517,7 @@ pub(super) mod tests {
             model: Some("example".into()),
             thread: None,
             notes: Some(Notes {
+                writer_model: None,
                 title: "Review".into(),
                 tldr: "Release this week.".into(),
                 topics: vec![],

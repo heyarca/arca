@@ -37,6 +37,15 @@ func send(_ message: Outbound) {
     private var art: NSImage?
     private var meeting: MeetingAgent?
     private var askMeetings = true
+    private var offerSend = true
+    private var offers: OfferAgent?
+    private var session: OfferSession = {
+        var state = OfferSession()
+        let info = CGSessionCopyCurrentDictionary() as? [String: Any]
+        state.locked = info?["CGSSessionScreenIsLocked"] as? Bool ?? false
+        state.inactive = info?["kCGSSessionOnConsoleKey"] as? Bool == false
+        return state
+    }()
     private let hotKey = SnapshotHotKey()
     private var recordingWatch: AnyCancellable?
 
@@ -47,6 +56,7 @@ func send(_ message: Outbound) {
             korean = config.korean
             color = config.color
             askMeetings = config.askMeetings
+            offerSend = config.offerSend
             build()
             send(.ready)
         case .config:
@@ -72,6 +82,16 @@ func send(_ message: Outbound) {
             askMeetings = on
             meeting?.asking = on
             if !on { panel?.model.meetingPrompt = nil }
+        case .offerSend(let on):
+            offerSend = on
+            offers?.enabled = on
+            if !on { offers?.cancel(); offers?.dismiss() }
+        #if DEBUG
+        case .press(let id):
+            // Dev only, for the Studio proof: a control pressed by id, through the call its button makes.
+            // Not compiled into release builds, so no message can press a button there.
+            if ProcessInfo.processInfo.environment["ARCA_NOTCH_PROOF"] != nil { offers?.press(id) }
+        #endif
         case .snapshot(let path, _, true):
             if talk == nil { toggleTalk() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
@@ -91,6 +111,7 @@ func send(_ message: Outbound) {
     /// (Re)builds the panel for the current notch screen; the geometry is fixed per panel.
     private func build() {
         guard let config, let screen = notchScreen() else { return }
+        session.asleep = notchDisplayAsleep(screen.deviceDescription) { CGDisplayIsAsleep($0) != 0 }
         let model = NotchModel(geometry: geometry(of: screen)) { [weak self] message in
             switch message {
             case .startTalk, .stopTalk:
@@ -118,6 +139,17 @@ func send(_ message: Outbound) {
         model.meeting = agent
         meeting = agent
         agent.start()
+        offers?.stop()
+        let offering = OfferAgent(daemon: daemon, model: model)
+        offering.pending = offers?.pending ?? []
+        offering.interrupted = offers?.interrupted
+        offering.enabled = offerSend
+        offering.visible = { [weak next] in next?.offerVisible == true }
+        offering.updateSession(session)
+        poller.setAsleep(!session.available)
+        offering.inCall = { [weak agent] in agent?.inCall ?? false }
+        model.offers = offering
+        offers = offering
         hotKey.onPress = { [weak agent] in agent?.snapshotNow() }
         recordingWatch = model.$snap.map { $0.capture?.phase == "recording" }.removeDuplicates()
             .sink { [weak self] on in self?.hotKey.set(on) }
@@ -151,7 +183,11 @@ func send(_ message: Outbound) {
         if config != nil { build() }
     }
 
-    func sleeping(_ value: Bool) { poller?.setAsleep(value) }
+    func update(_ key: WritableKeyPath<OfferSession, Bool>, _ value: Bool) {
+        session[keyPath: key] = value
+        offers?.updateSession(session)
+        poller?.setAsleep(!session.available)
+    }
 }
 
 let app = NSApplication.shared
@@ -164,10 +200,25 @@ center.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
 }
 let workspace = NSWorkspace.shared.notificationCenter
 workspace.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { _ in
-    MainActor.assumeIsolated { helper.sleeping(true) }
+    MainActor.assumeIsolated { helper.update(\.asleep, true) }
 }
 workspace.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { _ in
-    MainActor.assumeIsolated { helper.sleeping(false) }
+    MainActor.assumeIsolated { helper.update(\.asleep, false) }
+}
+
+// A locked screen or a switched-out session is not a place where a send may count down.
+DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { _ in
+    MainActor.assumeIsolated { helper.update(\.locked, true) }
+}
+workspace.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { _ in
+    MainActor.assumeIsolated { helper.update(\.inactive, true) }
+}
+
+DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { _ in
+    MainActor.assumeIsolated { helper.update(\.locked, false) }
+}
+workspace.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { _ in
+    MainActor.assumeIsolated { helper.update(\.inactive, false) }
 }
 
 Thread.detachNewThread {
