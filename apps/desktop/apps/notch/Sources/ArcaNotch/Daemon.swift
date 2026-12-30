@@ -155,19 +155,24 @@ final class Poller {
         // Meetings first: the thread list can wait for the engine, and a finished meeting must not.
         // While a recording just ended or notes are being written, the list is read every 4 s so
         // "회의록 정리 중" and the send popup follow the real state; otherwise every 30 s.
+        // Not while a recording runs (the notch has other things to do) and not when the offer is off.
         let settling = model.snap.notesWorking != nil || now.timeIntervalSince(lastCaptureAt) < 180
-        if urgent || now.timeIntervalSince(recentAt) >= (settling ? 4 : 30) {
+        let interval = meetingPollInterval(settling: settling, offerEnabled: model.offers?.enabled ?? false, recording: model.capture != nil)
+        if urgent || now.timeIntervalSince(recentAt) >= interval {
             recentAt = now
             if let data = await daemon.get("/v3/meetings/recent"), let rows = try? JSONDecoder().decode([MeetingRow].self, from: data) {
                 model.recent = rows
             }
-            if let candidate = notesCandidate(model.recent, now: now), now.timeIntervalSince(shareMissingAt) > 600 {
+            // The share state is read only when it can matter: not while a recording runs and not when
+            // the offer is switched off (the "notes ready" badge then waits for the next calm moment).
+            let offerOn = model.offers?.enabled ?? false
+            if offerOn, model.capture == nil, let candidate = notesCandidate(model.recent, now: now), now.timeIntervalSince(shareMissingAt) > 600 {
                 let result = await daemon.call("GET", "/v3/meetings/\(candidate.id)/share")
                 if result?.status == 404 { shareMissingAt = now }
                 let state = result.flatMap { $0.status == 200 ? try? JSONDecoder().decode(ShareState.self, from: $0.data) : nil }
                 share = (candidate.id, state, now)
-                if state?.awaitingApproval == true { await model.offers?.consider(candidate.id) }
             }
+            if model.offers?.enabled == true, model.capture == nil { await model.offers?.considerNext(model.recent, now: now) }
             show(now)
         }
         if let data = await daemon.get("/v3/chat/threads"), let rows = decodeThreads(data) { threads = rows }

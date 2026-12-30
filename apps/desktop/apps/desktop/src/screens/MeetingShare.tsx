@@ -8,43 +8,29 @@ import { Icon } from "../components/Icon";
 import { Select, SelectItem } from "../components/Select";
 import "../styles/meeting-share.css";
 
-/** The most characters the outgoing text may have: Slack takes 12 000 in a message and the subject
- *  line goes above it. The same number is SUMMARY_BUDGET in share/offer.rs. */
-export const SUMMARY_BUDGET = 10_000;
-
-/** The text that goes out, built from the notes; the user edits it before approving. Promises come
- *  first (what people have to do), then decisions, then every topic with its lines. Topics that do
- *  not fit the budget are left out whole, never cut in the middle, and the text says so. Held to
- *  the Rust builder (`summary` in share/offer.rs) by the same fixtures in both test suites. */
-export function shareSummary(notes: NonNullable<LocalMeeting["notes"]>, t: Translate, lang: Language = "en") {
+/** The outgoing text. The daemon builds it (`summary` in share/offer.rs, sent as `text` in the share
+ *  state), so the card and the one-click popup send the same words; this is only the fallback for
+ *  when the daemon sent none (the notes are too long for one Slack message). It is the whole notes,
+ *  uncut, for the person to shorten: promises, decisions, then every topic. */
+export function shareSummary(notes: NonNullable<LocalMeeting["notes"]>, t: Translate) {
   const parts = [notes.tldr.trim()];
   if (notes.promises.length) {
     parts.push(`## ${t("meetingPromises")}\n` + notes.promises
       .map((p) => `- ${[p.who, p.what, p.due].filter(Boolean).join(" · ")}`).join("\n"));
   }
   if (notes.decisions.length) parts.push(`## ${t("decisions")}\n` + notes.decisions.map((d) => `- ${d}`).join("\n"));
-  const kept = parts.filter(Boolean);
-  const topics = notes.topics.flatMap((topic) => {
+  for (const topic of notes.topics) {
     const title = topic.title.trim(), body = topic.body.trim();
-    return title && body ? [`## ${title}\n${body}`] : title ? [`## ${title}`] : body ? [body] : [];
-  });
-  const notice = (n: number) => copy[lang].shortened.replace("{n}", String(n)).replace("{topics}", n === 1 && lang === "en" ? "topic is" : "topics are");
-  const length = () => kept.reduce((sum, part) => sum + [...part].length + 2, 0);
-  for (const [i, topic] of topics.entries()) {
-    const reserve = i + 1 < topics.length ? [...notice(topics.length)].length + 2 : 0;
-    if (length() + [...topic].length + 2 + reserve > SUMMARY_BUDGET + 2) {
-      kept.push(notice(topics.length - i));
-      break;
-    }
-    kept.push(topic);
+    if (title || body) parts.push(title && body ? `## ${title}\n${body}` : title ? `## ${title}` : body);
   }
-  return kept.join("\n\n");
+  return parts.filter(Boolean).join("\n\n");
 }
 
 // This card's newer words. en.json and ko.json are being edited by several slices at once, so these
 // live here; `satisfies` keeps both languages complete. Fold in when quiet.
 const en = {
-  shortened: "Shortened: {n} {topics} not included here.",
+  attachOriginal: "Attach the PDF of the original notes",
+  attachEdited: "The text was edited, so the PDF of the original notes is not attached.",
   needsCheck: "Needs checking",
   resend: "Send again (may duplicate)",
   resendWarning: "These may already have arrived. Sending again can make a duplicate.",
@@ -104,7 +90,8 @@ const ko: typeof en = {
   pdfAttachedEmail: "이메일마다 첨부돼요.",
   pdfSentWith: "{name} 첨부해서 보냈어요",
   close: "닫기",
-  shortened: "줄였어요: 주제 {n}개는 여기에 담지 못했어요.",
+  attachOriginal: "원본 회의록 PDF 첨부",
+  attachEdited: "글을 고쳐서 원본 회의록 PDF는 첨부하지 않아요.",
   connect: "연결하기",
   connectGmail: "Gmail 연결하기",
   connectSlack: "Slack 연결하기",
@@ -117,6 +104,8 @@ const copy = { en, ko } satisfies Record<Language, typeof en>;
 
 /** The daemon's extra fields: a suggested event's attendees and a send claimed by another device. */
 type CardState = ShareState & {
+  /** The outgoing text, built by the daemon. Null when it does not fit one message. */
+  text?: string | null;
   suggestion?: { title: string; emails: string[] } | null;
   elsewhere?: {
     status?: "upgrade" | "remote" | "claimed" | "uncertain" | "partial" | "failed" | "complete";
@@ -220,7 +209,10 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
   const [state, setState] = useState<CardState>();
   const [loadFailed, setLoadFailed] = useState(false);
   const [summaryDraft, setSummary] = useState<string>();
-  const summary = summaryDraft ?? (notes ? shareSummary(notes, t, lang) : "");
+  /** The PDF is the original notes. Once the text is edited it is no longer attached, unless the person ticks it again. */
+  const [attachChoice, setAttachChoice] = useState<boolean>();
+  // The daemon's text when it sent one, so the card and the popup agree; else the whole notes.
+  const summary = summaryDraft ?? (state?.text ?? (notes ? shareSummary(notes, t) : ""));
   const [recipients, setRecipients] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [slack, setSlack] = useState<string | null>(null);
@@ -284,6 +276,8 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
     return () => clearTimeout(timer);
   }, [sending, busy, read, state]);
   const sentAttachment = shared?.attachment ?? null;
+  const edited = summaryDraft !== undefined && summaryDraft !== (state?.text ?? (notes ? shareSummary(notes, t) : ""));
+  const attachPdf = attachChoice ?? !edited;
   /** The attachment chip and its preview; `action` is the send button repeated in the preview. */
   const pdfBlock = (hint: string | null, action?: ReactNode) => pdfState && (
     <div className="meeting-pdf">
@@ -357,7 +351,7 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
   async function approve(list: string[], channel: string | null, send: boolean, resendUnknown = false) {
     if (!notes) return;
     setBusy(true); setFailed(false); setConfirming(false);
-    const attachment: ShareAttachment | null = send && list.length > 0 && pdfState?.status === "ready"
+    const attachment: ShareAttachment | null = send && list.length > 0 && attachPdf && pdfState?.status === "ready"
       ? { name: fileName, data: pdfState.pdf.base64 } : null;
     const body: Approval = {
       subject: shared?.subject || notes.title || t("meetingUntitled"),
@@ -489,6 +483,13 @@ export function MeetingShareCard({ api, meeting, pdf, openLink }: { api: Meeting
         : null) : state.canConnect === false ? null : <p className="meeting-share-hint">{t("meetingShareConnectSlack")} <button type="button" className="text-button" onClick={() => void connect("SLACK")}>{words.connect}</button></p>}
       {connectError}
       {pdfBlock(state.gmail ? (state.slack && slack !== null ? words.pdfAttached : words.pdfAttachedEmail) : null, sendButton)}
+      {pdfState && state.gmail && (
+        <label className="meeting-share-attach">
+          <input type="checkbox" checked={attachPdf} onChange={(e) => setAttachChoice(e.currentTarget.checked)} />
+          {words.attachOriginal}
+        </label>
+      )}
+      {pdfState && state.gmail && edited && !attachPdf && <p className="meeting-share-hint">{words.attachEdited}</p>}
       {sendButton}
       {failed && <p role="alert">{t("meetingShareError")}</p>}
     </section>

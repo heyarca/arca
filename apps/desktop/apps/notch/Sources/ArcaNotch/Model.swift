@@ -138,11 +138,14 @@ final class NotchModel: ObservableObject {
     var bandWidth: CGFloat { geometry.notchWidth + leftFlank + rightFlank }
     var openWidth: CGFloat { max(bandWidth, 400) }
     /// The band, the open panel, or the drop well, whichever is showing.
+    var surface: Surface { NotchCore.surface(dropping: dropping, prompt: meetingPrompt != nil, offer: offer, expanded: expanded) }
     var shapeSize: CGSize {
-        if dropping { return CGSize(width: max(bandWidth, 300), height: bandHeight + 64) }
-        if meetingPrompt != nil, !expanded { return CGSize(width: max(bandWidth, 360), height: bandHeight + 86) }
-        if offer.visible, !expanded { return CGSize(width: max(bandWidth, 400), height: bandHeight + offerHeight) }
-        if expanded { return CGSize(width: openWidth, height: bandHeight + panelHeight) }
-        return CGSize(width: bandWidth, height: bandHeight)
+        switch surface {
+        case .drop: return CGSize(width: max(bandWidth, 300), height: bandHeight + 64)
+        case .prompt: return CGSize(width: max(bandWidth, 360), height: bandHeight + 86)
+        case .hold, .offer: return CGSize(width: max(bandWidth, 400), height: bandHeight + offerHeight)
+        case .panel: return CGSize(width: openWidth, height: bandHeight + panelHeight)
+        case .band: return CGSize(width: bandWidth, height: bandHeight)
+        }
     }
 }

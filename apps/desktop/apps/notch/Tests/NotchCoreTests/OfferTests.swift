@@ -12,9 +12,9 @@ final class OfferTests: XCTestCase {
                   canConnect: false, slack: slack, choices: nil, fingerprint: fingerprint)
     }
 
-    private func reply(_ outcome: String, _ states: [String] = []) -> SendReply {
-        SendReply(outcome: outcome, already: nil,
-                  deliveries: states.map { .init(kind: "email", to: "a", label: "a", me: false, state: $0) },
+    private func reply(_ outcome: String, _ states: [String] = [], receipt: String? = "r1") -> SendReply {
+        SendReply(outcome: outcome, already: nil, receipt: receipt,
+                  deliveries: states.enumerated().map { .init(kind: "email", to: "p\($0.offset)@example.com", label: "a", me: false, state: $0.element) },
                   offer: nil, reason: nil)
     }
 
@@ -182,8 +182,12 @@ final class OfferTests: XCTestCase {
     func testTheProtocolCarriesTheSwitchAndTheProofPress() {
         XCTAssertEqual(readInbound(#"{"type":"offer-send","value":false}"#), .offerSend(false))
         XCTAssertNil(readInbound(#"{"type":"offer-send"}"#))
+        #if DEBUG
         XCTAssertEqual(readInbound(#"{"type":"press","id":"offer.send"}"#), .press(id: "offer.send"))
         XCTAssertNil(readInbound(#"{"type":"press","id":""}"#))
+        #else
+        XCTAssertNil(readInbound(#"{"type":"press","id":"offer.send"}"#), "a release build does not parse it")
+        #endif
     }
 
     func testTheNewestMeetingBeingWrittenUpIsShownQuietly() {
@@ -195,5 +199,141 @@ final class OfferTests: XCTestCase {
         XCTAssertNil(notesWorking([row("a", "complete", ago: 10), row("f", "failed", ago: 10), row("t", "transcriptReady", ago: 10)], now: now))
         XCTAssertNil(notesWorking([row("old", "queued", ago: 13 * 3600)], now: now), "an old stuck row is not 'working'")
         XCTAssertEqual(snapshot(threads: [], capture: nil, notes: nil, share: nil, working: row("b", "transcribing", ago: 5), now: now).mood, .thinking)
+    }
+
+    // MARK: Review round
+
+    /// The heading is a question only while the person still has to decide.
+    func testTheHeadingIsAQuestionOnlyWhileTheyStillDecide() {
+        let ko = Copy(korean: true), en = Copy(korean: false)
+        XCTAssertEqual(ko.offerAsk, "회의록을 보낼까요?")
+        XCTAssertEqual(ko.offerHeading, "회의록 보내기")
+        XCTAssertEqual(en.offerHeading, "Meeting notes")
+        XCTAssertNotEqual(en.offerHeading, en.offerAsk)
+        XCTAssertEqual(offerHeadingKind(for: nil), .none)
+        var flow = OfferFlow()
+        flow.present(offer())
+        XCTAssertEqual(offerHeadingKind(for: flow.phase), .question)
+        flow.tapSend(now: t0)
+        XCTAssertEqual(offerHeadingKind(for: flow.phase), .label, "the hold")
+        _ = flow.due()
+        XCTAssertEqual(offerHeadingKind(for: flow.phase), .label, "sending")
+        flow.reply(reply("sent", ["sent"]))
+        XCTAssertEqual(offerHeadingKind(for: flow.phase), .label, "the result")
+        var changed = OfferFlow()
+        changed.present(offer())
+        changed.tapSend(now: t0)
+        _ = changed.due()
+        var again = reply("changed")
+        again.offer = offer(fingerprint: "f2")
+        changed.reply(again)
+        XCTAssertEqual(offerHeadingKind(for: changed.phase), .question, "asked again")
+    }
+
+    /// 2. A retry carries exactly the destinations that were shown as failed and the record's version.
+    func testARetryNamesTheFailedDestinationsAndTheVersionItWasShown() {
+        var flow = OfferFlow()
+        flow.present(offer())
+        flow.tapSend(now: t0)
+        _ = flow.due()
+        flow.reply(reply("partial", ["sent", "failed", "waiting"], receipt: "v7"))
+        XCTAssertTrue(flow.tapRetry(now: t0.addingTimeInterval(9)))
+        let due = flow.due()
+        XCTAssertEqual(due?.retry, true)
+        XCTAssertEqual(due?.to, ["p1@example.com"], "not the one never tried")
+        XCTAssertEqual(due?.receipt, "v7")
+        var unversioned = OfferFlow()
+        unversioned.present(offer())
+        unversioned.tapSend(now: t0)
+        _ = unversioned.due()
+        unversioned.reply(reply("partial", ["sent", "failed"], receipt: nil))
+        XCTAssertFalse(unversioned.tapRetry(now: t0.addingTimeInterval(9)), "no version, no retry")
+    }
+
+    /// 6. The timer, with an injected clock: before the end nothing, at the end one send, long after a cancel.
+    func testTheHoldIsDecidedByTheClockHandedIn() {
+        var flow = OfferFlow()
+        flow.present(offer())
+        flow.tapSend(now: t0)
+        XCTAssertNil(flow.tick(now: t0.addingTimeInterval(4.9)))
+        XCTAssertTrue(flow.holding)
+        XCTAssertEqual(flow.tick(now: t0.addingTimeInterval(5.1))?.fingerprint, "f1")
+        XCTAssertNil(flow.tick(now: t0.addingTimeInterval(5.2)), "once")
+        XCTAssertEqual(flow.phase, .sending)
+        // A process frozen through the end of the hold (sleep) wakes up late: it cancels, not sends.
+        var frozen = OfferFlow()
+        frozen.present(offer())
+        frozen.tapSend(now: t0)
+        XCTAssertNil(frozen.tick(now: t0.addingTimeInterval(600)))
+        XCTAssertEqual(frozen.phase, .offering(offer()))
+        // Hidden, locked or asleep inside the hold: cancelled.
+        var hidden = OfferFlow()
+        hidden.present(offer())
+        hidden.tapSend(now: t0)
+        hidden.hidden()
+        XCTAssertNil(hidden.tick(now: t0.addingTimeInterval(5.1)))
+        XCTAssertFalse(hidden.holding)
+    }
+
+    /// 6. While a send is held its Cancel outranks the drop, the question about a call and the panel.
+    func testTheHeldSendOutranksEverythingElse() {
+        var flow = OfferFlow()
+        flow.present(offer())
+        XCTAssertEqual(surface(dropping: true, prompt: true, offer: flow, expanded: true), .drop, "before the click the old order")
+        XCTAssertEqual(surface(dropping: false, prompt: true, offer: flow, expanded: false), .prompt)
+        XCTAssertEqual(surface(dropping: false, prompt: false, offer: flow, expanded: true), .panel)
+        flow.tapSend(now: t0)
+        for dropping in [false, true] {
+            for prompt in [false, true] {
+                for expanded in [false, true] {
+                    XCTAssertEqual(surface(dropping: dropping, prompt: prompt, offer: flow, expanded: expanded), .hold)
+                }
+            }
+        }
+        _ = flow.due()
+        XCTAssertEqual(surface(dropping: false, prompt: false, offer: flow, expanded: false), .offer, "sending shows its state, with no Cancel")
+    }
+
+    /// 9. The oldest recent meeting first, none older than a day, one card at a time.
+    func testTheOldestFinishedMeetingOfTheLastDayComesFirst() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        func row(_ id: String, _ hoursAgo: Double, _ phase: String = "complete") -> MeetingRow {
+            MeetingRow(id: id, createdAt: (now.timeIntervalSince1970 - hoursAgo * 3600) * 1000, phase: phase, title: nil, tldr: nil)
+        }
+        let rows = [row("new", 1), row("mid", 14), row("old", 23.5), row("stale", 25), row("working", 2, "writing"), row("failed", 3, "failed")]
+        XCTAssertEqual(offerCandidates(rows, now: now).map(\.id), ["old", "mid", "new"])
+        XCTAssertEqual(offerCandidates([row("stale", 25)], now: now), [])
+    }
+
+    /// 14. Faster polling only while settling, never while recording and never when the offer is off.
+    func testTheMeetingListIsNotPolledFasterWhileRecordingOrWhenTheOfferIsOff() {
+        XCTAssertEqual(meetingPollInterval(settling: true, offerEnabled: true, recording: false), 4)
+        XCTAssertEqual(meetingPollInterval(settling: true, offerEnabled: true, recording: true), 30)
+        XCTAssertEqual(meetingPollInterval(settling: true, offerEnabled: false, recording: false), 30)
+        XCTAssertEqual(meetingPollInterval(settling: false, offerEnabled: true, recording: false), 30)
+    }
+
+    /// 12 and 5. A card-only offer is never a send button.
+    func testAnOfferThatNeedsTheCardIsNotASendButton() {
+        for why in ["long", "many", "suggested"] {
+            var flow = OfferFlow()
+            var card = offer(mode: "card", emails: ["a@example.com"])
+            card.why = why
+            flow.present(card)
+            XCTAssertFalse(flow.tapSend(now: t0), why)
+        }
+    }
+
+    /// The daemon's "leased" answer is not for good.
+    func testTheLeaseAndTheDaemonsAnswersDecode() throws {
+        let reply = try JSONDecoder().decode(OfferReply.self, from: Data(#"{"offer":null,"reason":"leased"}"#.utf8))
+        XCTAssertEqual(reply.reason, "leased")
+        let given = try JSONDecoder().decode(OfferReply.self, from: Data(#"""
+        {"offer":{"id":"m1","title":"T","summary":"s","mode":"send","emails":["a@example.com"],"me":null,"missing":[],"canConnect":false,
+         "slack":null,"choices":null,"fingerprint":"f","leftOut":0,"why":null,"showAll":true},"lease":"abc"}
+        """#.utf8))
+        XCTAssertEqual(given.lease, "abc")
+        XCTAssertEqual(given.offer?.showAll, true)
+        XCTAssertTrue(try JSONDecoder().decode(ShownReply.self, from: Data(#"{"ok":true}"#.utf8)).ok)
     }
 }

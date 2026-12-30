@@ -42,7 +42,8 @@ struct OfferView: View {
         HStack(spacing: 6) {
             Image(systemName: "envelope.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(ember)
                 .accessibilityHidden(true)
-            Text(copy.offerAsk).font(.system(size: 13, weight: .semibold)).foregroundStyle(ink).lineLimit(1)
+            Text(heading).font(.system(size: 13, weight: .semibold)).foregroundStyle(ink).lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             if closable {
                 Button { agent?.dismiss() } label: {
@@ -54,6 +55,13 @@ struct OfferView: View {
                 .accessibilityLabel(copy.offerClose)
             }
         }
+    }
+
+    /// The question only while the person still has to decide (also when what was shown changed).
+    /// From the click on, and in every result, it is a plain label: a "Send these notes?" above
+    /// "Sent" would say two things at once.
+    private var heading: String {
+        offerHeadingKind(for: model.offer.phase) == .question ? copy.offerAsk : copy.offerHeading
     }
 
     /// A send that is held or in flight is not closed away: its Cancel or its result stays in view.
@@ -75,8 +83,9 @@ struct OfferView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// Slack and email, exactly as they will be sent. Many recipients: the first two, a count and
-    /// a way to see every address.
+    /// Slack and email, exactly as they will be sent. A few addresses: first two, a count and a way
+    /// to see every one. When someone outside the person's own domain is among them, every address
+    /// is listed before the click, and the list scrolls inside a fixed height so the buttons stay put.
     private func destinations(_ offer: SendOffer) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             if let slack = offer.slack {
@@ -85,22 +94,27 @@ struct OfferView: View {
             if !offer.emails.isEmpty {
                 let first = Array(offer.emails.prefix(2))
                 let more = offer.emails.count - first.count
+                let listAll = offer.showAll == true || model.offerShowAll
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Image(systemName: "envelope").font(.system(size: 10, weight: .medium)).foregroundStyle(dim).frame(width: 14)
                         .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        if model.offerShowAll {
-                            ForEach(offer.emails, id: \.self) { address in
-                                Text(address == offer.me ? "\(address) (\(copy.offerMe))" : address)
-                                    .font(.system(size: 12)).foregroundStyle(ink).lineLimit(1).truncationMode(.middle)
+                    if listAll {
+                        ScrollView(.vertical, showsIndicators: offer.emails.count > 5) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                ForEach(offer.emails, id: \.self) { address in
+                                    Text(address == offer.me ? "\(address) (\(copy.offerMe))" : address)
+                                        .font(.system(size: 12)).foregroundStyle(ink).lineLimit(1).truncationMode(.middle)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
                             }
-                        } else {
-                            Text(first.joined(separator: ", ") + (more > 0 ? copy.offerAndMore(more) : ""))
-                                .font(.system(size: 12)).foregroundStyle(ink).lineLimit(1).truncationMode(.middle)
                         }
+                        .frame(maxHeight: 96)
+                    } else {
+                        Text(first.joined(separator: ", ") + (more > 0 ? copy.offerAndMore(more) : ""))
+                            .font(.system(size: 12)).foregroundStyle(ink).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer(minLength: 4)
-                    if offer.emails.count > first.count {
+                    if offer.showAll != true, offer.emails.count > first.count {
                         Button { agent?.toggleAll() } label: {
                             Text(copy.offerAllRecipients(model.offerShowAll)).font(.system(size: 11, weight: .medium)).foregroundStyle(emberText)
                                 .contentShape(Rectangle())
@@ -170,6 +184,12 @@ struct OfferView: View {
                 secondary(copy.offerEdit, id: "offer.edit") { agent?.openCard() }
                 Spacer(minLength: 0)
             }
+        case "card":
+            Text(cardWhy(offer)).font(.system(size: 12)).foregroundStyle(dim).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                primary(copy.offerEdit, id: "offer.edit") { agent?.openCard() }
+                Spacer(minLength: 0)
+            }
         case "connect":
             Text(copy.offerConnect).font(.system(size: 12)).foregroundStyle(dim).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
@@ -183,6 +203,14 @@ struct OfferView: View {
                 primary(copy.offerChooseCard, id: "offer.open") { agent?.openCard() }
                 Spacer(minLength: 0)
             }
+        }
+    }
+
+    private func cardWhy(_ offer: SendOffer) -> String {
+        switch offer.why {
+        case "many": return copy.offerCardMany(offer.emails.count)
+        case "suggested": return copy.offerCardSuggested
+        default: return copy.offerCardLong
         }
     }
 
@@ -274,6 +302,8 @@ struct OfferView: View {
         switch reply.outcome {
         case "sent":
             Text(copy.offerSentTitle).font(.system(size: 13, weight: .semibold)).foregroundStyle(ink)
+        case "card":
+            Text(copy.offerCardTitle).font(.system(size: 13, weight: .semibold)).foregroundStyle(emberText)
         case "refused":
             Text(copy.offerRefusedTitle).font(.system(size: 13, weight: .semibold)).foregroundStyle(emberText)
         case "sending": status(copy.offerSending, working: true)

@@ -95,9 +95,19 @@ impl From<T3Error> for Failure {
         }
     }
 }
+/// A send was refused because what the caller saw is no longer what is on record: nothing left,
+/// and the caller reads the record again. A 409 instead of the generic 503.
+const SHARE_CHANGED: &str = "the shared notes changed since they were shown";
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         eprintln!("Arca chat: {}", self.0);
+        if self.0 == SHARE_CHANGED {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({"code":"changed","message":self.0})),
+            )
+                .into_response();
+        }
         (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({"code":"unavailable","message":self.0})),

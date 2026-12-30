@@ -39,9 +39,12 @@ public enum Inbound: Equatable, Sendable {
     case askMeetings(Bool)
     /// The send-offer setting changed.
     case offerSend(Bool)
-    /// Dev only (honored in debug builds when ARCA_NOTCH_PROOF is set; release builds ignore it): press the control with this id, through
-    /// the same call its button makes. The Studio proof runs have no Accessibility permission to click.
+    #if DEBUG
+    /// Dev only, debug builds only (and only with ARCA_NOTCH_PROOF set): press the control with this
+    /// id, through the same call its button makes. The Studio proof runs have no Accessibility
+    /// permission to click. A release build has neither this case nor its parsing.
     case press(id: String)
+    #endif
 }
 
 /// What the window's voice session is doing (`TalkPhase` in components/talk/session.ts, plus off).
@@ -99,9 +102,11 @@ public func readInbound(_ line: String) -> Inbound? {
     case "offer-send":
         guard let value = object["value"] as? Bool else { return nil }
         return .offerSend(value)
+    #if DEBUG
     case "press":
         guard let id = object["id"] as? String, !id.isEmpty, id.count < 200 else { return nil }
         return .press(id: id)
+    #endif
     default:
         return nil
     }

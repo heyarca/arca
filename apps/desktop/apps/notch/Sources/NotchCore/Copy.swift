@@ -105,6 +105,12 @@ public struct Copy: Sendable {
     // MARK: Send the notes (Offer.swift)
 
     public var offerAsk: String { t("회의록을 보낼까요?", "Send these notes?") }
+    /// The heading once the question is answered (the send started or ended): no question any more.
+    public var offerHeading: String { t("회의록 보내기", "Meeting notes") }
+    public var offerCardTitle: String { t("회의에서 확인해 주세요", "Check it in the meeting") }
+    public var offerCardLong: String { t("글이 길어서 한 번에 보낼 수 없어요. 회의에서 확인해 주세요.", "The notes are too long for one message. Check them in the meeting.") }
+    public func offerCardMany(_ n: Int) -> String { t("받는 사람이 \(n)명이에요. 회의에서 확인하고 보내 주세요.", "\(n) people would get this. Check and send it from the meeting.") }
+    public var offerCardSuggested: String { t("캘린더에 더 초대된 사람이 있어요. 회의에서 고르고 보내 주세요.", "More people were invited on your calendar. Pick them in the meeting.") }
     public var offerEdit: String { t("고쳐서 보내기", "Edit first") }
     public var offerClose: String { t("닫기", "Not now") }
     public var offerHoldCancel: String { t("취소", "Cancel") }

@@ -69,17 +69,22 @@ struct NotchView: View {
                     .shadow(color: .black.opacity(model.geometry.hasNotch ? 0 : 0.18), radius: 6, y: 2)
                 VStack(spacing: 0) {
                     band
-                    if model.dropping {
+                    switch model.surface {
+                    case .drop:
                         dropWell.transition(.opacity)
-                    } else if let app = model.meetingPrompt, !model.expanded {
-                        meetingPrompt(app).transition(.opacity.animation(.easeOut(duration: 0.18).delay(reduceMotion ? 0 : 0.06)))
-                    } else if model.offer.visible, !model.expanded {
+                    case .prompt:
+                        if let app = model.meetingPrompt {
+                            meetingPrompt(app).transition(.opacity.animation(.easeOut(duration: 0.18).delay(reduceMotion ? 0 : 0.06)))
+                        }
+                    case .hold, .offer:
                         OfferView(model: model, ink: ink, dim: dim)
                             .transition(.opacity.animation(.easeOut(duration: 0.18).delay(reduceMotion ? 0 : 0.06)))
-                    } else if model.expanded {
+                    case .panel:
                         panel
                             .background(GeometryReader { Color.clear.preference(key: PanelHeight.self, value: $0.size.height) })
                             .transition(.opacity.animation(.easeOut(duration: 0.18).delay(reduceMotion ? 0 : 0.06)))
+                    case .band:
+                        EmptyView()
                     }
                 }
             }

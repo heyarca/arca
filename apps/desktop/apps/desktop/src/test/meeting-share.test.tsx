@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { LocalMeeting, MeetingSharing, ShareState, SharedNotes } from "../data/localMeetings";
-import { MeetingShareCard, SharePreferences, shareSummary } from "../screens/MeetingShare";
+import { MeetingShareCard, SharePreferences } from "../screens/MeetingShare";
 import { catalogs } from "../strings/catalog";
 import { findSelectTrigger, pickOption, selectOptions, selectTrigger } from "./select";
 
@@ -375,54 +375,63 @@ it("picks the default Slack channel and can clear it again", async () => {
   await vi.waitFor(() => expect(selectTrigger(labels.meetingShareSlackDefault).textContent).toBe(labels.meetingShareSlackNone));
 });
 
-const tEn = ((key: string) => (catalogs.en as Record<string, string>)[key]) as never;
 const promise = (who: string, what: string, due: string | null) =>
   ({ who, what, beneficiary: null, due, dueSegment: null, segment: 0, receipt: null });
 const withNotes = (notes: Record<string, unknown>) => notes as unknown as NonNullable<LocalMeeting["notes"]>;
+const sendButton = () => screen.getByRole<HTMLButtonElement>("button", { name: labels.meetingShareApprove });
+const pdf = { make: () => Promise.resolve({ base64: btoa("%PDF-1.4 test"), pages: 1, bytes: 13 }) };
 
-// The Rust tests in share/offer.rs hold the same notes and the same expected strings.
-it("builds the same outgoing text the notch popup sends", () => {
-  const notes = withNotes({
-    title: "Review", tldr: "  Release this week.  ", topics: [], decisions: ["We decided to ship."],
-    promises: [promise("Mina", "Send report", "2026-12-04"), promise("Alex", "Book room", null)],
-  });
-  expect(shareSummary(notes, tEn)).toBe(
-    "Release this week.\n\n## Promises\n- Mina · Send report · 2026-12-04\n- Alex · Book room\n\n## What you agreed\n- We decided to ship.");
-});
-
-it("carries the topics when there are no decisions, promises first", () => {
-  const notes = withNotes({
-    title: "Review", tldr: "One sentence.", decisions: [], promises: [promise("Mina", "Send report", null)],
-    topics: [{ title: "Pricing", body: "- Keep the free plan\n- Revisit in March" }, { title: "Hiring", body: "  Two roles open.  " }],
-  });
-  expect(shareSummary(notes, tEn)).toBe(
-    "One sentence.\n\n## Promises\n- Mina · Send report\n\n## Pricing\n- Keep the free plan\n- Revisit in March\n\n## Hiring\nTwo roles open.");
-});
-
-it("leaves long topics out whole and says so, and the person can still edit before sending", () => {
-  const line = "x".repeat(99);
-  const long = Array(40).fill(line).join("\n");
-  const notes = withNotes({
-    title: "Review", tldr: "Short.", decisions: [], promises: [],
-    topics: [{ title: "A", body: long }, { title: "B", body: long }, { title: "C", body: long }, { title: "D", body: "tiny" }],
-  });
-  const text = shareSummary(notes, tEn);
-  expect([...text].length).toBeLessThanOrEqual(10_000);
-  expect(text).toContain("## A\n");
-  expect(text).toContain("## B\n");
-  expect(text).not.toContain("## C");
-  expect(text).not.toContain("tiny");
-  expect(text.endsWith("Shortened: 2 topics are not included here.")).toBe(true);
-  expect(shareSummary(notes, tEn, "ko").endsWith("줄였어요: 주제 2개는 여기에 담지 못했어요.")).toBe(true);
-  expect(shareSummary(withNotes({ ...(notes as object), topics: [{ title: "A", body: long }] }), tEn)).not.toContain("Shortened");
-});
-
-it("shows the topics in the editable text, and sends the edited text", async () => {
-  const approve = vi.fn().mockResolvedValue({});
-  const sharing = api(fresh, approve);
-  render(<MeetingShareCard api={sharing} meeting={{ ...meeting, notes: { ...meeting.notes!, decisions: [], topics: [{ title: "Pricing", body: "- Keep the free plan" }] } }} />);
+it("the card shows the one text the daemon built, so it and the popup send the same words", async () => {
+  const text = "One sentence.\n\n## Promises\n- Mina · Send report · 2026-12-04 15:00\n\n## Pricing\n- Keep the free plan";
+  render(<MeetingShareCard api={api({ ...fresh, text } as ShareState)} meeting={meeting} />);
   const summary = await screen.findByLabelText<HTMLTextAreaElement>(labels.meetingShareSummary);
-  expect(summary.value).toContain("## Pricing\n- Keep the free plan");
+  expect(summary.value).toBe(text);
+});
+
+const sentNotes = { approvedAt: 1, subject: "Juniper review", summary: "x", slack: null, emails: [delivery("owner@example.com", { sentAt: 5 })] };
+
+it("falls back to the whole notes, uncut, when the daemon sent no text, and the person can edit before sending", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue(sentNotes);
+  const notes = withNotes({
+    title: "Review", tldr: "One sentence.", decisions: [], promises: [promise("Mina", "Send report", "2026-12-04 15:00")],
+    topics: [{ title: "Pricing", body: "- Keep the free plan" }, { title: "Hiring", body: "  Two roles open.  " }],
+  });
+  render(<MeetingShareCard api={api({ ...fresh, text: null } as ShareState, approve)} meeting={{ ...meeting, notes } as LocalMeeting} />);
+  const summary = await screen.findByLabelText<HTMLTextAreaElement>(labels.meetingShareSummary);
+  expect(summary.value).toBe(
+    "One sentence.\n\n## Promises\n- Mina · Send report · 2026-12-04 15:00\n\n## Pricing\n- Keep the free plan\n\n## Hiring\nTwo roles open.");
   fireEvent.change(summary, { target: { value: "Edited by hand" } });
-  expect(summary.value).toBe("Edited by hand");
+  await act(async () => { fireEvent.click(await screen.findByRole("button", { name: labels.meetingShareApprove })); });
+  expect(approve).toHaveBeenCalledWith(meeting.id, expect.objectContaining({ summary: "Edited by hand" }));
+});
+
+beforeEach(() => { URL.createObjectURL = vi.fn(() => "blob:arca/pdf"); URL.revokeObjectURL = vi.fn(); });
+
+it("once the text is edited the PDF of the original notes is unticked and says so, and can be ticked again", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue(sentNotes);
+  render(<MeetingShareCard api={api({ ...fresh, text: "Original text." } as ShareState, approve)} meeting={meeting} pdf={pdf} />);
+  const summary = await screen.findByLabelText<HTMLTextAreaElement>(labels.meetingShareSummary);
+  const attach = await screen.findByRole<HTMLInputElement>("checkbox", { name: /original notes/i });
+  expect(attach.checked).toBe(true);
+  fireEvent.change(summary, { target: { value: "Edited text." } });
+  expect(attach.checked).toBe(false);
+  expect(screen.getByText(/not attached/i)).toBeTruthy();
+  // Ticked again on purpose, then sent: the PDF goes.
+  fireEvent.click(attach);
+  expect(attach.checked).toBe(true);
+  await vi.waitFor(() => expect(sendButton().disabled).toBe(false));
+  await act(async () => { fireEvent.click(sendButton()); });
+  expect(approve.mock.calls[0]?.[1].attachment).toMatchObject({ name: expect.stringContaining(".pdf") });
+});
+
+it("sends the edited text without the PDF of the original notes", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue(sentNotes);
+  render(<MeetingShareCard api={api({ ...fresh, text: "Original text." } as ShareState, approve)} meeting={meeting} pdf={pdf} />);
+  const summary = await screen.findByLabelText<HTMLTextAreaElement>(labels.meetingShareSummary);
+  await screen.findByRole("checkbox", { name: /original notes/i });
+  fireEvent.change(summary, { target: { value: "Edited text." } });
+  await vi.waitFor(() => expect(sendButton().disabled).toBe(false));
+  await act(async () => { fireEvent.click(sendButton()); });
+  expect(approve.mock.calls[0]?.[1]).toMatchObject({ summary: "Edited text." });
+  expect(approve.mock.calls[0]?.[1].attachment).toBeUndefined();
 });

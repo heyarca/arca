@@ -14,6 +14,8 @@ const COMPOSIO: &str = "https://backend.composio.dev/api/v3";
 /// Arca's server-side connector proxy: it picks the account from the device sign-in.
 const ARCA_CLOUD: &str = "https://arca-the-zone-bio.vercel.app/api/arca/cloud/composio";
 const MAX_RECIPIENTS: usize = 25;
+/// What Slack takes in one `markdown_text`.
+const SLACK_LIMIT: usize = 12_000;
 const MAX_SUMMARY: usize = 200_000;
 /// The meeting PDF the card attaches to the email. Gmail allows 25 MB; notes stay far below this.
 const MAX_ATTACHMENT: usize = 10 * 1024 * 1024;
@@ -84,6 +86,11 @@ impl Delivery {
     fn in_flight(&self) -> bool {
         self.started_at.is_some() && self.sent_at.is_none() && self.error.is_none()
     }
+    /// A failure that is on record and proves nothing left. A destination never tried (no claim,
+    /// no error) is not a failure, and an unknown outcome is never one.
+    fn failed(&self) -> bool {
+        self.error.is_some() && !self.unknown() && !self.delivered()
+    }
     fn new(to: String) -> Self {
         Self {
             to,
@@ -109,6 +116,14 @@ struct Shared {
     /// The PDF that went with the emails: its name, size and hash, never its bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     attachment: Option<AttachmentRecord>,
+    /// The Gmail and Slack connections the first send went through. A retry from the popup must
+    /// go through the same ones, or the same record would be sent from another account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    accounts: Option<(Option<String>, Option<String>)>,
+    /// The card was asked to attach the PDF. The popup cannot make one, so it never sends again
+    /// from a record that had one: the card does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    with_attachment: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -141,6 +156,11 @@ pub(super) trait Connections: Send + Sync {
     /// Called with the daemon's owner and profile before any other method.
     fn bind(&self, _owner: &str, _state: &FsPath) {}
     fn connected(&self, toolkit: &str) -> bool;
+    /// The id of the connection this toolkit sends through right now. It changes when the person
+    /// switches the Gmail or Slack account, so anything remembered about "who I am" is tied to it.
+    fn account(&self, _toolkit: &str) -> Option<String> {
+        None
+    }
     async fn tool(
         &self,
         toolkit: &str,
@@ -230,7 +250,8 @@ impl Attachment {
 pub(super) struct Share {
     tools: Arc<dyn Connections>,
     pub(super) lock: Mutex<()>,
-    owner: std::sync::Mutex<Option<String>>,
+    /// The Gmail address, with the connection it was read from: another connection reads again.
+    owner: std::sync::Mutex<Option<(Option<String>, String)>>,
 }
 impl Share {
     pub(super) fn new(tools: Arc<dyn Connections>) -> Self {
@@ -290,15 +311,18 @@ impl Share {
             .calendar(start, start + super::live_event::NEAR)
             .await
     }
-    /// The Gmail account's own address; cached once known.
+    /// The Gmail account's own address, cached per connection: after the person switches the
+    /// Gmail account the old address is never reused.
     pub(super) async fn owner(&self, s: &Meetings) -> Option<String> {
-        let cached = self.owner.lock().ok().and_then(|o| o.clone());
-        if cached.is_some() {
-            return cached;
-        }
         let tools = self.fresh(s).await;
         if !tools.connected("GMAIL") {
             return None;
+        }
+        let account = tools.account("GMAIL");
+        if let Some((cached_for, email)) = self.owner.lock().ok().and_then(|o| o.clone())
+            && cached_for == account
+        {
+            return Some(email);
         }
         let data = tools
             .tool("GMAIL", "GMAIL_GET_PROFILE", json!({}))
@@ -308,8 +332,13 @@ impl Share {
         let email = profile["emailAddress"]
             .as_str()
             .filter(|e| valid_email(e))?;
-        *self.owner.lock().ok()? = Some(email.to_owned());
+        *self.owner.lock().ok()? = Some((account, email.to_owned()));
         Some(email.to_owned())
+    }
+    /// The connections a send would go through (Gmail, Slack), after reading them fresh.
+    pub(super) async fn accounts(&self, s: &Meetings) -> (Option<String>, Option<String>) {
+        let tools = self.fresh(s).await;
+        (tools.account("GMAIL"), tools.account("SLACK"))
     }
 }
 
@@ -358,6 +387,13 @@ impl Connections for Composio {
                     .get(toolkit)
                     .is_some_and(|a| !a.is_empty())
         })
+    }
+    fn account(&self, toolkit: &str) -> Option<String> {
+        self.config()?
+            .connected_accounts
+            .get(toolkit)
+            .filter(|a| !a.is_empty())
+            .cloned()
     }
     async fn tool(
         &self,
@@ -440,12 +476,21 @@ async fn tool_result(
             message: format!("Composio refused the request (HTTP {})", status.as_u16()),
         });
     }
+    // A 2xx is not yet "delivered": the body must be readable and say so. An unreadable body or
+    // one that does not state success leaves it open whether the message left: unknown, never
+    // counted as sent and never sent again by itself.
     let body: Value = response.json().await.unwrap_or(Value::Null);
     if body["successful"] == false {
         return Err(ToolError::not_sent(format!(
             "{toolkit} refused the message (HTTP {})",
             status.as_u16()
         )));
+    }
+    if body["successful"] != true {
+        return Err(ToolError {
+            maybe_sent: true,
+            message: format!("{toolkit} did not confirm the message"),
+        });
     }
     let mut data = body["data"].clone();
     if let (Some(fields), Some(log)) = (data.as_object_mut(), body["log_id"].as_str()) {
@@ -639,6 +684,13 @@ impl Connections for Cloud {
             .ok()
             .and_then(|a| a.as_ref().map(|(_, m)| m.contains_key(toolkit)))
             .unwrap_or(false)
+    }
+    fn account(&self, toolkit: &str) -> Option<String> {
+        self.active
+            .lock()
+            .ok()?
+            .as_ref()
+            .and_then(|(_, m)| m.get(toolkit).cloned())
     }
     async fn gmail_links(&self) -> std::result::Result<Value, super::gmail::Issue> {
         self.gmail_json(self.http.get(format!("{}/connected_accounts", self.base)))
@@ -869,6 +921,7 @@ fn matching_events(
     items: &[arca_connectors::Item],
     start: i64,
     end: i64,
+    late_ok: bool,
 ) -> (
     Option<&arca_connectors::Item>,
     Option<&arca_connectors::Item>,
@@ -882,11 +935,13 @@ fn matching_events(
             (overlap > 0 && until - item.at < 12 * 3_600_000).then_some((overlap, until, item))
         })
         .collect();
-    // The one overlapping event, matched at both ends, or a guest who ran late: the recording
-    // starts inside the slot and stops when the slot does.
+    // The one overlapping event, matched at both ends. A recording that joined late (starts inside
+    // the slot) matches only where `late_ok`: the notes prompt may use it for names, but nobody
+    // is preselected as a recipient from it, because a late start is also what a different
+    // conversation in the same slot looks like.
     if let [(_, until, only)] = overlapping.as_slice()
         && (end - until).abs() <= TOLERANCE
-        && ((only.at - start).abs() <= TOLERANCE || start >= only.at)
+        && ((only.at - start).abs() <= TOLERANCE || (late_ok && start >= only.at))
     {
         return (Some(only), None);
     }
@@ -914,7 +969,7 @@ fn attendees(
                 .map(str::to_owned),
         )
     };
-    let (matched, suggestion) = matching_events(items, start, end);
+    let (matched, suggestion) = matching_events(items, start, end, false);
     let (matched, suggestion) = if preselect {
         (matched, suggestion)
     } else {
@@ -938,7 +993,7 @@ pub(super) async fn invited(s: &Meetings, m: &Meeting) -> Option<Value> {
     let (start, end) = (window.started_at_ms, window.ended_at_ms);
     let until = end.max(start + super::live_event::NEAR);
     let items = s.share.fresh(s).await.calendar(start, until).await;
-    let (matched, _) = matching_events(&items, start, end);
+    let (matched, _) = matching_events(&items, start, end, true);
     let shown = || super::live_event::pick(&items, start).filter(|event| event.at < end);
     let event = matched.or_else(shown)?;
     let invited = super::live_event::with_known_names(s, &event.participants);
@@ -1466,8 +1521,19 @@ async fn state_json(s: &MeetingsApp, id: Uuid) -> Result<Value> {
             });
         }
     }
+    // The one outgoing text, built here for the popup and the card alike. None when it cannot be
+    // made to fit: the card then builds its own from the notes and the person edits it.
+    let text = if shared.is_none() {
+        let korean = language::spoken_here(&s.prefs().unwrap_or_default()).first() == Some(&"ko");
+        promises::effective_notes(s, &m)?
+            .and_then(|notes| offer::summary(&notes, korean))
+            .map(|(text, _)| text)
+    } else {
+        None
+    };
     Ok(json!({
         "shared": shared,
+        "text": text,
         "recipients": normalized(recipients),
         "suggestion": suggestion,
         "slackChannel": channel,
@@ -1512,21 +1578,61 @@ pub(super) async fn approve(
     Path(id): Path<Uuid>,
     Json(a): Json<Approval>,
 ) -> Result<Json<Value>> {
-    let shared = approve_now(&s, id, a, false).await?;
-    shared
-        .map(Json)
-        .ok_or(Failure("meeting was already shared"))
+    match approve_now(&s, id, a, Mode::Card).await? {
+        Sent::Done(shared) => Ok(Json(shared)),
+        Sent::Already => Err(Failure("meeting was already shared")),
+        // 409: the card reads the record again and shows what is really there.
+        Sent::Changed(_) => Err(Failure(crate::desktop_chat::SHARE_CHANGED)),
+    }
 }
 
-/// `first_only` is for the one-click popup: it refuses (None) once any share record exists,
-/// checked under the same lock as the send, so a click on the card or a second click on the
-/// popup can never send a second time.
-async fn approve_now(
-    s: &MeetingsApp,
-    id: Uuid,
-    a: Approval,
-    first_only: bool,
-) -> Result<Option<Value>> {
+/// How `approve_now` is asked to send.
+enum Mode {
+    /// The card's click.
+    Card,
+    /// The popup's first send: refuses once any share record exists and checks, under the sending
+    /// lock and before anything is written, that what is on offer now is what the popup displayed.
+    First { fingerprint: String },
+    /// The popup's retry: only the destinations the popup displayed as failed, only if the record
+    /// is still the one it displayed. The destinations come from the record, under the lock.
+    Retry { to: Vec<String>, receipt: String },
+}
+enum Sent {
+    Done(Value),
+    /// Another click, the card or another window was first.
+    Already,
+    /// What the caller saw is no longer what is on record or on offer: nothing was sent.
+    Changed(&'static str),
+}
+
+/// A version of the record's deliveries: a retry names the version it displayed.
+fn receipt_version(shared: &Shared) -> String {
+    let rows: Vec<_> = shared
+        .emails
+        .iter()
+        .map(|d| ("email", d))
+        .chain(shared.slack.iter().map(|d| ("slack", d)))
+        .map(|(kind, d)| {
+            json!([
+                kind,
+                d.to.to_lowercase(),
+                d.key,
+                d.started_at,
+                d.sent_at,
+                d.error
+            ])
+        })
+        .collect();
+    let text = json!([
+        shared.subject,
+        shared.summary,
+        shared.attachment.is_some(),
+        rows
+    ]);
+    format!("{:x}", Sha256::digest(text.to_string().as_bytes()))[..32].to_owned()
+}
+
+async fn approve_now(s: &MeetingsApp, id: Uuid, a: Approval, mode: Mode) -> Result<Sent> {
     let m = s.get(id)?;
     if m.phase != Phase::Complete || m.notes.is_none() {
         return Err(Failure("meeting notes are not ready"));
@@ -1538,19 +1644,16 @@ async fn approve_now(
     if a.summary.trim().is_empty() || a.summary.len() > MAX_SUMMARY {
         return Err(Failure("invalid summary"));
     }
-    let recipients = normalized(a.recipients);
+    let mut recipients = normalized(a.recipients);
     if recipients.len() > MAX_RECIPIENTS || !recipients.iter().all(|r| valid_email(r)) {
         return Err(Failure("invalid recipient"));
     }
-    let channel = a
+    let mut channel = a
         .slack_channel
         .map(|c| c.trim().to_owned())
         .filter(|c| !c.is_empty());
     if channel.as_deref().is_some_and(|c| !valid_channel(c)) {
         return Err(Failure("invalid Slack channel"));
-    }
-    if recipients.is_empty() && channel.is_none() {
-        return Err(Failure("no recipient"));
     }
     let attachment = a.attachment.as_ref().map(Attachment::pdf).transpose()?;
     let _sending = s.share.lock.lock().await;
@@ -1561,10 +1664,67 @@ async fn approve_now(
         return Err(Failure("meeting notes are not ready"));
     }
     let existing = load(s, id)?;
-    if first_only && existing.is_some() {
-        return Ok(None);
+    match &mode {
+        Mode::Card => {}
+        Mode::First { fingerprint } => {
+            if existing.is_some() {
+                return Ok(Sent::Already);
+            }
+            // Recomputed here, under the lock and before the first claim is written: the notes,
+            // the recipients or the connections may have changed while this waited its turn.
+            if offer::current_fingerprint(s, id).await.as_deref() != Some(fingerprint.as_str()) {
+                return Ok(Sent::Changed("changed"));
+            }
+        }
+        Mode::Retry { to, receipt } => {
+            let Some(record) = &existing else {
+                return Ok(Sent::Changed("changed"));
+            };
+            if record.attachment.is_some() || record.with_attachment {
+                // The PDF is not kept: sending again from here would drop it. The card can attach it.
+                return Ok(Sent::Changed("attachment"));
+            }
+            let failed: std::collections::BTreeSet<String> = record
+                .emails
+                .iter()
+                .chain(record.slack.as_ref())
+                .filter(|d| d.failed())
+                .map(|d| d.to.to_lowercase())
+                .collect();
+            let shown: std::collections::BTreeSet<String> =
+                to.iter().map(|t| t.trim().to_lowercase()).collect();
+            if &receipt_version(record) != receipt || failed != shown || failed.is_empty() {
+                return Ok(Sent::Changed("changed"));
+            }
+            if let Some(first) = &record.accounts {
+                let now_on = s.share.accounts(s).await;
+                if *first != now_on {
+                    return Ok(Sent::Changed("account"));
+                }
+            }
+            recipients = record
+                .emails
+                .iter()
+                .filter(|d| d.failed())
+                .map(|d| d.to.clone())
+                .collect();
+            channel = record
+                .slack
+                .as_ref()
+                .filter(|d| d.failed())
+                .map(|d| d.to.clone());
+        }
     }
+    if recipients.is_empty() && channel.is_none() {
+        return Err(Failure("no recipient"));
+    }
+    // The connections this send goes through, pinned now and checked again right before each
+    // request, so a switch of the Gmail or Slack account in between sends nothing.
+    let pinned = s.share.accounts(s).await;
     let mut shared = existing.unwrap_or_default();
+    if shared.accounts.is_none() && !matches!(mode, Mode::Card) {
+        shared.accounts = Some(pinned.clone());
+    }
     if foreign_claim(&m, Some(&shared)).is_some() {
         return Err(Failure(
             "meeting sharing needs reconciliation on the source device",
@@ -1589,17 +1749,24 @@ async fn approve_now(
             d.error = Some(UNKNOWN.into());
         }
     }
-    // The text is fixed once anything may have gone out, so a resend is the same message.
-    if !shared
+    // The text is fixed once anything may have gone out, so a resend is the same message. A request
+    // that carries other text than the one on record is not sent with the old text to someone
+    // new: it is refused, and the caller reads the record again and shows what went out.
+    let went_out = shared
         .emails
         .iter()
         .chain(shared.slack.as_ref())
-        .any(|d| d.delivered() || d.unknown())
-    {
+        .any(|d| d.delivered() || d.unknown());
+    if went_out && !matches!(mode, Mode::Retry { .. }) {
+        if subject != shared.subject || a.summary != shared.summary {
+            return Ok(Sent::Changed("text"));
+        }
+    } else if !went_out {
         shared.subject = subject.into();
         shared.summary = a.summary;
     }
     shared.approved_at.get_or_insert_with(now);
+    shared.with_attachment |= attachment.is_some();
     let wanted = |d: &Delivery| !d.delivered() && (!d.unknown() || a.resend_unknown);
     let mut queue = vec![];
     for to in recipients {
@@ -1632,7 +1799,7 @@ async fn approve_now(
     }
     save_share(s, id, &shared).await?;
     if !a.send || queue.is_empty() {
-        return Ok(Some(json!(shared)));
+        return Ok(Sent::Done(json!(shared)));
     }
     // Save the claim before any external request. The library projects this ledger even
     // when the meeting has never been edited by a phone.
@@ -1645,7 +1812,7 @@ async fn approve_now(
     shared.claimed_at = Some(claimed_at);
     save_share(s, id, &shared).await?;
     let body = html(&shared.subject, &shared.summary, m.created_at);
-    let text = format!("**{}**\n\n{}", shared.subject, shared.summary);
+    let text = slack_text(&shared.subject, &shared.summary);
     // The PDF is uploaded once for every email in this click. If that fails the emails are not
     // sent (they stay retryable); a Slack post still goes.
     let mut uploaded = None;
@@ -1705,6 +1872,13 @@ async fn approve_now(
             save_share(s, id, &shared).await?;
             continue;
         }
+        if !matches!(mode, Mode::Card) && s.share.accounts(s).await != pinned {
+            if !already_uncertain {
+                delivery.error = Some("The connected account changed".into());
+            }
+            save_share(s, id, &shared).await?;
+            continue;
+        }
         let kind = if target.is_some() { "gmail" } else { "slack" };
         // The pending claim, with its key, is on disk before Composio is called.
         delivery.key = Some(idempotency_key(id, kind, &delivery.to, &subject, &summary));
@@ -1712,6 +1886,17 @@ async fn approve_now(
         delivery.error = None;
         let to = delivery.to.clone();
         save_share(s, id, &shared).await?;
+        if target.is_none() && text.chars().count() > SLACK_LIMIT {
+            // Slack would cut or refuse it. Nothing left, so this is a plain failure.
+            let delivery = shared
+                .slack
+                .as_mut()
+                .ok_or(Failure("missing Slack delivery"))?;
+            delivery.started_at = None;
+            delivery.error = Some("The notes are too long for Slack".into());
+            save_share(s, id, &shared).await?;
+            continue;
+        }
         let result = match target {
             Some(_) => {
                 let mut args = json!({"recipient_email":to,"subject":shared.subject,"body":body,"is_html":true});
@@ -1753,7 +1938,30 @@ async fn approve_now(
         }
         save_share(s, id, &shared).await?;
     }
-    Ok(Some(json!(shared)))
+    Ok(Sent::Done(json!(shared)))
+}
+
+/// What goes to Slack: bold subject, then the notes, with everything in it that Slack would act
+/// on made plain text. `<!channel>`, `<@U…>`, `<#C…>` and `<url|label>` are escaped the way Slack
+/// asks (`&`, `<`, `>`); a bare `@channel`, `@here` or `@everyone` gets an invisible break; and a
+/// markdown link `[label](url)` shows its address next to the label instead of hiding it.
+pub(super) fn slack_text(subject: &str, summary: &str) -> String {
+    use std::sync::OnceLock;
+    static LINK: OnceLock<regex::Regex> = OnceLock::new();
+    static MENTION: OnceLock<regex::Regex> = OnceLock::new();
+    let link = LINK.get_or_init(|| regex::Regex::new(r"\[([^\]]*)\]\(([^)]*)\)").unwrap());
+    // An "@" that starts a word (an address like a@b.com is left alone).
+    let mention = MENTION.get_or_init(|| regex::Regex::new(r"(^|[^\w.])@").unwrap());
+    let plain = |text: &str| {
+        let text = link.replace_all(text, "$1 ($2)");
+        let text = text
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        // Any "@name" is made inert, so nothing in the notes can ping a person or a channel.
+        mention.replace_all(&text, "${1}@\u{200B}").into_owned()
+    };
+    format!("**{}**\n\n{}", plain(subject), plain(summary))
 }
 
 /// No connections at all, so tests never reach this Mac's calendar or a real Composio key.
@@ -1791,11 +1999,22 @@ mod tests {
         pub(super) refuse_upload: std::sync::atomic::AtomicBool,
         /// Only these toolkits are connected (all of them when unset).
         pub(super) only: Option<&'static [&'static str]>,
+        /// Bumped to switch the person to another Gmail and Slack account: other connection ids,
+        /// and Gmail answers with another address.
+        pub(super) switch: std::sync::atomic::AtomicU32,
     }
     #[async_trait]
     impl Connections for Fake {
         fn connected(&self, toolkit: &str) -> bool {
             self.only.is_none_or(|only| only.contains(&toolkit))
+        }
+        fn account(&self, toolkit: &str) -> Option<String> {
+            self.connected(toolkit).then(|| {
+                format!(
+                    "{toolkit}-{}",
+                    self.switch.load(std::sync::atomic::Ordering::SeqCst)
+                )
+            })
         }
         async fn tool(
             &self,
@@ -1805,7 +2024,12 @@ mod tests {
         ) -> std::result::Result<Value, ToolError> {
             match slug {
                 "GMAIL_GET_PROFILE" => {
-                    return Ok(json!({"response_data":{"emailAddress":"owner@example.com"}}));
+                    let email = if self.switch.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                        "owner@example.com"
+                    } else {
+                        "other@example.com"
+                    };
+                    return Ok(json!({"response_data":{"emailAddress":email}}));
                 }
                 "SLACK_FIND_USER_BY_EMAIL_ADDRESS" => {
                     return Ok(json!({"user":{"id":"U0SELF"}}));
@@ -2059,14 +2283,19 @@ mod tests {
     }
 
     #[test]
-    fn a_call_that_starts_late_inside_its_booked_slot_still_fills_the_guest() {
+    fn a_call_that_starts_late_inside_its_booked_slot_only_suggests_the_guest() {
         // 12/4: booked 23:30-24:00, the guest ran late, recorded 23:51-24:00 (9 minutes).
         let (slot, min) = (1_796_394_600_000_i64, 60_000);
         let booked = event(slot, slot + 30 * min, &["brian@heybaro.com"]);
         let end = slot + 30 * min + 21_267;
+        // A late join is a suggestion the person ticks, never a preselected recipient: a start
+        // far from the slot's own start is also what a different conversation looks like.
         let (picked, suggested) = attendees(&[booked], end - 548_981, end, true);
-        assert_eq!(picked, vec!["brian@heybaro.com"]);
-        assert!(suggested.is_none());
+        assert!(picked.is_empty());
+        assert_eq!(
+            suggested,
+            Some(("Sync".into(), vec!["brian@heybaro.com".into()]))
+        );
         // A recording that runs well past its slot is another meeting: suggest only.
         let early = event(slot, slot + 30 * min, &["brian@heybaro.com"]);
         let (picked, _) = attendees(&[early], slot + 30 * min, slot + 60 * min, true);
@@ -2152,7 +2381,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_booked_guest_is_named_for_the_notes_and_filled_on_the_card() {
+    async fn the_booked_guest_is_named_for_the_notes_and_only_suggested_on_the_card_after_a_late_join()
+     {
         let dir = tempdir().unwrap();
         let slot = 1_796_394_600_000_i64;
         let fake = Arc::new(Fake {
@@ -2172,11 +2402,11 @@ mod tests {
         let named = invited(&s, &m).await.unwrap();
         assert_eq!(named["title"], "Sync");
         assert_eq!(named["invited"][0]["email"], "brian@heybaro.com");
+        // The recording joined late: the notes may use the name, but the card only suggests the
+        // guest (a late start is also what another conversation in the same slot looks like).
         let read = state(State(s), Path(m.id)).await.unwrap().0;
-        assert_eq!(
-            read["recipients"],
-            json!(["owner@example.com", "brian@heybaro.com"])
-        );
+        assert_eq!(read["recipients"], json!(["owner@example.com"]));
+        assert_eq!(read["suggestion"]["emails"], json!(["brian@heybaro.com"]));
     }
 
     #[tokio::test]
@@ -2365,11 +2595,25 @@ mod tests {
                 read["shared"]["emails"][0]["error"].as_str(),
                 Some(UNKNOWN | LEGACY_UNKNOWN)
             ));
-            // A plain retry that names it skips it; the unrelated new recipient goes out.
-            let shared = send(
+            // Other text than the one that may have gone out is refused: it is never sent with the
+            // old text to a new person, and nothing is added to the record.
+            let other_text = send(
                 &s,
                 &m,
                 approval(&["owner@example.com", "new@example.com"], None, true),
+            )
+            .await;
+            assert!(other_text.is_err());
+            assert!(fake.calls.lock().unwrap().is_empty());
+            // A plain retry with the recorded text that names it skips it; the new recipient goes out.
+            let shared = send(
+                &s,
+                &m,
+                Approval {
+                    subject: "Review".into(),
+                    summary: "x".into(),
+                    ..approval(&["owner@example.com", "new@example.com"], None, true)
+                },
             )
             .await
             .unwrap();

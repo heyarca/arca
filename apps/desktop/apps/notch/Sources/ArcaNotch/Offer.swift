@@ -36,30 +36,52 @@ final class OfferAgent {
                         panelOpen: model.expanded, promptOpen: model.meetingPrompt != nil, alreadyShowing: model.offer.visible)
     }
 
-    /// The poller found finished notes that still wait for the send click.
-    func consider(_ id: String) async {
-        guard !settled.contains(id), !busy, calm() else { return }
-        if let last = lastTry[id], Date().timeIntervalSince(last) < 20 { return }
+    /// Looks through the finished meetings of the last day, the oldest first, and shows the first
+    /// one that has an offer. One card at a time; the rest wait their turn.
+    func considerNext(_ meetings: [MeetingRow], now: Date) async {
+        guard enabled, !busy, !model.offer.visible else { return }
+        for row in offerCandidates(meetings, now: now) {
+            if await consider(row.id) { return }
+        }
+    }
+
+    /// True when this meeting's card is now on screen.
+    private func consider(_ id: String) async -> Bool {
+        guard !settled.contains(id), calm() else { return false }
+        if let last = lastTry[id], Date().timeIntervalSince(last) < 20 { return false }
         lastTry[id] = Date()
         busy = true
         defer { busy = false }
         guard let path = segment(id),
               let result = await daemon.call("GET", "/v3/meetings/\(path)/offer"), result.status == 200,
-              let reply = try? JSONDecoder().decode(OfferReply.self, from: result.data) else { return }
-        // The daemon says why there is nothing to offer: that is for good, not "try later".
-        guard let offer = reply.offer else { settled.insert(id); return }
-        // Something may have started while the question was out.
-        guard calm() else { return }
-        // Once per meeting: the daemon writes it down before it is shown. No record, no popup.
-        guard let shown = await daemon.call("POST", "/v3/meetings/\(path)/offer/shown", body: json(["mode": offer.mode])),
-              (200..<300).contains(shown.status), calm() else { return }
-        settled.insert(id)
+              let reply = try? JSONDecoder().decode(OfferReply.self, from: result.data) else { return false }
+        guard let offer = reply.offer, let lease = reply.lease else {
+            // The daemon says why there is nothing to offer: for good, except "leased" (another
+            // helper is showing it right now; if it never does, the lease runs out and we are asked again).
+            if reply.reason != "leased" { settled.insert(id) }
+            return false
+        }
+        // Something may have started while the question was out. The lease runs out by itself.
+        guard calm() else { return false }
         meetingId = id
         model.offerShowAll = false
         model.offer.present(offer)
         model.pulse += 1
+        // Marked as shown only once the card is really on screen: one frame later, still the
+        // offer surface (a drop, a question or the panel may have covered it). A lost answer or a
+        // covered card costs nothing; the offer is still there when the lease runs out.
+        try? await Task.sleep(for: .milliseconds(300))
+        guard model.offer.visible, model.surface == .offer, meetingId == id,
+              let shown = await daemon.call("POST", "/v3/meetings/\(path)/offer/shown", body: json(["mode": offer.mode, "lease": lease])),
+              (200..<300).contains(shown.status),
+              let ack = try? JSONDecoder().decode(ShownReply.self, from: shown.data), ack.ok else {
+            if meetingId == id, case .offering? = model.offer.phase { model.offer.dismiss() }
+            return false
+        }
+        settled.insert(id)
         fold(after: 60)
         announce(model.copy.offerAsk + " " + offer.title)
+        return true
     }
 
     func recordingStarted() {
@@ -68,6 +90,14 @@ final class OfferAgent {
         case .offering, .changed: model.offer.dismiss()
         default: break
         }
+    }
+
+    /// The notch went out of sight, the screen locked or slept: a send still in its hold is cancelled.
+    func hidden() {
+        guard model.offer.holding else { return }
+        holdTask?.cancel()
+        model.offer.hidden()
+        fold(after: 60)
     }
 
     // MARK: Clicks
@@ -136,20 +166,32 @@ final class OfferAgent {
 
     // MARK: The hold and the send
 
+    /// The clock the hold runs on; a test hands in its own.
+    var clock: () -> Date = { Date() }
+
+    /// Asks the flow once a tick whether the hold is over. The flow is the one that decides, with
+    /// the clock handed in: a frozen process that wakes up long after the end cancels instead of sending.
     private func hold(_ until: Date) {
         holdTask?.cancel()
         holdTask = Task { [weak self] in
-            let wait = until.timeIntervalSinceNow
-            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
-            guard !Task.isCancelled else { return }
-            await self?.fire()
+            while !Task.isCancelled {
+                guard let self else { return }
+                if let due = self.model.offer.tick(now: self.clock()) {
+                    await self.fire(due)
+                    return
+                }
+                if !self.model.offer.holding { return }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
         }
     }
 
-    /// The hold ran out. `due()` hands out the send once: a second call finds nothing.
-    private func fire() async {
-        guard let id = meetingId, let path = segment(id), let due = model.offer.due() else { return }
-        let body = json(["fingerprint": due.fingerprint, "retry": due.retry])
+    /// The flow already moved to "sending" (no Cancel any more); now the one request.
+    private func fire(_ due: OfferFlow.Due) async {
+        guard let id = meetingId, let path = segment(id) else { return }
+        var payload: [String: Any] = ["fingerprint": due.fingerprint, "retry": due.retry]
+        if due.retry { payload["to"] = due.to; payload["receipt"] = due.receipt }
+        let body = json(payload)
         // One request, never repeated: if it cannot be confirmed it may have gone out.
         guard let result = await daemon.call("POST", "/v3/meetings/\(path)/offer/send", body: body, slow: true),
               (200..<300).contains(result.status), var reply = try? JSONDecoder().decode(SendReply.self, from: result.data) else {
@@ -181,6 +223,7 @@ final class OfferAgent {
         case "unknown", "sending": return copy.offerUnknownTitle
         case "changed": return copy.offerChanged
         case "refused": return copy.offerRefusedTitle
+        case "card": return copy.offerCardTitle
         default: return copy.offerFailedTitle
         }
     }
