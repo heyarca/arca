@@ -78,8 +78,14 @@ struct Delivery {
     error: Option<String>,
     #[serde(default)]
     receipt: Option<String>,
-    #[serde(default)]
-    attachment: Option<AttachmentRecord>,
+    // Missing on older receipts, null for an explicit text-only approval.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "read_pdf_choice")]
+    attachment: Option<Option<AttachmentRecord>>,
+}
+fn read_pdf_choice<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Option<AttachmentRecord>>, D::Error> {
+    Option::<AttachmentRecord>::deserialize(deserializer).map(Some)
 }
 impl Delivery {
     fn delivered(&self) -> bool {
@@ -1307,6 +1313,8 @@ async fn checked_settings(s: &Meetings) -> Result<(Settings, Option<String>)> {
     };
     match slack_targets(s).await {
         Ok(targets) if targets.allows(&channel) => Ok((settings, Some(channel))),
+        // An unavailable auth.test says nothing about the previously saved DM.
+        Ok(targets) if targets.me.is_none() && channel.starts_with(['U', 'W']) => Ok((settings, None)),
         Ok(_) => {
             let _worker = s.worker.lock().await;
             if load_settings(s)? != settings {
@@ -1358,16 +1366,26 @@ pub(super) async fn set_settings(
     State(s): State<MeetingsApp>,
     Json(settings): Json<Settings>,
 ) -> Result<Json<Value>> {
-    if let Some(channel) = settings.slack_channel.as_deref() {
-        let allowed = valid_channel(channel)
-            && slack_targets(&s)
-                .await
-                .is_ok_and(|targets| targets.allows(channel));
-        if !allowed {
+    let preserve_dm = if let Some(channel) = settings.slack_channel.as_deref() {
+        if !valid_channel(channel) {
             return Err(Failure("invalid Slack channel"));
         }
-    }
+        let targets = slack_targets(&s).await.ok();
+        if targets.as_ref().is_some_and(|t| t.allows(channel)) {
+            false
+        } else if channel.starts_with(['U', 'W']) && targets.is_none_or(|t| t.me.is_none()) {
+            true
+        } else {
+            return Err(Failure("invalid Slack channel"));
+        }
+    } else {
+        false
+    };
     let _worker = s.worker.lock().await;
+    // An unrelated edit may keep a saved DM, never add an unverified one.
+    if preserve_dm && load_settings(&s)?.slack_channel != settings.slack_channel {
+        return Err(Failure("invalid Slack channel"));
+    }
     write(&settings_path(&s), &settings)?;
     Ok(Json(json!(settings)))
 }
@@ -1548,8 +1566,9 @@ fn save_locked(s: &Meetings, m: &Meeting, shared: &Shared) -> Result<()> {
 pub(super) fn notes_version(notes: &Value) -> String {
     format!("{:x}", Sha256::digest(notes.to_string().as_bytes()))
 }
-fn recipients_source(m: &Meeting, settings: &Settings) -> Value {
-    json!([m.created_at, m.duration_ms, m.recording_window, settings])
+fn recipients_source(s: &Meetings, m: &Meeting, settings: &Settings) -> Value {
+    let calendars = (settings.recipients == Rule::Attendees).then(|| calendars::choices(&s.chat));
+    json!([m.created_at, m.duration_ms, m.recording_window, settings, calendars])
 }
 fn foreign_claim(m: &Meeting, shared: Option<&Shared>) -> Option<Value> {
     let remote = sync::wire(m).filter(|wire| sync::share_claim(wire))?;
@@ -1651,6 +1670,14 @@ async fn state_json(s: &MeetingsApp, id: Uuid) -> Result<Value> {
     } else {
         (load_settings(s)?, None)
     };
+    let source = recipients_source(s, &m, &settings);
+    let gmail_address = if gmail && shared.as_ref().is_some_and(|sh| {
+        sh.accounts.is_none() && sh.emails.iter().any(|d| !d.delivered())
+    }) {
+        s.share.owner(s).await
+    } else {
+        None
+    };
     let mut recipients = vec![];
     let mut suggestion = None;
     if shared.is_none() && gmail {
@@ -1703,7 +1730,7 @@ async fn state_json(s: &MeetingsApp, id: Uuid) -> Result<Value> {
     }
     Ok(json!({
         "accounts":accounts,"notesVersion":notes_version(&json!(notes)), "leftOut":left_out,
-        "recipientSource": recipients_source(&m,&settings),
+        "recipientSource": source, "gmailAddress": gmail_address,
         "shared": shared,
         "text": text,
         "recipients": normalized(recipients),
@@ -1733,6 +1760,9 @@ pub(super) struct Approval {
     /// The user confirmed sending again to targets whose first send is unknown.
     #[serde(default)]
     resend_unknown: bool,
+    /// The card showed the current accounts for a receipt that predates account IDs.
+    #[serde(default)]
+    reapprove_legacy: bool,
     /// The meeting as a PDF, attached to each email. Slack posts carry the text only.
     #[serde(default)]
     attachment: Option<AttachmentInput>,
@@ -1827,10 +1857,17 @@ async fn approve_now(s: &MeetingsApp, id: Uuid, a: Approval, mode: Mode) -> Resu
     if snapshot.is_some() && existing.is_some() {
         return Ok(Sent::Already);
     }
-    if existing
-        .as_ref()
-        .is_some_and(|sh| sh.accounts.as_ref() != Some(&pinned))
-    {
+    if a.reapprove_legacy {
+        // Only a fresh card approval of the recorded message and destinations can bind it.
+        let Some(old) = existing.as_ref() else { return Ok(Sent::Changed("changed")) };
+        if snapshot.is_some() || !a.send || old.accounts.is_some()
+            || old.subject != subject || old.summary != a.summary
+            || recipients.iter().any(|to| !old.emails.iter().any(|d| d.to.eq_ignore_ascii_case(to)))
+            || channel.as_ref().is_some_and(|to| old.slack.as_ref().map(|d| &d.to) != Some(to))
+        {
+            return Ok(Sent::Changed("changed"));
+        }
+    } else if existing.as_ref().is_some_and(|sh| sh.accounts.as_ref() != Some(&pinned)) {
         return Ok(Sent::Changed("account"));
     }
     if m.phase != Phase::Complete {
@@ -1853,7 +1890,7 @@ async fn approve_now(s: &MeetingsApp, id: Uuid, a: Approval, mode: Mode) -> Resu
                 &recipients,
                 channel.as_deref(),
                 &pinned,
-            ) || !view.current(&m, &settings, made.as_ref(), &version)
+            ) || !view.current(made.as_ref(), &version)
         })
     {
         return Ok(Sent::Changed("changed"));
@@ -1905,7 +1942,11 @@ async fn approve_now(s: &MeetingsApp, id: Uuid, a: Approval, mode: Mode) -> Resu
         shared.subject = subject.into();
         shared.summary = a.summary;
     }
-    shared.approved_at.get_or_insert_with(now);
+    if a.reapprove_legacy {
+        shared.approved_at = Some(now());
+    } else {
+        shared.approved_at.get_or_insert_with(now);
+    }
 
     let wanted = |d: &Delivery| !d.delivered() && (!d.unknown() || a.resend_unknown);
     let mut queue = vec![];
@@ -1937,12 +1978,15 @@ async fn approve_now(s: &MeetingsApp, id: Uuid, a: Approval, mode: Mode) -> Resu
             }
         }
     }
+    if a.reapprove_legacy && queue.is_empty() {
+        return Ok(Sent::Changed("changed"));
+    }
     if queue.iter().any(Option::is_some) {
         shared.left_out = made.as_ref().map_or(0, |(_, count)| *count);
         shared.attachment = attachment.as_ref().map(|file| file.record(version));
         shared.with_attachment = shared.attachment.is_some();
         for index in queue.iter().flatten() {
-            shared.emails[*index].attachment = shared.attachment.clone();
+            shared.emails[*index].attachment = Some(shared.attachment.clone());
         }
     }
     if !a.send || queue.is_empty() {
@@ -1958,7 +2002,20 @@ async fn approve_now(s: &MeetingsApp, id: Uuid, a: Approval, mode: Mode) -> Resu
             .to_string(),
     };
     shared.claimed_at = Some(claimed_at);
-    save_locked(s, &m, &shared)?;
+    if let Some((view, _)) = snapshot {
+        let saved = calendars::with_stable_choices(&s.chat, || {
+            if view.source != recipients_source(s, &m, &settings) {
+                return Ok(false);
+            }
+            save_locked(s, &m, &shared)?;
+            Ok(true)
+        })?;
+        if !saved {
+            return Ok(Sent::Changed("changed"));
+        }
+    } else {
+        save_locked(s, &m, &shared)?;
+    }
     drop(worker);
     drop(lock);
     let body = html(&shared.subject, &shared.summary, m.created_at);
@@ -2319,6 +2376,7 @@ mod tests {
             slack_channel: slack.map(str::to_owned),
             send,
             resend_unknown: false,
+            reapprove_legacy: false,
             attachment: None,
         }
     }

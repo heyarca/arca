@@ -130,7 +130,7 @@ pub(super) fn summary(notes: &Notes, korean: bool) -> Option<(String, usize)> {
 pub(super) struct Offer {
     accounts: Accounts,
     version: String,
-    source: Value,
+    pub(super) source: Value,
     item_count: usize,
     id: Uuid,
     title: String,
@@ -179,13 +179,10 @@ impl Offer {
     }
     pub(super) fn current(
         &self,
-        m: &Meeting,
-        settings: &Settings,
         made: Option<&(String, usize)>,
         version: &str,
     ) -> bool {
         self.version == version
-            && self.source == recipients_source(m, settings)
             && made.is_some_and(|(text, _)| &self.text == text)
     }
     fn json(&self) -> Value {
@@ -618,6 +615,7 @@ pub(in super::super) async fn send(
         slack_channel: offer.slack.as_ref().map(|(id, _, _)| id.clone()),
         send: true,
         resend_unknown: false,
+        reapprove_legacy: false,
         attachment: None,
     };
     // Keep the first send on its own task: a window that goes away
@@ -1192,6 +1190,7 @@ mod tests {
                 slack_channel: None,
                 send: true,
                 resend_unknown: false,
+                reapprove_legacy: false,
                 attachment: None,
             }),
         )
@@ -1254,6 +1253,82 @@ mod tests {
             get(&reopened, complete(&reopened).id).await.0["reason"],
             "connect-offered"
         );
+    }
+
+    fn legacy_file() -> Value {
+        serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/meeting-share/legacy.json"
+        )))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn legacy_card_requires_fresh_approval_and_skips_already_delivered_mail() {
+        let dir = tempdir().unwrap();
+        let fake = Arc::new(Fake::default());
+        let s = service_with(dir.path(), Share::new(fake.clone()));
+        let m = complete(&s);
+        let old = &legacy_file()["shared"];
+        write(&s.folder(m.id).join("share.json"), old).unwrap();
+        let state = state_json(&s, m.id).await.unwrap();
+        let mut args = json!({
+            "accounts":state["accounts"],"notesVersion":state["notesVersion"],
+            "subject":old["subject"],"summary":old["summary"],"send":true,
+            "recipients":["SENT@example.org","retry@example.org","waiting@example.org"]
+        });
+        let run = |value: Value| approve(State(s.clone()), Path(m.id), Json(serde_json::from_value(value).unwrap()));
+        assert!(run(args.clone()).await.is_err());
+        assert!(sends(&fake).is_empty());
+        args["reapproveLegacy"] = json!(true);
+        let mut different = args.clone();
+        different["recipients"] = json!(["stranger@example.org"]);
+        assert!(run(different).await.is_err());
+        let mut changed = args.clone();
+        changed["accounts"][0] = json!("gmail-B");
+        assert!(run(changed).await.is_err());
+        assert!(sends(&fake).is_empty());
+        let receipt = run(args.clone()).await.unwrap().0;
+        assert_eq!(state["gmailAddress"], "owner@example.com");
+        assert_eq!(receipt["accounts"], state["accounts"]);
+        assert_eq!(receipt["emails"][0]["sentAt"], 45);
+        assert_eq!(sends(&fake), ["GMAIL_SEND_EMAIL:retry@example.org", "GMAIL_SEND_EMAIL:waiting@example.org"]);
+        assert!(run(args).await.is_err());
+        assert_eq!(sends(&fake).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn legacy_pdf_does_not_invent_a_per_address_choice() {
+        let dir = tempdir().unwrap();
+        let s = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
+        let m = complete(&s);
+        write(&s.folder(m.id).join("share.json"), &legacy_file()["shared"]).unwrap();
+        let old = state_json(&s, m.id).await.unwrap();
+        assert_eq!(old["shared"]["attachment"]["name"], "old-plan.pdf");
+        assert!(old["shared"]["emails"][0].get("attachment").is_none());
+    }
+
+    #[tokio::test]
+    async fn legacy_dm_is_preserved_but_not_selected_until_slack_confirms_it() {
+        let dir = tempdir().unwrap();
+        let s = service_with(dir.path(), Share::new(Arc::new(Fake {
+            no_slack_id: true, ..Default::default()
+        })));
+        let m = complete(&s);
+        let settings = &legacy_file()["settings"];
+        write(&settings_path(&s), settings).unwrap();
+        let before = std::fs::read(settings_path(&s)).unwrap();
+        assert!(state_json(&s, m.id).await.unwrap()["slackChannel"].is_null());
+        assert!(fresh(&s, m.id).await["slack"].is_null());
+        assert_eq!(std::fs::read(settings_path(&s)).unwrap(), before);
+        let mut next = load_settings(&s).unwrap();
+        next.auto_send = false;
+        let _ = set_settings(State(s.clone()), Json(next.clone())).await.unwrap();
+        assert_eq!(load_settings(&s).unwrap().slack_channel.as_deref(), Some("U0SELF"));
+        next.slack_channel = Some("U0STRANGER".into());
+        assert!(set_settings(State(s.clone()), Json(next)).await.is_err());
+        let restored = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
+        assert_eq!(state_json(&restored, m.id).await.unwrap()["slackChannel"], "U0SELF");
     }
 
     #[tokio::test]
@@ -1327,7 +1402,7 @@ mod tests {
 
     #[tokio::test]
     async fn review_worker_compares_due_body_and_recipient_settings_at_commit() {
-        for edit in ["due", "text", "recipients"] {
+        for edit in ["due", "text", "recipients", "calendar"] {
             let dir = tempdir().unwrap();
             let s0 = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
             let m = with_event(&s0);
@@ -1358,6 +1433,11 @@ mod tests {
                 match edit {
                     "due" => notes.promises[0].due = Some("2027-01-01".into()),
                     "text" => notes.tldr = "New body".into(),
+                    "calendar" => write(
+                        &s.chat.state.join("calendar-choices.json"),
+                        &json!({"MACCALENDAR":{"id":null,"generation":Uuid::new_v4()}}),
+                    )
+                    .unwrap(),
                     _ => write(
                         &settings_path(&s),
                         &Settings {
@@ -1489,6 +1569,7 @@ mod tests {
             slack_channel: None,
             send: true,
             resend_unknown: false,
+            reapprove_legacy: false,
             attachment: None,
         }
     }

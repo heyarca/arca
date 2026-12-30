@@ -183,13 +183,13 @@ export interface LocalMeetings {
 export interface ShareDelivery { attachment?: PdfRecord | null; to: string; startedAt: number | null; sentAt: number | null; error: string | null; receipt: string | null }
 export type ShareAccounts = [string | null, string | null];
 export type PdfRecord = { name: string; bytes: number; notesVersion?: string };
-export interface SharedNotes { accounts?: ShareAccounts; withAttachment?: boolean; leftOut?: number; approvedAt: number | null; subject: string; summary: string; emails: ShareDelivery[]; slack: ShareDelivery | null; attachment?: PdfRecord }
-export interface ShareState { accounts?: ShareAccounts; notesVersion?: string; leftOut?: number; shared: SharedNotes | null; recipients: string[]; slackChannel: string | null; autoSend: boolean; gmail: boolean; slack: boolean }
+export interface SharedNotes { accounts?: ShareAccounts | null; withAttachment?: boolean; leftOut?: number; approvedAt: number | null; subject: string; summary: string; emails: ShareDelivery[]; slack: ShareDelivery | null; attachment?: PdfRecord }
+export interface ShareState { gmailAddress?: string | null; accounts?: ShareAccounts; notesVersion?: string; leftOut?: number; shared: SharedNotes | null; recipients: string[]; slackChannel: string | null; autoSend: boolean; gmail: boolean; slack: boolean }
 export interface ShareSettings { autoSend: boolean; recipients: "attendees" | "me"; slackChannel: string | null }
 export interface SlackTargets { account?: string; connected: boolean; me: string | null; channels: { id: string; name: string }[] }
 /** The meeting as a PDF, attached to each email (Slack gets the text only). */
 export interface ShareAttachment { notesVersion?: string; name: string; /** base64 */ data: string }
-export interface ShareApproval { accounts?: ShareAccounts; notesVersion?: string; subject: string; summary: string; recipients: string[]; slackChannel: string | null; send: boolean; attachment?: ShareAttachment }
+export interface ShareApproval { reapproveLegacy?: true; accounts?: ShareAccounts; notesVersion?: string; subject: string; summary: string; recipients: string[]; slackChannel: string | null; send: boolean; attachment?: ShareAttachment }
 /** Approve-and-send for finished notes. Nothing goes out without `approve`. */
 export interface MeetingSharing {
   state(id: string): Promise<ShareState>;

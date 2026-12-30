@@ -722,7 +722,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
               <MeetingDraftEditor draft={api.draft} meetingId={m.id} />
             </section>
           )}
-          {notes && !value.localOnly && api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={sent} pdf={pdf} openLink={data.openMarkdownLink} />}
+          {notes && !value.localOnly && api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={sent} pdf={pdf} notesVersion={notesVersion} openLink={data.openMarkdownLink} />}
         </>
       )}
       <RecordingOptions api={api} id={id} meeting={m} localOnly={value.localOnly} />

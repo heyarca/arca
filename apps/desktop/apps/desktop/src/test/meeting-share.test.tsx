@@ -1,3 +1,4 @@
+import legacy from "../../../../fixtures/meeting-share/legacy.json";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { LocalMeeting, MeetingSharing, ShareState, SharedNotes } from "../data/localMeetings";
@@ -539,4 +540,73 @@ it("does not describe a legacy PDF approval with missing file metadata as text o
   await screen.findByRole("button", { name: labels.meetingShareRetry });
   expect(screen.queryByText("No PDF attached")).toBeNull();
   expect(screen.getByText(/PDF was selected/i)).toBeTruthy();
+});
+
+const prior = { ...fresh, notesVersion: "v1", accounts: ["gmail-current", null] as [string, null],
+  gmailAddress: "current@example.org", shared: legacy.shared };
+
+it("requires explicit approval for earlier records and excludes delivered addresses", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue(sentNotes);
+  render(<MeetingShareCard api={api(prior, approve)} meeting={meeting} />);
+  const retry = await screen.findByRole<HTMLButtonElement>("button", { name: labels.meetingShareRetry });
+  expect(screen.queryByText(/account changed/i)).toBeNull();
+  expect(screen.getByText(/current@example.org/)).toBeTruthy();
+  expect(retry.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("checkbox", { name: /approve/i }));
+  expect(approve).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(retry); });
+  expect(approve).toHaveBeenCalledWith(meeting.id, expect.objectContaining({
+    recipients: ["retry@example.org", "waiting@example.org"], accounts: prior.accounts,
+    reapproveLegacy: true, summary: prior.shared.summary,
+  }));
+});
+
+it("does not infer a missing PDF from the legacy delivery fields", async () => {
+  const shared = { ...legacy.shared, withAttachment: false, emails: [{ ...legacy.shared.emails[0]!, attachment: null }] };
+  render(<MeetingShareCard api={api({ ...prior, shared })} meeting={meeting} />);
+  await screen.findByText("sent@example.org");
+  expect(screen.queryByText("No PDF attached")).toBeNull();
+  expect(screen.getByText(/old-plan.pdf/)).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("keeps an unverified legacy DM out of the default picker and the request", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue(sentNotes);
+  const sharing = api({ ...fresh, slack: true, slackChannel: legacy.settings.slackChannel }, approve);
+  sharing.settings = vi.fn().mockResolvedValue(legacy.settings);
+  sharing.slack = vi.fn().mockResolvedValue({ connected: true, me: null, channels: [] });
+  render(<><SharePreferences api={sharing} /><MeetingShareCard api={sharing} meeting={meeting} /></>);
+  await screen.findByLabelText(labels.meetingShareSummary);
+  expect(screen.queryByText(legacy.settings.slackChannel)).toBeNull();
+  expect(sharing.setSettings).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(sendButton()); });
+  expect(approve.mock.calls[0]?.[1].slackChannel).toBeNull();
+});
+
+it("refreshes an old meeting's corrected due date in place before approval", async () => {
+  const approve = vi.fn<MeetingSharing["approve"]>().mockResolvedValue(sentNotes);
+  const old = { ...meeting, notes: { ...meeting.notes!, ...legacy.notes } };
+  const sharing = api(fresh, approve);
+  const text = (due: string) => "## Promises\n- Mina · Review plan · " + due;
+  sharing.state = vi.fn().mockResolvedValueOnce({ ...fresh, notesVersion: "v1", text: text("2027-01-02") })
+    .mockResolvedValue({ ...fresh, notesVersion: "v2", text: text("2027-01-09") });
+  const view = render(<MeetingShareCard api={sharing} meeting={old} pdf={{ ...pdf, notesVersion: "v1" }} />);
+  const body = await screen.findByLabelText<HTMLTextAreaElement>(labels.meetingShareSummary);
+  expect(body.value).toBe(text("2027-01-02"));
+  const next = { ...old, notes: { ...old.notes, promises: old.notes.promises.map((p) => ({ ...p, due: "2027-01-09" })) } };
+  view.rerender(<MeetingShareCard api={sharing} meeting={next} pdf={{ ...pdf, notesVersion: "v2" }} />);
+  expect(sendButton().disabled).toBe(true);
+  await vi.waitFor(() => expect(body.value).toBe(text("2027-01-09")));
+  await vi.waitFor(() => expect(sendButton().disabled).toBe(false));
+  await act(async () => { fireEvent.click(sendButton()); });
+  expect(approve.mock.calls[0]?.[1]).toMatchObject({ summary: text("2027-01-09"), notesVersion: "v2" });
+});
+
+it("keeps the older email PDF unknown after only the legacy Slack post was retried", async () => {
+  const shared = { ...legacy.shared, accounts: ["gmail-current", "slack-current"] as [string, string],
+    attachment: undefined, withAttachment: false, emails: [legacy.shared.emails[0]!],
+    slack: delivery("C0TEAM", { sentAt: 50 }) };
+  render(<MeetingShareCard api={api({ ...prior, accounts: shared.accounts, shared })} meeting={meeting} />);
+  await screen.findByText("sent@example.org");
+  expect(screen.queryByText("No PDF attached")).toBeNull();
 });
