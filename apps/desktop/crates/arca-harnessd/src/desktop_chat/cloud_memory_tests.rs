@@ -238,7 +238,10 @@ async fn only_accepted_edits_rename_merge_and_delete_survive_a_lost_reply_or_che
         .unwrap();
     std::fs::remove_file(c.file()).unwrap();
     c.tick().await.unwrap();
-    assert_eq!(f.lock().unwrap().rows[&person]["body"]["name"], "Ari Lee");
+    // The standalone contact was created independently of the promise's source.
+    let contact = f.lock().unwrap().rows[&person].clone();
+    assert_eq!(contact["body"], json!({"name":"Ari Lee","aliases":[]}));
+    assert_ne!(contact["deleted"], true);
     let duplicate = m
         .store
         .create_entity(
@@ -260,19 +263,31 @@ async fn only_accepted_edits_rename_merge_and_delete_survive_a_lost_reply_or_che
             &surviving.source_event_id,
         )
         .unwrap();
+    let assert_cloud_rows = || {
+        let f = f.lock().unwrap();
+        assert_eq!(f.rows[&person], contact);
+        assert_eq!(
+            f.rows[&format!("person:{}", p.beneficiary_id)]["deleted"],
+            true
+        );
+        assert_eq!(f.rows[&key]["deleted"], true);
+        assert_eq!(
+            f.rows[&format!("promise:{}", surviving.id)]["body"]["beneficiary"],
+            duplicate
+        );
+    };
+    {
+        let mut f = f.lock().unwrap();
+        f.lose_batch = Some(f.batches.len() + 1);
+    }
+    assert_eq!(c.tick().await, Err(Issue::Offline));
+    assert_cloud_rows();
+    c.tick().await.unwrap();
+    assert_cloud_rows();
     std::fs::write(c.file(), "{").unwrap();
     c.tick().await.unwrap();
-    let f = f.lock().unwrap();
-    assert_eq!(f.reads, 4);
-    assert_eq!(
-        f.rows[&format!("person:{}", p.beneficiary_id)]["deleted"],
-        true
-    );
-    assert_eq!(f.rows[&key]["deleted"], true);
-    assert_eq!(
-        f.rows[&format!("promise:{}", surviving.id)]["body"]["beneficiary"],
-        duplicate
-    );
+    assert_cloud_rows();
+    assert_eq!(f.lock().unwrap().reads, 5);
 }
 
 #[tokio::test]
