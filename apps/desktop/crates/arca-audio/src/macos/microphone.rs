@@ -94,12 +94,6 @@ where
         config,
         move |samples: &[T], info| {
             if writer.accepting() {
-                // On macOS CPAL derives capture time from the Mach host
-                // clock and already subtracts the input latency.
-                let time = info
-                    .timestamp()
-                    .capture
-                    .duration_since(cpal::StreamInstant::ZERO);
                 writer.write_at(
                     PcmPacket {
                         sample_rate,
@@ -109,7 +103,7 @@ where
                             .map(|sample| sample.to_sample::<f32>())
                             .collect(),
                     },
-                    (!time.is_zero()).then_some(time),
+                    first_frame_time(info.timestamp()),
                 );
             }
         },
@@ -120,6 +114,15 @@ where
         },
         None,
     )
+}
+
+fn first_frame_time(timestamp: cpal::InputStreamTimestamp) -> Option<Duration> {
+    // CPAL 0.18.2 calls AUHAL's raw first-frame host time "callback". At
+    // 48 kHz it preceded entry by 12.27 ms (512 frames + 74 safety frames).
+    // Like the tap's inInputTime, use it directly. "capture" subtracts the
+    // buffer, device latency and safety offset, shifting this mic by 51.21 ms.
+    let time = timestamp.callback.duration_since(cpal::StreamInstant::ZERO);
+    (!time.is_zero()).then_some(time)
 }
 
 fn open_error(error: cpal::Error) -> io::Error {
@@ -156,6 +159,31 @@ fn interruption(kind: ErrorKind) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auhal_first_frame_keeps_the_raw_host_time() {
+        // This fixture relies on how the pinned macOS backend fills both fields.
+        assert!(
+            include_str!("../../Cargo.toml").contains("cpal = \"=0.18.2\""),
+            "Remeasure AUHAL callback and capture times before changing CPAL"
+        );
+        let first_frame = Duration::from_secs(10);
+        let callback = cpal::StreamInstant::ZERO.checked_add(first_frame).unwrap();
+        let (buffer, latency, safety) = (512, 1872, 74);
+        let delay = Duration::from_secs_f64(f64::from(buffer + latency + safety) / 48_000.0);
+        let timestamp = cpal::InputStreamTimestamp {
+            callback,
+            capture: callback.checked_sub(delay).unwrap(),
+        };
+        assert_eq!(first_frame_time(timestamp), Some(first_frame));
+        assert_eq!(
+            first_frame_time(cpal::InputStreamTimestamp {
+                callback: cpal::StreamInstant::ZERO,
+                capture: cpal::StreamInstant::ZERO,
+            }),
+            None
+        );
+    }
 
     #[test]
     fn a_microphone_held_by_another_app_is_busy_and_not_denied() {
