@@ -143,6 +143,35 @@ fn conflicting_introductions_do_not_name_a_later_speaker() {
 }
 
 #[test]
+fn an_unassigned_promise_does_not_inherit_the_preceding_speakers_name() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    m.segments = [
+        Segment {
+            start_ms: 0,
+            end_ms: 1000,
+            text: "My name is Alex.".into(),
+            ..m.segments[0].clone()
+        },
+        Segment {
+            start_ms: 1000,
+            end_ms: 2000,
+            text: "I'll send the report.".into(),
+            ..m.segments[0].clone()
+        },
+    ]
+    .into();
+    let raw = json!({"title":"Handoff","tldr":"Send report","topics":[],"decisions":[],
+        "promises":[{"who":"Alex","what":"Send report","segment":1}]});
+    for (second, expected) in [(None, "Unknown"), (Some(1), "Alex")] {
+        let mut draft = parse_note_text(&raw.to_string(), 0..2).unwrap();
+        attribution(&mut draft, &m, &[Some(1), second]);
+        assert_eq!(draft.notes.promises[0].who, expected);
+    }
+}
+
+#[test]
 fn a_missing_diarizer_never_turns_invented_names_into_people() {
     let dir = tempdir().unwrap();
     let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));

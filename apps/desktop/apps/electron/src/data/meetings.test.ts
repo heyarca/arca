@@ -190,9 +190,13 @@ it("sends speaker edits and reruns through the private meeting routes", async ()
   const request = vi.fn<(url: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(async () => Response.json({ status: "noVoices" }));
   const meetings = localMeetings(new DaemonClient({ baseUrl: "http://127.0.0.1:9/p", fetch: request }));
   await meetings.renameSpeaker!("m/1", "v1", "voice:a", "Rae");
+  await meetings.correctSpeakerLine!("m/1", "v1", 2, "source:system", "Rae");
+  await meetings.correctSpeakerLine!("m/1", "v1", 2, "turn:a", null);
   await meetings.resplitSpeakers!("m/1", "v2");
   expect(request.mock.calls.map(([url, init]) => [String(url), init?.body])).toEqual([
     ["http://127.0.0.1:9/p/v3/meetings/m%2F1/speakers/rename", JSON.stringify({ revision: "v1", speakerId: "voice:a", name: "Rae" })],
+    ["http://127.0.0.1:9/p/v3/meetings/m%2F1/speakers/turn", JSON.stringify({ revision: "v1", segment: 2, speakerId: "source:system", choice: { name: "Rae" } })],
+    ["http://127.0.0.1:9/p/v3/meetings/m%2F1/speakers/turn", JSON.stringify({ revision: "v1", segment: 2, speakerId: "turn:a", choice: null })],
     ["http://127.0.0.1:9/p/v3/meetings/m%2F1/speakers/resplit", JSON.stringify({ revision: "v2" })],
   ]);
 });
