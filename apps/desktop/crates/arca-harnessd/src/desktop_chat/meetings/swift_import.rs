@@ -144,6 +144,7 @@ fn save(s: &Meetings, input: Import) -> Result<Imported> {
             decisions: input.decisions,
             promises: vec![],
         }),
+        decisions_filed: false,
         transcription_ms: 0,
         transcription: None,
         notes_ms: 0,

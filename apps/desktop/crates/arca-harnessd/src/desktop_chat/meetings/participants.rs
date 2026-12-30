@@ -109,7 +109,7 @@ pub(super) fn transcript_evidences(m: &Meeting, name: &str) -> bool {
 }
 
 pub(super) struct Context {
-    event: Option<Value>,
+    pub(super) event: Option<Value>,
     owner: HashSet<String>,
 }
 
@@ -139,7 +139,17 @@ impl Context {
             owner.extend(s.share.owner(s).await.map(|e| normalized(&e)));
         }
         owner.remove("");
-        Ok(Self { event, owner })
+        let mut result = Self { event, owner };
+        if result.check(&s.chat).is_err() {
+            result.event = None;
+        }
+        Ok(result)
+    }
+    pub fn check(&self, s: &Service) -> Result<()> {
+        if let Some(e) = &self.event {
+            calendars::validate(s, e)?
+        }
+        Ok(())
     }
 
     pub fn prompt(&self) -> String {
@@ -204,7 +214,7 @@ impl Context {
             }
         }
         list.retain(|p| {
-            !owner.contains(&normalized(&p.name))
+            (p.email.is_some() || !owner.contains(&normalized(&p.name)))
                 && !p
                     .email
                     .as_deref()
@@ -219,7 +229,9 @@ fn merge(list: &mut Vec<Participant>, name: &str, email: Option<&str>, source: S
     }
     let key = normalized(name);
     let found = list.iter_mut().find(|p| match (email, p.email.as_deref()) {
-        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        (Some(a), Some(b)) => {
+            a.eq_ignore_ascii_case(b) && arca_brain::compatible_person_names(name, &p.name)
+        }
         (Some(_), None) if p.confirmed => false,
         _ => {
             normalized(&p.name) == key
@@ -355,7 +367,7 @@ impl Identity {
     }
 }
 
-/// Rows match by email when one is given, otherwise by their normalized name.
+/// A shared inbox alone does not identify a roster row.
 fn matches_row(row: &Participant, identity: &Identity) -> bool {
     match identity
         .email
@@ -363,10 +375,11 @@ fn matches_row(row: &Participant, identity: &Identity) -> bool {
         .map(str::trim)
         .filter(|e| !e.is_empty())
     {
-        Some(email) => row
-            .email
-            .as_deref()
-            .is_some_and(|e| e.eq_ignore_ascii_case(email)),
+        Some(email) => row.email.as_deref().is_some_and(|e| {
+            e.eq_ignore_ascii_case(email)
+                && (identity.name.trim().is_empty()
+                    || normalized(&row.name) == normalized(&identity.name))
+        }),
         None => normalized(&row.name) == normalized(identity.name.trim()),
     }
 }
@@ -378,10 +391,14 @@ fn matches_stored(row: &Participant, identity: &Identity) -> bool {
     matches_row(row, identity) && (identity.email.is_some() || row.email.is_none())
 }
 
-fn row_id(id: Uuid, row: &Participant) -> Uuid {
+pub(super) fn row_id(id: Uuid, row: &Participant) -> Uuid {
     row.roster_id.unwrap_or_else(|| {
         let identity = match &row.email {
-            Some(email) => format!("email:{}", email.to_lowercase()),
+            Some(email) => format!(
+                "email:{}\u{1f}{}",
+                email.to_lowercase(),
+                normalized(&row.name)
+            ),
             None => format!("name:{}", normalized(&row.name)),
         };
         Uuid::new_v5(&id, identity.as_bytes())
@@ -423,7 +440,7 @@ pub(super) fn is_roster_topic(title: &str) -> bool {
 }
 
 /// A newer client identifies the original row even after editing both its name
-/// and email. Older clients only match exact identities or an unchanged email.
+/// and email. Older clients must also have a compatible name.
 fn wire_match(value: &Value, old: &[Value]) -> Option<usize> {
     let id = value["rosterId"].as_str();
     let email = value["email"].as_str();
@@ -433,7 +450,12 @@ fn wire_match(value: &Value, old: &[Value]) -> Option<usize> {
             return a.eq_ignore_ascii_case(b);
         }
         match (email, previous["email"].as_str()) {
-            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            (Some(a), Some(b)) => {
+                a.eq_ignore_ascii_case(b)
+                    && previous["name"]
+                        .as_str()
+                        .is_some_and(|n| arca_brain::compatible_person_names(n, &name))
+            }
             (None, None) => previous["name"]
                 .as_str()
                 .is_some_and(|n| normalized(n) == name),
@@ -726,15 +748,7 @@ async fn roster(
         .filter(|(_, row)| matches_row(row, &request.from))
         .map(|(index, _)| index)
         .collect();
-    if request
-        .from
-        .email
-        .as_deref()
-        .map(str::trim)
-        .filter(|e| !e.is_empty())
-        .is_none()
-        && matching.len() > 1
-    {
+    if matching.len() > 1 {
         return Err(Failure(
             "several participants share this name; include the email to say which one",
         ));
@@ -777,6 +791,8 @@ async fn roster(
         fold(list);
     }
     save_overrides(&s, id, &overrides)?;
+    // A roster-only correction need not create pages for an unfiled recording.
+    notes::refresh_roster(&s, &mut m)?;
     s.save(&m)?;
     Ok(Json(m.participants.unwrap_or_default()))
 }
@@ -872,6 +888,86 @@ mod tests {
                 email: email.map(str::to_owned),
             }),
         })
+    }
+
+    #[tokio::test]
+    async fn m2_shared_mailbox_rows_round_trip_and_edit_independently() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        let address = Some("team@example.test");
+        let mut rows = Vec::new();
+        for name in ["Kim", "Jordan"] {
+            merge(&mut rows, name, address, Source::Calendar);
+        }
+        m.participants = Some(rows);
+        notes::link_participants(&s, &mut m).unwrap();
+        let previous = project(&m);
+        assert_ne!(previous[0]["rosterId"], previous[1]["rosterId"]);
+        let mut incoming = previous.clone();
+        apply_replica(&s, &mut m, &mut incoming, &previous, true).unwrap();
+        let rows = m.participants.as_ref().unwrap();
+        assert_ne!(rows[0].person_id, rows[1].person_id);
+        s.save(&m).unwrap();
+        let Json(rows) = remove(
+            State(s.clone()),
+            AxumPath(m.id),
+            request(&head(&s, m.id), ("Jordan", address), None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(names(&rows), ["Kim<team@example.test>"]);
+    }
+
+    #[tokio::test]
+    async fn m2_roster_edit_and_removal_withdraw_only_the_old_meeting_alias() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        m.participants = Some(vec![calendar_row("Jordan", Some("wrong@example.test"))]);
+        notes::link_participants(&s, &mut m).unwrap();
+        let id = m.participants.as_ref().unwrap()[0]
+            .person_id
+            .clone()
+            .unwrap();
+        s.save(&m).unwrap();
+        let Json(rows) = edit(
+            State(s.clone()),
+            AxumPath(m.id),
+            request(
+                &head(&s, m.id),
+                ("Jordan", Some("wrong@example.test")),
+                Some(("Jordan", Some("right@example.test"))),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(rows[0].person_id.as_ref(), Some(&id));
+        let active = || {
+            s.brain()
+                .list_aliases(&id)
+                .unwrap()
+                .into_iter()
+                .filter(|a| a.valid_to.is_none())
+                .map(|a| a.lookup_key)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(active(), ["right@example.test"]);
+        let Json(rows) = remove(
+            State(s.clone()),
+            AxumPath(m.id),
+            request(
+                &head(&s, m.id),
+                ("Jordan", Some("right@example.test")),
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+        assert!(rows.is_empty());
+        assert!(active().is_empty());
     }
 
     #[tokio::test]

@@ -21,6 +21,7 @@ mod memory_import;
 mod notes;
 mod ops;
 mod overlap;
+mod people_identity;
 mod picker;
 mod projects;
 mod questions;
@@ -245,6 +246,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     #[cfg(target_os = "macos")]
     let routes = routes.merge(meeting_media::router(&state));
     // Desktop-only routes stay off the phone relay's copy of the router.
+    let routes = routes.merge(people_identity::router(app.clone()));
     let routes = routes
         .route(
             "/v3/chat/threads/{id}/saved",
@@ -338,7 +340,7 @@ fn chat_router(app: App) -> Router {
             post(approvals::respond),
         )
         .route("/v3/chat/threads/{id}/asks/{ask}", post(asks::act))
-        .route("/v3/chat/threads/{id}/stop", post(turns::stop))
+        .route("/v3/chat/threads/{id}/stop", post(turns::stop_from))
         .route("/v3/chat/threads/{id}/force-stop", post(runs::force_stop))
         .route(
             "/v3/chat/threads/{id}/queue-resume",
@@ -951,8 +953,20 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
         view["messages"] = json!(phone);
         return Ok(Json(view));
     }
+    // A reopening composer reconciles a pending draft with this snapshot. Don't return
+    // the gap between receipt and storage as evidence that the send was lost.
+    let pending = agent_loop::is_main(&s.state, &id)
+        && tokio::time::timeout(
+            Duration::from_secs(5),
+            s.briefing.conversation.sending.lock(),
+        )
+        .await
+        .is_err();
     let p = s.detail(&id).await?;
     let mut view = thread(&p["thread"], &p);
+    if pending {
+        view["sendPending"] = json!(true);
+    }
     schedules::decorate(&s.state, std::slice::from_mut(&mut view));
     merge_phone_messages(&mut view, phone)?;
     let receipts = s
@@ -995,6 +1009,54 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
     captain::label_notes(&mut view);
     agent_loop::label_work(&s, &id, &mut view);
     agent_loop::show_main(&s, &id, &mut view);
+    #[cfg(target_os = "macos")]
+    if view["isMain"] == true {
+        let book = captain::load(&s.state);
+        let protected: std::collections::HashSet<_> = p["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| m["role"] == "user")
+            .filter_map(|m| {
+                let mid = m["id"].as_str()?;
+                let raw = m["text"].as_str()?;
+                (captain::has_calendar(raw)
+                    && book
+                        .calendar_questions
+                        .contains(&agent_loop::agenda::receipt(&id, mid, raw)))
+                .then_some(mid)
+            })
+            .collect();
+        let runs: std::collections::HashSet<_> = p["runs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| {
+                r["userMessageId"]
+                    .as_str()
+                    .is_some_and(|id| protected.contains(id))
+            })
+            .filter_map(|r| r["id"].as_str())
+            .collect();
+        for m in view["messages"].as_array_mut().into_iter().flatten() {
+            if m["runId"].as_str().is_some_and(|id| runs.contains(id)) {
+                m["calendarReply"] = json!(true)
+            }
+            if m["markdown"]
+                .as_str()
+                .is_some_and(|text| text.contains("arca-connect"))
+                && let Some((key, _)) = agent_loop::agenda::offer(
+                    &s.owner,
+                    &id,
+                    &book,
+                    &p,
+                    m["id"].as_str().unwrap_or_default(),
+                )
+            {
+                m["connectKey"] = json!(key);
+            }
+        }
+    }
     view["runInProgress"] = json!(
         p["runs"]
             .as_array()

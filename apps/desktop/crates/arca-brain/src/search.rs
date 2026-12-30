@@ -12,8 +12,8 @@ use crate::entities::{ENTITY_COLUMNS, entity_from_row};
 use crate::error::BrainError;
 use crate::events::fetch_event_tx;
 use crate::model::{
-    Claim, Entity, FTS_MIN_QUERY_CHARS, NewSearchDoc, SEARCH_LIMIT, SearchDoc, SearchDocHit,
-    SearchResults, SimilarDocHit, WriteOutcome, rrf_fuse,
+    Claim, ClaimPredicate, Entity, FTS_MIN_QUERY_CHARS, NewSearchDoc, SEARCH_LIMIT, SearchDoc,
+    SearchDocHit, SearchResults, SimilarDocHit, WriteOutcome, rrf_fuse,
 };
 use crate::store::BrainStore;
 use crate::store::now_ms;
@@ -396,6 +396,17 @@ impl BrainStore {
     /// revoked events, superseded claims, and entities merged away are not
     /// returned.
     pub fn search(&self, query: &str) -> Result<SearchResults, BrainError> {
+        self.search_only(query, &[])
+    }
+
+    /// [`search`](Self::search) with claims of these predicates only, before the limit, so that
+    /// many matches of another kind cannot push them out. No predicate means every one.
+    pub fn search_only(
+        &self,
+        query: &str,
+        predicates: &[ClaimPredicate],
+    ) -> Result<SearchResults, BrainError> {
+        let kinds = predicate_filter(predicates);
         let query = query.trim();
         if query.is_empty() {
             return Ok(SearchResults {
@@ -410,27 +421,18 @@ impl BrainStore {
                         "SELECT {ENTITY_COLUMNS} FROM entity_fts
                          JOIN entities ON entities.id = entity_fts.entity_id
                          WHERE entity_fts MATCH ?1
-                         ORDER BY bm25(entity_fts), entities.display_name, entities.id
-                         LIMIT ?2"
+                         ORDER BY bm25(entity_fts), entities.display_name, entities.id"
                     ))
                     .map_err(BrainError::from)?
-                    .query_map(
-                        params![fts_query.clone(), SEARCH_LIMIT as i64],
-                        entity_from_row,
-                    )
+                    .query_map(params![fts_query.clone()], entity_from_row)
                     .map_err(BrainError::from)?
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(BrainError::from)?;
                 let claims: Vec<Claim> = tx
                     .prepare(&format!(
                         "SELECT {CLAIM_COLUMNS} FROM claim_fts
-                         JOIN claims ON claims.id = claim_fts.claim_id
-                         WHERE claim_fts MATCH ?1
-                           AND claims.recorded_to IS NULL
-                           AND NOT EXISTS (
-                             SELECT 1 FROM event_revocations er
-                             WHERE er.event_id = claims.source_event_id
-                           )
+                         CROSS JOIN visible_claims AS claims ON claims.id = claim_fts.claim_id
+                         WHERE claim_fts MATCH ?1 AND {kinds}
                          ORDER BY bm25(claim_fts), claims.id
                          LIMIT ?2"
                     ))
@@ -439,30 +441,28 @@ impl BrainStore {
                     .map_err(BrainError::from)?
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(BrainError::from)?;
-                Ok(SearchResults { entities, claims })
+                Ok(SearchResults {
+                    entities: canonical_hits(tx, entities)?,
+                    claims,
+                })
             } else {
                 let pattern = like_prefix(query);
                 let now = now_ms();
                 let entities: Vec<Entity> = tx
                     .prepare(
-                        "SELECT entities.id AS id, entities.kind AS kind, \
+                        "SELECT DISTINCT entities.id AS id, entities.kind AS kind, \
                          entities.display_name AS display_name, entities.created_seq AS created_seq
                          FROM entities
-                         LEFT JOIN entity_aliases
+                         LEFT JOIN page_aliases AS entity_aliases
                            ON entity_aliases.entity_id = entities.id
                           AND entity_aliases.lookup_key LIKE ?1 ESCAPE '\\'
                           AND (entity_aliases.valid_to IS NULL OR entity_aliases.valid_to > ?2)
                          WHERE (entities.display_name LIKE ?1 ESCAPE '\\'
                                 OR entity_aliases.entity_id IS NOT NULL)
-                           AND NOT EXISTS (
-                             SELECT 1 FROM entity_redirects r
-                             WHERE r.from_id = entities.id AND r.recorded_to IS NULL
-                           )
-                         ORDER BY entities.display_name, entities.id
-                         LIMIT ?3",
+                         ORDER BY entities.display_name, entities.id",
                     )
                     .map_err(BrainError::from)?
-                    .query_map(params![pattern, now, SEARCH_LIMIT as i64], entity_from_row)
+                    .query_map(params![pattern, now], entity_from_row)
                     .map_err(BrainError::from)?
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(BrainError::from)?;
@@ -480,12 +480,8 @@ impl BrainStore {
                         .collect();
                     values.push(Box::new(SEARCH_LIMIT as i64));
                     let sql = format!(
-                        "SELECT {CLAIM_COLUMNS} FROM claims
-                         WHERE ({conditions}) AND claims.recorded_to IS NULL
-                           AND NOT EXISTS (
-                             SELECT 1 FROM event_revocations er
-                             WHERE er.event_id = claims.source_event_id
-                           )
+                        "SELECT {CLAIM_COLUMNS} FROM visible_claims AS claims
+                         WHERE ({conditions}) AND {kinds}
                          ORDER BY claims.valid_from DESC, claims.id LIMIT ?{}",
                         terms.len() + 1
                     );
@@ -501,8 +497,45 @@ impl BrainStore {
                 } else {
                     Vec::new()
                 };
-                Ok(SearchResults { entities, claims })
+                Ok(SearchResults {
+                    entities: canonical_hits(tx, entities)?,
+                    claims,
+                })
             }
         })
     }
+}
+
+/// Predicates are a closed list of our own words, so they can stand in the statement.
+pub(crate) fn predicate_filter(predicates: &[ClaimPredicate]) -> String {
+    if predicates.is_empty() {
+        return "1".into();
+    }
+    let words: Vec<_> = predicates
+        .iter()
+        .map(|p| format!("'{}'", p.as_str()))
+        .collect();
+    format!("claims.predicate IN ({})", words.join(","))
+}
+
+fn canonical_hits(
+    tx: &rusqlite::Transaction<'_>,
+    entities: Vec<Entity>,
+) -> Result<Vec<Entity>, BrainError> {
+    let mut seen = std::collections::HashSet::new();
+    let mut hits = Vec::new();
+    for entity in entities {
+        let id = crate::entities::resolve_redirect_tx(tx, &entity.id)?;
+        if seen.insert(id.clone()) {
+            if id == entity.id {
+                hits.push(entity);
+            } else if let Some(target) = crate::entities::fetch_entity_tx(tx, &id)? {
+                hits.push(target);
+            }
+            if hits.len() == SEARCH_LIMIT {
+                break;
+            }
+        }
+    }
+    Ok(hits)
 }

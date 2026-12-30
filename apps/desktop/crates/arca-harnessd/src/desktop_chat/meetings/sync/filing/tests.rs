@@ -484,3 +484,118 @@ fn a_lone_named_voice_stands_in_only_for_an_unknown_name() {
     write(&s.dir.join("preferences.json"), &known).unwrap();
     assert_eq!(heard(json!([line("김교수")]), json!([])), ["박민성"]);
 }
+
+#[tokio::test]
+async fn m3_phone_namesake_does_not_become_an_owner_commitment() {
+    let (s, _dir) = mac().await;
+    let _ = set_settings(State(s.clone()), Json(json!({"ownerName":"Jordan Lee"})))
+        .await
+        .unwrap();
+    let mut wire = recording(
+        0,
+        &[json!({"id":REPORT,"text":"Send draft","assigneeName":"Jordan Lee"})],
+    );
+    wire["participants"] = json!([{"name":"Jordan Lee","origin":"typed","email":"guest@example.test","emailOrigin":"typed"}]);
+    put(&s, &wire).await;
+    assert!(ledger_rows(&s).is_empty());
+    assert!(
+        s.brain()
+            .list_people()
+            .unwrap()
+            .iter()
+            .any(|p| p.display_name == "Jordan Lee" && p.id != s.chat.memory.owner)
+    );
+}
+
+#[tokio::test]
+async fn phone_roster_precedes_reordered_and_given_owner_names() {
+    for (owner, mention, present) in [
+        ("Dana Shin", "Shin Dana", true),
+        ("Dana Shin", "Dana", true),
+        ("박서연", "서연", true),
+        ("박서연", "서연님", true),
+        ("박 서연", "서연 박", true),
+        ("Dana Shin", "Shin Dana", false),
+        ("박 서연", "서연 박", false),
+    ] {
+        let (s, _dir) = mac().await;
+        let _ = set_settings(State(s.clone()), Json(json!({"ownerName":owner})))
+            .await
+            .unwrap();
+        let mut wire = recording(
+            0,
+            &[json!({"id":REPORT,"text":"Send draft","assigneeName":mention})],
+        );
+        if present {
+            wire["participants"] = json!([{"name":owner,"origin":"typed","email":"guest@other.test","emailOrigin":"typed"}]);
+        }
+        put(&s, &wire).await;
+        assert_eq!(
+            ledger_rows(&s).len(),
+            usize::from(!present),
+            "{owner}/{mention}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn phone_name_priority_table_checks_the_owner_ledger() {
+    let typed = |name: &str| json!({"name":name,"origin":"typed"});
+    let guest = |name: &str| json!({"name":name,"origin":"typed","email":"guest@other.test","emailOrigin":"typed"});
+    for (roster, assignee, owner, mine) in [
+        (vec![typed("민성")], "박민성", "박민성", true),
+        (vec![typed("민성")], "민성", "박민성", true),
+        (vec![typed("Dana")], "Dana Shin", "Dana Shin", true),
+        (vec![typed("Dana")], "Dana", "Dana Shin", true),
+        (vec![typed("Dana")], "Dana Lee", "Dana Shin", false),
+        (vec![typed("민성")], "김민성", "박민성", false),
+        (vec![guest("Dana Lee")], "Dana", "Dana Shin", false),
+        (vec![guest("김민성")], "민성", "박민성", false),
+        (vec![guest("민성")], "박민성", "박민성", true),
+        (vec![guest("민성")], "민성", "박민성", false),
+        (vec![guest("Dana Shin")], "Dana Shin", "Dana Shin", false),
+        (vec![guest("Dana Shin")], "Shin Dana", "Dana Shin", false),
+        (vec![guest("Dana Shin")], "Dana", "Dana Shin", false),
+        (vec![], "José", "José García", true),
+        (vec![], "Zoë", "Zoë Kim", true),
+        (vec![], "Dana", "Lee, Dana", true),
+        (vec![], "민성", "박민성", true),
+        (vec![guest("박 민성")], "민성", "박민성", false),
+        (vec![guest("Shin Dana")], "Dana", "Dana Shin", false),
+        (vec![guest("Dana")], "Shin Dana CEO", "Dana Shin", true),
+        (
+            vec![typed("Dana"), guest("Dana Shin")],
+            "Dana",
+            "Dana Shin",
+            false,
+        ),
+        (
+            vec![typed("Dana Shin"), guest("Dana")],
+            "Dana Shin",
+            "Dana Shin",
+            true,
+        ),
+        (
+            vec![guest("Dana Lee"), typed("Dana Kim")],
+            "Dana",
+            "Dana Shin",
+            false,
+        ),
+    ] {
+        let (s, _dir) = mac().await;
+        let _ = set_settings(State(s.clone()), Json(json!({"ownerName":owner})))
+            .await
+            .unwrap();
+        let mut wire = recording(
+            0,
+            &[json!({"id":REPORT,"text":"Send draft","assigneeName":assignee})],
+        );
+        wire["participants"] = json!(roster);
+        put(&s, &wire).await;
+        assert_eq!(
+            ledger_rows(&s).len(),
+            usize::from(mine),
+            "{roster:?} / {assignee} / {owner}"
+        );
+    }
+}

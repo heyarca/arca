@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import type { MemoryData, MemoryIndex } from "./memory";
 import { pollWhileVisible } from "./visiblePolling";
 
 /** The live index, re-read every few seconds so new chat memory appears without a reload. */
 export function useMemoryIndex(memory: MemoryData | null) {
   const [state, setState] = useState<{ index: MemoryIndex | null; failed: boolean }>({ index: null, failed: false });
+  const [revision, refresh] = useReducer((value: number) => value + 1, 0);
   useEffect(() => {
     if (!memory) return;
     let current = true;
@@ -26,9 +27,10 @@ export function useMemoryIndex(memory: MemoryData | null) {
         if (current) setState((prev) => ({ index: prev.index, failed: prev.index === null }));
       } finally { reading = false; }
     };
-    const stop = pollWhileVisible(read, 3000);
+    void read();
+    const stop = pollWhileVisible(read, 3000, false);
     return () => { current = false; stop(); };
-  }, [memory]);
-  return state;
+  }, [memory, revision]);
+  return { ...state, refresh };
 }
 

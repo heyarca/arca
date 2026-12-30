@@ -210,6 +210,61 @@ async fn emit(frames: &Frames, kind: &str, mut data: Value) {
         .await;
 }
 
+/// Each HTTP attempt owns a slot until message.dispatch. Weak entries also cover
+/// a client leaving the FIFO or failing validation before it gets that far.
+pub(super) struct PendingSend {
+    id: String,
+    phone: bool,
+    cancelled: tokio::sync::Notify,
+}
+
+impl PendingSend {
+    pub(super) fn register(s: &App, id: &str, phone: bool) -> Arc<Self> {
+        let slot = Arc::new(Self {
+            id: id.to_owned(),
+            phone,
+            cancelled: Default::default(),
+        });
+        let mut waiting = s.briefing.conversation.waiting.lock().unwrap();
+        waiting.retain(|p| p.strong_count() != 0);
+        waiting.push(Arc::downgrade(&slot));
+        slot
+    }
+
+    fn stop_latest(s: &App, phone: bool) -> Option<String> {
+        let mut waiting = s.briefing.conversation.waiting.lock().unwrap();
+        let last = waiting
+            .iter()
+            .rev()
+            .filter_map(std::sync::Weak::upgrade)
+            .find(|p| p.phone == phone)?;
+        // Retries of the same message must not send it behind the person's back.
+        waiting.retain(|entry| {
+            let Some(p) = entry.upgrade() else {
+                return false;
+            };
+            if p.phone == phone && p.id == last.id {
+                p.cancelled.notify_one();
+                return false;
+            }
+            true
+        });
+        Some(last.id.clone())
+    }
+
+    // Stop and dispatch compete under the same lock. Even a Stop during the
+    // final synchronous checks wins if it removed the slot before this point.
+    pub(super) fn claim(&self, s: &App) -> Result<()> {
+        let mut waiting = s.briefing.conversation.waiting.lock().unwrap();
+        let index = waiting
+            .iter()
+            .position(|p| std::ptr::eq(p.as_ptr(), self))
+            .ok_or(Failure("send cancelled"))?;
+        waiting.remove(index);
+        Ok(())
+    }
+}
+
 pub(super) async fn send(
     State(s): State<App>,
     Path(id): Path<String>,
@@ -219,7 +274,10 @@ pub(super) async fn send(
     // Older phones show questions but not approval cards, so a run they start declines approvals
     // instead of waiting on a Mac nobody may be at. Phones with cards answer them themselves.
     let from_phone = phone.is_some();
-    let decline_approvals = from_phone && !input.phone_approves;
+    let resume = input.message_id.starts_with("acace001-");
+    if from_phone && resume {
+        return Err(Failure("only on this Mac"));
+    }
     if briefing::is_reserved(&id) {
         return Ok(readonly_thread());
     }
@@ -228,20 +286,78 @@ pub(super) async fn send(
     // From here on the person has the word in the main chat: what Arca was about to say waits.
     let main = agent_loop::is_main(&s.state, &id);
     let person = main.then(|| agent_loop::person_turn(&s.briefing));
+    if main {
+        let slot = PendingSend::register(&s, &input.message_id, from_phone);
+        // Queue in receipt order before handing off to the scheduler. A dropped HTTP
+        // response must not cancel either the wait or the subsequent classification.
+        let mut lock = Box::pin(s.briefing.conversation.sending.clone().lock_owned());
+        let queued = futures_util::poll!(&mut lock);
+        return tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                _ = slot.cancelled.notified() => Err(Failure("send cancelled")),
+                result = async {
+                    let order = match queued {
+                        std::task::Poll::Ready(guard) => guard,
+                        std::task::Poll::Pending => lock.await,
+                    };
+                    send_admitted(s, id, input, from_phone, turn, person, Some((order, &slot))).await
+                } => result,
+            }
+        })
+        .await
+        .map_err(|_| Failure("chat send interrupted"))?;
+    }
+    send_admitted(s, id, input, from_phone, turn, person, None).await
+}
+
+async fn send_admitted(
+    s: App,
+    id: String,
+    input: Send,
+    from_phone: bool,
+    turn: idle::Turn,
+    person: Option<agent_loop::PersonTurn>,
+    order: Option<(tokio::sync::OwnedMutexGuard<()>, &PendingSend)>,
+) -> Result<Response> {
+    let main = person.is_some();
+    let resume = input.message_id.starts_with("acace001-");
+    let decline_approvals = from_phone && !input.phone_approves;
     chat_sync::prepare_continuation(&s, &id, input.selection.as_ref()).await?;
     let follow_up = input.dispatch_mode != DispatchMode::StartImmediately;
-    // A follow-up, or a phone message retried after a lost acknowledgement, sent again under the id
-    // it was first sent under is already stored: acknowledge it, never post it twice.
-    if (follow_up || from_phone) && stored(&s.detail(&id).await?, &input.message_id) {
+    // After a lost acknowledgement the same id may arrive from a recovered composer
+    // or the phone. Check under the FIFO before classifying or dispatching it again.
+    if (main || follow_up || from_phone || resume)
+        && stored(&s.detail(&id).await?, &input.message_id)
+    {
         return Ok((StatusCode::ACCEPTED, Json(Value::Null)).into_response());
     }
+    #[cfg(target_os = "macos")]
+    let question = if main
+        && !resume
+        && !input.from_arca
+        && input.attachments.is_empty()
+        && input.dispatch_mode == DispatchMode::StartImmediately
+    {
+        agent_loop::agenda::requested(&s, &id, input.selection.as_ref(), &input.text).await
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "macos"))]
+    let question = None;
+    let protected = matches!(question, Some(Ok(_))) || resume;
     let desktop_alert = !input.selection.as_ref().is_some_and(|s| s.talk_turn);
     let text = input.text.clone();
-    if main {
-        agent_loop::open_turn(&s, &id, &input.message_id);
-    }
     let message_id = input.message_id.clone();
-    let sent = dispatch(&s, &id, input).await;
+    let sent = dispatch(
+        &s,
+        &id,
+        input,
+        question,
+        order.as_ref().map(|(_, slot)| *slot),
+    )
+    .await;
+    drop(order);
     let (rpc, mut stream, mid) = match (sent, person.is_some()) {
         (Ok(sent), _) => sent,
         (Err(e), false) => return Err(e),
@@ -291,9 +407,15 @@ pub(super) async fn send(
         }
         match followed {
             Ok(reply) if reply.is_null() => {} // Steers belong to the already-running turn.
-            Ok(reply) => {
+            Ok(mut reply) => {
+                if protected {
+                    reply["calendarReply"] = json!(true)
+                }
                 let answer = reply["markdown"].as_str().unwrap_or("").to_owned();
                 emit(&frames, "done", reply.clone()).await;
+                if protected {
+                    return;
+                }
                 // A queued message can be edited before it starts.
                 let text = if follow_up {
                     s.detail(&id).await.ok().and_then(|p| {
@@ -344,7 +466,13 @@ fn stored(p: &Value, message_id: &str) -> bool {
         .is_some_and(|m| m.iter().any(|m| m["id"] == message_id))
 }
 
-async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStream, String)> {
+async fn dispatch(
+    s: &App,
+    id: &str,
+    input: Send,
+    _question: Option<Result<(i64, i64, String)>>,
+    pending: Option<&PendingSend>,
+) -> Result<(T3Client, ThreadStream, String)> {
     if (input.text.trim().is_empty() && input.attachments.is_empty())
         || input.text.len() > 128 * 1024
         || input.message_id.len() != 36
@@ -441,6 +569,59 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     };
     // Notes from other threads (and, in the main chat, everything it knows) ride in front of the text.
     let (text, carried) = super::captain::with_context(s, id, &input.text, p).await;
+    #[cfg(target_os = "macos")]
+    let (text, receipt) = {
+        let mut text = text;
+        let window = if mid.starts_with("acace001-") {
+            if !main
+                || !immediate
+                || input.from_arca
+                || !input.attachments.is_empty()
+                || !meetings::calendars::completed(s, &mid)
+            {
+                return Err(Failure("connection question changed"));
+            }
+            Some(
+                agent_loop::agenda::original(&s.owner, id, &captain::load(&s.state), p, &mid)
+                    .ok_or(Failure("connection question changed"))?,
+            )
+        } else {
+            match _question {
+                Some(Ok(w)) => Some(w),
+                Some(Err(_)) => {
+                    agent_loop::agenda::unchecked(&mut text);
+                    None
+                }
+                None => None,
+            }
+        };
+        let receipt = window.is_some();
+        if let Some(w) = window {
+            if !main {
+                return Err(Failure("connection question changed"));
+            }
+            let choices = meetings::calendars::choices(s);
+            agent_loop::agenda::attach(s, w.clone(), &mut text).await?;
+            if mid.starts_with("acace001-") {
+                let latest = s.detail(id).await?;
+                if !meetings::calendars::completed(s, &mid)
+                    || agent_loop::agenda::original(
+                        &s.owner,
+                        id,
+                        &captain::load(&s.state),
+                        &latest,
+                        &mid,
+                    ) != Some(w)
+                {
+                    return Err(Failure("connection question changed"));
+                }
+            }
+            if choices != meetings::calendars::choices(s) {
+                return Err(Failure("disconnected while working"));
+            }
+        }
+        (text, receipt)
+    };
     let mut command = json!({"type":"message.dispatch","commandId":format!("send-{mid}"),"messageId":mid,"threadId":id,"text":text,"modelSelection":selection,"attachments":input.attachments,"dispatchMode":dispatch_mode,"createdBy":"user","creationSource":"web"});
     if input.from_arca {
         command["createdBy"] = json!("system");
@@ -459,7 +640,29 @@ async fn dispatch(s: &App, id: &str, input: Send) -> Result<(T3Client, ThreadStr
     if let Some(seed) = title_seed(p, &input.text) {
         command["titleSeed"] = json!(seed);
     }
+    #[cfg(target_os = "macos")]
+    if let Ok(result) = meetings::calendars::INVITATION.try_with(|event| {
+        event
+            .as_ref()
+            .map_or(Ok(()), |e| meetings::calendars::validate(s, e))
+    }) {
+        result?
+    }
+    if let Some(slot) = pending {
+        agent_loop::open_turn(s, id, &mid);
+        slot.claim(s)?;
+    }
     rpc.unary("orchestration.dispatchCommand", &command).await?;
+    #[cfg(target_os = "macos")]
+    if receipt {
+        captain::edit(&s.state, |book| {
+            book.calendar_questions
+                .push(agent_loop::agenda::receipt(id, &mid, &text));
+            if book.calendar_questions.len() > 256 {
+                book.calendar_questions.remove(0);
+            }
+        });
+    }
     super::captain::mark_delivered(s, &carried, &mid);
     eprintln!(
         "Arca chat dispatched via {}",
@@ -626,6 +829,16 @@ async fn run_toolless(rpc: &T3Client, text: &str, selection: &Selection) -> Resu
         return gateway_toolless(&model, text).await;
     }
     run_toolless_rpc(rpc, text, &model).await
+}
+
+#[cfg(target_os = "macos")]
+pub(super) async fn classify_calendar(s: &App, provider: &str, text: &str) -> Result<String> {
+    require_toolless(&s.binary)?;
+    let rpc = s.rpc().await?;
+    let providers = catalog(&rpc).await?;
+    let model = agent_loop::agenda::classifier(&providers, provider)
+        .ok_or(Failure("no subscription classifier"))?;
+    run_toolless_rpc(&rpc, text, &json!({"instanceId":provider,"model":model})).await
 }
 
 async fn run_toolless_rpc(rpc: &T3Client, text: &str, model: &Value) -> Result<String> {
@@ -1304,6 +1517,8 @@ pub(super) async fn start(
             from_arca: false,
             phone_approves: false,
         },
+        None,
+        None,
     )
     .await
 }
@@ -1335,6 +1550,8 @@ pub(super) async fn hand_off(
             from_arca: false,
             phone_approves: false,
         },
+        None,
+        None,
     )
     .await
 }
@@ -1359,6 +1576,8 @@ pub(super) async fn start_from_arca(
             from_arca: true,
             phone_approves: false,
         },
+        None,
+        None,
     )
     .await
 }
@@ -1807,11 +2026,34 @@ pub(super) fn in_progress(run: &Value) -> bool {
     )
 }
 
+pub(super) async fn stop_from(
+    state: State<App>,
+    path: Path<String>,
+    phone: Option<axum::Extension<idle::FromPhone>>,
+) -> Result<Response> {
+    if phone.is_some() {
+        stop_device(state.0, path.0, true).await
+    } else {
+        stop(state, path).await
+    }
+}
+
 pub(super) async fn stop(State(s): State<App>, Path(id): Path<String>) -> Result<Response> {
+    stop_device(s, id, false).await
+}
+
+async fn stop_device(s: App, id: String, phone: bool) -> Result<Response> {
     if briefing::is_reserved(&id) {
         return Ok(readonly_thread());
     }
+    let cancelled = agent_loop::is_main(&s.state, &id)
+        .then(|| PendingSend::stop_latest(&s, phone))
+        .flatten();
     let p = s.detail(&id).await?;
+    // A retry of a stored message must not absorb Stop for the running turn.
+    if cancelled.is_some_and(|mid| !stored(&p, &mid)) {
+        return Ok(Json(Value::Null).into_response());
+    }
 
     let rpc = s.rpc().await?;
     if let Some(run) = active_run(&p) {

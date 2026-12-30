@@ -55,9 +55,9 @@ async fn go(f: &Fixture, ids: &[&str], ask: &Ask, cap: usize) {
         f.home.clone(),
         f.memory.clone(),
         sources(ids),
+        Vec::new(),
         ask,
-        Duration::ZERO,
-        cap,
+        (Duration::ZERO, cap),
     )
     .await;
     f.imp.running.store(false, Ordering::SeqCst);
@@ -348,6 +348,47 @@ fn the_reading_prompt_carries_the_document_and_the_known_names_but_stops_at_the_
         p.contains("Hana Kim") && p.contains("Claude · CLAUDE") && p.contains("AI coding agent")
     );
     assert!(p.len() < EXTRACT_CHARS + 4000);
+}
+
+#[test]
+fn the_reading_prompt_lists_only_decisions_with_a_key_to_reuse() {
+    let dir = tempfile::tempdir().unwrap();
+    let m = brain::Memory::open(
+        &dir.path().join("b.sqlite3"),
+        PathBuf::from("/x/memory-thread"),
+    )
+    .unwrap();
+    let (event, _) = m.ingest_turn("t", "m1", PLAN, "ok", 1).unwrap();
+    // A meeting's decision is numbered under its own event; the chat's has a topic.
+    for slot in [
+        "meeting-event/decision/0".to_owned(),
+        format!("{}\u{1f}decision\u{1f}launch-day", m.owner),
+    ] {
+        m.store
+            .add_claim(
+                &arca_brain::Commit::new("test", slot.clone(), "hash"),
+                &m.owner,
+                arca_brain::NewClaim {
+                    slot_key: slot,
+                    predicate: arca_brain::ClaimPredicate::Decision,
+                    object_entity_id: None,
+                    value: Some(json!({"text": "We decided."})),
+                    valid_from: Some(1),
+                    confidence: 0.7,
+                    provenance: arca_brain::Provenance::Ai,
+                    source_event_id: event.clone(),
+                    evidence: vec![arca_brain::ClaimEvidenceInput {
+                        event_id: event.clone(),
+                        span: arca_brain::SourceSpan::Record,
+                        polarity: arca_brain::EvidencePolarity::Supports,
+                        extractor_version: "test".into(),
+                    }],
+                },
+            )
+            .unwrap();
+    }
+    let p = prompt(&m, "agents", "Plan", PLAN).unwrap();
+    assert!(p.contains(r#"Known decisions: [{"key":"launch-day"}]"#));
 }
 
 #[test]

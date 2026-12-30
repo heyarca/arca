@@ -16,6 +16,7 @@ import { localMeetings, localCapture, meetingContext } from "./meetings";
 import { DaemonClient, createSseParser } from "./daemon";
 import { electronBrowserData } from "./electronBrowser";
 import { electronGmailMemory } from "./electronGmailMemory";
+import { electronConnections } from "./electronConnections";
 import { electronAgentSkillLinks, electronBriefings, electronCalendarEvents, electronDesktopData, electronRecordingData } from "./electronData";
 import { DEFAULT_ARCA_ORIGIN, createElectronSignIn } from "./electronSignIn";
 import type { ElectronSignIn } from "./electronSignIn";
@@ -166,7 +167,12 @@ export async function createElectronRuntime(
         return profile;
       } } : {}),
       // The Settings and saved-chat routes belong to the bundled private daemon.
-      ...(local ? {} : { admin: undefined, readSavedChatThread: undefined }),
+      ...(local ? {
+        personIdentity: (id) => local.json("GET", "/v3/memory/people/" + encodeURIComponent(id) + "/identity"),
+        reviewPerson: (id, review) => local.json("POST", "/v3/memory/people/" + encodeURIComponent(id) + "/identity", {
+          ...review, request: crypto.randomUUID(),
+        }),
+      } : { admin: undefined, readSavedChatThread: undefined }),
       ...(appInfo ? { appInfo } : {}),
       ...(snapshots && await snapshotStatus ? { snapshots } : {}),
       async dispatchGesture(request) {
@@ -226,6 +232,7 @@ export async function createElectronRuntime(
       // helper beside the daemon; never advertised on a configured-only daemon.
       ...(local ? { calendarEvents: electronCalendarEvents(local) } : {}),
       ...(local ? { gmailMemory: electronGmailMemory(local) } : {}),
+      ...(local ? { connections: electronConnections(local) } : {}),
 
     },
     recording: local ? localCapture(local, () => signIn.ownerGeneration(), resolved.microphoneAccess, resolved.onRecordingChanged) : electronRecordingData,

@@ -1,4 +1,7 @@
 use super::*;
+use crate::desktop_chat::people_identity::{
+    exact_assignment, full_assignment, given_assignment, short_assignment,
+};
 mod deadline;
 pub(super) mod identity;
 mod reconcile;
@@ -491,6 +494,7 @@ pub(super) async fn generate(
         let m = &*m;
         async move {
             let thread = start_thread(s, &route).await.map_err(no_answer)?;
+            context.check(&s.chat)?;
             let draft = collect(
                 s,
                 m,
@@ -501,7 +505,8 @@ pub(super) async fn generate(
                     let thread = &thread;
                     let route = &route;
                     async move {
-                        let reply = write_part(s, thread, text, route)
+                        let reply = calendars::INVITATION
+                            .scope(context.event.clone(), write_part(s, thread, text, route))
                             .await
                             .map_err(no_answer)?;
                         parse_notes(&reply, indices).map_err(no_answer)
@@ -618,6 +623,7 @@ async fn generate_metered(
 
 /// Stores generated notes with their participants; stored roster corrections survive a fresh extraction.
 fn keep(s: &MeetingsApp, m: &mut Meeting, context: &Context, draft: Draft) -> Result<()> {
+    context.check(&s.chat)?;
     context.collect(m, draft.participants);
     participants::apply_user_overrides(m, &participants::load_overrides(s, m.id)?);
     let mut notes = draft.notes;
@@ -626,6 +632,8 @@ fn keep(s: &MeetingsApp, m: &mut Meeting, context: &Context, draft: Draft) -> Re
         notes.title = title.to_owned();
     }
     m.notes = Some(notes);
+    // From here any save, also the one after an error, says that Memory is owed the decisions.
+    m.decisions_filed = true;
     Ok(())
 }
 
@@ -931,7 +939,7 @@ fn brain_error(_: arca_brain::BrainError) -> Failure {
     Failure("could not save meeting to the local brain")
 }
 
-fn recording_event(s: &MeetingsApp, m: &Meeting) -> Result<arca_brain::Event> {
+pub(super) fn recording_event(s: &Meetings, m: &Meeting) -> Result<arca_brain::Event> {
     let id = m.id.to_string();
     let digest =
         hash(&serde_json::to_string(&m.segments).map_err(|_| Failure("invalid transcript"))?);
@@ -955,56 +963,6 @@ fn recording_event(s: &MeetingsApp, m: &Meeting) -> Result<arca_brain::Event> {
         .map_err(brain_error)
 }
 
-fn directory(s: &MeetingsApp) -> Result<Vec<(String, String, String)>> {
-    // (normalized name, display name, id) for every person page but the owner,
-    // read once and extended as this meeting creates people.
-    Ok(s.brain()
-        .list_people()
-        .map_err(brain_error)?
-        .into_iter()
-        .filter(|e| e.id != s.chat.memory.owner)
-        .map(|e| (normalized(&e.display_name), e.display_name, e.id))
-        .collect())
-}
-
-// Reuse the page Memory already has for this name (chat or an earlier
-// meeting) so a name written in another case or spacing neither forks
-// the person nor replays the creating commit with a different hash.
-// Only an unambiguous match is reused. When several pages share the
-// name, only an exact spelling match is reused; otherwise a page keyed
-// by the exact spelling is created rather than guessing who it was.
-// The owner is never matched: a promisor written as "Me" in a meeting
-// is not evidence that the account owner made it.
-fn person(
-    brain: &arca_brain::BrainStore,
-    people: &mut Vec<(String, String, String)>,
-    name: &str,
-) -> Result<String> {
-    let wanted = normalized(name);
-    let found: Vec<&(String, String, String)> =
-        people.iter().filter(|(n, _, _)| *n == wanted).collect();
-    let exact: Vec<_> = found.iter().filter(|(_, d, _)| d.trim() == name).collect();
-    let identity = match (found.as_slice(), exact.as_slice()) {
-        ([only], _) => return Ok(only.2.clone()),
-        (_, [only]) => return Ok(only.2.clone()),
-        ([], _) => format!("person/{}", hash(&name.trim().to_lowercase())),
-        _ => format!(
-            "person/{}/{}",
-            hash(&name.trim().to_lowercase()),
-            hash(name.trim())
-        ),
-    };
-    let id = brain
-        .create_entity(&commit(&identity, name), EntityKind::Person, name)
-        .map_err(brain_error)?
-        .value
-        .id;
-    if !people.iter().any(|(_, _, known)| *known == id) {
-        people.push((wanted, name.trim().to_owned(), id.clone()));
-    }
-    Ok(id)
-}
-
 /// Stands for the other side of a promise that names nobody.
 pub(super) fn participants_topic(brain: &arca_brain::BrainStore, id: Uuid) -> Result<String> {
     brain
@@ -1017,7 +975,7 @@ pub(super) fn participants_topic(brain: &arca_brain::BrainStore, id: Uuid) -> Re
         .map_err(brain_error)
 }
 
-fn link(s: &MeetingsApp, id: Uuid, event: &str, entity: &str) -> Result<()> {
+fn link(s: &Meetings, id: Uuid, event: &str, entity: &str) -> Result<()> {
     s.brain()
         .link_event_entity(
             &commit(&format!("{id}/mentions/{entity}"), entity),
@@ -1029,51 +987,232 @@ fn link(s: &MeetingsApp, id: Uuid, event: &str, entity: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn link_participants(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
-    if m.is_swift_import() || m.participants.as_ref().is_none_or(Vec::is_empty) {
+pub(super) fn link_participants(s: &Meetings, m: &mut Meeting) -> Result<()> {
+    if m.is_swift_import() || m.participants.is_none() {
         return Ok(());
     }
     let event = recording_event(s, m)?;
-    let mut people = directory(s)?;
-    resolve_participants(s, m, &event.id, &mut people)
+    let owners = super::super::people_identity::owner_names(&s.chat);
+    resolve_participants(s, m, &event.id, &owners)
+}
+
+pub(super) fn refresh_roster(s: &Meetings, m: &mut Meeting) -> Result<()> {
+    if m.is_swift_import() {
+        return Ok(());
+    }
+    let id = m.id.to_string();
+    if s.brain()
+        .import_events(EventChannel::Recording, "local", Some(&id), false, 1)
+        .map_err(brain_error)?
+        .is_empty()
+    {
+        return Ok(());
+    }
+    link_participants(s, m)
 }
 
 fn resolve_participants(
-    s: &MeetingsApp,
+    s: &Meetings,
     m: &mut Meeting,
     event: &str,
-    people: &mut Vec<(String, String, String)>,
+    owners: &[String],
 ) -> Result<()> {
-    let mut counts = std::collections::HashMap::new();
-    for p in m.participants.iter().flatten() {
-        *counts.entry(normalized(&p.name)).or_insert(0) += 1;
+    if s.brain().event_is_revoked(event).map_err(brain_error)? {
+        return Ok(());
     }
-    for p in m.participants.iter_mut().flatten() {
-        let name = if counts[&normalized(&p.name)] > 1 {
-            p.email.as_deref().unwrap_or(&p.name)
-        } else {
-            &p.name
-        };
-        let id = match &p.person_id {
-            Some(saved) => saved.clone(),
-            None => person(s.brain(), people, name)?,
-        };
-        link(s, m.id, event, &id)?;
-        p.person_id = Some(id);
+    let rows: Vec<_> = m
+        .participants
+        .iter()
+        .flatten()
+        .map(|p| participants::row_id(m.id, p).to_string())
+        .collect();
+    let roster = m
+        .participants
+        .iter()
+        .flatten()
+        .zip(&rows)
+        .filter_map(|(p, row)| Some((row.as_str(), p.email.as_deref()?)))
+        .collect::<Vec<_>>();
+    s.brain()
+        .retain_meeting_emails(event, &roster)
+        .map_err(brain_error)?;
+    for (p, row) in m.participants.iter_mut().flatten().zip(&rows) {
+        let id = s
+            .chat
+            .memory
+            .person(
+                owners,
+                &p.name,
+                p.email.as_deref(),
+                Some(arca_brain::MeetingPerson {
+                    saved: p.person_id.as_deref(),
+                    row,
+                    event,
+                    at: m.created_at,
+                }),
+            )
+            .map_err(brain_error)?
+            .id;
+        if id != s.chat.memory.owner {
+            link(s, m.id, event, &id)?;
+        }
+        // Preserve the original stored id so undo reopens its page again.
+        if p.person_id
+            .as_ref()
+            .is_none_or(|saved| s.brain().canonical_id(saved).ok().as_deref() != Some(&id))
+        {
+            p.person_id = Some(id);
+        }
     }
     Ok(())
+}
+
+/// An ambiguous roster still rules out automatic assignment to the owner.
+pub(super) enum Attendee {
+    Absent,
+    Ambiguous,
+    Known(String),
+}
+
+fn attendee_id(s: &Meetings, participants: &[Participant], name: &str) -> Result<Attendee> {
+    one_page(
+        s,
+        participants
+            .iter()
+            .filter(|p| exact_assignment(name, &p.name)),
+    )
+}
+
+fn one_page<'a>(
+    s: &Meetings,
+    participants: impl Iterator<Item = &'a Participant>,
+) -> Result<Attendee> {
+    let mut page = None;
+    for participant in participants {
+        let Some(id) = &participant.person_id else {
+            return Ok(Attendee::Ambiguous);
+        };
+        let id = s.brain().canonical_id(id).map_err(brain_error)?;
+        if page.as_ref().is_some_and(|other| other != &id) {
+            return Ok(Attendee::Ambiguous);
+        }
+        page = Some(id);
+    }
+    Ok(page.map_or(Attendee::Absent, Attendee::Known))
+}
+
+/// Only widen a name after ruling out an exact roster, owner or directory match.
+pub(super) fn assignment(
+    s: &Meetings,
+    participants: &[Participant],
+    name: &str,
+    owners: &[String],
+) -> Result<Attendee> {
+    let exact = attendee_id(s, participants, name)?;
+    if !matches!(exact, Attendee::Absent) {
+        return Ok(exact);
+    }
+    let owner = &s.chat.memory.owner;
+    if owners.iter().any(|o| full_assignment(name, o)) {
+        return Ok(Attendee::Known(owner.clone()));
+    }
+    let mut shorter = participants
+        .iter()
+        .filter(|p| {
+            short_assignment(name, &p.name)
+                || owners.iter().any(|o| {
+                    // A known full spelling can identify the given name in a reversed roster row.
+                    full_assignment(&p.name, o) && given_assignment(name, o)
+                })
+        })
+        .peekable();
+    if shorter.peek().is_none() {
+        return Ok(Attendee::Absent);
+    }
+    // Leave an existing name to the ordinary directory path, which also
+    // handles confirmed aliases and namesakes. This probe creates no page.
+    if s.brain()
+        .person_is_owner(name, (owner, false))
+        .map_err(brain_error)?
+        .is_some()
+    {
+        return Ok(Attendee::Absent);
+    }
+    let mut eligible = Vec::new();
+    for row in shorter {
+        if given_assignment(&row.name, name) {
+            // A short roster label must not erase the surname on its saved page.
+            if let Some(id) = &row.person_id
+                && !page_allows_name(s, id, name, owners)?
+            {
+                continue;
+            }
+        } else if owners.iter().any(|o| given_assignment(name, o))
+            && !owners.iter().any(|o| same_full_name(&row.name, o))
+        {
+            // A different full name in the room shares the recorder's given name.
+            return Ok(Attendee::Ambiguous);
+        }
+        eligible.push(row);
+    }
+    one_page(s, eligible.into_iter())
+}
+
+fn same_full_name(name: &str, other: &str) -> bool {
+    exact_assignment(name, other)
+        || (name.chars().all(|c| c == ' ' || ('가'..='힣').contains(&c))
+            && exact_assignment(&name.replace(' ', ""), &other.replace(' ', "")))
+}
+
+fn page_allows_name(s: &Meetings, id: &str, name: &str, owners: &[String]) -> Result<bool> {
+    let page = s.brain().get_entity(id).map_err(brain_error)?;
+    if page.id == s.chat.memory.owner {
+        return Ok(owners.iter().any(|o| same_full_name(name, o))
+            || !owners.iter().any(|o| full_assignment(o, o)));
+    }
+    let aliases = s.brain().list_aliases(&page.id).map_err(brain_error)?;
+    let at = now();
+    let active = aliases.iter().filter(|a| {
+        a.kind == arca_brain::AliasKind::Name
+            && a.valid_from <= at
+            && a.valid_to.is_none_or(|end| end > at)
+    });
+    let names = std::iter::once(&page.display_name).chain(active.map(|a| &a.lookup_key));
+    let mut known = false;
+    for n in names {
+        if same_full_name(name, n) {
+            return Ok(true);
+        }
+        known |= full_assignment(n, n);
+    }
+    Ok(!known)
 }
 
 pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     if m.is_swift_import() {
         return Err(Failure("the imported recording is already saved"));
     }
+    // Also for notes generated before that was recorded, and before anything here can fail.
+    m.decisions_filed = true;
     let event = recording_event(s, m)?;
     let brain = s.brain();
     let id = m.id.to_string();
     let owner = &s.chat.memory.owner;
-    let mut people = directory(s)?;
-    resolve_participants(s, m, &event.id, &mut people)?;
+    let owners = super::super::people_identity::owner_names(&s.chat);
+    resolve_participants(s, m, &event.id, &owners)?;
+    let participants = m.participants.as_deref().unwrap_or_default();
+    let side = |name: &str| -> Result<String> {
+        match assignment(s, participants, name, &owners)? {
+            Attendee::Known(id) => Ok(id),
+            Attendee::Ambiguous => participants_topic(brain, m.id),
+            Attendee::Absent => Ok(s
+                .chat
+                .memory
+                .person(&owners, name, None, None)
+                .map_err(brain_error)?
+                .id),
+        }
+    };
     let notes = m.notes.as_mut().ok_or(Failure("missing notes"))?;
     // Promises this meeting already wrote, by commitment key. The ledger is
     // the durable record, so this holds even when the receipt never reached
@@ -1117,12 +1256,10 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
                 .value
                 .id
         } else {
-            person(brain, &mut people, p.who.trim())?
+            side(p.who.trim())?
         };
         let named = match p.beneficiary.as_deref().map(str::trim) {
-            Some(name) if !name.is_empty() && !anonymous(name) => {
-                Some(person(brain, &mut people, name)?)
-            }
+            Some(name) if !name.is_empty() && !anonymous(name) => Some(side(name)?),
             _ => None,
         };
         let to = match named.filter(|to| *to != who) {
@@ -1164,13 +1301,13 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     // transcript. Only the words spoken count, never the generated notes, and
     // the owner and the participants placeholder are never linked. Links are
     // keyed by meeting and page, so a retry writes nothing twice.
-    // Person pages only: never the participants placeholder or the owner.
-    let persons: std::collections::HashSet<&str> =
-        people.iter().map(|(_, _, id)| id.as_str()).collect();
-    let mut linked: Vec<String> = sides
-        .into_iter()
-        .filter(|id| persons.contains(id.as_str()))
-        .collect();
+    let mut linked = Vec::new();
+    for id in sides {
+        let entity = brain.get_entity(&id).map_err(brain_error)?;
+        if entity.kind == EntityKind::Person && entity.id != *owner {
+            linked.push(entity.id);
+        }
+    }
     let spoken: Vec<String> = m.segments.iter().map(|s| s.text.to_lowercase()).collect();
     let index = brain.memory_index().map_err(brain_error)?;
     linked.extend(
@@ -1192,6 +1329,7 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     for entity in linked.iter().filter(|e| *e != owner) {
         link(s, m.id, &event.id, entity)?;
     }
+    decisions::follow(s, m);
     Ok(())
 }
 
