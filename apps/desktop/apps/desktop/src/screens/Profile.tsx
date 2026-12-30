@@ -173,7 +173,7 @@ export function Profile({ data, signIn, relay, cloudProfile, reloadCloudProfile,
                   <MeetingPreferences api={data.localMeetings} providers={data.listChatProviders} />
                 </>
                 : section === "connections" && data?.connections ? <ConnectionsPage key={signIn.ownerGeneration} data={data} />
-                : section === "memory" && data && (data.notes?.openFolder || data.cloudMemory || data.memoryImport || data.gmailMemory) ? <MemorySettings key={signIn.ownerGeneration} data={data} />
+                : section === "memory" && data && (data.notes?.openFolder || data.cloudMemory || data.memoryImport || data.gmailMemory) ? <MemorySettings key={signIn.ownerGeneration} data={data} signIn={signIn} />
 
                 : section === "snapshots" && data?.snapshots ? <><ScreenSnapshotSettings api={data.snapshots} /><SnapshotInsights api={data.snapshots} listProjects={data.listProjects} /></>
                   : section === "screenAsk" && data?.screenAsk ? <ScreenAskSettings api={data.screenAsk} />
