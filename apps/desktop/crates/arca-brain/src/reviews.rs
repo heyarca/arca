@@ -30,13 +30,20 @@ impl BrainStore {
         }
         let id = format!("review/{kind}/{target_id}");
         self.with_tx(|tx, context| {
-            let existing: Option<(String, String, String, String, Option<i64>, i64)> = tx.query_row(
-                "SELECT id, kind, target_id, reason, resolved_seq, created_seq FROM review_candidates WHERE id = ?1",
+            let existing = tx.query_row(
+                "SELECT id, kind, target_id, reason, resolved_seq IS NOT NULL, created_seq FROM review_candidates WHERE id = ?1",
                 params![id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+                |row| Ok(ReviewCandidate {
+                    id: row.get(0)?,
+                    kind: row.get(1)?,
+                    target_id: row.get(2)?,
+                    reason: row.get(3)?,
+                    resolved: row.get(4)?,
+                    created_seq: row.get(5)?,
+                }),
             ).optional()?;
-            if let Some((id, kind, target_id, reason, resolved_seq, created_seq)) = existing {
-                return Ok(WriteOutcome::existing(ReviewCandidate { id, kind, target_id, reason, resolved: resolved_seq.is_some(), created_seq }));
+            if let Some(review) = existing {
+                return Ok(WriteOutcome::existing(review));
             }
             let receipt = self.record_commit_tx(tx, context, commit)?;
             if receipt.replayed {

@@ -1384,7 +1384,12 @@ fn assign(
         let named: Vec<_> = old
             .values()
             .copied()
-            .filter(|speaker| annotations.names.contains_key(&speaker.id))
+            .filter(|speaker| {
+                annotations
+                    .names
+                    .get(&speaker.id)
+                    .is_some_and(|name| !name.is_empty())
+            })
             .collect();
         if named.len() > 1
             || named

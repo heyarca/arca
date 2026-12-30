@@ -283,12 +283,12 @@ async fn all_mine_is_atomic_and_updates_the_ledger_and_detail_immediately() {
     notes::persist(&s, &mut m).unwrap();
     s.save(&m).unwrap();
     let _action = s.recording_action.lock().await;
-    let ids: Vec<_> = s
-        .brain()
-        .list_open_reviews(Some(ownership::KIND))
+    let view = detail(State(s.clone()), Path(m.id), None).await.unwrap().0;
+    let ids: Vec<_> = view["ownership"]
+        .as_array()
         .unwrap()
-        .into_iter()
-        .map(|row| row.id)
+        .iter()
+        .map(|question| question["id"].clone())
         .collect();
     assert_eq!(ids.len(), 2);
     let req = json!({"receiptIds":ids,"answer":"mine"});

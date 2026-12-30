@@ -203,8 +203,8 @@ pub(in super::super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
             .and_then(|turn| turn.1.as_deref());
         let ordinal = segment.and_then(|index| ordinals.get(index).copied().flatten());
         let voice = voice.filter(|name| name.is_empty() || !anonymous(name));
-        let needs_review =
-            assignee.is_some_and(anonymous) || voice.is_some_and(|name| !name.is_empty());
+        let needs_review = assignee.is_some_and(anonymous);
+        let named_unassigned = assignee.is_none() && voice.is_some_and(|name| !name.is_empty());
         let Some(id) = actions_wire::id(item).filter(|id| {
             let mine = match before.get(id) {
                 Some(filed) => {
@@ -213,7 +213,7 @@ pub(in super::super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
                         || mine_now
                 }
                 None => {
-                    (recent || is_ahead(m, item)) && (mine_now || needs_review || voice.is_some())
+                    (recent || is_ahead(m, item)) && (mine_now || needs_review || named_unassigned)
                 }
             };
             !text.is_empty() && mine
