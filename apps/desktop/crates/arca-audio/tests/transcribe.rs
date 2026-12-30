@@ -76,6 +76,38 @@ fn playback_pair() -> (Vec<i16>, Vec<i16>) {
 }
 
 #[test]
+fn early_playback_uses_only_available_samples_in_this_part() {
+    use arca_audio::{Channel, RecordingArtifacts};
+    let (_, playback) = playback_pair();
+    let mic = (0..46_000)
+        .map(|i| playback[i + 960] / 5 - playback[i + 902] / 16 + playback[i + 837] / 32)
+        .collect::<Vec<_>>();
+    let (dir, _) = recording_of(&mic);
+    let system = dir.path().join("systemAudio.caf");
+    write_part(&system, &playback[..32_000]);
+    let live = RecordingArtifacts::open_growing(dir.path()).unwrap();
+    let pcm = RecordingPcm::on_timeline(
+        live.timeline()
+            .flat_map(|(start, part)| {
+                part.iter()
+                    .filter(|p| p.channel == Channel::Microphone)
+                    .map(move |p| (start, p.clone()))
+            })
+            .collect(),
+    )
+    .unwrap();
+    let first = pcm.read_for_decoder(0, 46_000).unwrap();
+    assert_eq!(&first.samples[32_000..], &mic[32_000..]);
+    write_part(&system, &playback);
+    let chunk = pcm.read_for_decoder(8_000, 24_000).unwrap();
+    assert_eq!(chunk.samples.len(), 24_000);
+    let tail = &chunk.samples[24_000 - 1024..];
+    let energy = |x: &[i16]| x.iter().map(|&s| f64::from(s).powi(2)).sum::<f64>();
+    assert!(energy(tail) < 0.05 * energy(&mic[32_000 - 1024..32_000]));
+    assert_eq!(pcm.read(0, 46_000).unwrap(), mic);
+}
+
+#[test]
 fn recognition_reads_only_the_paired_part_and_keeps_raw_pcm_and_offsets() {
     let (mic, playback) = playback_pair();
     let (first, _) = recording_of(&mic);

@@ -4,6 +4,8 @@ use sonora_fft::fft4g::Fft4g;
 
 const MS: usize = crate::SAMPLE_RATE as usize / 1000;
 pub(super) const DELAY: usize = 384 * MS;
+// Tap and microphone buffers can reach the writer in either order.
+pub(super) const LOOKAHEAD: usize = 64 * MS;
 const N: usize = 16_384;
 const WINDOW: usize = N - DELAY;
 pub(super) const STEP: usize = 10 * MS;
@@ -120,6 +122,7 @@ fn estimate(
     reference: &[f32],
     speaker: &[f32],
     path: &mut Vec<f32>,
+    advance: &mut usize,
 ) -> Vec<f32> {
     let mut prediction = predict(fft, speaker, path);
     let previous = similarity(mic, &prediction[DELAY..DELAY + mic.len()]).0;
@@ -130,6 +133,23 @@ fn estimate(
     let mut trial = vec![0.; N];
     trial[DELAY..DELAY + mic.len()].copy_from_slice(mic);
     apply(fft, &mut trial, &inv);
+    // A negative lag wraps around the inverse FFT. Retry with a shifted
+    // reference only when the strongest peak is early. Leave the normal
+    // path, including its block boundaries, unchanged otherwise.
+    if *advance == 0 {
+        let early = trial[N - LOOKAHEAD + MS..]
+            .iter()
+            .chain(&trial[..MS])
+            .map(|x| x.abs())
+            .fold(0., f32::max);
+        if early > (8. * (power(&trial) / N as f32).sqrt()).max(0.001)
+            && early <= MAX_GAIN
+            && trial[MS..DELAY].iter().all(|x| x.abs() < early)
+        {
+            *advance = LOOKAHEAD;
+            return prediction;
+        }
+    }
     trial[DELAY..].fill(0.);
     let (delay, peak) = trial[..DELAY]
         .iter()
@@ -138,7 +158,7 @@ fn estimate(
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .unwrap();
     let rms = (power(&trial) / DELAY as f32).sqrt();
-    // A loopback monitor can carry our own speech at zero delay.
+    // Ignore a peak outside the supported window.
     if delay < MS || peak < (8. * rms).max(0.001) || peak > MAX_GAIN {
         return prediction;
     }
@@ -151,6 +171,9 @@ fn estimate(
         .map(|(a, b)| (a - gain * b).powi(2))
         .sum::<f32>();
     if gain.abs() <= MAX_GAIN && error < 2. * mic.len() as f32 {
+        if delay < *advance + MS {
+            return prediction;
+        }
         // A nearly bit-exact copy has no room response to estimate.
         path.fill(0.);
         path[delay] = gain;
@@ -195,6 +218,21 @@ fn estimate(
             }
         }
     }
+    // A digital monitor can play our own voice back. For earlier peaks
+    // require distinct room reflections and a nontrivial direct response.
+    if delay < *advance + MS {
+        let direct = trial[delay].abs();
+        if trial[delay + MS..DELAY]
+            .iter()
+            .filter(|x| x.abs() > 0.08 * direct)
+            .take(2)
+            .count()
+            < 2
+            || similarity(mic, &reference[from..from + mic.len()]).0.abs() > 0.985
+        {
+            return prediction;
+        }
+    }
     let proposed = predict(fft, speaker, &trial);
     if power(&trial) < MAX_GAIN * MAX_GAIN
         && similarity(mic, &proposed[DELAY..DELAY + mic.len()]).0 > (previous + 0.001).max(0.6)
@@ -224,25 +262,35 @@ pub(super) fn suppress(
     let mut pending: Option<Vec<f32>> = None;
     let mut prediction = Vec::with_capacity(len);
     let mut history = vec![0.; N];
-    for (i, block) in mic[..len].chunks(WINDOW).enumerate() {
-        let start = lead + i * WINDOW;
-        let begin = start.saturating_sub(DELAY);
-        let end = start + block.len();
-        history.fill(0.);
-        for (to, &s) in history[DELAY.saturating_sub(start)..]
-            .iter_mut()
-            .zip(&reference[begin..end])
-        {
-            *to = f32::from(s);
-        }
-        if block.iter().all(|&x| x == 0) || !history.iter().any(|x| x.abs() >= 65.) {
-            prediction.resize(prediction.len() + block.len(), 0.);
-            continue;
-        }
+    let mut advance = 0;
+    'blocks: for (i, block) in mic[..len].chunks(WINDOW).enumerate() {
         let samples = block.iter().map(|&s| f32::from(s)).collect::<Vec<_>>();
-        let mut speaker = history.clone();
-        fft.rdft(&mut speaker);
-        let mut estimated = estimate(&fft, &samples, &history, &speaker, &mut path);
+        let (speaker, mut estimated) = loop {
+            let start = lead + i * WINDOW + advance;
+            let begin = start.saturating_sub(DELAY);
+            let end = (start + block.len()).min(reference.len());
+            history.fill(0.);
+            for (to, &s) in history[DELAY.saturating_sub(start)..]
+                .iter_mut()
+                .zip(&reference[begin..end])
+            {
+                *to = f32::from(s);
+            }
+            if block.iter().all(|&x| x == 0) || !history.iter().any(|x| x.abs() >= 65.) {
+                prediction.resize(prediction.len() + block.len(), 0.);
+                continue 'blocks;
+            }
+            let mut speaker = history.clone();
+            fft.rdft(&mut speaker);
+            let current = advance;
+            let estimated = estimate(&fft, &samples, &history, &speaker, &mut path, &mut advance);
+            if current == advance {
+                break (speaker, estimated);
+            }
+            path.fill(0.);
+            pending = None;
+            average.fill(0.);
+        };
         // Never subtract a dense filter from its own training window. It
         // can fit part of a quiet reply coincidentally. Require the proposed
         // path to predict the next independent block better as well.
@@ -557,6 +605,36 @@ mod tests {
         let rms =
             (tail.iter().map(|&s| f32::from(s).powi(2)).sum::<f32>() / tail.len() as f32).sqrt();
         assert!(rms < 16., "late reflections {rms}");
+    }
+
+    #[test]
+    fn room_playback_can_arrive_before_the_system_track() {
+        let system = speech(927, 48_000);
+        for lag in [-960, -64, 0, 8, 5600] {
+            let mut mic = vec![0; system.len()];
+            for (i, sample) in mic.iter_mut().enumerate() {
+                for (offset, scale) in [(0, 5), (58, -16), (123, 32)] {
+                    if let Some(x) = system.get((i as i32 - lag - offset) as usize) {
+                        *sample += x / scale;
+                    }
+                }
+            }
+            let before = mic.clone();
+            suppress(&mut mic, &system, 0, false);
+            check_removed(&before, &vec![0; mic.len()], &mic);
+        }
+    }
+
+    #[test]
+    fn monitoring_the_mic_with_a_buffer_delay_keeps_the_voice() {
+        let original = speech(27, 48_000);
+        for delay in [0, 64, 960] {
+            let mut system = vec![0; original.len()];
+            system[delay..].copy_from_slice(&original[..original.len() - delay]);
+            let mut mic = original.clone();
+            suppress(&mut mic, &system, 0, true);
+            assert_eq!(mic, original);
+        }
     }
 
     #[test]
