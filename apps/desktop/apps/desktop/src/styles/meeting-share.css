@@ -90,3 +90,8 @@ button.meeting-share-chip { min-height: 30px; padding-inline-end: 10px; border: 
 }
 .meeting-share-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .meeting-share .text-button { padding: 0; border: 0; background: none; color: var(--accentText); font-weight: 600; font-size: inherit; cursor: pointer; }
+
+.meeting-share-attach { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink); }
+.meeting-delivery-pdf { display: block; text-align: start; }
+.meeting-share-message { overflow-wrap: anywhere; }
+.meeting-share-message p { white-space: pre-wrap; }

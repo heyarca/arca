@@ -511,15 +511,16 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
   // The detail is re-read every 1.5 s: key the PDF on content so it is made once per version.
   const done = value?.meeting.phase === "complete" ? withEffectiveDues(value.meeting, value.promiseStates) : null;
   const pdfDiagram = value?.diagramStale ? null : value?.diagram;
-  const pdfKey = done?.notes ? JSON.stringify([done.id, done.notes, pdfDiagram ?? null, lang]) : "";
+  const notesVersion = value?.notesVersion;
+  const pdfKey = done?.notes ? JSON.stringify([notesVersion, done.id, done.notes, pdfDiagram ?? null, lang]) : "";
   const pdf = useMemo<MeetingPdf | undefined>(() => {
     if (!pdfKey || !data.printPdf || !done) return undefined;
     const meeting = done, diagram = pdfDiagram, print = data.printPdf;
-    return { make: async () => print(await meetingPdfHtml(meeting, diagram, {
+    return { notesVersion, make: async () => print(await meetingPdfHtml(meeting, diagram, {
       summary: t("summary"), decisions: t("decisions"), promises: t("meetingPromises"), noDue: t("meetingNoDue"), footer: words.footer,
     }, lang, t("meetingUntitled"))) };
     // pdfKey stands for the meeting, diagram and language it is made from.
-  }, [pdfKey, data.printPdf]);
+  }, [pdfKey, notesVersion, data.printPdf]);
   if (!value) return <p role="status">{t(error ? "meetingLoadError" : "loading")}</p>;
   const m = value.meeting;
   const notes = m.notes;
@@ -721,7 +722,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
               <MeetingDraftEditor draft={api.draft} meetingId={m.id} />
             </section>
           )}
-          {notes && !value.localOnly && api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={sent} pdf={pdf} openLink={data.openMarkdownLink} />}
+          {notes && !value.localOnly && api.share && m.phase === "complete" && <MeetingShareCard key={m.id} api={api.share} meeting={sent} pdf={pdf} notesVersion={notesVersion} openLink={data.openMarkdownLink} />}
         </>
       )}
       <RecordingOptions api={api} id={id} meeting={m} localOnly={value.localOnly} />

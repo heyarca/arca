@@ -33,7 +33,7 @@ export type NoteProposal = {
   changes: { section: "summary" | "decision" | "topic"; index: number; before: string; after: string }[];
 };
 export type PersonRef = { name: string; email?: string | null };
-export type LocalDetail = { meeting: LocalMeeting; localOnly?: boolean; downloaded: number; total: number; diagram?: DiagramSpec | null; diagramStale?: boolean; diagramNeedsDraw?: boolean; drawing?: boolean; snapshots?: MeetingSnapshot[]; speakers?: MeetingSpeakers | null; actionRevision?: string; noteModel?: MeetingModel | null; canResummarize?: boolean; canCorrectNotes?: boolean; noteCorrectionUndoable?: boolean; promiseStates?: Record<string, PromiseStateHead> };
+export type LocalDetail = { notesVersion?: string; meeting: LocalMeeting; localOnly?: boolean; downloaded: number; total: number; diagram?: DiagramSpec | null; diagramStale?: boolean; diagramNeedsDraw?: boolean; drawing?: boolean; snapshots?: MeetingSnapshot[]; speakers?: MeetingSpeakers | null; actionRevision?: string; noteModel?: MeetingModel | null; canResummarize?: boolean; canCorrectNotes?: boolean; noteCorrectionUndoable?: boolean; promiseStates?: Record<string, PromiseStateHead> };
 
 export type MeetingConversation = { turns: { id: string; question: string; answer: string }[] };
 export interface MeetingChat {
@@ -180,14 +180,16 @@ export interface LocalMeetings {
   setAudioRetention?(days: number): Promise<number>;
   share?: MeetingSharing;
 }
-export interface ShareDelivery { to: string; startedAt: number | null; sentAt: number | null; error: string | null; receipt: string | null }
-export interface SharedNotes { approvedAt: number | null; subject: string; summary: string; emails: ShareDelivery[]; slack: ShareDelivery | null; attachment?: { name: string; bytes: number } }
-export interface ShareState { shared: SharedNotes | null; recipients: string[]; slackChannel: string | null; autoSend: boolean; gmail: boolean; slack: boolean }
+export interface ShareDelivery { attachment?: PdfRecord | null; to: string; startedAt: number | null; sentAt: number | null; error: string | null; receipt: string | null }
+export type ShareAccounts = [string | null, string | null];
+export type PdfRecord = { name: string; bytes: number; notesVersion?: string };
+export interface SharedNotes { legacyAttachment?: PdfRecord; accounts?: ShareAccounts | null; withAttachment?: boolean; leftOut?: number; approvedAt: number | null; subject: string; summary: string; emails: ShareDelivery[]; slack: ShareDelivery | null; attachment?: PdfRecord }
+export interface ShareState { slackTeam?: string | null; gmailAddress?: string | null; accounts?: ShareAccounts; notesVersion?: string; leftOut?: number; shared: SharedNotes | null; recipients: string[]; slackChannel: string | null; autoSend: boolean; gmail: boolean; slack: boolean }
 export interface ShareSettings { autoSend: boolean; recipients: "attendees" | "me"; slackChannel: string | null }
-export interface SlackTargets { connected: boolean; me: string | null; channels: { id: string; name: string }[] }
+export interface SlackTargets { account?: string; connected: boolean; me: string | null; channels: { id: string; name: string }[] }
 /** The meeting as a PDF, attached to each email (Slack gets the text only). */
-export interface ShareAttachment { name: string; /** base64 */ data: string }
-export interface ShareApproval { subject: string; summary: string; recipients: string[]; slackChannel: string | null; send: boolean; attachment?: ShareAttachment }
+export interface ShareAttachment { notesVersion?: string; name: string; /** base64 */ data: string }
+export interface ShareApproval { reapproveLegacy?: true; accounts?: ShareAccounts; notesVersion?: string; subject: string; summary: string; recipients: string[]; slackChannel: string | null; send: boolean; attachment?: ShareAttachment }
 /** Approve-and-send for finished notes. Nothing goes out without `approve`. */
 export interface MeetingSharing {
   state(id: string): Promise<ShareState>;

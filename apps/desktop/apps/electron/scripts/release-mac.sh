@@ -35,6 +35,8 @@ cargo build --release --locked --manifest-path "$workspace/Cargo.toml" --target-
 install -m755 "$workspace/target/release/arca-harnessd" resources/harnessd/arca-harnessd
 # Arca in the notch: the Swift helper and the character art it draws. electron-builder signs it with the app.
 swift build -c release --package-path "$workspace/apps/notch"
+# The proof-only button press is compiled out of release builds: its switch must not be in the binary.
+bash scripts/check-notch-release.sh "$workspace/apps/notch/.build/release/arca-notch"
 mkdir -p resources/notch
 install -m755 "$workspace/apps/notch/.build/release/arca-notch" resources/notch/arca-notch
 install -m644 "$workspace/apps/desktop/src/assets/character/arca-character-body.png" resources/notch/arca-character-body.png
