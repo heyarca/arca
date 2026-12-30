@@ -17,7 +17,7 @@ mod blocks;
 mod context;
 mod draft;
 #[cfg(test)]
-mod fixture;
+pub(super) mod fixture;
 mod main_chat;
 pub(super) mod models;
 mod news;
@@ -73,7 +73,7 @@ pub(super) struct Conversation {
     talk: std::sync::Mutex<Talk>,
     // There is one main thread. Hold the FIFO only through storage, never through a reply.
     pub(super) sending: Arc<tokio::sync::Mutex<()>>,
-    pub(super) waiting: std::sync::Mutex<Vec<std::sync::Weak<turns::PendingSend>>>,
+    pub(super) waiting: std::sync::Mutex<Vec<turns::SendSlot>>,
 }
 
 #[derive(Default)]

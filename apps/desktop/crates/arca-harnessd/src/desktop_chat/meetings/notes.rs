@@ -471,20 +471,20 @@ async fn note_catalog(s: &Meetings) -> Result<Value> {
     super::super::catalog(&s.chat.rpc().await?).await
 }
 
-async fn start_thread(s: &Meetings, route: &Route) -> Result<String> {
+async fn start_thread(s: &Meetings, route: &Route) -> std::result::Result<String, NoteAttempt> {
     #[cfg(test)]
     if s.model_call.get().is_some() {
         return Ok("fixture-thread".into());
     }
     let model = &route.model;
     let pick = route.selection();
-    let Json(thread) = super::super::create(State(s.chat.clone()), Json(pick)).await?;
+    let thread = super::super::start_thread_classified(&s.chat, pick).await?;
     if thread["provider"] != model.provider || thread["model"] != model.model {
-        return Err(Failure("the engine started another model"));
+        return Err(NoteAttempt::Model(Failure("the engine started another model")));
     }
     let id = thread["id"].as_str();
     id.map(str::to_owned)
-        .ok_or(Failure("engine did not return a thread"))
+        .ok_or(NoteAttempt::Model(Failure("engine did not return a thread")))
 }
 
 async fn write_part(
@@ -493,7 +493,7 @@ async fn write_part(
     text: String,
     route: &Route,
 ) -> std::result::Result<Value, NoteAttempt> {
-    check_running(&s.chat)?;
+    NoteAttempt::check_running(&s.chat)?;
     #[cfg(test)]
     if let Some(call) = s.model_call.get() {
         return Ok(json!({"markdown": call(text).map_err(NoteAttempt::Model)?}));
@@ -554,13 +554,6 @@ pub(super) async fn generate(
     Ok(())
 }
 
-fn check_running(s: &Service) -> Result<()> {
-    if s.engine_child.is_closing() {
-        return Err(Failure("desktop chat is shutting down"));
-    }
-    Ok(())
-}
-
 async fn try_routes<T, F>(
     s: &Service,
     routes: Vec<Route>,
@@ -571,7 +564,7 @@ where
 {
     let mut routes = routes.into_iter();
     let first = routes.next().expect("route returns at least one model");
-    check_running(s).map_err(no_answer)?;
+    NoteAttempt::check_running(s).map_err(no_answer)?;
     match run(first.clone()).await {
         Ok(result) => Ok((first, result)),
         Err(NoteAttempt::Local(error)) => Err(no_answer(error)),
@@ -583,7 +576,7 @@ where
             let Some(retry) = other.or_else(|| routes.next()) else {
                 return Err(error);
             };
-            check_running(s).map_err(no_answer)?;
+            NoteAttempt::check_running(s).map_err(no_answer)?;
             eprintln!("Meeting note attempt failed: {}", error.log);
             let result = run(retry.clone())
                 .await
@@ -608,7 +601,7 @@ pub(super) async fn manual_first_draft(
         collect(s, m, ("", ""), typed, max_prompt, |text, indices| {
             let route = &route;
             async move {
-                check_running(&s.chat)?;
+                NoteAttempt::check_running(&s.chat)?;
                 let reply = if let Some(call) = s.model_call.get() {
                     call(text).map_err(NoteAttempt::Model)
                 } else {

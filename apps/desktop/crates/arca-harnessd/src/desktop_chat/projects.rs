@@ -684,13 +684,21 @@ impl<'a> ProtectedLaunches<'a> {
     }
 
     pub(super) async fn prepare(&mut self, launch: LaunchThread<'_>) -> Result<Value> {
+        self.prepare_classified(launch).await.map_err(super::turns::NoteAttempt::failure)
+    }
+
+    pub(super) async fn prepare_classified(
+        &mut self,
+        launch: LaunchThread<'_>,
+    ) -> std::result::Result<Value, super::turns::NoteAttempt> {
+        use super::turns::NoteAttempt;
         let id = launch.thread_id;
         if !valid_thread_id(id) {
-            return Err(Failure("unknown chat thread"));
+            return Err(Failure("unknown chat thread").into());
         }
         let LaunchWorkspace { strategy, selected } = launch.workspace;
         let expected = match &strategy {
-            WorkspaceStrategy::Root { .. } if self.group.is_some() => return Err(Failure(PENDING)),
+            WorkspaceStrategy::Root { .. } if self.group.is_some() => return Err(Failure(PENDING).into()),
             WorkspaceStrategy::Root { .. } | WorkspaceStrategy::Worktree { .. } => None,
             WorkspaceStrategy::ExistingWorktree { .. } => {
                 Some(selected.ok_or(Failure(UNAVAILABLE))?)
@@ -716,7 +724,8 @@ impl<'a> ProtectedLaunches<'a> {
                     "creationSource": "web",
                 }),
             )
-            .await?;
+            .await
+            .map_err(NoteAttempt::engine)?;
         let projection = match &strategy {
             WorkspaceStrategy::Root { .. } => return Ok(launched["projection"].clone()),
             WorkspaceStrategy::Worktree { .. } => {
@@ -725,7 +734,7 @@ impl<'a> ProtectedLaunches<'a> {
             WorkspaceStrategy::ExistingWorktree { .. } => {
                 let projection = &launched["projection"];
                 if projection["thread"]["id"] != id {
-                    return Err(Failure("worktree is not attached to the thread"));
+                    return Err(Failure("worktree is not attached to the thread").into());
                 }
                 projection.clone()
             }
@@ -740,7 +749,7 @@ impl<'a> ProtectedLaunches<'a> {
                 .as_ref()
                 .is_some_and(|expected| *expected != checkout)
             {
-                return Err(Failure("worktree is not attached to the thread"));
+                return Err(Failure("worktree is not attached to the thread").into());
             }
             let path = path.to_owned();
             let binding = match &self.group {
@@ -793,7 +802,7 @@ impl<'a> ProtectedLaunches<'a> {
         Ok(())
     }
 
-    pub(super) async fn finish<T>(self, outcome: Result<T>) -> Result<T> {
+    pub(super) async fn finish<T, E>(self, outcome: std::result::Result<T, E>) -> std::result::Result<T, E> {
         if outcome.is_err() {
             for id in &self.pending {
                 if !std::fs::read_to_string(worktree_record(&self.app.state, id))
