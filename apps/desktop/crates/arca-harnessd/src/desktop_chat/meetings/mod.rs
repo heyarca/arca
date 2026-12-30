@@ -264,6 +264,7 @@ struct Meetings {
     speaker_worker: Mutex<()>,
     /// Whether this Mac can run the Nano speech model. Asked once (inference/nano.rs).
     nano: tokio::sync::OnceCell<bool>,
+    prefetch: inference::prefetch::Prefetch,
     nano_retry: Arc<Mutex<Option<std::time::Instant>>>,
     /// Automatic passes that outlived the first summary's waiting budget.
     separating: std::sync::Mutex<std::collections::HashSet<Uuid>>,
@@ -429,7 +430,7 @@ impl Meetings {
             .filter_map(|e| Uuid::parse_str(e.ok()?.file_name().to_str()?).ok())
             .collect())
     }
-    fn queue(self: &Arc<Self>, id: Uuid, once: Option<String>, labels: Vec<live::Label>) {
+    fn queue(self: &Arc<Self>, id: Uuid, once: Option<String>, capture: inference::ahead::Capture) {
         let app = self.clone();
         tokio::spawn(async move {
             let _guard = app.worker.lock().await;
@@ -443,9 +444,9 @@ impl Meetings {
                 return;
             }
             let approval = scribe::take(&app, id, meeting.phase, once);
-            let run = match approval {
-                scribe::Approval::Local if labels.is_empty() => NotesRun::Automatic,
-                approval => NotesRun::Captured { approval, labels },
+            let run = NotesRun::Captured {
+                approval: Box::new(approval),
+                capture,
             };
             run_job(&app, &mut meeting, run).await;
             diagram::ensure(&app, &meeting, false);
@@ -465,7 +466,7 @@ impl Meetings {
         created_at: i64,
         recording_window: Option<arca_audio::RecordingWindow>,
         approval: scribe::Approval,
-        labels: Vec<live::Label>,
+        capture: inference::ahead::Capture,
     ) -> Result<()> {
         self.save(&Meeting {
             origin: None,
@@ -492,7 +493,7 @@ impl Meetings {
             error: None,
         })?;
         let once = scribe::queue(self, id, approval)?;
-        self.queue(id, once, labels);
+        self.queue(id, once, capture);
         Ok(())
     }
     fn brain(&self) -> &arca_brain::BrainStore {
@@ -546,6 +547,7 @@ pub(super) fn account_router(chat: App, account: &FsPath) -> std::result::Result
         speaker_worker: Mutex::new(()),
         nano: Default::default(),
         nano_retry: Default::default(),
+        prefetch: Default::default(),
         separating: Default::default(),
         capture: Mutex::new(None),
         scribe_binding: Default::default(),
@@ -603,7 +605,7 @@ pub(super) fn account_router(chat: App, account: &FsPath) -> std::result::Result
                     m.phase,
                     Phase::Queued | Phase::Downloading | Phase::Transcribing | Phase::Saving
                 ) {
-                    app.queue(id, None, Vec::new());
+                    app.queue(id, None, Default::default());
                 } else {
                     sync::announce(&app, &mut m);
                 }
@@ -665,6 +667,10 @@ pub(super) fn account_router(chat: App, account: &FsPath) -> std::result::Result
         )
         .route("/v3/meetings/model", get(note_model).post(set_note_model))
         .route("/v3/meetings/gateway", get(gateway::get).post(gateway::set))
+        .route(
+            "/v3/meetings/speech-model",
+            get(inference::prefetch::get).post(inference::prefetch::set),
+        )
         .route("/v3/meetings/settings", get(settings).post(set_settings))
         .route("/v3/meetings/summary-length", post(notes::set_length))
         .route("/v3/meetings/storage", get(retention::measure))
@@ -1080,7 +1086,7 @@ async fn import(
         eprintln!("Could not persist private transfer admission");
     }
     fs::write(dir.join("import.wav"), body)?;
-    s.enqueue(id, choice, now(), None, approval, Vec::new())?;
+    s.enqueue(id, choice, now(), None, approval, Default::default())?;
     Ok(Json(id))
 }
 #[derive(Deserialize)]
@@ -1180,10 +1186,11 @@ fn meeting_signal(id: Uuid, attempt: Uuid, outcome: &str) -> String {
 }
 
 enum NotesRun {
+    #[cfg(test)]
     Automatic,
     Captured {
-        approval: scribe::Approval,
-        labels: Vec<live::Label>,
+        approval: Box<scribe::Approval>,
+        capture: inference::ahead::Capture,
     },
     Retry {
         model: Option<NoteModel>,
@@ -1220,19 +1227,23 @@ async fn run_job(s: &MeetingsApp, m: &mut Meeting, run: NotesRun) {
 async fn process_notes(
     s: &MeetingsApp,
     m: &mut Meeting,
-    run: NotesRun,
+    mut run: NotesRun,
 ) -> std::result::Result<(), notes::Unfinished> {
     m.next_step = None;
     let saved_transcript = !m.segments.is_empty();
     if !saved_transcript || m.phase == Phase::Transcribing {
-        let (approval, labels) = match &run {
-            NotesRun::Captured { approval, labels } => (approval, labels.as_slice()),
-            _ => (&scribe::Approval::Local, &[][..]),
+        let (approval, labels, cache) = match &mut run {
+            NotesRun::Captured { approval, capture } => (
+                &**approval,
+                capture.labels.as_slice(),
+                std::mem::take(&mut capture.transcript),
+            ),
+            _ => (&scribe::Approval::Local, &[][..], Default::default()),
         };
         // Recovery can find a durable transcript before the initial local
         // speaker pass. Never submit the audio a second time in that window.
         if !saved_transcript {
-            inference::transcribe(s, m, approval).await?;
+            inference::transcribe(s, m, approval, cache).await?;
         }
         // The transcript is already durable. A missing or failed local helper
         // must never block access to it or trigger a paid fallback.
@@ -1261,7 +1272,9 @@ async fn process_notes(
         }
         let model = match run {
             // An unreadable choice is not the same as none: the person has to choose again.
-            NotesRun::Automatic | NotesRun::Captured { .. } => {
+            #[cfg(test)]
+            NotesRun::Automatic => s.note_model().map_err(|_| Failure(NOTE_MODEL_NOT_READY))?,
+            NotesRun::Captured { .. } => {
                 s.note_model().map_err(|_| Failure(NOTE_MODEL_NOT_READY))?
             }
             NotesRun::Retry { model, .. } => model,
@@ -1346,6 +1359,7 @@ mod tests {
             speaker_worker: Mutex::new(()),
             nano: Default::default(),
             nano_retry: Default::default(),
+            prefetch: Default::default(),
             separating: Default::default(),
             capture: Mutex::new(None),
             scribe_binding: Default::default(),

@@ -3,7 +3,7 @@
 //! and reads back timed words, which become rows the way the cloud engine's words do.
 
 use super::*;
-use std::{process::Stdio, time::Instant};
+use std::process::Stdio;
 
 struct File {
     name: &'static str,
@@ -39,7 +39,6 @@ const FILES: [File; 4] = [
     },
 ];
 pub(super) const BYTES: u64 = FILES[0].bytes + FILES[1].bytes + FILES[2].bytes + FILES[3].bytes;
-const RETRY_DELAY: Duration = Duration::from_secs(60 * 60);
 
 /// The on-device engine of one recording.
 pub(super) enum Engine {
@@ -51,12 +50,27 @@ impl Engine {
     /// Nano where it runs and its files are here or can be fetched. Whisper everywhere else.
     pub(super) async fn choose(s: &MeetingsApp, language: Option<&'static str>) -> Result<Self> {
         if let Some(helper) = helper(s, language).await {
-            match install_model(&s.model_dir, || Ok(())).await {
+            match prefetch::Prefetch::download(
+                s,
+                false,
+                language,
+                BYTES,
+                install_model(&s.model_dir, FOREGROUND_SPEED, || Ok(())),
+            )
+            .await
+            {
                 Ok(model) => return Ok(Self::Nano(Nano::new(helper, model, language))),
                 Err(e) => eprintln!("Arca meetings: using Whisper ({})", e.0),
             }
         }
-        model(&s.model_dir, || Ok(())).await?;
+        prefetch::Prefetch::download(
+            s,
+            false,
+            language,
+            MODEL_BYTES,
+            model(&s.model_dir, || Ok(())),
+        )
+        .await?;
         Ok(Self::Whisper)
     }
 
@@ -204,88 +218,53 @@ fn complete(folder: &FsPath, files: &[File]) -> bool {
     })
 }
 
+pub(super) const PREFETCH_SPEED: &str = "1";
+pub(super) const FOREGROUND_SPEED: &str = "270000";
+
 pub(super) async fn install_model(
     dir: &FsPath,
+    minimum_speed: &str,
     start: impl FnOnce() -> Result<()>,
 ) -> Result<PathBuf> {
-    install(dir, &FILES, start).await
-}
-
-/// An existing Whisper install serves recordings while Nano downloads. Keep
-/// one detached task per daemon profile and back off an hour after a failure.
-pub(super) fn warm(s: &MeetingsApp, language: Option<&'static str>) {
-    if s.nano.get() == Some(&false) {
-        return;
-    }
-    let Ok(mut retry) = s.nano_retry.clone().try_lock_owned() else {
-        return;
-    };
-    if retry.is_some_and(|until| Instant::now() < until) {
-        return;
-    }
-    let s = s.clone();
-    tokio::spawn(async move {
-        if helper(&s, language).await.is_some() {
-            *retry = match install_model(&s.model_dir, || Ok(())).await {
-                Ok(_) => None,
-                Err(e) => {
-                    eprintln!(
-                        "Arca meetings: Nano download will wait before retrying ({})",
-                        e.0
-                    );
-                    Some(Instant::now() + RETRY_DELAY)
-                }
-            };
-        }
-    });
-}
-
-/// Goes away with a failed or cancelled download. The next one removes what a crash left.
-struct Staging(PathBuf);
-
-impl Drop for Staging {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
+    install(dir, &FILES, minimum_speed, start).await
 }
 
 /// The model folder. It gets its name only after every file in it has passed its check.
 async fn install(
     dir: &FsPath,
     files: &[File],
+    minimum_speed: &str,
     start: impl FnOnce() -> Result<()>,
 ) -> Result<PathBuf> {
     let folder = dir.join(FOLDER);
     if complete(&folder, files) {
         return Ok(folder);
     }
-    let _lock = lock(dir).await?;
+    start()?;
+    let lock = lock(dir).await?;
     if complete(&folder, files) {
         return Ok(folder);
     }
-    let staging = Staging(dir.join(STAGING));
-    for stale in [&staging.0, &folder] {
-        if stale.exists() {
-            fs::remove_dir_all(stale)?;
-        }
+    let staging = dir.join(STAGING);
+    if folder.exists() {
+        fs::remove_dir_all(&folder)?;
     }
-    fs::create_dir(&staging.0)?;
-    start()?;
+    fs::create_dir_all(&staging)?;
     for file in files {
-        let path = staging.0.join(file.name);
-        // Below 270 kB/s the weights miss curl's 30 minutes, and curl would then start over twice.
-        // End each try after one slow minute instead, so that Whisper can take over.
-        let patience = ["--speed-limit", "270000", "--speed-time", "60"];
-        fetch(
+        let path = staging.join(file.name);
+        // A stalled connection should release the profile lock so Whisper can take over.
+        let patience = ["--speed-limit", minimum_speed, "--speed-time", "60"];
+        fetch_verified(
             &format!("{SOURCE}/{}", file.name),
             &path,
             file.bytes,
+            file.sha256,
             &patience,
+            &lock,
         )
         .await?;
-        verify(&path, file.bytes, file.sha256).await?;
     }
-    fs::rename(&staging.0, &folder)?;
+    fs::rename(&staging, &folder)?;
     Ok(folder)
 }
 
@@ -296,6 +275,18 @@ pub(super) fn downloading(dir: &FsPath) -> Option<(u64, u64)> {
     staging
         .is_dir()
         .then(|| (FILES.iter().map(size).sum(), BYTES))
+}
+
+#[cfg(test)]
+pub(super) fn test_install(dir: &FsPath) {
+    let folder = dir.join(FOLDER);
+    fs::create_dir_all(&folder).unwrap();
+    for file in FILES {
+        fs::File::create(folder.join(file.name))
+            .unwrap()
+            .set_len(file.bytes)
+            .unwrap();
+    }
 }
 
 #[cfg(test)]

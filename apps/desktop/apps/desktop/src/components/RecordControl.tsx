@@ -5,7 +5,7 @@ import { SwiftGlyph } from "./SwiftGlyph";
 import { Icon } from "./Icon";
 import type { LiveRecordingStatus, RecordingPhase } from "../data/recording";
 import type { StringKey } from "../strings/catalog";
-import { transcriptTime } from "../strings/format";
+import { modelProgress, transcriptTime } from "../strings/format";
 import { useLanguage } from "../strings/language";
 
 export const recordingBadges: Record<RecordingPhase, StringKey> = {
@@ -23,10 +23,15 @@ export const recordingBadges: Record<RecordingPhase, StringKey> = {
 export function RecordingHints({ recording, className, micOnly = "recordErrorSystemAudio" }: {
   recording: LiveRecordingStatus; className: string; micOnly?: StringKey;
 }) {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const download = recording.speechDownload;
   return <>
     {recording.microphoneSilent && <p className={className} role="status">{t("recordMicrophoneSilent")}</p>}
     {recording.systemAudio === false && <p className={className} role="status">{t(micOnly)}</p>}
+    <p className={download ? className : "visually-hidden"} role={download ? "status" : undefined} aria-live="polite" aria-atomic="true">
+      <span className="visually-hidden">{download ? t("meetingSpeechDownloading") : ""}</span>
+      {download && <span aria-hidden="true">{modelProgress(download.downloaded, download.total, lang, t("meetingSpeechDownloading"))}</span>}
+    </p>
   </>;
 }
 

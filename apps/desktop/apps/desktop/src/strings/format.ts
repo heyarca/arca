@@ -46,3 +46,8 @@ export function transcriptTime(seconds: number, lang: Language): string {
   const whole = Math.floor(seconds);
   return `${integer.format(Math.floor(whole / 60))}:${padded.format(whole % 60)}`;
 }
+
+export function modelProgress(downloaded: number, total: number, lang: Language, status: string): string {
+  const size = new Intl.NumberFormat(locale[lang], { maximumFractionDigits: 0 });
+  return `${status} · ${size.format(downloaded / 1e6)} / ${size.format(total / 1e6)} MB`;
+}

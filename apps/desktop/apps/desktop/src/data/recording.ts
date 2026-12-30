@@ -26,6 +26,7 @@ export type LiveRecordingStatus = RecordingStatus & {
   microphoneSilent?: boolean;
   /** The live projection, or null before the first live round and after the recording ends. */
   live?: LiveTranscript | null;
+  speechDownload?: { downloaded: number; total: number } | null;
 };
 
 export interface RecordingData {
@@ -77,6 +78,8 @@ const NOT_STARTED: ReadonlySet<StringKey> = new Set<StringKey>(["recordErrorMicr
 /** True when the live projection and reported sources are identical, so a poll can be dropped. */
 function sameLive(previous: LiveRecordingStatus, next: LiveRecordingStatus): boolean {
   return previous.systemAudio === next.systemAudio && previous.microphoneSilent === next.microphoneSilent
+    && previous.speechDownload?.downloaded === next.speechDownload?.downloaded
+    && previous.speechDownload?.total === next.speechDownload?.total
     && JSON.stringify(previous.live ?? null) === JSON.stringify(next.live ?? null);
 }
 

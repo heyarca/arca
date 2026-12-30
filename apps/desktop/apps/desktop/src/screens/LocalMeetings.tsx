@@ -7,6 +7,7 @@ import {
   type LocalMeetings,
   type MeetingPhase,
   type MeetingRow,
+  type SpeechModelStatus,
 } from "../data/localMeetings";
 import { MarkdownContent } from "../components/MarkdownContent";
 import { MeetingSummary } from "../components/MeetingSummary";
@@ -19,7 +20,7 @@ import { RecordingAudioBar, useRecordingPlayback } from "../components/Recording
 import { Icon } from "../components/Icon";
 import { Select, SelectItem } from "../components/Select";
 import { recordingDays } from "../data/recordingDays";
-import { dateAndTime, duration } from "../strings/format";
+import { dateAndTime, duration, modelProgress } from "../strings/format";
 import { SpeakerLabel, useSpeakerControls } from "../components/MeetingSpeakers";
 import { meetingPdfHtml } from "../data/meetingPdf";
 import "../styles/meeting-diagram.css";
@@ -303,6 +304,53 @@ function MeetingLanguageSetting({ read, save }: {
     {failed && <small role="alert">{t("meetingLanguageSaveFailed")}</small>}
   </div>;
 }
+function SpeechModelSetting({ read, pause }: {
+  read: NonNullable<LocalMeetings["speechModel"]>;
+  pause: NonNullable<LocalMeetings["pauseSpeechModel"]>;
+}) {
+  const { t, lang } = useLanguage();
+  const [model, setModel] = useState<SpeechModelStatus>();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (busy) return;
+    let current = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const value = await read();
+        if (current) { setModel(value); setFailed(false); }
+      } catch {
+        if (current) setFailed(true);
+      } finally {
+        if (current) timer = setTimeout(() => void refresh(), 2000);
+      }
+    };
+    void refresh();
+    return () => { current = false; clearTimeout(timer); };
+  }, [read, busy]);
+  const change = async () => {
+    if (!model) return;
+    setBusy(true);
+    setFailed(false);
+    try { setModel(await pause(!model.paused)); }
+    catch { setFailed(true); }
+    finally { setBusy(false); }
+  };
+  if (!model?.total) return failed ? <small role="alert">{t("meetingLoadError")}</small> : null;
+  const { ready } = model;
+  return <div className="meeting-model-setting">
+    <strong>{t("meetingSpeechModel")}</strong>
+    <small>{modelProgress(model.downloaded, model.total, lang,
+      t(model.downloading ? "meetingSpeechDownloading" : ready ? "meetingSpeechReady" : model.paused ? "meetingSpeechPaused" : "meetingSpeechWaiting"),
+    )}</small>
+    {!ready && <div><button type="button" className="button" disabled={busy} onClick={() => void change()}>
+      {t(model.paused ? "recordResume" : "recordPause")}
+    </button></div>}
+    {failed && <small role="alert">{t("meetingLoadError")}</small>}
+  </div>;
+}
+
 export function MeetingPreferences({ api, providers }: { api: LocalMeetings; providers?: DesktopData["listChatProviders"] }) {
   const { t } = useLanguage();
   const { value, error } = useRead(api.automatic, false);
@@ -335,6 +383,7 @@ export function MeetingPreferences({ api, providers }: { api: LocalMeetings; pro
         />
       </label>
       {(error || failed) && <p role="alert">{t("meetingLoadError")}</p>}
+      {api.speechModel && api.pauseSpeechModel && <SpeechModelSetting read={api.speechModel} pause={api.pauseSpeechModel} />}
       {api.language && api.setLanguage && <MeetingLanguageSetting read={api.language} save={api.setLanguage} />}
       {api.model && api.setModel && providers && <MeetingModelSetting read={api.model} save={api.setModel} providers={providers} gatewayRevision={gatewayRevision} />}
       <p className="settings-note">{t("meetingPrivacy")}</p>
