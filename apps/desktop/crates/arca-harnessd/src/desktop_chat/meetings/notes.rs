@@ -511,6 +511,8 @@ fn keep(s: &MeetingsApp, m: &mut Meeting, context: &Context, draft: Draft) -> Re
         notes.title = title.to_owned();
     }
     m.notes = Some(notes);
+    // From here any save, also the one after an error, says that Memory is owed the decisions.
+    m.decisions_filed = true;
     Ok(())
 }
 
@@ -1069,7 +1071,7 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     if m.is_swift_import() {
         return Err(Failure("the imported recording is already saved"));
     }
-    // Before anything here can fail: the caller saves the note either way.
+    // Also for notes generated before that was recorded, and before anything here can fail.
     m.decisions_filed = true;
     let event = recording_event(s, m)?;
     let brain = s.brain();
@@ -1206,7 +1208,8 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     for entity in linked.iter().filter(|e| *e != owner) {
         link(s, m.id, &event.id, entity)?;
     }
-    decisions::sync(s, m, &event)
+    decisions::follow(s, m);
+    Ok(())
 }
 
 #[cfg(test)]

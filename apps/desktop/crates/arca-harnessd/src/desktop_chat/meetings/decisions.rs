@@ -35,9 +35,9 @@ pub(super) fn remove(s: &Meetings, id: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// After an edit is saved, and at startup. The note is the record, so Memory never refuses an
-/// edit: a write it missed is made up for by the next edit or start. Notes that never filed
-/// their decisions stay as they are, so this is no backfill.
+/// At the end of `notes::persist`, after an edit is saved, and at startup. The note is the
+/// record, so Memory never fails a meeting or an edit: a write it missed is made up for by the
+/// next edit or start. Notes that never filed their decisions stay as they are: no backfill.
 pub(super) fn follow(s: &Meetings, m: &Meeting) {
     if let Err(e) = recover(s, m) {
         eprintln!("Arca meetings: decisions of {} pending ({})", m.id, e.0);
@@ -50,21 +50,12 @@ fn recover(s: &Meetings, m: &Meeting) -> Result<()> {
     }
     let previous = latest(s, &m.id.to_string())?;
     if m.decisions_filed || previous.is_some() {
-        reconcile(s, m, None, previous)?;
+        reconcile(s, m, previous)?;
     }
     Ok(())
 }
 
-pub(super) fn sync(s: &Meetings, m: &Meeting, recording: &Event) -> Result<()> {
-    reconcile(s, m, Some(recording), latest(s, &m.id.to_string())?)
-}
-
-fn reconcile(
-    s: &Meetings,
-    m: &Meeting,
-    recording: Option<&Event>,
-    previous: Option<Event>,
-) -> Result<()> {
+fn reconcile(s: &Meetings, m: &Meeting, previous: Option<Event>) -> Result<()> {
     let brain = s.brain();
     let id = m.id.to_string();
     let decisions: Vec<_> = m
@@ -98,8 +89,6 @@ fn reconcile(
             .and_then(|e| e.source_ref["recordingEventId"].as_str())
         {
             parent.to_owned()
-        } else if let Some(recording) = recording {
-            recording.id.clone()
         } else {
             match brain
                 .import_events(EventChannel::Recording, "local", Some(&id), false, 1)
@@ -425,6 +414,71 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(text(&s), ["We decided to wait."]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_decision_neither_fails_the_meeting_nor_stays_missing() {
+        let tmp = tempdir().unwrap();
+        let s = service(tmp.path());
+        let mut m = fixture(&s);
+        store(&s)
+            .execute_batch(
+                "CREATE TRIGGER refuse_claim BEFORE INSERT ON claims
+                 BEGIN SELECT RAISE(ABORT, 'full'); END;",
+            )
+            .unwrap();
+        process_notes(&s, &mut m, NotesRun::Automatic)
+            .await
+            .unwrap();
+        let saved = s.get(m.id).unwrap();
+        assert!(saved.phase == Phase::Complete && saved.error.is_none());
+        assert!(visible(&s).is_empty());
+
+        store(&s)
+            .execute_batch("DROP TRIGGER refuse_claim;")
+            .unwrap();
+        let _router = router(s.chat.clone()).unwrap();
+        assert_eq!(text(&s), ["We decided to ship."]);
+    }
+
+    #[test]
+    fn meeting_decisions_do_not_crowd_a_saved_writing_out_of_search() {
+        let tmp = tempdir().unwrap();
+        let s = service(tmp.path());
+        let mut m = fixture(&s);
+        m.notes.as_mut().unwrap().decisions = (0..25)
+            .map(|i| format!("예산 {i}번을 줄이고 일정 {i}번을 늦춘다."))
+            .collect();
+        save(&s, &mut m);
+        let event = notes::recording_event(&s, &m).unwrap().id;
+        s.brain()
+            .add_claim(
+                &notes::commit("writing", "budget"),
+                &s.chat.memory.owner,
+                NewClaim {
+                    slot_key: "writing".into(),
+                    predicate: ClaimPredicate::Note,
+                    object_entity_id: None,
+                    value: Some(json!({"text": "예산은 아끼고 새 일정은 천천히 잡자."})),
+                    valid_from: Some(m.created_at - 1),
+                    confidence: 1.0,
+                    provenance: Provenance::User,
+                    source_event_id: event.clone(),
+                    evidence: vec![ClaimEvidenceInput {
+                        event_id: event,
+                        span: SourceSpan::Record,
+                        polarity: EvidencePolarity::Supports,
+                        extractor_version: "test".into(),
+                    }],
+                },
+            )
+            .unwrap();
+        for query in ["예산", "일정 예산"] {
+            let found = s.chat.memory.search_json(query).unwrap();
+            let claims = found["claims"].as_array().unwrap();
+            assert_eq!(claims.len(), 1, "{query}");
+            assert_eq!(claims[0]["predicate"], "note");
+        }
     }
 
     #[tokio::test]

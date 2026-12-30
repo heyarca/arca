@@ -1345,8 +1345,16 @@ TURN>>>"#,
     }
 
     pub fn search_json(&self, q: &str) -> std::result::Result<Value, BrainError> {
-        let indexed = self.store.search(q)?.claims;
-        let substring = self.store.search_claims(q)?;
+        const KINDS: [ClaimPredicate; 6] = [
+            ClaimPredicate::Note,
+            ClaimPredicate::Preference,
+            ClaimPredicate::Role,
+            ClaimPredicate::ContactPreference,
+            ClaimPredicate::ContractTerm,
+            ClaimPredicate::Affiliation,
+        ];
+        let indexed = self.store.search_only(q, &KINDS)?.claims;
+        let substring = self.store.search_claims_only(q, &KINDS)?;
         let mut claims = indexed;
         let mut seen = claims
             .iter()
@@ -1357,21 +1365,7 @@ TURN>>>"#,
                 .into_iter()
                 .filter(|claim| seen.insert(claim.id.clone())),
         );
-        let claims: Vec<Value> = claims
-            .iter()
-            .filter(|c| {
-                matches!(
-                    c.predicate,
-                    ClaimPredicate::Note
-                        | ClaimPredicate::Preference
-                        | ClaimPredicate::Role
-                        | ClaimPredicate::ContactPreference
-                        | ClaimPredicate::ContractTerm
-                        | ClaimPredicate::Affiliation
-                )
-            })
-            .map(|c| self.claim_json(c))
-            .collect();
+        let claims: Vec<Value> = claims.iter().map(|c| self.claim_json(c)).collect();
         Ok(json!({"claims": claims}))
     }
 

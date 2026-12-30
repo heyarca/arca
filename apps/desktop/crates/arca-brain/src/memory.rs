@@ -343,6 +343,16 @@ impl BrainStore {
     /// Visible current claims whose stored value contains `query`. A
     /// substring scan, so one and two character Korean names match too.
     pub fn search_claims(&self, query: &str) -> Result<Vec<Claim>, BrainError> {
+        self.search_claims_only(query, &[])
+    }
+
+    /// [`search_claims`](Self::search_claims) of these predicates only, before the limit.
+    pub fn search_claims_only(
+        &self,
+        query: &str,
+        predicates: &[crate::ClaimPredicate],
+    ) -> Result<Vec<Claim>, BrainError> {
+        let kinds = crate::search::predicate_filter(predicates);
         let query = query.trim();
         if query.is_empty() {
             return Ok(Vec::new());
@@ -358,7 +368,7 @@ impl BrainStore {
             let rows = tx
                 .prepare(&format!(
                     "SELECT {CLAIM_COLUMNS} FROM visible_claims AS claims
-                     WHERE value_json LIKE ?1 ESCAPE '\\'
+                     WHERE value_json LIKE ?1 ESCAPE '\\' AND {kinds}
                      ORDER BY valid_from DESC, id LIMIT ?2"
                 ))?
                 .query_map(params![pattern, crate::SEARCH_LIMIT as i64], claim_from_row)?
