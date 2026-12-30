@@ -14,7 +14,7 @@ const meeting: LocalMeeting = {
   ],
   durationMs: 3500, transcriptionMs: 0, notesMs: 0, error: null, notes: null,
 };
-const turns: MeetingSpeaker[] = [
+const turns: [MeetingSpeaker, MeetingSpeaker] = [
   { id: "source:mic", name: null, edited: false, fallback: "microphone", number: null },
   { id: "source:system", name: null, edited: false, fallback: "system", number: null },
 ];
