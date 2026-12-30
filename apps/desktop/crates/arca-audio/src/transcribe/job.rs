@@ -192,7 +192,7 @@ fn playback(dir: &Dir, start: u64, samples: u64) -> io::Result<(Vec<i16>, usize)
     let (base, frames) = caf::pcm(&file, false)?;
     let lead = start.min(echo::DELAY as u64);
     let from = start - lead;
-    let count = (samples + lead + echo::LOOKAHEAD as u64).min(frames.saturating_sub(from));
+    let count = (samples + lead).min(frames.saturating_sub(from));
     let mut out = Vec::with_capacity(count as usize);
     read_samples(file, base, from, count, &mut out)?;
     Ok((out, lead as usize))
