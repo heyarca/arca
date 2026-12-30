@@ -78,13 +78,16 @@ pub(super) async fn answer(
         return Ok(Json(true));
     }
     let owners = names(&s);
+    let attendees = m.participants.as_deref().unwrap_or_default();
+    let people = notes::saved_role_names(&s)?;
+    let known = |key: &str| notes::exact_role_name(attendees, &people, key);
     let turns = super::speakers::ownership_turns(&s, &m)?;
     let voice = ids
         .first()
-        .and_then(|id| voice_for(&m, id, &turns, &owners))
+        .and_then(|id| voice_for(&m, id, &turns, &owners, known))
         .filter(|voice| {
             ids.iter()
-                .all(|id| voice_for(&m, id, &turns, &owners) == Some(*voice))
+                .all(|id| voice_for(&m, id, &turns, &owners, known) == Some(*voice))
         });
     let person_id = match input.answer {
         Answer::Mine => Some(s.chat.memory.owner.clone()),
@@ -104,7 +107,7 @@ pub(super) async fn answer(
             if name.is_empty()
                 || name.chars().count() > 160
                 || name.contains(char::is_control)
-                || notes::anonymous(name)
+                || notes::anonymous_with(name, known)
             {
                 return Err(super::Failure("enter another person's name"));
             }
@@ -232,6 +235,7 @@ fn voice_for<'a>(
     receipt: &str,
     turns: &'a [(String, Option<String>)],
     owners: &[String],
+    known: impl Fn(&str) -> bool + Copy,
 ) -> Option<&'a str> {
     let native = m
         .notes
@@ -239,12 +243,14 @@ fn voice_for<'a>(
         .flat_map(|n| &n.promises)
         .find(|p| p.receipt.as_deref() == Some(receipt));
     let index = if let Some(note) = native {
-        if !notes::anonymous(&note.who) || suggested_owner(note, owners).is_some() {
+        if !notes::anonymous_with(&note.who, known)
+            || suggested_owner(note, owners, known).is_some()
+        {
             return None;
         }
         note.segment
     } else {
-        super::sync::filing::unassigned_voice_segment(m, receipt)?
+        super::sync::filing::unassigned_voice_segment(m, receipt, known)?
     };
     let voice = &turns.get(index)?.0;
     (!voice.starts_with("source:")).then_some(voice.as_str())
@@ -284,6 +290,9 @@ pub(super) fn project(
     let reviews = s.brain().list_open_reviews(Some(KIND)).unwrap_or_default();
     let turns = super::speakers::ownership_turns(s, m).unwrap_or_default();
     let owners = names(s);
+    let people = notes::saved_role_names(s).unwrap_or_default();
+    let attendees = m.participants.as_deref().unwrap_or_default();
+    let known = |key: &str| notes::exact_role_name(attendees, &people, key);
     let mut groups = std::collections::HashMap::new();
     let mut questions: Vec<(serde_json::Value, SourceSpan)> = vec![];
     for action in meeting["notes"]["promises"]
@@ -302,7 +311,7 @@ pub(super) fn project(
             && let Some(head) = heads.get(&id)
             && matches!(head.status.as_str(), "open" | "snoozed")
         {
-            let voice = voice_for(m, &id, &turns, &owners);
+            let voice = voice_for(m, &id, &turns, &owners, known);
             let group = voice.map(|voice| *groups.entry(voice).or_insert(questions.len()));
             if let Some(index) = group
                 && let Some((question, _)) = questions.get_mut(index)
@@ -317,10 +326,10 @@ pub(super) fn project(
                 .iter()
                 .flat_map(|n| &n.promises)
                 .find(|p| p.receipt.as_deref() == Some(&id));
-            let suggested = note.and_then(|p| suggested_owner(p, &owners));
+            let suggested = note.and_then(|p| suggested_owner(p, &owners, known));
             let segment = note
                 .map(|p| p.segment)
-                .or_else(|| super::sync::filing::unassigned_voice_segment(m, &id));
+                .or_else(|| super::sync::filing::unassigned_voice_segment(m, &id, known));
             let me_first =
                 voice.is_some() && segment.is_some_and(|index| suggest_me(m, index, &turns));
             let question = json!({
@@ -388,11 +397,12 @@ pub(super) const UNCLEAR: &str = "the recording does not establish the owner";
 pub(super) fn suggested_owner<'a>(
     promise: &'a super::Promise,
     owners: &[String],
+    known: impl FnOnce(&str) -> bool,
 ) -> Option<&'a str> {
     promise
         .proposed_owner
         .as_deref()
-        .filter(|name| !notes::placeholder(name) && !candidate(name, owners))
+        .filter(|name| !notes::placeholder_with(name, known) && !candidate(name, owners))
 }
 
 pub(super) fn reconcile_voice(

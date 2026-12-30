@@ -122,7 +122,11 @@ fn commit(m: &Meeting, item: Uuid, change: &str) -> arca_brain::Commit {
     notes::commit(&format!("{}/phone/{item}/{change}", m.id), change)
 }
 
-pub(in super::super) fn unassigned_voice_segment(m: &Meeting, receipt: &str) -> Option<usize> {
+pub(in super::super) fn unassigned_voice_segment(
+    m: &Meeting,
+    receipt: &str,
+    known: impl FnOnce(&str) -> bool,
+) -> Option<usize> {
     let replica = m.relay.as_ref()?;
     let (id, filed) = replica
         .filed
@@ -132,7 +136,7 @@ pub(in super::super) fn unassigned_voice_segment(m: &Meeting, receipt: &str) -> 
     if filed
         .assignee
         .as_deref()
-        .is_some_and(|name| !notes::placeholder(name))
+        .is_some_and(|name| !notes::placeholder_with(name, known))
     {
         return None;
     }
@@ -180,6 +184,9 @@ pub(in super::super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
     let evidence = ownership::phone_evidence(&replica.wire, &items, &owners);
     let turns = speakers::ownership_turns(s, m)?;
     let mut filed = Filed::new();
+    let people = notes::saved_role_names(s)?;
+    let known_name = |key: &str| notes::exact_role_name(&roster, &people, key);
+    let anonymous = |name: &str| notes::anonymous_with(name, known_name);
     for item in &items {
         let text = item["text"].as_str().unwrap_or_default().trim();
         let assignee = item["assigneeName"].as_str();
@@ -195,14 +202,14 @@ pub(in super::super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
                     .unwrap_or_else(|| is_mine(assignee, &owners))
             }
         };
-        let voice = if assignee.is_none_or(|name| notes::placeholder(name)) {
+        let voice = if assignee.is_none_or(|name| notes::placeholder_with(name, known_name)) {
             actions_wire::cited(m, item)
                 .and_then(|index| turns.get(index))
                 .and_then(|turn| turn.1.as_deref())
         } else {
             None
         };
-        let needs_review = assignee.is_some_and(notes::anonymous);
+        let needs_review = assignee.is_some_and(anonymous);
         let Some(id) = actions_wire::id(item).filter(|id| {
             let mine = match before.get(id) {
                 Some(filed) => {
@@ -219,7 +226,7 @@ pub(in super::super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
             continue;
         };
         let current = before.get(&id).and_then(|item| known.get(&item.receipt));
-        let decision = if assignee.is_none_or(notes::anonymous) {
+        let decision = if assignee.is_none_or(anonymous) {
             ownership::Decision::Ask("the phone item names nobody")
         } else {
             evidence.clone()

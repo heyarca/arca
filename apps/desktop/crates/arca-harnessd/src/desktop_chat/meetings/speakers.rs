@@ -740,7 +740,9 @@ pub(super) async fn rename(
         return Err(Failure("speaker is not part of this transcript"));
     }
     let name = speaker_name(&request.name)?;
-    if !name.is_empty() && notes::anonymous(name) {
+    if !name.is_empty()
+        && notes::anonymous_name(&s, m.participants.as_deref().unwrap_or_default(), name)?
+    {
         return Err(Failure("enter a person's name"));
     }
     if name.is_empty() {

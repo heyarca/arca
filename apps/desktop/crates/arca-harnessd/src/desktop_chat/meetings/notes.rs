@@ -44,10 +44,14 @@ struct Replacements {
 pub(super) const EVIDENCE: &str = "Read turns in order. Keep only the latest accepted version of each fact, amount, unit, owner and deadline. A handoff cancels the earlier assignment. A question, backchannel, objection or tentative proposal is not a decision. Keep unresolved questions separate. Speaker numbers are anonymous within this recording. A channel is not a person. Do not attribute uncertain speech or infer who recorded the meeting.";
 
 pub(super) fn anonymous(who: &str) -> bool {
+    anonymous_with(who, |_| false)
+}
+
+pub(super) fn anonymous_with(who: &str, known_role: impl FnOnce(&str) -> bool) -> bool {
     let key = normalized(who);
     key.is_empty()
         || key.parse::<usize>().is_ok()
-        || identity::standalone_role(&key)
+        || (identity::standalone_role(&key) && !known_role(&key))
         || matches!(
             key.as_str(),
             "unknown"
@@ -59,7 +63,6 @@ pub(super) fn anonymous(who: &str) -> bool {
                 | "그녀"
                 | "미정"
                 | "미확인"
-                | "담당자"
                 | "화자"
                 | "마이크"
                 | "시스템 오디오"
@@ -73,8 +76,8 @@ pub(super) fn anonymous(who: &str) -> bool {
             })
 }
 
-pub(super) fn placeholder(name: &str) -> bool {
-    anonymous(name)
+pub(super) fn placeholder_with(name: &str, known_role: impl FnOnce(&str) -> bool) -> bool {
+    anonymous_with(name, known_role)
         || matches!(
             normalized(name).as_str(),
             "owner"
@@ -106,7 +109,29 @@ fn korean(segments: &[Segment]) -> bool {
     hangul > 0 && hangul >= other
 }
 
+#[cfg(test)]
 fn attribution(draft: &mut Draft, m: &Meeting, voices: &[Option<usize>]) {
+    attribute(draft, m, voices, &[]);
+}
+
+pub(super) fn exact_role_name(attendees: &[Participant], people: &[String], key: &str) -> bool {
+    attendees.iter().any(|p| normalized(&p.name) == key) || people.iter().any(|name| name == key)
+}
+
+pub(super) fn saved_role_names(s: &Meetings) -> Result<Vec<String>> {
+    Ok(s.brain()
+        .list_people()
+        .map_err(brain_error)?
+        .into_iter()
+        .filter(|person| identity::standalone_role(&person.display_name))
+        .map(|person| normalized(&person.display_name))
+        .collect())
+}
+
+fn attribute(draft: &mut Draft, m: &Meeting, voices: &[Option<usize>], people: &[String]) {
+    let attendees = m.participants.as_deref().unwrap_or_default();
+    let known = |key: &str| exact_role_name(attendees, people, key);
+    let placeholder = |name: &str| placeholder_with(name, known);
     let ko = korean(&m.segments);
     let ambiguous = |name: &str| {
         let name = name.trim();
@@ -160,7 +185,14 @@ fn attribution(draft: &mut Draft, m: &Meeting, voices: &[Option<usize>]) {
         let voice = voices.get(p.segment).copied().flatten();
         if placeholder(&p.who)
             || ambiguous(&p.who)
-            || !identity::supported(m, voices, p.segment, &p.who, &draft.participants)
+            || !identity::supported(
+                m,
+                voices,
+                p.segment,
+                &p.who,
+                &draft.participants,
+                known(&normalized(&p.who)),
+            )
         {
             p.proposed_owner = (!placeholder(&p.who)).then(|| p.who.clone());
             p.who = match (voice, ko) {
@@ -562,6 +594,7 @@ pub(super) async fn collect<
     mut run: impl FnMut(String, std::ops::Range<usize>) -> Fut,
 ) -> std::result::Result<Draft, E> {
     let voices = speakers::ordinals(s, m);
+    let people = saved_role_names(s)?;
     let length = length(s);
     let mut offset = 0;
     let mut collected: Option<Draft> = None;
@@ -585,7 +618,7 @@ pub(super) async fn collect<
                 offset..end,
             );
         }
-        attribution(&mut draft, m, &voices);
+        attribute(&mut draft, m, &voices, &people);
         reschedule(&mut collected, &mut draft, offset);
         append(&mut collected, draft);
         offset = end;
@@ -1085,13 +1118,23 @@ fn page_allows_name(s: &Meetings, id: &str, name: &str, owners: &[String]) -> Re
     Ok(!known)
 }
 
+pub(super) fn anonymous_name(s: &Meetings, attendees: &[Participant], name: &str) -> Result<bool> {
+    if !identity::standalone_role(name) {
+        return Ok(anonymous(name));
+    }
+    let people = saved_role_names(s)?;
+    Ok(anonymous_with(name, |key| {
+        exact_role_name(attendees, &people, key)
+    }))
+}
+
 pub(super) fn voice_person(
     s: &Meetings,
     attendees: &[Participant],
     name: &str,
     owners: &[String],
 ) -> Result<Option<String>> {
-    if anonymous(name) {
+    if anonymous_name(s, attendees, name)? {
         return Ok(None);
     }
     if matches!(
@@ -1126,6 +1169,9 @@ pub(super) fn persist(s: &Meetings, m: &mut Meeting) -> Result<()> {
     let owners = super::super::people_identity::owner_names(&s.chat);
     resolve_participants(s, m, &event.id, &owners)?;
     let participants = m.participants.as_deref().unwrap_or_default();
+    let people = saved_role_names(s)?;
+    let known = |key: &str| exact_role_name(participants, &people, key);
+    let anonymous = |name: &str| anonymous_with(name, known);
     let side = |name: &str| -> Result<String> {
         match assignment(s, participants, name, &owners)? {
             Attendee::Known(id) => Ok(id),
@@ -1154,7 +1200,7 @@ pub(super) fn persist(s: &Meetings, m: &mut Meeting) -> Result<()> {
     let mut sides: Vec<String> = Vec::new();
     for (i, p) in notes.promises.iter_mut().enumerate() {
         let key = format!("{id}/promise/{i}");
-        let suggestion = ownership::suggested_owner(p, &owners);
+        let suggestion = ownership::suggested_owner(p, &owners, known);
         let voice_name = (anonymous(&p.who) && suggestion.is_none())
             .then(|| voices.get(p.segment)?.1.as_deref())
             .flatten()

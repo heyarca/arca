@@ -140,16 +140,87 @@ fn same_person(a: &str, b: &str) -> bool {
     a == b || part(a, b) || part(b, a)
 }
 
+const RANKS: &[&str] = &[
+    "장",
+    "대표",
+    "이사",
+    "전무",
+    "상무",
+    "대리",
+    "책임",
+    "수석",
+    "선임",
+    "주임",
+    "사원",
+    "위원",
+    "의원",
+    "매니저",
+    "프로",
+    "담당",
+    "담당자",
+    "디자이너",
+    "개발자",
+    "기획자",
+    "선생",
+    "교수",
+    "박사",
+    "강사",
+    "기사",
+    "간사",
+    "변호사",
+    "작가",
+    "감독",
+    "코치",
+    "고객",
+];
+const DEPARTMENTS: &[&str] = &[
+    "백엔드",
+    "프론트엔드",
+    "디자인",
+    "개발",
+    "설계",
+    "자재",
+    "기획",
+    "영업",
+    "마케팅",
+    "팀",
+    "실",
+    "부서",
+    "파트",
+    "쪽",
+    "qa",
+    "pm",
+];
+const AFFILIATION_ENDINGS: &[&str] = &[
+    "팀",
+    "실",
+    "부서",
+    "담당",
+    "파트",
+    "쪽",
+    "매니저",
+    "디렉터",
+    "소장",
+];
+const OTHER_ROLES: &[&str] = &["팀장", "실장", "부장", "과장", "고객사"];
+const ENGLISH_ROLES: &[&str] = &[
+    "developer",
+    "client",
+    "customer",
+    "manager",
+    "designer",
+    "engineer",
+    "lead",
+    "product",
+    "project",
+    "team",
+    "sales",
+    "rep",
+];
+
 /// "팀장님" can be anyone in the room, including the person we have a name for.
 fn job_title(address: &str) -> bool {
-    static TITLE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(concat!(
-            r"(?:장|대표|이사|전무|상무|대리|책임|수석|선임|주임|사원|위원|의원|매니저|프로|담당자?",
-            r"|디자이너|개발자|기획자|선생|교수|박사|강사|기사|간사|변호사|작가|감독|코치|고객)$",
-        ))
-        .unwrap()
-    });
-    TITLE.is_match(address)
+    RANKS.iter().any(|word| address.ends_with(word))
 }
 
 fn role_prefix(prefix: &str) -> bool {
@@ -169,33 +240,10 @@ fn role_prefix(prefix: &str) -> bool {
         return false;
     }
     let last = words[words.len() - 1];
-    [
-        "팀",
-        "실",
-        "부서",
-        "담당",
-        "파트",
-        "쪽",
-        "매니저",
-        "디렉터",
-        "소장",
-    ]
-    .iter()
-    .any(|s| last.ends_with(s))
-        || matches!(
-            last,
-            "백엔드"
-                | "프론트엔드"
-                | "디자인"
-                | "개발"
-                | "설계"
-                | "자재"
-                | "기획"
-                | "영업"
-                | "마케팅"
-                | "qa"
-                | "pm"
-        )
+    DEPARTMENTS.contains(&last)
+        || AFFILIATION_ENDINGS
+            .iter()
+            .any(|suffix| last.ends_with(suffix))
 }
 
 fn reluctant(reply: &str) -> bool {
@@ -468,39 +516,32 @@ fn answers_for_another(
             .any(|other| !same_person(&other, name) && accepts(&request.text, &reply.text, &other))
 }
 
-pub(super) fn standalone_role(name: &str) -> bool {
-    let name = name.trim().trim_end_matches("님");
-    let english = name.strip_prefix("the ").unwrap_or(name);
-    matches!(
-        english,
-        "developer"
-            | "client"
-            | "customer"
-            | "manager"
-            | "designer"
-            | "engineer"
-            | "lead"
-            | "project manager"
-            | "team lead"
-            | "sales rep"
-    ) || matches!(
-        name,
-        "개발 담당"
-            | "개발 담당자"
-            | "개발담당"
-            | "개발담당자"
-            | "개발자"
-            | "담당"
-            | "담당자"
-            | "고객"
-            | "고객사"
-            | "팀장"
-            | "대표"
-            | "기획자"
-            | "디자이너"
-            | "영업 담당"
-            | "기획 담당"
-    )
+pub(in super::super) fn standalone_role(name: &str) -> bool {
+    let name = normalized(name);
+    let mut words = name.split_whitespace().peekable();
+    if matches!(words.peek(), Some(&("a" | "an" | "the"))) {
+        words.next();
+    }
+    words.peek().is_some()
+        && words.all(|word| {
+            let word = word.trim_end_matches('님');
+            let role_word = |word: &str| {
+                [
+                    ENGLISH_ROLES,
+                    DEPARTMENTS,
+                    RANKS,
+                    AFFILIATION_ENDINGS,
+                    OTHER_ROLES,
+                ]
+                .iter()
+                .any(|words| words.contains(&word))
+            };
+            role_word(word)
+                || DEPARTMENTS
+                    .iter()
+                    .chain(["장"].iter())
+                    .any(|prefix| word.strip_prefix(prefix).is_some_and(role_word))
+        })
 }
 
 pub(super) fn supported(
@@ -509,12 +550,13 @@ pub(super) fn supported(
     index: usize,
     owner: &str,
     people: &[super::Named],
+    known_role_name: bool,
 ) -> bool {
     let name = normalized(owner);
     let Some(row) = m.segments.get(index) else {
         return false;
     };
-    if standalone_role(&name)
+    if (standalone_role(&name) && !known_role_name)
         || name.is_empty()
         || name.chars().count() > 254
         || owner.chars().any(char::is_control)
