@@ -79,7 +79,10 @@ final class NotchModel: ObservableObject {
         } else {
             recordingStart = nil
         }
-        if next.capture != nil { recordRequested = false; offers?.recordingStarted() }
+        if let capture = next.capture {
+            if !capture.starting, capture.phase != "stopping" { recordRequested = false }
+            offers?.captureChanged(capture)
+        }
         if next != previous { snap = next }
     }
 
@@ -103,7 +106,8 @@ final class NotchModel: ObservableObject {
     func toggleRecording() {
         guard capture?.phase != "stopping" else { return }
         let start = capture == nil
-        if start { offers?.recordingStarted() }
+        if start { offers?.recordingRequested() }
+        else if recordRequested { offers?.recordAnswered(.startFailed) }
         recordRequested = start
         recordFailure = nil
         send(.record(start: start))
@@ -111,6 +115,7 @@ final class NotchModel: ObservableObject {
 
     func recordAnswered(_ failure: RecordFailure?) {
         recordRequested = false
+        offers?.recordAnswered(failure)
         recordFailure = failure
         failureTimer?.cancel()
         guard failure != nil else { return }

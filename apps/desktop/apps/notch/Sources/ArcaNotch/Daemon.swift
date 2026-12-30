@@ -154,7 +154,7 @@ final class Poller {
         if urgent || now.timeIntervalSince(captureAt) >= (capture?.active == true ? 6 : 10) {
             captureAt = now
             capture = await daemon.captureStatus()
-            if capture?.phase != "idle" { model.offers?.recordingStarted() }
+            if capture?.active != true, capture?.phase != "idle" { model.offers?.captureChanged(capture) }
             if capture?.active == true { lastCaptureAt = now }
             show(now)
         }

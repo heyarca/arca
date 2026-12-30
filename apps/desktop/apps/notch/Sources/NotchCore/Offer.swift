@@ -204,6 +204,12 @@ public struct OfferFlow: Equatable, Sendable {
         }
     }
 
+    /// A local interruption is a known refusal, even when the recording status is unknown.
+    public mutating func interrupted(recording: Bool) {
+        guard phase == nil || holding else { return }
+        phase = .done(SendReply(outcome: "refused", reason: recording ? "recording" : "unavailable"))
+    }
+
     /// Nothing usable came back. The request may have gone out, so it is never repeated.
     public mutating func lost() {
         if case .sending = phase { phase = .lost }

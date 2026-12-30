@@ -192,11 +192,12 @@ struct OfferView: View {
         }
     }
 
-    private func cardWhy(_ offer: SendOffer) -> String {
+    func cardWhy(_ offer: SendOffer) -> String {
         switch offer.why {
         case "many" where offer.emails.count > 4: return copy.offerCardMany(offer.emails.count)
         case "suggested": return copy.offerCardSuggested
         case "long": return copy.offerCardLong
+        case "title": return copy.offerEditTitle
         default: return copy.offerCheck
         }
     }
@@ -262,8 +263,6 @@ struct OfferView: View {
             Text(copy.offerSentTitle).font(.system(size: 13, weight: .semibold)).foregroundStyle(ink)
         case "card":
             Text(copy.offerCardTitle).font(.system(size: 13, weight: .semibold)).foregroundStyle(emberText)
-        case "refused":
-            Text(copy.offerRefusedTitle).font(.system(size: 13, weight: .semibold)).foregroundStyle(emberText)
         default:
             Text(agent?.title(for: reply) ?? "").font(.system(size: 13, weight: .semibold)).foregroundStyle(emberText)
         }

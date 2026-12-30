@@ -663,6 +663,42 @@ it.each(["Juniper", null])("names the available accounts for a legacy approval (
   expect(screen.getByText(new RegExp(slackTeam ?? "connected Slack account", "i"))).toBeTruthy();
 });
 
+it.each(["gmailAddress", "slackTeam"])("blocks legacy approval until a missing %s is reloaded", async (field) => {
+  const identified = { ...prior, accounts: ["gmail-id", "slack-id"] as [string, string],
+    slack: true, slackTeam: "Juniper", shared: { ...legacy.shared, slack: delivery("C0TEAM", { error: "refused" }) } };
+  const sharing = api(identified);
+  sharing.state = vi.fn().mockResolvedValueOnce({ ...identified, [field]: " " }).mockResolvedValue(identified);
+  sharing.slack = vi.fn().mockResolvedValue({ connected: true, account: "slack-id", channels: [{ id: "C0TEAM", name: "team" }] });
+  render(<MeetingShareCard api={sharing} meeting={meeting} />);
+  const checkbox = await screen.findByRole<HTMLInputElement>("checkbox", { name: /approve/i });
+  expect(checkbox.disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: labels.meetingShareRetry }).disabled).toBe(true);
+  expect(screen.getByText(/verify the sending account/i).getAttribute("role")).toBe("alert");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /reload/i })); });
+  expect(checkbox.disabled).toBe(false);
+  expect(checkbox.checked).toBe(false);
+  expect(sharing.approve).not.toHaveBeenCalled();
+});
+
+it("quietly refreshes the version saved here but warns about the next outside edit", async () => {
+  const sharing = api(fresh);
+  sharing.state = vi.fn().mockResolvedValueOnce({ ...fresh, notesVersion: "v1", text: "old" })
+    .mockResolvedValueOnce({ ...fresh, notesVersion: "v2", text: "mine" })
+    .mockResolvedValue({ ...fresh, notesVersion: "v3", text: "outside" });
+  const card = (version: string, revision: number) =>
+    <MeetingShareCard api={sharing} meeting={meeting} notesVersion={version} editRevision={revision} />;
+  const view = render(card("v1", 0));
+  await screen.findByDisplayValue("old");
+  view.rerender(card("v2", 1));
+  expect(sendButton().disabled).toBe(true);
+  expect(screen.queryByRole("alert")).toBeNull();
+  await screen.findByDisplayValue("mine");
+  expect(screen.queryByRole("alert")).toBeNull();
+  view.rerender(card("v3", 1));
+  await screen.findByDisplayValue("outside");
+  expect(screen.getByRole("alert").textContent).toMatch(/notes changed/i);
+});
+
 it("explains a stale approval when the re-read supplies a new version", async () => {
   const sharing = api(fresh, vi.fn().mockRejectedValue(Error("conflict")));
   sharing.state = vi.fn().mockResolvedValueOnce({ ...fresh, notesVersion: "v1", text: "old" })

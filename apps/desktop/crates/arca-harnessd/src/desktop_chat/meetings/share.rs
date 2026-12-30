@@ -169,10 +169,30 @@ impl ToolError {
     }
 }
 
-/// The last synchronous check, after any account lookup. Never hold the slot over HTTP.
-fn check_capture(popup: Option<&Meetings>) -> std::result::Result<(), ToolError> {
-    if popup.is_some_and(|s| s.capture.try_lock().map_or(true, |slot| slot.is_some())) {
-        return Err(ToolError::not_sent("Recording started before sending"));
+/// Status scans the session directory while holding the slot. Give it a short
+/// turn, but never treat a timeout as permission to send.
+async fn idle_capture(
+    s: &Meetings,
+) -> std::result::Result<tokio::sync::MutexGuard<'_, Option<capture::Active>>, &'static str> {
+    let slot = tokio::time::timeout(Duration::from_millis(500), s.capture.lock())
+        .await
+        .map_err(|_| "unavailable")?;
+    if slot.is_some() {
+        return Err("recording");
+    }
+    Ok(slot)
+}
+
+/// The last check, after any account lookup. Release the slot before HTTP.
+async fn check_capture(popup: Option<&Meetings>) -> std::result::Result<(), ToolError> {
+    if let Some(s) = popup {
+        drop(idle_capture(s).await.map_err(|reason| {
+            ToolError::not_sent(if reason == "recording" {
+                "Recording started before sending"
+            } else {
+                "Could not verify recording status before sending"
+            })
+        })?);
     }
     Ok(())
 }
@@ -208,7 +228,7 @@ pub(super) trait Connections: Send + Sync {
         if self.account(toolkit).as_deref() != Some(account) {
             return Err(ToolError::not_sent(ACCOUNT_CHANGED));
         }
-        check_capture(popup)?;
+        check_capture(popup).await?;
         self.tool(toolkit, slug, args).await
     }
     async fn tool(
@@ -515,7 +535,7 @@ impl Connections for Composio {
             .post(format!("{}/tools/execute/{slug}", self.base))
             .header("x-api-key", key)
             .json(&json!({"user_id":config.user_id.unwrap_or_default(),"connected_account_id":account,"arguments":args}));
-        check_capture(popup)?;
+        check_capture(popup).await?;
         let response = request.send().await.map_err(unreached)?;
         tool_result(response, toolkit).await
     }
@@ -932,7 +952,7 @@ impl Connections for Cloud {
                 .post(format!("{}/tools/execute/{slug}", self.base))
                 .json(&json!({"connected_account_id":account,"arguments":args})),
         )?;
-        check_capture(popup)?;
+        check_capture(popup).await?;
         let response = request.send().await.map_err(unreached)?;
         tool_result(response, toolkit).await
     }
@@ -2079,13 +2099,12 @@ async fn approve_now(s: &MeetingsApp, id: Uuid, a: Approval, mode: Mode) -> Resu
     shared.claimed_at = Some(claimed_at);
     let popup = snapshot.is_some().then_some(s.as_ref());
     if let Some((view, _)) = snapshot {
-        // A starting or paused capture also owns the slot. Do not wait behind a start.
-        let Ok(slot) = s.capture.try_lock() else {
-            return Ok(Sent::Changed("recording"));
+        // No capture holder waits for worker or share.lock. Acquire before
+        // the synchronous calendar check and keep the slot through the claim.
+        let _slot = match idle_capture(s).await {
+            Ok(slot) => slot,
+            Err(reason) => return Ok(Sent::Changed(reason)),
         };
-        if slot.is_some() {
-            return Ok(Sent::Changed("recording"));
-        }
         let saved = calendars::with_stable_choices(&s.chat, || {
             if view.source != recipients_source(s, &m, &settings) {
                 return Ok(false);

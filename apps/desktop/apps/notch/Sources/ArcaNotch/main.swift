@@ -141,7 +141,8 @@ func send(_ message: Outbound) {
         agent.start()
         offers?.stop()
         let offering = OfferAgent(daemon: daemon, model: model)
-        offering.pending = offers?.pending
+        offering.pending = offers?.pending ?? []
+        offering.interrupted = offers?.interrupted
         offering.enabled = offerSend
         offering.visible = { [weak next] in next?.offerVisible == true }
         offering.updateSession(session)

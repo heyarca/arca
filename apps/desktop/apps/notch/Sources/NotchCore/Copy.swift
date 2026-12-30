@@ -108,6 +108,9 @@ public struct Copy: Sendable {
     /// The heading once the question is answered (the send started or ended): no question any more.
     public var offerHeading: String { t("회의록 보내기", "Meeting notes") }
     public var offerCardTitle: String { t("회의에서 확인해 주세요", "Check it in the meeting") }
+    public var offerEditTitle: String { t("회의 제목을 고친 뒤 보내 주세요.", "Edit the meeting title before sending.") }
+    public var offerRecording: String { t("녹음이 시작돼 보내지 않았어요.", "Recording started. Nothing was sent.") }
+    public var offerCaptureUnknown: String { t("녹음 상태를 확인하지 못해 보내지 않았어요.", "Couldn’t check the recording status. Nothing was sent.") }
     public var offerCardLong: String { t("글이 길어서 한 번에 보낼 수 없어요. 회의에서 확인해 주세요.", "The notes are too long for one message. Check them in the meeting.") }
     public func offerCardMany(_ n: Int) -> String { t("받는 사람이 \(n)명이에요. 회의에서 확인하고 보내 주세요.", "\(n) people would get this. Check and send it from the meeting.") }
     public var offerCardSuggested: String { t("캘린더에 더 초대된 사람이 있어요. 회의에서 고르고 보내 주세요.", "More people were invited on your calendar. Pick them in the meeting.") }

@@ -596,8 +596,8 @@ pub(in super::super) async fn send(
     if body.retry {
         return Ok(Json(json!({"outcome":"card","reason":"retry"})));
     }
-    if s.capture.try_lock().map_or(true, |slot| slot.is_some()) {
-        return Ok(Json(json!({"outcome":"refused","reason":"recording"})));
+    if let Err(reason) = idle_capture(&s).await {
+        return Ok(Json(json!({"outcome":"refused","reason":reason})));
     }
     let offer = match build(&s, id).await? {
         Built::Offer(offer) => offer,
@@ -638,8 +638,8 @@ pub(in super::super) async fn send(
     match sent {
         Ok(Sent::Done(_)) => report(&s, id, false).await,
         Ok(Sent::Already) => report(&s, id, true).await,
-        Ok(Sent::Changed("recording")) => {
-            Ok(Json(json!({"outcome":"refused","reason":"recording"})))
+        Ok(Sent::Changed(reason @ ("recording" | "unavailable"))) => {
+            Ok(Json(json!({"outcome":"refused","reason":reason})))
         }
         Ok(Sent::Changed("account")) => Ok(Json(json!({"outcome":"card","reason":"account"}))),
         Ok(Sent::Changed(_)) => changed(&s, id).await,
@@ -909,6 +909,106 @@ mod tests {
         };
         assert_eq!(summary(&few, false).unwrap().1, 0);
         assert!(!summary(&few, false).unwrap().0.contains("Shortened"));
+    }
+
+    #[tokio::test]
+    async fn idle_status_check_does_not_refuse_a_send_or_skip_a_destination() {
+        let dir = tempdir().unwrap();
+        let fake = Arc::new(Fake::default());
+        let s = service_with(dir.path(), Share::new(fake.clone()));
+        default_channel(&s, "C0TEAM");
+        let m = complete(&s);
+        let offer = fresh(&s, m.id).await;
+        // Queue the actual status read first on the FIFO mutex, then the click, then
+        // release. No timing assumption about how long the session scan takes.
+        let slot = s.capture.lock().await;
+        let (status, result, ()) = tokio::join!(
+            biased;
+            capture::command(State(s.clone()), Path("status".into()), Json(Choice::default())),
+            click(&s, m.id, offer["fingerprint"].as_str().unwrap(), false),
+            async { drop(slot) },
+        );
+        assert_eq!(status.unwrap().0["phase"], "idle");
+        assert_eq!(result["outcome"], "sent");
+        assert_eq!(
+            sends(&fake),
+            [
+                "GMAIL_SEND_EMAIL:owner@example.com",
+                "SLACK_SEND_MESSAGE:C0TEAM"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn busy_capture_slot_at_commit_and_dispatch_waits_for_idle() {
+        let dir = tempdir().unwrap();
+        let fake = Arc::new(Fake::default());
+        let s = service_with(dir.path(), Share::new(fake.clone()));
+        let m = complete(&s);
+        let offer = fresh(&s, m.id).await;
+        let a = card_approval(
+            &s,
+            m.id,
+            offer["text"].as_str().unwrap(),
+            &["owner@example.com"],
+        );
+        let fingerprint = offer["fingerprint"].as_str().unwrap().to_owned();
+        let slot = s.capture.lock().await;
+        let (sent, ()) = tokio::join!(
+            biased;
+            approve_now(&s, m.id, a, Mode::First { fingerprint }),
+            async { drop(slot) },
+        );
+        assert!(matches!(sent, Ok(Sent::Done(_))));
+        let slot = s.capture.lock().await;
+        let (result, ()) = tokio::join!(
+            biased;
+            fake.execute_for("SLACK-0", "SLACK", "SLACK_SEND_MESSAGE", json!({"channel":"C0TEAM"}), Some(&s)),
+            async { drop(slot) },
+        );
+        result.unwrap();
+        assert_eq!(
+            sends(&fake),
+            [
+                "GMAIL_SEND_EMAIL:owner@example.com",
+                "SLACK_SEND_MESSAGE:C0TEAM"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn recording_that_wins_the_slot_before_dispatch_sends_nothing() {
+        let dir = tempdir().unwrap();
+        let fake = Arc::new(Fake::default());
+        let s = service_with(dir.path(), Share::new(fake.clone()));
+        let mut slot = s.capture.lock().await;
+        let (result, ()) = tokio::join!(
+            biased;
+            fake.execute_for("GMAIL-0", "GMAIL", "GMAIL_SEND_EMAIL", json!({}), Some(&s)),
+            async move { *slot = Some(capture::Active::occupying(Uuid::new_v4())); },
+        );
+        assert!(result.is_err());
+        assert!(sends(&fake).is_empty());
+    }
+
+    #[tokio::test]
+    async fn unavailable_capture_slot_cannot_authorize_a_send() {
+        let dir = tempdir().unwrap();
+        let fake = Arc::new(Fake::default());
+        let s = service_with(dir.path(), Share::new(fake.clone()));
+        let m = complete(&s);
+        let offer = fresh(&s, m.id).await;
+        let _slot = s.capture.lock().await;
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            click(&s, m.id, offer["fingerprint"].as_str().unwrap(), false),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["outcome"], "refused");
+        assert_eq!(result["reason"], "unavailable");
+        assert!(sends(&fake).is_empty());
+        assert!(load(&s, m.id).unwrap().is_none());
     }
 
     #[tokio::test]

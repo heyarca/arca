@@ -19,14 +19,18 @@ final class OfferAgent {
     var enabled = true
     var visible: () -> Bool = { false }
     private var session = OfferSession()
-    // An acknowledgement can reach the daemon even when its reply is lost. Keep just
-    // that card and token across screen changes until a visible presentation succeeds.
+    // Acknowledgements can reach the daemon even when their replies are lost.
+    // Retain each token across screen changes, never a pending send.
     struct Pending {
         let offer: SendOffer
         let lease: String
         let createdAt: Double
+        var failedAcknowledgements = 0
+        var restoring = false
     }
-    var pending: Pending?
+    var pending: [Pending] = []
+    var interrupted: (card: Pending, held: Bool)?
+    private var presented: Pending?
     private var generation = 0
 
     func updateSession(_ next: OfferSession) {
@@ -44,7 +48,7 @@ final class OfferAgent {
     var inCall: () -> Bool = { false }
     private var settled: Set<String> = []
     private var lastTry: [String: Date] = [:]
-    private var meetingId: String?
+    private var meetingId: String? { presented?.offer.id }
     private(set) var holdTask: Task<Void, Never>?
     private var foldTask: Task<Void, Never>?
     private var busy = false
@@ -72,22 +76,25 @@ final class OfferAgent {
         guard !busy, calm() else { return }
         busy = true
         defer { busy = false }
-        if let pending {
-            if now.timeIntervalSince1970 * 1000 - pending.createdAt < 86_400_000 {
-                _ = await present(pending)
-                return
-            }
-            self.pending = nil
+        pending.removeAll { now.timeIntervalSince1970 * 1000 - $0.createdAt >= 86_400_000 }
+        if let card = pending.first, card.restoring && card.failedAcknowledgements == 0 {
+            await present(card)
+            return
         }
+        // A broken acknowledgement must not block another meeting. Check new rows
+        // first, then rotate through unresolved tokens, one presentation per scan.
         for row in offerCandidates(meetings, now: now) {
-            if await consider(row) || pending != nil { return }
+            guard calm() else { return }
+            if pending.contains(where: { $0.offer.id == row.id }) { continue }
+            if await consider(row) { return }
         }
+        if let card = pending.first { await present(card) }
     }
 
-    /// True when this meeting's card is now on screen.
+    /// True once a presentation was attempted, even if the panel was no longer visible.
     private func consider(_ row: MeetingRow) async -> Bool {
         let id = row.id
-        guard !settled.contains(id), enabled, session.available else { return false }
+        guard !settled.contains(id) else { return false }
         if let last = lastTry[id], Date().timeIntervalSince(last) < 20 { return false }
         lastTry[id] = Date()
         guard let path = segment(id),
@@ -100,15 +107,16 @@ final class OfferAgent {
             return false
         }
         guard offer.id == id else { return false }
-        return await present(Pending(offer: offer, lease: lease, createdAt: row.createdAt))
+        await present(Pending(offer: offer, lease: lease, createdAt: row.createdAt))
+        return true
     }
 
-    private func present(_ card: Pending) async -> Bool {
+    private func present(_ card: Pending) async {
         let offer = card.offer, id = offer.id
-        guard let path = segment(id), calm() else { return false }
+        guard let path = segment(id), calm() else { return }
         let frame = generation
         model.offerReady = false
-        meetingId = id
+        presented = card
         model.offerShowAll = false
         model.offer.present(offer)
         model.pulse += 1
@@ -120,32 +128,88 @@ final class OfferAgent {
         }
         defer { if !model.offerReady { model.offer.dismiss() } }
         try? await Task.sleep(for: .milliseconds(300))
-        guard onScreen(), !inCall() else { return false }
-        pending = card
+        guard onScreen(), !inCall() else { return }
+        pending.removeAll { $0.offer.id == id }
+        pending.append(card)
         let body = json(["mode": offer.mode, "lease": card.lease])
-        guard let shown = await daemon.call("POST", "/v3/meetings/\(path)/offer/shown", body: body),
-              (200..<300).contains(shown.status),
-              let ack = try? JSONDecoder().decode(ShownReply.self, from: shown.data) else { return false }
-        guard ack.ok else { pending = nil; return false }
-        guard onScreen(), !inCall() else { return false }
-        pending = nil
+        let shown = await daemon.call("POST", "/v3/meetings/\(path)/offer/shown", body: body)
+        guard let shown, (200..<300).contains(shown.status),
+              let ack = try? JSONDecoder().decode(ShownReply.self, from: shown.data) else {
+            let status = shown?.status ?? 0
+            let refused = (400..<500).contains(status) && ![408, 425, 429].contains(status)
+            if refused || card.failedAcknowledgements >= 2 {
+                pending.removeAll { $0.offer.id == id }
+                settled.insert(id)
+            } else if let index = pending.firstIndex(where: { $0.offer.id == id }) {
+                pending[index].failedAcknowledgements += 1
+            }
+            return
+        }
+        if ack.ok && (!onScreen() || inCall()) { return }
+        pending.removeAll { $0.offer.id == id }
+        guard ack.ok else { return }
         settled.insert(id)
         model.offerReady = true
         fold(after: 60)
         announce(model.copy.offerAsk + " " + offer.title)
-        return true
+    }
+
+    private var currentCard: Pending? {
+        guard model.offerReady, let current = model.offer.current, let presented else { return nil }
+        return Pending(offer: current, lease: presented.lease, createdAt: presented.createdAt, restoring: true)
+    }
+
+    // Close immediately on Listen. Only a failed start may restore the offer, never its hold.
+    func recordingRequested() {
+        interrupted = currentCard.map { ($0, model.offer.holding) }
+        hideOffer()
+    }
+
+    func recordAnswered(_ failure: RecordFailure?) {
+        guard let interrupted else { return }
+        self.interrupted = nil
+        if failure != nil {
+            pending.insert(interrupted.card, at: 0)
+        } else if interrupted.held, enabled {
+            presented = interrupted.card
+            model.offerReady = true
+            explainCancellation(recording: true)
+        }
+    }
+
+    func captureChanged(_ capture: Capture?) {
+        // The daemon also passes through stopping when it withdraws a failed start.
+        // Wait for the shell's answer unless we saw the microphone start.
+        if let capture, capture.active, !capture.starting, capture.phase != "stopping" {
+            recordingStarted()
+        } else if model.offer.holding {
+            explainCancellation(recording: false)
+        } else if let card = currentCard {
+            pending.insert(card, at: 0)
+            hideOffer()
+        }
     }
 
     func recordingStarted() {
-        // A new recording owns the notch now. The envelope and the meeting's own card remain.
-        switch model.offer.phase {
-        case .holding, .offering, .changed:
-            holdTask?.cancel()
-            foldTask?.cancel()
-            model.offer.cancel()
-            model.offer.dismiss()
-        default: break
-        }
+        pending.removeAll { $0.restoring }
+        recordAnswered(nil)
+        if model.offer.holding { explainCancellation(recording: true) }
+        else { hideOffer() }
+    }
+
+    private func explainCancellation(recording: Bool) {
+        holdTask?.cancel()
+        foldTask?.cancel()
+        model.offer.interrupted(recording: recording)
+        if case .done(let reply)? = model.offer.phase { announce(title(for: reply)) }
+    }
+
+    private func hideOffer() {
+        guard model.offer.current != nil else { return }
+        holdTask?.cancel()
+        foldTask?.cancel()
+        model.offer.cancel()
+        model.offer.dismiss()
     }
 
     // MARK: Clicks
@@ -164,6 +228,7 @@ final class OfferAgent {
     }
 
     func dismiss() {
+        interrupted = nil
         model.offer.dismiss()
         foldTask?.cancel()
     }
@@ -211,7 +276,10 @@ final class OfferAgent {
                 if self.clock() >= until {
                     let status = await self.daemon.captureStatus()
                     guard !Task.isCancelled else { return }
-                    guard status?.phase == "idle", self.model.capture == nil else { self.recordingStarted(); return }
+                    guard status?.phase == "idle", self.model.capture == nil else {
+                        self.captureChanged(self.model.capture ?? status)
+                        return
+                    }
                     guard self.enabled, self.session.available, self.visible() else { self.cancel(); return }
                     guard let due = self.model.offer.tick(now: self.clock()) else { return }
                     await self.fire(due)
@@ -257,6 +325,8 @@ final class OfferAgent {
         case "partial": return copy.offerPartialTitle
         case "unknown", "sending": return copy.offerUnknownTitle
         case "changed": return copy.offerChanged
+        case "refused" where reply.reason == "recording": return copy.offerRecording
+        case "refused" where reply.reason == "unavailable": return copy.offerCaptureUnknown
         case "refused": return copy.offerRefusedTitle
         case "card": return copy.offerCardTitle
         default: return copy.offerFailedTitle
