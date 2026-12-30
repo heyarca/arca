@@ -796,7 +796,6 @@ mod tests {
     fn the_text_is_the_one_the_card_builds() {
         // The same notes and the same expected text are in meeting-share.test.tsx.
         let notes = Notes {
-            writer_model: None,
             title: "Review".into(),
             tldr: "  Release this week.  ".into(),
             writer_model: None,
@@ -869,7 +868,6 @@ mod tests {
     fn the_topics_carry_the_substance_when_there_are_no_decisions() {
         // Same notes and same expected text as meeting-share.test.tsx.
         let notes = Notes {
-            writer_model: None,
             title: "Review".into(),
             tldr: "One sentence.".into(),
             writer_model: None,
@@ -906,7 +904,6 @@ mod tests {
         let long = |n: usize| vec![line.as_str(); n].join("\n"); // 100 chars a line
         // Each topic is about 4 000 characters: two fit in the budget, the third does not.
         let notes = Notes {
-            writer_model: None,
             title: "Review".into(),
             tldr: "Short.".into(),
             writer_model: None,
@@ -2297,7 +2294,6 @@ mod tests {
         let line = "y".repeat(99);
         let long = vec![line.as_str(); 40].join("\n");
         let notes = Notes {
-            writer_model: None,
             title: "T".into(),
             tldr: "S".into(),
             writer_model: None,
