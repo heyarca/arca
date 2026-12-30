@@ -45,7 +45,14 @@ impl Mac {
     fn with_whisper(self) -> Self {
         self.script(
             "whisper/whisper-cli",
-            r#"while [ $# -gt 0 ]; do [ "$1" = -of ] && out="$2"; shift; done
+            r#"while [ $# -gt 0 ]; do
+  case "$1" in
+    -dl) exit 0 ;;
+    -of) out="$2"; shift ;;
+  esac
+  shift
+done
+: "${out:?missing output path}"
 printf '{"transcription":[{"offsets":{"from":0,"to":900},"text":" from whisper"}]}' > "$out.json""#,
         );
         sparse(&self.s.model_dir.join(WHISPER), MODEL_BYTES);
