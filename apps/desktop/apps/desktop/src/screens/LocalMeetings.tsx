@@ -639,7 +639,7 @@ function MeetingPage({ data, api, id, row, open, onOpenPerson }: { onOpenPerson?
               const time = `${stamp(s.startMs)}${t("rangeSeparator")}${stamp(s.endMs)}`;
               return <li className="swiftLib-turn" key={i} id={"segment-" + i}>
                 <div className="swiftLib-segmentHead">
-                  <SpeakerLabel speaker={speaker} channel={s.channel} onEdit={speaker && speakers.canEdit ? () => speakers.edit(speaker) : undefined} />
+                  <SpeakerLabel speaker={speaker} channel={s.channel} onEdit={speaker && speakers.canEdit ? () => speakers.edit(speaker, i) : undefined} />
                   {canSeek ? <button type="button" className="swiftLib-segmentTime recording-audio-segment"
                     aria-label={t("meetingAudioSeekTo").replace("{time}", stamp(s.startMs))} onClick={seek}>{time}</button>
                     : <span className="swiftLib-segmentTime">{time}</span>}

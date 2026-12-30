@@ -4,7 +4,7 @@ export interface Commitment { receipt?: string | null; who: string; what: string
 export interface LocalMeeting extends Pick<MeetingRow, "id" | "createdAt" | "phase" | "provider" | "model"> {
   deviceOnly?: boolean;
   participants?: { name: string; email: string | null; source: "calendar" | "transcript" | "legacy"; personId: string | null; confirmed?: boolean }[];
-  segments: { startMs: number; endMs: number; text: string; channel: string | null; speaker?: string; speakerNumber?: number }[];
+  segments: { startMs: number; endMs: number; text: string; channel: string | null; speaker?: string; speakerNumber?: number; speakerUncertain?: boolean }[];
   notes: { writerModel?: string; title: string; tldr: string; topics: { title: string; body: string }[]; decisions: string[]; promises: Commitment[] } | null;
   durationMs: number; transcriptionMs: number; notesMs: number; error: string | null;
   transcription?: "local" | "elevenLabs" | "mixed";
@@ -59,6 +59,9 @@ export type MeetingSpeaker = {
   edited: boolean;
   fallback: "microphone" | "system" | "mixed" | "numbered";
   number: number | null;
+  uncertain?: boolean;
+  /** Set when this one line was corrected by hand. */
+  correctedFrom?: { number: number | null };
 };
 export type MeetingSpeakers = {
   revision: string;
@@ -169,6 +172,8 @@ export interface LocalMeetings {
   /** Correct or clear one receipted promise's due date in the Brain ledger. */
   editPromiseDue?(id: string, input: { receipt: string; due: string | null; expectedSeq: number; editId: string }): Promise<PromiseStateHead>;
   renameSpeaker?(id: string, revision: string, speakerId: string, name: string, mine?: true): Promise<MeetingSpeakers>;
+  /** Names one transcript line, or puts it back with null. Other lines keep their speaker. */
+  correctSpeakerLine?(id: string, revision: string, segment: number, speakerId: string, name: string | null): Promise<void>;
   resplitSpeakers?(id: string, revision: string): Promise<SpeakerSplit>;
   /** Draw this meeting's diagram again (it is otherwise drawn once and kept). */
   redrawDiagram?(id: string): Promise<void>;

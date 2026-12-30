@@ -799,6 +799,7 @@ mod tests {
             writer_model: None,
             title: "Review".into(),
             tldr: "  Release this week.  ".into(),
+            writer_model: None,
             topics: vec![],
             decisions: vec!["We decided to ship.".into()],
             promises: vec![
@@ -871,6 +872,7 @@ mod tests {
             writer_model: None,
             title: "Review".into(),
             tldr: "One sentence.".into(),
+            writer_model: None,
             topics: vec![
                 topic("Pricing", "- Keep the free plan\n- Revisit in March"),
                 topic("Hiring", "  Two roles open.  "),
@@ -907,6 +909,7 @@ mod tests {
             writer_model: None,
             title: "Review".into(),
             tldr: "Short.".into(),
+            writer_model: None,
             topics: vec![
                 topic("A", &long(40)),
                 topic("B", &long(40)),
@@ -2297,6 +2300,7 @@ mod tests {
             writer_model: None,
             title: "T".into(),
             tldr: "S".into(),
+            writer_model: None,
             topics: (0..6).map(|i| topic(&format!("T{i}"), &long)).collect(),
             decisions: vec![],
             promises: vec![],

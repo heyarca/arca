@@ -4,7 +4,7 @@ import { copyRecordingNotes, copyRecordingTranscript, recordingExport } from "..
 import type { LocalMeeting, LocalMeetings, MeetingRow } from "../data/localMeetings";
 import { LocalLibrary } from "../screens/LocalMeetings";
 
-const labels = { untitled: "Untitled recording", summary: "Summary", decisions: "Decisions", promises: "Promises", mic: "Microphone", system: "Computer audio", mixed: "Speaker", numbered: "Speaker {number}" };
+const labels = { untitled: "Untitled recording", summary: "Summary", decisions: "Decisions", promises: "Promises", mic: "Microphone", system: "Computer audio", mixed: "Speaker", numbered: "Speaker {number}", uncertain: "{name} (uncertain)" };
 const meeting: LocalMeeting = {
   id: "one", createdAt: Date.UTC(2026, 11, 4, 9), phase: "complete", provider: null, model: null,
   segments: [
@@ -52,11 +52,13 @@ it("keeps unknown and mixed sources anonymous when copying or exporting", () => 
     { startMs: 0, endMs: 100, channel: null, text: "Imported voice" },
     { startMs: 100, endMs: 200, channel: "unknown", text: "Unknown input" },
     { startMs: 200, endMs: 300, channel: "mic", speakerNumber: 2, text: "Separated voice" },
+    { startMs: 300, endMs: 400, channel: null, speakerNumber: 2, speakerUncertain: true, text: "Suggested voice" },
   ] };
   expect(copyRecordingTranscript(source, labels)).toContain("**Speaker**: Imported voice");
   const text = recordingExport(source, labels, "en", "txt")!.text;
   expect(text).toContain("Speaker (00:00:00): Unknown input");
   expect(text).toContain("Speaker 2 (00:00:00): Separated voice");
+  expect(text).toContain("Speaker 2 (uncertain) (00:00:00): Suggested voice");
 });
 
 it("formats a full note for Markdown, plain text and Slack", () => {

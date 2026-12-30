@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { LocalMeeting, LocalMeetings, MeetingSpeaker, MeetingSpeakers } from "../data/localMeetings";
 import { LocalLibrary } from "../screens/LocalMeetings";
 import { catalogs } from "../strings/catalog";
@@ -37,12 +37,15 @@ function makeApi(speakers: MeetingSpeakers): LocalMeetings {
   };
 }
 
-it("renames one identity without changing the text or conflating the other track", async () => {
+beforeEach(() => {
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
   HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
     this.open = false;
     this.dispatchEvent(new Event("close"));
   };
+});
+
+it("renames one identity without changing the text or conflating the other track", async () => {
   const api = makeApi({ turns, revision: "v1", editable: true, resplit: "noAudio" });
   mount(api);
   fireEvent.click(await screen.findByRole("tab", { name: en.transcript }));
@@ -75,11 +78,6 @@ it("reports no matched voices without claiming a split or changing identities", 
 });
 
 it("marks a separated voice as mine without using the typed name", async () => {
-  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
-  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
-    this.open = false;
-    this.dispatchEvent(new Event("close"));
-  };
   const voice: MeetingSpeaker = { id: "voice:1", name: "태성", edited: true, fallback: "numbered", number: 1 };
   const api = makeApi({ turns: [voice, turns[1]], revision: "v1", editable: true, resplit: "ready" });
   mount(api);
@@ -89,4 +87,33 @@ it("marks a separated voice as mine without using the typed name", async () => {
   fireEvent.click(within(dialog).getByRole("button", { name: en.meetingSpeakerMine }));
   expect(api.renameSpeaker).toHaveBeenCalledWith("m1", "v1", "voice:1", "", true);
   expect(await screen.findByRole("button", { name: "Edit speaker: Me" })).toBeTruthy();
+});
+
+it("names only the uncertain line and can put it back", async () => {
+  const voice: MeetingSpeaker = { id: "voice:1", name: "Alex", edited: true, fallback: "numbered", number: 1 };
+  const guess: MeetingSpeaker = { ...turns[1], name: "Alex", number: 1, uncertain: true };
+  const speakers: MeetingSpeakers = { turns: [voice, guess], revision: "v1", editable: true, resplit: "ready" };
+  const api = makeApi(speakers);
+  api.correctSpeakerLine = vi.fn(async (_id, _revision, _segment, _speakerId, name) => {
+    speakers.turns = [voice, name === null ? guess
+      : { id: "turn:1", name, edited: false, fallback: "mixed", number: null, correctedFrom: { number: null } }];
+    speakers.revision += "+";
+  });
+  mount(api);
+  fireEvent.click(await screen.findByRole("tab", { name: en.transcript }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit speaker: Alex (uncertain)" }));
+  let dialog = await screen.findByRole("dialog", { name: en.meetingSpeakerEditTitle });
+  expect(within(dialog).getByText(en.meetingSpeakerLineOnly)).toBeTruthy();
+  expect(within(dialog).queryByRole("button", { name: en.meetingSpeakerReset })).toBeNull();
+  fireEvent.change(within(dialog).getByRole("textbox", { name: en.meetingSpeakerName }), { target: { value: "Rae" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: en.meetingSpeakerSave }));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit speaker: Rae" }));
+  expect(api.correctSpeakerLine).toHaveBeenCalledWith("m1", "v1", 1, "source:system", "Rae");
+  // One confirmed voice: a line named by hand is not counted as another speaker.
+  expect(screen.getByText(en.libraryUiSpeakerCountOne.replace("{count}", "1"))).toBeTruthy();
+  dialog = await screen.findByRole("dialog", { name: en.meetingSpeakerEditTitle });
+  fireEvent.click(within(dialog).getByRole("button", { name: en.meetingSpeakerReset }));
+  expect(await screen.findByRole("button", { name: "Edit speaker: Alex (uncertain)" })).toBeTruthy();
+  expect(api.correctSpeakerLine).toHaveBeenLastCalledWith("m1", "v1+", 1, "turn:1", null);
+  expect(api.renameSpeaker).not.toHaveBeenCalled();
 });
