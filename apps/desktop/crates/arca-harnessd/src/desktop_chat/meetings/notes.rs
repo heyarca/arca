@@ -441,6 +441,7 @@ pub(super) async fn generate(
     }
     let model = &route(saved, || note_catalog(s)).await?;
     let thread = &start_thread(s, model).await.map_err(no_answer)?;
+    context.check(&s.chat)?;
     m.thread = Some(thread.clone());
     m.model = Some(model.model.clone());
     m.provider = Some(model.provider.clone());
@@ -455,7 +456,8 @@ pub(super) async fn generate(
         &typed,
         128 * 1024,
         |text, indices| async move {
-            let reply = write_part(s, thread, text, model)
+            let reply = calendars::INVITATION
+                .scope(context.event.clone(), write_part(s, thread, text, model))
                 .await
                 .map_err(no_answer)?;
             parse_notes(&reply, indices).map_err(no_answer)
@@ -504,6 +506,7 @@ async fn generate_metered(
 
 /// Stores generated notes with their participants; stored roster corrections survive a fresh extraction.
 fn keep(s: &MeetingsApp, m: &mut Meeting, context: &Context, draft: Draft) -> Result<()> {
+    context.check(&s.chat)?;
     context.collect(m, draft.participants);
     participants::apply_user_overrides(m, &participants::load_overrides(s, m.id)?);
     let mut notes = draft.notes;
@@ -511,6 +514,8 @@ fn keep(s: &MeetingsApp, m: &mut Meeting, context: &Context, draft: Draft) -> Re
         notes.title = title.to_owned();
     }
     m.notes = Some(notes);
+    // From here any save, also the one after an error, says that Memory is owed the decisions.
+    m.decisions_filed = true;
     Ok(())
 }
 
@@ -816,7 +821,7 @@ fn brain_error(_: arca_brain::BrainError) -> Failure {
     Failure("could not save meeting to the local brain")
 }
 
-fn recording_event(s: &Meetings, m: &Meeting) -> Result<arca_brain::Event> {
+pub(super) fn recording_event(s: &Meetings, m: &Meeting) -> Result<arca_brain::Event> {
     let id = m.id.to_string();
     let digest =
         hash(&serde_json::to_string(&m.segments).map_err(|_| Failure("invalid transcript"))?);
@@ -1069,6 +1074,8 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     if m.is_swift_import() {
         return Err(Failure("the imported recording is already saved"));
     }
+    // Also for notes generated before that was recorded, and before anything here can fail.
+    m.decisions_filed = true;
     let event = recording_event(s, m)?;
     let brain = s.brain();
     let id = m.id.to_string();
@@ -1204,6 +1211,7 @@ pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
     for entity in linked.iter().filter(|e| *e != owner) {
         link(s, m.id, &event.id, entity)?;
     }
+    decisions::follow(s, m);
     Ok(())
 }
 

@@ -562,7 +562,9 @@ impl Memory {
             .decisions
             .iter()
             .filter(|d| d.replaced_by.is_none())
-            .map(|d| json!({"key": d.claim.slot_key.rsplit('\u{1f}').next(), "text": d.claim.value.as_ref().and_then(|v| v["text"].as_str())}))
+            // A meeting's decision has no topic key to reuse and must not push out those that do.
+            .filter_map(|d| Some((d.claim.slot_key.rsplit_once('\u{1f}')?.1, d)))
+            .map(|(key, d)| json!({"key": key, "text": d.claim.value.as_ref().and_then(|v| v["text"].as_str())}))
             .take(100)
             .collect();
         Ok(format!(
@@ -1343,8 +1345,16 @@ TURN>>>"#,
     }
 
     pub fn search_json(&self, q: &str) -> std::result::Result<Value, BrainError> {
-        let indexed = self.store.search(q)?.claims;
-        let substring = self.store.search_claims(q)?;
+        const KINDS: [ClaimPredicate; 6] = [
+            ClaimPredicate::Note,
+            ClaimPredicate::Preference,
+            ClaimPredicate::Role,
+            ClaimPredicate::ContactPreference,
+            ClaimPredicate::ContractTerm,
+            ClaimPredicate::Affiliation,
+        ];
+        let indexed = self.store.search_only(q, &KINDS)?.claims;
+        let substring = self.store.search_claims_only(q, &KINDS)?;
         let mut claims = indexed;
         let mut seen = claims
             .iter()
@@ -1355,21 +1365,7 @@ TURN>>>"#,
                 .into_iter()
                 .filter(|claim| seen.insert(claim.id.clone())),
         );
-        let claims: Vec<Value> = claims
-            .iter()
-            .filter(|c| {
-                matches!(
-                    c.predicate,
-                    ClaimPredicate::Note
-                        | ClaimPredicate::Preference
-                        | ClaimPredicate::Role
-                        | ClaimPredicate::ContactPreference
-                        | ClaimPredicate::ContractTerm
-                        | ClaimPredicate::Affiliation
-                )
-            })
-            .map(|c| self.claim_json(c))
-            .collect();
+        let claims: Vec<Value> = claims.iter().map(|c| self.claim_json(c)).collect();
         Ok(json!({"claims": claims}))
     }
 

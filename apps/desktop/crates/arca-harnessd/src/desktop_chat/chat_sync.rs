@@ -202,7 +202,13 @@ pub(super) fn exchange_page(s: App, page: Page) -> Result<Json<Value>> {
             // The phone keeps what a chat shows: neither the context Arca put before a message nor
             // the blocks a reply carries for the daemon.
             let main = main.as_deref() == Some(thread.as_str());
-            body = shown_in(main, &role, &String::from_utf8_lossy(&body)).into_bytes();
+            let text = shown_in(main, &role, &String::from_utf8_lossy(&body));
+            body = if role == "assistant" {
+                agent_loop::without_connect(&text)
+            } else {
+                text
+            }
+            .into_bytes();
             if body.is_empty() && role == "assistant" {
                 c = Cursor {
                     thread,

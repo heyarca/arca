@@ -133,6 +133,7 @@ fn handed_off(p: &Value, message: &str, notes: &[&str]) -> Vec<Handed> {
             && m["notification"].is_null()
             && m["delegatedCompletion"].is_null()
             && m["scheduledTaskId"].is_null()
+            && !captain::has_calendar(m["text"].as_str().unwrap_or_default())
             && !notes.contains(&message)
     });
     let Some(run) = run_of(p, message).filter(|r| typed && r["status"] == "completed") else {
