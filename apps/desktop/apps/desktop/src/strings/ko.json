@@ -735,6 +735,7 @@
   "meetingSpeakerMixed": "화자",
   "meetingSpeakerNumbered": "화자 {number}",
   "meetingSpeakerEdit": "화자 수정: {name}",
+  "meetingSpeakerMine": "나예요",
   "meetingSpeakerEditTitle": "화자 수정",
   "meetingSpeakerName": "이름",
   "meetingSpeakerSave": "저장",

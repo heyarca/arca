@@ -80,14 +80,15 @@ export function useSpeakerControls(api: LocalMeetings, id: string, view: Meeting
       </p>}
     </> : null,
     dialog: editing && api.renameSpeaker ? <SpeakerDialog editor={editing} onClose={() => setEditing(null)}
-      save={async (name) => {
-        await api.renameSpeaker!(id, editing.revision, editing.speaker.id, name);
+      save={async (name, mine) => {
+        if (mine) await api.renameSpeaker!(id, editing.revision, editing.speaker.id, "", true);
+        else await api.renameSpeaker!(id, editing.revision, editing.speaker.id, name);
         refresh();
       }} /> : null,
   };
 }
 
-function SpeakerDialog({ editor, onClose, save }: { editor: Editor; onClose: () => void; save: (name: string) => Promise<void> }) {
+function SpeakerDialog({ editor, onClose, save }: { editor: Editor; onClose: () => void; save: (name: string, mine?: true) => Promise<void> }) {
   const { t } = useLanguage();
   const modal = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -95,11 +96,11 @@ function SpeakerDialog({ editor, onClose, save }: { editor: Editor; onClose: () 
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => { modal.current?.showModal(); input.current?.select(); }, []);
-  async function submit(value: string) {
+  async function submit(value: string, mine?: true) {
     setBusy(true);
     setFailed(false);
     try {
-      await save(value);
+      await save(value, mine);
       modal.current?.close();
     } catch {
       setFailed(true);
@@ -115,6 +116,8 @@ function SpeakerDialog({ editor, onClose, save }: { editor: Editor; onClose: () 
         <input ref={input} value={name} placeholder={speakerLabel(editor.speaker, null, t)} autoComplete="off" maxLength={120}
           onChange={(event) => setName(event.currentTarget.value)} disabled={busy} />
       </label>
+      {!editor.speaker.id.startsWith("source:") && <button type="button" className="button" disabled={busy}
+        onClick={() => void submit("", true)}>{t("meetingSpeakerMine")}</button>}
       {failed && <p role="alert">{t("meetingSpeakerSaveFailed")}</p>}
       <div className="dialog-actions">
         {editor.speaker.edited && <button type="button" className="button" disabled={busy} onClick={() => void submit("")}>{t("meetingSpeakerReset")}</button>}

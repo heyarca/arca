@@ -401,7 +401,13 @@ pub(super) fn project(
                         .and_then(|(_, proposal)| proposal)
                 })
                 .is_some_and(|name| proposes_me(name, &owners))
-                || voice.is_some() && segment.is_some_and(|index| suggest_me(m, index, &turns));
+                || segment.is_some_and(|index| {
+                    turns
+                        .get(index)
+                        .and_then(|turn| turn.1.as_deref())
+                        .is_some_and(|name| proposes_me(name, &owners))
+                        || voice.is_some() && suggest_me(m, index, &turns)
+                });
             let question = json!({
                 "id":review_id,"receiptIds":[review_id],"promiseId":id,"reason":r.reason,"action":action["what"],
                 "voice":voice.is_some(),"suggestedName":suggested,"meFirst":me_first,
@@ -513,6 +519,31 @@ fn existing_person(
     }
 }
 
+fn voice_person_lookup(
+    s: &Meetings,
+    roster: &[super::Participant],
+    owners: &[String],
+    name: &str,
+) -> super::Result<arca_brain::PersonLookup> {
+    use super::super::people_identity::{exact_assignment, given_assignment};
+    if owners.iter().any(|owner| given_assignment(name, owner)) {
+        let owner = &s.chat.memory.owner;
+        let shares_name =
+            |other: &str| exact_assignment(name, other) || given_assignment(name, other);
+        let competing_attendee = roster
+            .iter()
+            .any(|person| person.person_id.as_deref() != Some(owner) && shares_name(&person.name));
+        if competing_attendee
+            || s.brain()
+                .other_person_matches_name(owner, shares_name)
+                .map_err(notes::brain_error)?
+        {
+            return Ok(arca_brain::PersonLookup::Ambiguous);
+        }
+    }
+    existing_person(s, roster, owners, name)
+}
+
 fn agrees(
     s: &Meetings,
     roster: &[super::Participant],
@@ -559,7 +590,7 @@ pub(super) fn named_person(
     if notes::anonymous_name(s, roster, name)? {
         return Ok(None);
     }
-    let person = existing_person(s, roster, owners, name)?;
+    let person = voice_person_lookup(s, roster, owners, name)?;
     if person == PersonLookup::Ambiguous
         || !agrees(s, roster, owners, (name, &person), proposal, ordinal)?
     {

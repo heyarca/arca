@@ -1024,3 +1024,90 @@ fn saved_voice_keeps_its_original_page_through_join_regroup_and_namesake() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn owner_given_voice_names_use_the_owner_page_unless_someone_else_shares_the_name() {
+    for (owner, given, competing) in [
+        ("Dana Lee", "Dana", None),
+        ("박지현", "지현", None),
+        ("Dana Lee", "Dana", Some("Dana Kim")),
+        ("Dana Lee", "Dana", Some("Dana")),
+        ("박지현", "지현", Some("김지현")),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let s = app(dir.path());
+        write(&s.dir.join("preferences.json"), &json!({"ownerName":owner})).unwrap();
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        if let Some(name) = competing {
+            s.chat.memory.person(&[], name, None, None).unwrap();
+        }
+        let labels = serde_json::from_value(json!([{"key":"voice","name":""}])).unwrap();
+        let annotations = speakers::archive_annotations(&m, labels).unwrap();
+        speakers::save(&s, m.id, &annotations).unwrap();
+        let voice = speakers::ownership_turns(&s, &m).unwrap()[0].0.clone();
+        speakers::name_voice(&s, m.id, &voice, given).unwrap();
+        let item = &mut m.notes.as_mut().unwrap().promises[0];
+        item.who = "Speaker 1".into();
+        item.beneficiary = None;
+        item.proposed_owner = Some(given.into());
+        notes::persist(&s, &mut m).unwrap();
+        s.save(&m).unwrap();
+        let view = detail(State(s.clone()), Path(m.id), None).await.unwrap().0;
+        if competing.is_some() {
+            assert_eq!(owed_by_name(&s, &m), "Unassigned");
+            assert_eq!(view["ownership"][0]["meFirst"], true);
+        } else {
+            assert_eq!(owed_by(&s, &m).1, s.chat.memory.owner);
+            assert!(view["ownership"].as_array().unwrap().is_empty());
+            assert!(
+                !s.brain()
+                    .memory_index()
+                    .unwrap()
+                    .entries
+                    .iter()
+                    .any(|entry| {
+                        entry.entity.id != s.chat.memory.owner && entry.entity.display_name == given
+                    })
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn explicit_me_rename_links_the_voice_to_the_account_without_guessing_spelling() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = app(dir.path());
+    write(
+        &s.dir.join("preferences.json"),
+        &json!({"ownerName":"Taesung"}),
+    )
+    .unwrap();
+    let mut m = fixture(&s);
+    m.phase = Phase::Complete;
+    let labels = serde_json::from_value(json!([{"key":"voice","name":""}])).unwrap();
+    let annotations = speakers::archive_annotations(&m, labels).unwrap();
+    speakers::save(&s, m.id, &annotations).unwrap();
+    let speaker_id = speakers::ownership_turns(&s, &m).unwrap()[0].0.clone();
+    speakers::name_voice(&s, m.id, &speaker_id, "태성").unwrap();
+    let item = &mut m.notes.as_mut().unwrap().promises[0];
+    item.who = "Speaker 1".into();
+    item.proposed_owner = Some("Unknown".into());
+    notes::persist(&s, &mut m).unwrap();
+    s.save(&m).unwrap();
+    let before = serde_json::to_value(speakers::detail(&s, &m).unwrap()).unwrap();
+    let rename = json!({"revision":before["revision"],"speakerId":speaker_id,"mine":true});
+    let result = speakers::rename(
+        State(s.clone()),
+        Path(m.id),
+        Json(serde_json::from_value(rename).unwrap()),
+    )
+    .await
+    .unwrap()
+    .0;
+    assert_eq!(
+        serde_json::to_value(result).unwrap()["turns"][0]["name"],
+        "Me"
+    );
+    assert_eq!(owed_by(&s, &m).1, s.chat.memory.owner);
+}

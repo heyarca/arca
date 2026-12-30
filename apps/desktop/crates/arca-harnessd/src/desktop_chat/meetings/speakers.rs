@@ -720,7 +720,10 @@ fn speaker_name(input: &str) -> Result<&str> {
 pub(super) struct Rename {
     revision: String,
     speaker_id: String,
+    #[serde(default)]
     name: String,
+    #[serde(default)]
+    mine: bool,
 }
 
 fn save_voice_effects(s: &Meetings, mut m: Meeting) -> Result<()> {
@@ -757,7 +760,15 @@ pub(super) async fn rename(
     {
         return Err(Failure("speaker is not part of this transcript"));
     }
-    let name = speaker_name(&request.name)?;
+    let name = if request.mine {
+        if request.speaker_id.starts_with("source:") {
+            return Err(Failure("choose a separated voice"));
+        }
+        // Me is the ledger owner's reserved voice label, independent of profile spelling.
+        "Me"
+    } else {
+        speaker_name(&request.name)?
+    };
     if !name.is_empty()
         && notes::anonymous_name(&s, m.participants.as_deref().unwrap_or_default(), name)?
     {
@@ -1495,6 +1506,7 @@ mod tests {
             revision,
             speaker_id: speaker_id.into(),
             name: name.into(),
+            mine: false,
         })
     }
 

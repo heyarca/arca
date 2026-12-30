@@ -69,7 +69,7 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
     editParticipant: (id, input) => client.json("POST", base + "/" + encodeURIComponent(id) + "/participants/edit", input),
     removeParticipant: (id, input) => client.json("POST", base + "/" + encodeURIComponent(id) + "/participants/remove", input),
     editPromiseDue: (id, input) => client.json("POST", base + "/" + encodeURIComponent(id) + "/promises/due", input),
-    renameSpeaker: (id, revision, speakerId, name) => client.json("POST", base + "/" + encodeURIComponent(id) + "/speakers/rename", { revision, speakerId, name }),
+    renameSpeaker: (id, revision, speakerId, name, mine) => client.json("POST", base + "/" + encodeURIComponent(id) + "/speakers/rename", { revision, speakerId, name, mine }),
     resplitSpeakers: (id, revision) => client.json("POST", base + "/" + encodeURIComponent(id) + "/speakers/resplit", { revision }),
     redrawDiagram: async (id) => { await client.json("POST", base + "/" + encodeURIComponent(id) + "/diagram", {}); },
     ...(baseUrl ? { snapshotUrl: (id: string, atMs: number) => `${baseUrl}${base}/${encodeURIComponent(id)}/snapshots/${Math.trunc(atMs)}` } : {}),

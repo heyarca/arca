@@ -452,6 +452,32 @@ impl BrainStore {
         })
     }
 
+    /// Check active person pages and their current aliases for a competing voice name.
+    pub fn other_person_matches_name(
+        &self,
+        owner: &str,
+        matches_name: impl Fn(&str) -> bool,
+    ) -> Result<bool, BrainError> {
+        self.with_tx(|tx, _| {
+            let mut stmt = tx.prepare(
+                "SELECT e.display_name FROM entities e JOIN pages p ON p.id = e.id
+                 WHERE e.kind = 'person' AND p.page <> ?1
+                 UNION SELECT a.lookup_key FROM page_aliases a JOIN entities e ON e.id = a.entity_id
+                 WHERE e.kind = 'person' AND e.id <> ?1 AND a.kind = 'name'
+                 AND a.valid_from <= ?2 AND (a.valid_to IS NULL OR a.valid_to > ?2)",
+            )?;
+            let names = stmt.query_map(params![owner, crate::store::now_ms()], |row| {
+                row.get::<_, String>(0)
+            })?;
+            for name in names {
+                if matches_name(&name?) {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        })
+    }
+
     /// Look up a phone assignment without creating a contact for an action label.
     pub fn person_is_owner(
         &self,

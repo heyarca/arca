@@ -28,8 +28,8 @@ function makeApi(speakers: MeetingSpeakers): LocalMeetings {
     library: vi.fn().mockResolvedValue([{ ...meeting, title: "Roadmap", tldr: null }]),
     detail: vi.fn(async () => ({ meeting, speakers: { ...speakers }, downloaded: 0, total: 0 })),
     import: vi.fn(), retry: vi.fn(), automatic: vi.fn().mockResolvedValue(true), setAutomatic: vi.fn(),
-    renameSpeaker: vi.fn(async (_id, _revision, speakerId, name) => {
-      speakers.turns = speakers.turns.map((speaker) => speaker.id === speakerId ? { ...speaker, name, edited: true } : speaker);
+    renameSpeaker: vi.fn(async (_id, _revision, speakerId, name, mine) => {
+      speakers.turns = speakers.turns.map((speaker) => speaker.id === speakerId ? { ...speaker, name: mine ? "Me" : name, edited: true } : speaker);
       speakers.revision = "v2";
       return speakers;
     }),
@@ -72,4 +72,21 @@ it("reports no matched voices without claiming a split or changing identities", 
   expect(await screen.findByText(en.meetingSpeakerNoVoices)).toBeTruthy();
   expect(api.resplitSpeakers).toHaveBeenCalledWith("m1", "v1");
   expect(screen.getByRole("button", { name: "Edit speaker: Microphone" })).toBeTruthy();
+});
+
+it("marks a separated voice as mine without using the typed name", async () => {
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+    this.open = false;
+    this.dispatchEvent(new Event("close"));
+  };
+  const voice: MeetingSpeaker = { id: "voice:1", name: "태성", edited: true, fallback: "numbered", number: 1 };
+  const api = makeApi({ turns: [voice, turns[1]], revision: "v1", editable: true, resplit: "ready" });
+  mount(api);
+  fireEvent.click(await screen.findByRole("tab", { name: en.transcript }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit speaker: 태성" }));
+  const dialog = await screen.findByRole("dialog", { name: en.meetingSpeakerEditTitle });
+  fireEvent.click(within(dialog).getByRole("button", { name: en.meetingSpeakerMine }));
+  expect(api.renameSpeaker).toHaveBeenCalledWith("m1", "v1", "voice:1", "", true);
+  expect(await screen.findByRole("button", { name: "Edit speaker: Me" })).toBeTruthy();
 });

@@ -168,7 +168,7 @@ export interface LocalMeetings {
   removeParticipant?(id: string, input: { revision: string; from: PersonRef }): Promise<void>;
   /** Correct or clear one receipted promise's due date in the Brain ledger. */
   editPromiseDue?(id: string, input: { receipt: string; due: string | null; expectedSeq: number; editId: string }): Promise<PromiseStateHead>;
-  renameSpeaker?(id: string, revision: string, speakerId: string, name: string): Promise<MeetingSpeakers>;
+  renameSpeaker?(id: string, revision: string, speakerId: string, name: string, mine?: true): Promise<MeetingSpeakers>;
   resplitSpeakers?(id: string, revision: string): Promise<SpeakerSplit>;
   /** Draw this meeting's diagram again (it is otherwise drawn once and kept). */
   redrawDiagram?(id: string): Promise<void>;

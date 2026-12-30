@@ -735,6 +735,7 @@
   "meetingSpeakerMixed": "Speaker",
   "meetingSpeakerNumbered": "Speaker {number}",
   "meetingSpeakerEdit": "Edit speaker: {name}",
+  "meetingSpeakerMine": "This is me",
   "meetingSpeakerEditTitle": "Edit speaker",
   "meetingSpeakerName": "Name",
   "meetingSpeakerSave": "Save",
