@@ -873,7 +873,7 @@ async fn answer_tracks_voice_clear_reopens_and_old_question_cannot_answer_again(
             .unwrap(),
         )
     };
-    ownership::answer(State(s.clone()), Path(m.id), None, answer("Ari Finch"))
+    let _ = ownership::answer(State(s.clone()), Path(m.id), None, answer("Ari Finch"))
         .await
         .unwrap();
     m = s.get(m.id).unwrap();
@@ -881,7 +881,7 @@ async fn answer_tracks_voice_clear_reopens_and_old_question_cannot_answer_again(
     for (name, expected) in [("Dana Reed", "Dana Reed"), ("", "Unassigned")] {
         let before = serde_json::to_value(speakers::detail(&s, &m).unwrap()).unwrap();
         let edit = json!({"revision":before["revision"],"speakerId":voice,"name":name});
-        speakers::rename(
+        let _ = speakers::rename(
             State(s.clone()),
             Path(m.id),
             Json(serde_json::from_value(edit).unwrap()),
@@ -897,7 +897,7 @@ async fn answer_tracks_voice_clear_reopens_and_old_question_cannot_answer_again(
             .await
             .is_err()
     );
-    ownership::answer(State(s.clone()), Path(m.id), None, answer("Ari Finch"))
+    let _ = ownership::answer(State(s.clone()), Path(m.id), None, answer("Ari Finch"))
         .await
         .unwrap();
     assert_eq!(owed_by_name(&s, &m), "Unassigned");
@@ -924,7 +924,7 @@ async fn a_typed_answer_from_a_device_only_recording_stays_out_of_cloud_memory()
     let name = "Nora Zircon";
     let request =
         json!({"receiptIds":view["ownership"][0]["receiptIds"],"answer":"named","personName":name});
-    ownership::answer(
+    let _ = ownership::answer(
         State(s.clone()),
         Path(m.id),
         None,
