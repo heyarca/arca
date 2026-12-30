@@ -1776,6 +1776,7 @@ fn note_name_priority_table_checks_both_promise_sides() {
         Owner,
         Ambiguous,
         Directory,
+        New,
     }
     let other = "Robin Fox";
     for (room, mention, owner, expected) in [
@@ -1787,6 +1788,18 @@ fn note_name_priority_table_checks_both_promise_sides() {
         ("Dana Lee|Lee Dana", "Dana Lee", "Dana Lee", Ambiguous),
         ("Dana Lee", "Dana", other, Guest(0)),
         ("Dana", "Dana Lee", other, Guest(0)),
+        ("민성", "김민성", other, Guest(0)),
+        ("Dana Lee", "Dana", "Dana Shin", Ambiguous),
+        ("김민성", "민성", "박민성", Ambiguous),
+        ("Dana=Dana Kim", "Dana Lee", other, New),
+        ("Dana=Dana Kim", "Dana Kim", other, Guest(0)),
+        ("Dana=Dana Kim", "Dana Kim CEO", other, Guest(0)),
+        ("민성=김민성", "박민성", other, New),
+        ("민성=김민성", "김민성", other, Guest(0)),
+        ("Dana=Dana Kim|Dana", "Dana Lee", other, Guest(1)),
+        ("Dana~Dana Kim", "Dana Lee", other, New),
+        ("Dana~expired:Dana Kim", "Dana Lee", other, Guest(0)),
+        ("Dana~Dana Kim", "Dana Kim CEO", other, Guest(0)),
         ("Dana", "Dana Shin", "Dana Shin", Owner),
         ("민성", "박민성", "박민성", Owner),
         ("Dana Shin", "Dana Shin", "Dana Shin", Guest(0)),
@@ -1817,9 +1830,46 @@ fn note_name_priority_table_checks_both_promise_sides() {
         let mut m = fixture(&s);
         let directory = matches!(expected, Directory)
             .then(|| s.chat.memory.person(&[], mention, None, None).unwrap().id);
-        m.participants = Some(room.split('|').enumerate().map(|(index,name)| {
-            serde_json::from_value(json!({"name":name,"source":"calendar","email":format!("guest{index}@other.test")})).unwrap()
-        }).collect());
+        // A row may already have a saved display name (=) or name alias (~).
+        m.participants = Some(
+            room.split('|')
+                .enumerate()
+                .map(|(index, row)| {
+                    let name = row.split(['=', '~']).next().unwrap();
+                    let mut participant: Participant = serde_json::from_value(json!({
+                        "name":name,"source":"calendar","email":format!("guest{index}@other.test")
+                    }))
+                    .unwrap();
+                    if let Some((_, display)) = row.split_once('=') {
+                        participant.person_id =
+                            Some(s.chat.memory.person(&[], display, None, None).unwrap().id);
+                    }
+                    if let Some((_, alias)) = row.split_once('~') {
+                        let valid_to = alias.starts_with("expired:").then_some(1);
+                        let alias = alias.strip_prefix("expired:").unwrap_or(alias);
+                        let page = s.chat.memory.person(&[], name, None, None).unwrap();
+                        let source = recording_event(&s, &m).unwrap();
+                        s.brain()
+                            .add_alias(
+                                &commit("alias", alias),
+                                &page.id,
+                                arca_brain::NewAlias {
+                                    kind: arca_brain::AliasKind::Name,
+                                    namespace: "local".into(),
+                                    lookup_key: alias.into(),
+                                    verified: false,
+                                    valid_from: 0,
+                                    valid_to,
+                                },
+                                &source.id,
+                            )
+                            .unwrap();
+                        participant.person_id = Some(page.id);
+                    }
+                    participant
+                })
+                .collect(),
+        );
         let promises = &mut m.notes.as_mut().unwrap().promises;
         promises[0].who = mention.into();
         promises[0].beneficiary = Some("Alex".into());
@@ -1841,6 +1891,24 @@ fn note_name_priority_table_checks_both_promise_sides() {
             Owner => s.chat.memory.owner.clone(),
             Ambiguous => participants_topic(s.brain(), m.id).unwrap(),
             Directory => directory.unwrap(),
+            New => {
+                let page = s
+                    .brain()
+                    .list_people()
+                    .unwrap()
+                    .into_iter()
+                    .find(|p| p.display_name == mention)
+                    .unwrap_or_else(|| panic!("missing new page for {room} / {mention}"));
+                assert_ne!(page.id, s.chat.memory.owner);
+                assert!(
+                    m.participants
+                        .as_ref()
+                        .unwrap()
+                        .iter()
+                        .all(|p| p.person_id.as_ref() != Some(&page.id))
+                );
+                page.id
+            }
         };
         let rows = s.brain().list_promises(Some(&id)).unwrap();
         assert_eq!(rows.len(), 2, "{room} / {mention} / {owner}");

@@ -1015,7 +1015,54 @@ pub(super) fn assignment(
     {
         return Ok(Attendee::Absent);
     }
-    one_page(s, shorter)
+    let mut eligible = Vec::new();
+    for row in shorter {
+        if given_assignment(&row.name, name) {
+            // A short roster label must not erase the surname on its saved page.
+            if let Some(id) = &row.person_id
+                && !page_allows_name(s, id, name, owners)?
+            {
+                continue;
+            }
+        } else if owners.iter().any(|o| given_assignment(name, o))
+            && !owners.iter().any(|o| same_full_name(&row.name, o))
+        {
+            // A different full name in the room shares the recorder's given name.
+            return Ok(Attendee::Ambiguous);
+        }
+        eligible.push(row);
+    }
+    one_page(s, eligible.into_iter())
+}
+
+fn same_full_name(name: &str, other: &str) -> bool {
+    exact_assignment(name, other)
+        || (name.chars().all(|c| c == ' ' || ('가'..='힣').contains(&c))
+            && exact_assignment(&name.replace(' ', ""), &other.replace(' ', "")))
+}
+
+fn page_allows_name(s: &Meetings, id: &str, name: &str, owners: &[String]) -> Result<bool> {
+    let page = s.brain().get_entity(id).map_err(brain_error)?;
+    if page.id == s.chat.memory.owner {
+        return Ok(owners.iter().any(|o| same_full_name(name, o))
+            || !owners.iter().any(|o| full_assignment(o, o)));
+    }
+    let aliases = s.brain().list_aliases(&page.id).map_err(brain_error)?;
+    let at = now();
+    let active = aliases.iter().filter(|a| {
+        a.kind == arca_brain::AliasKind::Name
+            && a.valid_from <= at
+            && a.valid_to.is_none_or(|end| end > at)
+    });
+    let names = std::iter::once(&page.display_name).chain(active.map(|a| &a.lookup_key));
+    let mut known = false;
+    for n in names {
+        if same_full_name(name, n) {
+            return Ok(true);
+        }
+        known |= full_assignment(n, n);
+    }
+    Ok(!known)
 }
 
 pub(super) fn persist(s: &MeetingsApp, m: &mut Meeting) -> Result<()> {
