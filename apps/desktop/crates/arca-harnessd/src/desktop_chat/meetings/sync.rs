@@ -944,9 +944,7 @@ mod tests {
             let signals = Signals::read(&s.chat.memory, &[], &rows);
             assert_eq!(
                 signals.attended.get(&id.to_string()),
-                expected
-                    .map(|person| std::collections::HashSet::from([person.clone()]))
-                    .as_ref()
+                Some(&std::collections::HashSet::from([bound.clone()]))
             );
         }
     }

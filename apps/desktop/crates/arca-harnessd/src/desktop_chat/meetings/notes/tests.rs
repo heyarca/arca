@@ -1778,9 +1778,17 @@ fn roster_name_order_and_given_names_protect_both_promise_sides() {
             &s.chat.memory.owner
         };
         let rows = s.brain().list_promises(Some(id)).unwrap();
-        assert_eq!(rows.len(), 2, "{owner}/{mention}");
-        assert!(rows.iter().any(|p| p.promisor_id == *id));
+        assert_eq!(rows.len(), if present { 2 } else { 1 }, "{owner}/{mention}");
+        assert_eq!(rows.iter().any(|p| p.promisor_id == *id), present);
         assert!(rows.iter().any(|p| p.beneficiary_id == *id));
+        let reviews = s.brain().list_open_reviews(Some(ownership::KIND)).unwrap();
+        assert_eq!(reviews.len(), usize::from(!present));
+        if let Some(review) = reviews.first() {
+            assert_eq!(
+                m.notes.as_ref().unwrap().promises[0].receipt.as_ref(),
+                Some(&review.target_id)
+            );
+        }
     }
 }
 

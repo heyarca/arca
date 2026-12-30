@@ -1828,7 +1828,12 @@ echo '[{"voice":"a","startMs":0,"endMs":1000},{"voice":"b","startMs":1000,"endMs
         let after = s.get(m.id).unwrap();
         let p = &after.notes.unwrap().promises[0];
         assert_eq!(p.who, "화자 2");
-        assert!(p.receipt.is_none());
+        let receipt = p.receipt.as_ref().unwrap();
+        let reviews = s
+            .brain()
+            .list_open_reviews(Some(super::super::ownership::KIND))
+            .unwrap();
+        assert!(reviews.iter().any(|review| &review.target_id == receipt));
     }
 
     fn pending_transcript(root: &FsPath) -> (MeetingsApp, Meeting, PathBuf) {
@@ -2353,6 +2358,7 @@ echo '{"transcription":[{"offsets":{"from":0,"to":1000},"text":"One"},{"offsets"
             segment(2000, 3000, Some("system"), "Second"),
             segment(4000, 5000, Some("mic"), "Third"),
         ];
+        notes::persist(&s, &mut m).unwrap();
         s.save(&m).unwrap();
         let original = fs::read(s.folder(m.id).join("meeting.json")).unwrap();
         let initial = detail(&s, &m).unwrap();

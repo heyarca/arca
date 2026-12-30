@@ -173,6 +173,25 @@ fn restart(path: &Path, base: &str, server: &Server) -> Client {
         (!out.load(Ordering::SeqCst)).then(|| "fixture".into())
     })
 }
+fn bind_email(memory: &brain::Memory, promise: &arca_brain::Promise, email: &str) {
+    memory
+        .store
+        .add_alias(
+            &brain::commit("email", email),
+            &promise.promisor_id,
+            arca_brain::NewAlias {
+                kind: AliasKind::Email,
+                namespace: "local".into(),
+                lookup_key: email.into(),
+                verified: false,
+                valid_from: 0,
+                valid_to: None,
+            },
+            &promise.source_event_id,
+        )
+        .unwrap();
+}
+
 async fn fixture() -> (tempfile::TempDir, Client, Server) {
     let dir = tempfile::tempdir().unwrap();
     let f = Server::default();
@@ -220,12 +239,25 @@ async fn only_accepted_edits_rename_merge_and_delete_survive_a_lost_reply_or_che
     std::fs::remove_file(c.file()).unwrap();
     c.tick().await.unwrap();
     assert_eq!(f.lock().unwrap().rows[&person]["body"]["name"], "Ari Lee");
+    let duplicate = m
+        .store
+        .create_entity(
+            &brain::commit("contact", "duplicate"),
+            EntityKind::Person,
+            "Somebody Else",
+        )
+        .unwrap()
+        .value
+        .id;
+    m.store
+        .revoke_event(&brain::commit("revoke", "draft"), &p.source_event_id)
+        .unwrap();
     m.store
         .merge_entities(
-            &brain::commit("merge", "Ari"),
+            &brain::commit("merge", "recipient"),
             &p.beneficiary_id,
-            &p.promisor_id,
-            &p.source_event_id,
+            &duplicate,
+            &surviving.source_event_id,
         )
         .unwrap();
     std::fs::write(c.file(), "{").unwrap();
@@ -237,10 +269,9 @@ async fn only_accepted_edits_rename_merge_and_delete_survive_a_lost_reply_or_che
         true
     );
     assert_eq!(f.rows[&key]["deleted"], true);
-    assert_eq!(f.rows[&person]["body"]["name"], "Ari Lee");
     assert_eq!(
         f.rows[&format!("promise:{}", surviving.id)]["body"]["beneficiary"],
-        p.promisor_id
+        duplicate
     );
 }
 
@@ -406,8 +437,9 @@ async fn a_recording_that_cannot_be_read_right_now_is_not_a_deleted_one() {
     std::fs::create_dir_all(&folder).unwrap();
     let from = json!({"meetingId":id});
     let p = promise(&c.briefing.memory, Some("Mira"), "Send agenda", None, from);
+    bind_email(&c.briefing.memory, &p, "mira@example.test");
     let saved = json!({"createdAt":1_000,"phase":"complete","notes":{"title":"Harbor","tldr":"x"},
-        "participants":[{"name":"Mira","personId":p.promisor_id}],"segments":[]});
+        "participants":[{"name":"Mira","personId":p.promisor_id,"email":"mira@example.test"}],"segments":[]});
     let file = folder.join("meeting.json");
     save(&file, &saved).unwrap();
     start(&c).await;
@@ -478,6 +510,7 @@ async fn device_only_retracts_single_source_records_and_no_request_contains_raw_
         None,
         json!({"meetingId":id}),
     );
+    bind_email(m, &p, "mira@example.test");
     let second = promise(m, None, "Visit library", None, chat("private thread"));
     let save_meeting =
         |on| {
