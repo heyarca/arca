@@ -13,10 +13,10 @@
 .connection-mac, .connection-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--dim); font: 400 13px/18px var(--font); }
 .connections-page { display: grid; gap: 12px; }
 .connections-page > p { margin: 0; color: var(--mute); font: 400 14px/20px var(--font); }
-.connection[data-phase="waiting"] .connection-mark { animation: connection-wait 1.4s ease-in-out infinite; }
+.connection-head[data-phase="waiting"] > :is(.connection-mark, .icon) { animation: connection-wait 1.4s ease-in-out infinite; }
 @keyframes connection-in { from { opacity: 0; transform: translateY(6px); } }
 @keyframes connection-wait { 50% { opacity: .45; } }
 @media (max-width: 460px) { .connection-head { flex-wrap: wrap; } .connection-actions { flex-basis: 100%; justify-content: flex-start; } }
-@media (prefers-reduced-motion: reduce) { .connection[data-variant="chat"], .connection[data-phase="waiting"] .connection-mark { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .connection[data-variant="chat"], .connection-head[data-phase="waiting"] > :is(.connection-mark, .icon) { animation: none; } }
 .connection summary { cursor: pointer; }
-.connection details p { margin: 6px 0; }
+.connection-note p { margin: 6px 0; }

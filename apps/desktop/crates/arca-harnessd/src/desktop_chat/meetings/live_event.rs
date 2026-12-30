@@ -122,13 +122,19 @@ fn view(s: &Meetings, event: &arca_connectors::Item) -> Value {
 /// Someone who refused is not asked again here.
 async fn unasked(s: &Meetings) -> bool {
     use super::super::calendar::Authorization::{NotDetermined, WriteOnly};
-    calendars::choices(&s.chat).is_some_and(|c| {
-        calendars::enabled(&c, calendars::MAC)
-            && (!calendars::enabled(&c, calendars::GOOGLE) || !s.share.has_google_calendar(s))
-    }) && matches!(
-        s.chat.calendar.access().await,
-        Ok((NotDetermined | WriteOnly, _))
-    )
+    let eligible = || {
+        calendars::choices(&s.chat).is_some_and(|c| {
+            calendars::enabled(&c, calendars::MAC)
+                && calendars::account(&c, calendars::GOOGLE).is_none()
+                && (!calendars::enabled(&c, calendars::GOOGLE) || !s.share.has_google_calendar(s))
+        })
+    };
+    eligible()
+        && matches!(
+            s.chat.calendar.access().await,
+            Ok((NotDetermined | WriteOnly, _))
+        )
+        && eligible()
 }
 
 /// Null when no single event fits, or this is not one of the owner's recordings.
@@ -246,6 +252,49 @@ mod tests {
         assert_eq!(picked(&[("a", -30, 30), ("b", -40, 60)]), None);
         assert_eq!(picked(&[("over", -60, 0), ("later", 11, 60)]), None);
         assert_eq!(picked(&[]), None);
+    }
+
+    #[tokio::test]
+    async fn a_choice_changed_during_access_suppresses_the_prompt() {
+        use crate::desktop_chat::calendar::*;
+        struct Changing(PathBuf, Value);
+        impl CalendarProvider for Changing {
+            fn calendars(&self) -> ProviderResult<(Authorization, Vec<CalendarSummary>)> {
+                fs::write(&self.0, self.1.to_string()).unwrap();
+                Ok((Authorization::NotDetermined, vec![]))
+            }
+            fn request_access(&self) -> ProviderResult<Authorization> {
+                unreachable!()
+            }
+            fn write(&self, _: &WriteDraft) -> ProviderResult<Written> {
+                unreachable!()
+            }
+            fn find(&self, _: &WriteDraft) -> ProviderResult<Option<String>> {
+                unreachable!()
+            }
+        }
+        for (choice, prompt) in [
+            (json!({}), true),
+            (
+                json!({"MACCALENDAR":{"id":null,"generation":Uuid::new_v4()}}),
+                false,
+            ),
+            (
+                json!({"GOOGLECALENDAR":{"id":"first","generation":Uuid::new_v4()}}),
+                false,
+            ),
+        ] {
+            let dir = tempdir().unwrap();
+            let mut app = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+            let s = Arc::get_mut(&mut Arc::get_mut(&mut app).unwrap().chat).unwrap();
+            let path = s.state.join("calendar-choices.json");
+            s.calendar = Calendar::with_provider(
+                Arc::new(Changing(path.clone(), choice)),
+                dir.path().join("writes"),
+            );
+            assert_eq!(unasked(&app).await, prompt);
+            assert!(path.exists());
+        }
     }
 
     #[tokio::test]

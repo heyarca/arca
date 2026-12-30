@@ -1016,10 +1016,16 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|m| {
-                m["role"] == "user" && m["text"].as_str().is_some_and(captain::has_calendar)
+            .filter(|m| m["role"] == "user")
+            .filter_map(|m| {
+                let mid = m["id"].as_str()?;
+                let raw = m["text"].as_str()?;
+                (captain::has_calendar(raw)
+                    && book
+                        .calendar_questions
+                        .contains(&agent_loop::agenda::receipt(&id, mid, raw)))
+                .then_some(mid)
             })
-            .filter_map(|m| m["id"].as_str())
             .collect();
         let runs: std::collections::HashSet<_> = p["runs"]
             .as_array()

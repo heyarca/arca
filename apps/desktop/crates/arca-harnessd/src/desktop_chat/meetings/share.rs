@@ -541,7 +541,7 @@ async fn calendar_via(
         return data
             .ok()
             .filter(|_| valid())
-            .map_or_else(Vec::new, |v| google_events(&v));
+            .map_or_else(Vec::new, |(v, _)| google_events(&v));
     }
     if !c.connected("GOOGLECALENDAR") {
         return local;

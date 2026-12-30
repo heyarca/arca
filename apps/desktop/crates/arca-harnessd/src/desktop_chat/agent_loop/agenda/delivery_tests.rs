@@ -44,9 +44,7 @@ async fn waiting() -> (Fixture, String, String, Sending) {
         QUESTION,
     ));
     until("the classifier to be waiting", || {
-        f.requests("orchestration.toollessTurn")
-            .iter()
-            .any(|r| r["text"].as_str().unwrap().starts_with("Classify only"))
+        f.dir.path().join("entered-release").exists()
     })
     .await;
     assert!(f.commands("message.dispatch").is_empty());
@@ -80,6 +78,40 @@ async fn closing_the_window_during_classification_stores_exactly_once_even_on_re
         1
     );
     assert_eq!(f.commands("message.dispatch").len(), 1);
+}
+
+#[tokio::test]
+async fn closing_the_window_while_queued_preserves_both_sends_in_order() {
+    let (f, main, mid, first) = waiting().await;
+    let next = uuid::Uuid::new_v4().to_string();
+    let mut second = Box::pin(send(f.s.clone(), main, next.clone(), false, "Thanks"));
+    assert!(futures_util::poll!(&mut second).is_pending());
+    drop(second);
+    f.touch("release");
+    first.await.unwrap().unwrap();
+    f.idle().await;
+    let sent = f.commands("message.dispatch");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0]["messageId"], mid);
+    assert_eq!(sent[1]["messageId"], next);
+}
+
+#[tokio::test]
+async fn stop_interrupts_a_running_message_even_when_its_retry_is_queued() {
+    let f = Fixture::new(json!([codex()]));
+    let main = f.main("codex").await;
+    f.rules(json!([{"via":"thread","when":"Thanks","hold":"done","reply":"Welcome."}]));
+    let mid = f.say(&main, "Thanks", false).await;
+    f.begun("Thanks").await;
+    let guard = f.s.briefing.conversation.sending.lock().await;
+    let mut retry = Box::pin(send(f.s.clone(), main.clone(), mid, false, "Thanks"));
+    assert!(futures_util::poll!(&mut retry).is_pending());
+    turns::stop(State(f.s.clone()), Path(main)).await.unwrap();
+    assert_eq!(retry.await.unwrap_err().0, "send cancelled");
+    assert_eq!(f.commands("run.interrupt").len(), 1);
+    drop(guard);
+    f.touch("done");
+    f.idle().await;
 }
 
 #[tokio::test]
@@ -235,9 +267,7 @@ async fn mac_stop_interrupts_the_reply_while_the_phone_classifies() {
     let mid = uuid::Uuid::new_v4().to_string();
     let phone = tokio::spawn(send(f.s.clone(), main.clone(), mid.clone(), true, QUESTION));
     until("the phone classifier", || {
-        f.requests("orchestration.toollessTurn")
-            .iter()
-            .any(|r| r["text"].as_str().unwrap().starts_with("Classify only"))
+        f.dir.path().join("entered-release").exists()
     })
     .await;
     turns::stop(State(f.s.clone()), Path(main)).await.unwrap();
@@ -263,7 +293,7 @@ async fn held_engine_returns_a_pending_snapshot_after_five_seconds() {
         "Thanks",
     ));
     until("the held dispatch", || {
-        !f.commands("message.dispatch").is_empty()
+        f.dir.path().join("entered-go").exists()
     })
     .await;
     let result = tokio::time::timeout(Duration::from_secs(6), f.view(&main)).await;

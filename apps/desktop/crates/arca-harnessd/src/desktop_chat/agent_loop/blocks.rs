@@ -185,17 +185,10 @@ pub(in crate::desktop_chat) fn visible(reply: &str) -> String {
 /// A reply without its `arca-connect` blocks: the Mac window draws them as a card, and the phone
 /// has no such card, so it shows the sentence before them and nothing else.
 pub(in crate::desktop_chat) fn without_connect(reply: &str) -> String {
-    let mut out = String::with_capacity(reply.len());
-    let mut at = 0;
-    for (start, end, _) in spans(reply, CONNECT) {
-        out.push_str(&reply[at..start]);
-        at = end;
-    }
-    if at == 0 {
-        return reply.to_owned();
-    }
-    out.push_str(&reply[at..]);
-    out.trim_end().to_owned()
+    spans(reply, CONNECT)
+        .first()
+        .map_or(reply, |(start, ..)| reply[..*start].trim_end())
+        .to_owned()
 }
 
 /// A reply of the main chat, where the person answers in their own words: an `arca-choice` block
@@ -345,6 +338,10 @@ mod tests {
             "I need your calendar for that.\n\n```arca-connect\n{\"app\": \"GOOGLECALENDAR\"}\n```";
         assert_eq!(visible(reply), reply, "the Mac window reads it");
         assert_eq!(without_connect(reply), "I need your calendar for that.");
+        assert_eq!(
+            without_connect(&format!("{reply}\nExtra text")),
+            "I need your calendar for that."
+        );
         assert_eq!(
             without_connect("Use a ```arca-connect block``` here."),
             "Use a ```arca-connect block``` here."

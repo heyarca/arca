@@ -390,10 +390,18 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
   useEffect(() => {
     if (!transcriptReady || streaming || !chat.detail || chat.detail.sendPending || recovering.current === chat.viewGeneration) return;
     recovering.current = chat.viewGeneration;
+    let typed = draftStore.get(draftScope);
+    // Only the first main message can be protected before it has a thread ID.
+    // Retry the move if storage filled up during thread creation.
+    if (isMain) {
+      const first = JSON.stringify([owner, "new", null, "folder"]);
+      for (const row of sendingDraft.list(first)) {
+        if (sendingDraft.begin(draftScope, row)) sendingDraft.finish(first, row.id);
+      }
+    }
     const rows = sendingDraft.list(draftScope);
     if (!rows.length) return;
     const saved = new Set(chat.detail.messages.map(message => message.id));
-    let typed = draftStore.get(draftScope);
     const missing = rows.filter(row => !saved.has(row.id));
     for (const row of rows) {
       if (typed === row.text) typed = "";
@@ -408,7 +416,7 @@ export function ChatCanvas({ data, chat, onOpenMain, draft, onDraftUsed, onAskAb
       draftStore.flush();
       for (const row of missing) sendingDraft.finish(draftScope, row.id);
     }
-  }, [transcriptReady, streaming, chat.detail, chat.viewGeneration, draftScope, draftStore, seedDraft]);
+  }, [transcriptReady, streaming, chat.detail, chat.viewGeneration, draftScope, draftStore, seedDraft, isMain, owner]);
   const renderedThread = chat.saved ?? loadedThread.current;
   const thread: ThreadView | undefined = chat.selectedId && (live.length > 0 || chat.saved) && renderedThread
     ? { id: renderedThread.id, title: renderedThread.title || t("newChat"), main: isMainThread(renderedThread), messages: live }

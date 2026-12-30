@@ -231,16 +231,13 @@ impl PendingSend {
         slot
     }
 
-    fn stop_latest(s: &App, phone: bool) -> bool {
+    fn stop_latest(s: &App, phone: bool) -> Option<String> {
         let mut waiting = s.briefing.conversation.waiting.lock().unwrap();
-        let Some(last) = waiting
+        let last = waiting
             .iter()
             .rev()
             .filter_map(std::sync::Weak::upgrade)
-            .find(|p| p.phone == phone)
-        else {
-            return false;
-        };
+            .find(|p| p.phone == phone)?;
         // Retries of the same message must not send it behind the person's back.
         waiting.retain(|entry| {
             let Some(p) = entry.upgrade() else {
@@ -252,7 +249,7 @@ impl PendingSend {
             }
             true
         });
-        true
+        Some(last.id.clone())
     }
 
     // Stop and dispatch compete under the same lock. Even a Stop during the
@@ -291,18 +288,21 @@ pub(super) async fn send(
     let person = main.then(|| agent_loop::person_turn(&s.briefing));
     if main {
         let slot = PendingSend::register(&s, &input.message_id, from_phone);
-        let order = tokio::select! {
-            biased;
-            _ = slot.cancelled.notified() => return Err(Failure("send cancelled")),
-            order = s.briefing.conversation.sending.clone().lock_owned() => order,
-        };
-        // The HTTP client can disappear during classification. Finish storage even if it
-        // drops the response. A full daemon shutdown is covered by the composer's draft.
+        // Queue in receipt order before handing off to the scheduler. A dropped HTTP
+        // response must not cancel either the wait or the subsequent classification.
+        let mut lock = Box::pin(s.briefing.conversation.sending.clone().lock_owned());
+        let queued = futures_util::poll!(&mut lock);
         return tokio::spawn(async move {
             tokio::select! {
                 biased;
                 _ = slot.cancelled.notified() => Err(Failure("send cancelled")),
-                result = send_admitted(s, id, input, from_phone, turn, person, Some((order, &slot))) => result,
+                result = async {
+                    let order = match queued {
+                        std::task::Poll::Ready(guard) => guard,
+                        std::task::Poll::Pending => lock.await,
+                    };
+                    send_admitted(s, id, input, from_phone, turn, person, Some((order, &slot))).await
+                } => result,
             }
         })
         .await
@@ -572,7 +572,6 @@ async fn dispatch(
     #[cfg(target_os = "macos")]
     let (text, receipt) = {
         let mut text = text;
-        let receipt = main && matches!(_question, Some(Ok(_)));
         let window = if mid.starts_with("acace001-") {
             if !main
                 || !immediate
@@ -596,6 +595,7 @@ async fn dispatch(
                 None => None,
             }
         };
+        let receipt = window.is_some();
         if let Some(w) = window {
             if !main {
                 return Err(Failure("connection question changed"));
@@ -2015,10 +2015,14 @@ async fn stop_device(s: App, id: String, phone: bool) -> Result<Response> {
     if briefing::is_reserved(&id) {
         return Ok(readonly_thread());
     }
-    if agent_loop::is_main(&s.state, &id) && PendingSend::stop_latest(&s, phone) {
+    let cancelled = agent_loop::is_main(&s.state, &id)
+        .then(|| PendingSend::stop_latest(&s, phone))
+        .flatten();
+    let p = s.detail(&id).await?;
+    // A retry of a stored message must not absorb Stop for the running turn.
+    if cancelled.is_some_and(|mid| !stored(&p, &mid)) {
         return Ok(Json(Value::Null).into_response());
     }
-    let p = s.detail(&id).await?;
 
     let rpc = s.rpc().await?;
     if let Some(run) = active_run(&p) {

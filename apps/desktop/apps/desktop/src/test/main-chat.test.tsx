@@ -373,6 +373,29 @@ describe("main chat before dispatch", () => {
     return { mount, window, thread, id, sendChatMessage, stopChatRun, reject };
   }
 
+  it("recovers the first main message after storage refused its move to the new thread", async () => {
+    const thread = chat(MAIN, "Arca", [], { isMain: true });
+    const sendChatMessage = vi.fn<DesktopData["sendChatMessage"]>(() => new Promise(() => {}));
+    const first = open([], { createChatThread: async () => thread, claimMainChat: async () => ({ threadId: null }), sendChatMessage });
+    await screen.findByRole("textbox", { name: labels.talkToArca });
+    fireEvent.input(field(), { target: { value: question } });
+    const original = Storage.prototype.setItem;
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key.startsWith("arca.sending.") && key.includes(MAIN)) throw new DOMException("full", "QuotaExceededError");
+      original.call(this, key, value);
+    });
+    try {
+      submit();
+      await waitFor(() => expect(sendChatMessage).toHaveBeenCalledOnce());
+      first.unmount();
+    } finally { write.mockRestore(); }
+    open([thread], { sendChatMessage });
+    await waitFor(() => expect(field().value).toBe(question));
+    submit();
+    await waitFor(() => expect(sendChatMessage).toHaveBeenCalledTimes(2));
+    expect(sendChatMessage.mock.calls[1]![6]).toBe(sendChatMessage.mock.calls[0]![6]);
+  });
+
   it("still sends when the browser refuses draft writes", async () => {
     const thread = chat(MAIN, "Arca", [say("hello", "Earlier reply")], { isMain: true });
     const sendChatMessage = vi.fn<DesktopData["sendChatMessage"]>(() => new Promise(() => {}));

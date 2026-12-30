@@ -358,6 +358,7 @@ class Handler(BaseHTTPRequestHandler):
         if tag == "orchestration.toollessTurn":
             rule = rule_for(payload["text"], "call")
             if "hold" in rule:
+                (profile / ("entered-" + rule["hold"])).touch()
                 wait_for(rule["hold"], lambda: True)
             if "fail" in rule:
                 fail(rule["fail"])
@@ -367,6 +368,7 @@ class Handler(BaseHTTPRequestHandler):
         if tag == "orchestration.dispatchCommand" and payload.get("type") == "message.dispatch":
             held = fixture().get("holdDispatch")
             if held and held["when"] in payload.get("text", ""):
+                (profile / ("entered-" + held["file"])).touch()
                 wait_for(held["file"], lambda: True)
         try:
             self.answer(tag, payload, request_id, chunk, succeed, fail)

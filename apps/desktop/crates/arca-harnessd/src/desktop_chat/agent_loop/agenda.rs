@@ -102,9 +102,16 @@ pub(in crate::desktop_chat) async fn requested(
     text: &str,
 ) -> Option<Result<Window>> {
     let now = s.briefing.clock().now_ms();
-    let settings = s.briefing.settings().map(|(_, v)| v).unwrap_or_default();
-    let today = super::super::briefing::schedule::local_now(now, &settings.zone().ok()?).ok()?;
     let failed = Some(Err(Failure("calendar not checked")));
+    let Some((_, settings)) = s.briefing.settings() else {
+        return failed;
+    };
+    let Ok(zone) = settings.zone() else {
+        return failed;
+    };
+    let Ok(today) = super::super::briefing::schedule::local_now(now, &zone) else {
+        return failed;
+    };
     let offsets = match intent::plan(text, &today) {
         intent::Plan::Skip => return None,
         intent::Plan::Read(a, b) => (a, b),
@@ -309,6 +316,9 @@ mod tests {
             "오늘 점심 뭐 먹을까?",
             "시간 복잡도가 어떻게 돼?",
             "Fix the event handler bug",
+            "check in the code",
+            "check-in the file",
+            "Can you check-in the file for me?",
             "The server is busy",
             "Is this library free to use?",
             "시간 돼?",
@@ -319,6 +329,10 @@ mod tests {
                 "{text}"
             );
         }
+        assert!(matches!(
+            intent::plan("What time is my Thursday check-in?", &today),
+            intent::Plan::Ask(_)
+        ));
         let next = r#"{"read":true,"next":true}"#;
         for text in [
             "How long until my next meeting today?",
@@ -441,6 +455,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unreadable_settings_or_unknown_zone_do_not_guess_a_date() {
+        let f = Fixture::new(json!([codex()]));
+        let main = f.main("codex").await;
+        let db = rusqlite::Connection::open(f.dir.path().join("briefings.sqlite3")).unwrap();
+        for sql in [
+            "UPDATE briefing_settings SET json=json_set(json,'$.timezone','Invalid/Zone')",
+            "DROP TABLE briefing_settings",
+        ] {
+            db.execute_batch(sql).unwrap();
+            assert!(matches!(
+                requested(&f.s, &main, None, "Show my calendar").await,
+                Some(Err(Failure("calendar not checked")))
+            ));
+        }
+    }
+
+    #[tokio::test]
     async fn pasted_context_cannot_issue_a_card_or_trigger_classification() {
         let f = Fixture::new(json!([codex()]));
         let main = f.main("codex").await;
@@ -479,7 +510,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .all(|m| m["connectKey"].is_null())
+                .all(|m| m["connectKey"].is_null() && m["calendarReply"].is_null())
         );
     }
 
@@ -717,6 +748,11 @@ mod tests {
         f.idle().await;
         assert!(send(false).await.unwrap().status().is_success());
         let sent = f.commands("message.dispatch");
+        let view = f.view(&main).await;
+        assert_eq!(
+            view["messages"].as_array().unwrap().last().unwrap()["calendarReply"],
+            true
+        );
         let matching: Vec<_> = sent.iter().filter(|c| c["messageId"] == key).collect();
         assert_eq!(matching.len(), 1);
         assert!(

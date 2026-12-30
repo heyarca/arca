@@ -15,6 +15,8 @@ describe("electronConnections", () => {
     expect(calls.map(([url, init]) => `${init.method} ${new URL(url).pathname}`)).toEqual([
       "POST /v3/connections/check", "POST /v3/connections/connect", "POST /v3/connections/disconnect",
     ]);
-    expect(JSON.parse(calls[2]![1].body as string)).toEqual({ toolkit, shown });
+    expect(calls.map(([, init]) => JSON.parse(init.body as string))).toEqual([
+      { toolkit }, { toolkit: "MACCALENDAR", attempt: "first" }, { toolkit, shown },
+    ]);
   });
 });

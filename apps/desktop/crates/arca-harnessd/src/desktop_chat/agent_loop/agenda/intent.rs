@@ -73,6 +73,7 @@ fn candidate(text: &str) -> bool {
     ]) || english(&[
         "weather",
         "event handler",
+        "check-in the file",
         "event loop",
         "to prepare",
         "notes from",
@@ -234,6 +235,7 @@ fn candidate(text: &str) -> bool {
         )
     }) || english(&[
         "my day",
+        "check-in",
         "workday",
         "my plate",
         "availability",

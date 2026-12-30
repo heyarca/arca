@@ -119,17 +119,42 @@ async fn rows(c: &Cloud, id: &str, slug: &str, args: Value) -> Result<Value> {
     }
     Ok(data.clone())
 }
-pub(super) async fn events(s: &Service, id: &str, start: i64, end: i64) -> Result<Value> {
+// Meetings can still use the events already seen. Chat needs a complete range.
+pub(super) async fn events(s: &Service, id: &str, start: i64, end: i64) -> Result<(Value, bool)> {
     let c = cloud(s);
-    let time = |ms| {
-        jiff::Timestamp::from_millisecond(ms)
+    let time = |ms: i64| {
+        jiff::Timestamp::from_second(ms.div_euclid(1000))
             .map(|v| v.to_string())
             .map_err(|_| REFUSED)
     };
-    if account(&choices(s).ok_or(STALE)?, GOOGLE) != Some(id) {
+    // Google ignores milliseconds and timeMax is exclusive.
+    let mut args = json!({"calendarId":"primary","timeMin":time(start)?,
+        "timeMax":time(end.saturating_add(999))?,"singleEvents":true,"maxResults":250});
+    let initial = choices(s).ok_or(STALE)?;
+    if account(&initial, GOOGLE) != Some(id) {
         return Err(STALE);
     }
-    rows(&c,id,"EVENTS_LIST",json!({"calendarId":"primary","timeMin":time(start)?,"timeMax":time(end)?,"singleEvents":true,"maxResults":250})).await
+    let mut data = rows(&c, id, "EVENTS_LIST", args.clone()).await?;
+    for _ in 1..4 {
+        let Some(token) = data["nextPageToken"].as_str().filter(|t| !t.is_empty()) else {
+            return Ok((data, true));
+        };
+        if choices(s).ok_or(STALE)?.get(GOOGLE) != initial.get(GOOGLE) {
+            return Err(STALE);
+        }
+        args["pageToken"] = json!(token);
+        let Ok(mut page) = rows(&c, id, "EVENTS_LIST", args.clone()).await else {
+            return Ok((data, false));
+        };
+        // rows validates both arrays.
+        data["items"]
+            .as_array_mut()
+            .unwrap()
+            .append(page["items"].as_array_mut().unwrap());
+        data["nextPageToken"] = page["nextPageToken"].take();
+    }
+    let complete = data["nextPageToken"].as_str().is_none_or(str::is_empty);
+    Ok((data, complete))
 }
 #[derive(Deserialize)]
 pub(in crate::desktop_chat::meetings) struct Request {
@@ -445,7 +470,8 @@ pub(in crate::desktop_chat) async fn chat(
         let Some(id) = account(data, GOOGLE) else {
             return Some(vec![]);
         };
-        Some(google(events(s, id, start, end).await.ok()?, start))
+        let (data, complete) = events(s, id, start, end).await.ok()?;
+        complete.then(|| google(data, start))
     };
     both(local, remote, Duration::from_secs(8)).await
 }
@@ -545,6 +571,47 @@ mod tests {
         let on = handle(s, "connect", &b).await.unwrap();
         assert_eq!(on["state"], "on");
         assert_eq!(handle(s, "check", &b).await.unwrap(), on);
+    }
+    #[tokio::test]
+    async fn google_rounds_outward_and_only_complete_pages_can_answer_chat() {
+        for (pages, expected, complete) in
+            [(2, 2, true), (4, 4, true), (5, 4, false), (0, 1, false)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let app = service(dir.path());
+            let s = &app.chat;
+            let router = active().route("/tools/execute/GOOGLECALENDAR_LIST_CALENDARS",
+                post(|| async { Json(proof()) }))
+                .route("/tools/execute/GOOGLECALENDAR_EVENTS_LIST",
+                    post(move |Json(body): Json<Value>| async move {
+                        let args = &body["arguments"];
+                        assert_eq!(args["timeMax"], "1970-01-01T00:00:02Z");
+                        let number = args["pageToken"].as_str().map_or(1, |t| t.parse::<i32>().unwrap());
+                        if pages == 0 && number == 2 {
+                            return Json(json!({"successful":false}));
+                        }
+                        let mut data = json!({"items":[{"id":number.to_string(),"summary":format!("Event {number}"),
+                            "start":{"dateTime":"1970-01-01T00:00:01Z"},"end":{"dateTime":"1970-01-01T00:00:02Z"}}]});
+                        if number != pages {
+                            data["nextPageToken"] = json!((number+1).to_string());
+                        }
+                        Json(json!({"successful":true,"data":data}))
+                    }));
+            fake(s, router).await;
+            handle(s, "connect", &request(GOOGLE, "start", Value::Null))
+                .await
+                .unwrap();
+            let (data, done) = events(s, "first", 0, 1001).await.unwrap();
+            assert_eq!(done, complete);
+            assert_eq!(google_events(&data).len(), expected);
+            let (items, missing) = chat(s, &choices(s).unwrap(), 0, 1001).await;
+            if complete {
+                assert_eq!(items.len(), expected);
+                assert!(missing.is_empty());
+            } else {
+                assert_eq!(missing, ["Google Calendar"]);
+            }
+        }
     }
     #[tokio::test]
     async fn existing_link_needs_click_and_real_read_then_offline_disconnect_checks_generation() {
