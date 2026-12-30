@@ -523,15 +523,18 @@ impl Meetings {
 pub(super) fn gateway_origin(state: &FsPath) -> Result<String> {
     gateway::origin(&state.join("meetings"))
 }
+#[cfg(test)]
 pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
+    let account = chat.state.clone();
+    account_router(chat, &account)
+}
+/// `account` names the profile and holds the speech models every account shares. The
+/// recordings are in `chat.state`, which can be elsewhere (see `serve`).
+pub(super) fn account_router(chat: App, account: &FsPath) -> std::result::Result<Router, Error> {
     let dir = chat.state.join("meetings");
     fs::create_dir_all(&dir)?;
-    let model_dir = chat
-        .state
-        .parent()
-        .unwrap_or(&chat.state)
-        .join("speech-models");
-    let share = share::Share::for_owner(&chat.owner, &chat.state);
+    let model_dir = account.parent().unwrap_or(account).join("speech-models");
+    let share = share::Share::for_owner(&chat.owner, account);
     let app = Arc::new(Meetings {
         chat,
         dir,
