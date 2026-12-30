@@ -1232,7 +1232,7 @@ async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
                     } else {
                         picker::subscription(p)
                     })
-                && (!sel.toolless || matches!(p["driver"].as_str(), Some("codex" | "claudeAgent")))
+                && (!sel.toolless || picker::supports_toolless(p))
                 && sel
                     .provider
                     .as_ref()

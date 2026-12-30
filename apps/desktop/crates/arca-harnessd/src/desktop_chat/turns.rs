@@ -652,6 +652,9 @@ async fn dispatch(
         agent_loop::open_turn(s, id, &mid);
         slot.claim(s)?;
     }
+    if requested.meeting_notes && s.engine_child.is_closing() {
+        return Err(Failure("desktop chat is shutting down"));
+    }
     rpc.unary("orchestration.dispatchCommand", &command).await?;
     #[cfg(target_os = "macos")]
     if receipt {
@@ -796,22 +799,40 @@ pub(super) async fn checked_subscription<F: Future<Output = Result<()>> + std::m
     run_toolless_rpc(&rpc, text, &model).await
 }
 
+/// Only failures at the model boundary can try another meeting route.
+pub(super) enum NoteAttempt {
+    Local(Failure),
+    Model(Failure),
+}
+
+impl From<Failure> for NoteAttempt {
+    fn from(error: Failure) -> Self {
+        Self::Local(error)
+    }
+}
+
+impl NoteAttempt {
+    pub(super) fn failure(self) -> Failure {
+        match self {
+            Self::Local(error) | Self::Model(error) => error,
+        }
+    }
+}
+
 /// First-note regeneration is still stateless and cannot send text via an agent thread.
 #[cfg(target_os = "macos")]
 pub(super) async fn toolless_ranked_note(
     s: &App,
     text: &str,
     mut selection: Selection,
-) -> Result<String> {
+) -> std::result::Result<String, NoteAttempt> {
     let _turn = s.admit_turn()?;
     require_toolless(&s.binary)?;
     if selection.reasoning.is_some()
         && !std::fs::read_to_string(s.binary.with_file_name("ARCA_TOOLLESS"))
             .is_ok_and(|v| v.trim() == "3")
     {
-        return Err(Failure(
-            "this engine cannot apply the meeting model's reasoning level",
-        ));
+        return Err(Failure("this engine cannot apply the meeting model's reasoning level").into());
     }
     selection.toolless = true;
     let rpc = s.rpc().await?;
@@ -820,7 +841,12 @@ pub(super) async fn toolless_ranked_note(
     if let Some(effort) = selection.reasoning {
         request["effort"] = json!(effort);
     }
-    read_toolless_reply(&rpc, &request).await
+    if s.engine_child.is_closing() {
+        return Err(Failure("desktop chat is shutting down").into());
+    }
+    read_toolless_reply(&rpc, &request)
+        .await
+        .map_err(NoteAttempt::Model)
 }
 
 async fn run_toolless(rpc: &T3Client, text: &str, selection: &Selection) -> Result<String> {
@@ -1588,10 +1614,19 @@ pub(super) async fn background(
     id: &str,
     text: String,
     selection: Selection,
-) -> Result<Value> {
+) -> std::result::Result<Value, NoteAttempt> {
     let (rpc, mut stream, mid) = start(s, id, text, selection).await?;
     let visible = s.memory.memory_thread().as_deref() != Some(id);
-    follow(&rpc, &mut stream, id, &mid, None, visible, visible, true).await
+    follow(&rpc, &mut stream, id, &mid, None, visible, visible, true)
+        .await
+        .map_err(|err| match err.0 {
+            "provider run ended without completion"
+            | "run ended without an assistant reply"
+            | "run completed without an assistant message"
+            | "the engine stream ended before this run finished; the run was stopped"
+            | "engine connection failed" => NoteAttempt::Model(err),
+            _ => NoteAttempt::Local(err),
+        })
 }
 
 /// Follows one turn to its end. `decline_approvals` is for runs nobody watches (memory and meeting

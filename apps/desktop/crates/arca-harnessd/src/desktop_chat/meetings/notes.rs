@@ -1,3 +1,4 @@
+use super::super::{picker, turns::NoteAttempt};
 use super::*;
 use crate::desktop_chat::people_identity::{
     exact_assignment, full_assignment, given_assignment, short_assignment,
@@ -333,7 +334,6 @@ impl Route {
 }
 
 fn routes(catalog: &Value, saved: Option<&NoteModel>) -> Vec<Route> {
-    use super::super::picker;
     const ORDER: [(&str, Option<&str>); 6] = [
         (DEFAULT_NOTE_MODEL, None),
         ("claude-sonnet-5-6", None),
@@ -387,13 +387,31 @@ fn routes(catalog: &Value, saved: Option<&NoteModel>) -> Vec<Route> {
             Some(route)
         })
     };
-    match saved {
-        Some(model) => find(model.model.as_str(), None).into_iter().collect(),
-        None => ORDER
-            .into_iter()
-            .filter_map(|(slug, effort)| find(slug, effort))
-            .collect(),
+    if let Some(model) = saved {
+        return find(model.model.as_str(), None).into_iter().collect();
     }
+    let mut ranked: Vec<_> = ORDER
+        .into_iter()
+        .filter_map(|(slug, effort)| find(slug, effort))
+        .collect();
+    // The catalog also contains subscription models outside the preferred list.
+    let mut remaining = models.as_slice();
+    while let Some((_, _, first)) = remaining.first() {
+        let count = remaining.partition_point(|(_, _, model)| model.provider == first.provider);
+        let (own, rest) = remaining.split_at(count);
+        remaining = rest;
+        let (_, _, model) = own
+            .iter()
+            .find(|(_, entry, _)| entry["isDefault"] == true)
+            .unwrap_or(&own[0]);
+        if !ranked.iter().any(|route| route.model == *model) {
+            ranked.push(Route {
+                model: model.clone(),
+                effort: None,
+            });
+        }
+    }
+    ranked
 }
 
 /// True while the engine still finds out who is signed in.
@@ -409,12 +427,16 @@ fn checking(catalog: &Value) -> bool {
 /// A saved choice is used as it is. Automatic notes can move to the next available route.
 async fn route<Fut: Future<Output = Result<Value>> + Send>(
     saved: Option<&NoteModel>,
+    toolless: bool,
     read_catalog: impl Fn() -> Fut,
 ) -> std::result::Result<Vec<Route>, Unfinished> {
     const WAIT: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 250 });
     let mut round = 0;
     loop {
-        let catalog = read_catalog().await.map_err(no_answer)?;
+        let mut catalog = read_catalog().await.map_err(no_answer)?;
+        if toolless && let Some(providers) = catalog["providers"].as_array_mut() {
+            providers.retain(picker::supports_toolless);
+        }
         let available = routes(&catalog, saved);
         let preferred = available
             .first()
@@ -465,10 +487,16 @@ async fn start_thread(s: &Meetings, route: &Route) -> Result<String> {
         .ok_or(Failure("engine did not return a thread"))
 }
 
-async fn write_part(s: &Meetings, thread: &str, text: String, route: &Route) -> Result<Value> {
+async fn write_part(
+    s: &Meetings,
+    thread: &str,
+    text: String,
+    route: &Route,
+) -> std::result::Result<Value, NoteAttempt> {
+    check_running(&s.chat)?;
     #[cfg(test)]
     if let Some(call) = s.model_call.get() {
-        return Ok(json!({"markdown": call(text)?}));
+        return Ok(json!({"markdown": call(text).map_err(NoteAttempt::Model)?}));
     }
     super::super::turns::background(&s.chat, thread, text, route.selection()).await
 }
@@ -483,18 +511,18 @@ pub(super) async fn generate(
     if let Some(model) = saved.filter(|m| m.allow_metered) {
         return Ok(generate_metered(s, m, model, context).await?);
     }
-    let routes = route(saved, || note_catalog(s)).await?;
+    let routes = route(saved, false, || note_catalog(s)).await?;
     let screens = super::snapshots::prompt_text(s, m.id);
     let event = context.prompt();
     let typed = draft::for_notes(s, m.id);
-    let (route, (thread, draft)) = try_routes(routes, |route| {
+    let (route, (thread, draft)) = try_routes(&s.chat, routes, |route| {
         let screens = &screens;
         let event = &event;
         let typed = &typed;
         let m = &*m;
         async move {
-            let thread = start_thread(s, &route).await.map_err(no_answer)?;
             context.check(&s.chat)?;
+            let thread = start_thread(s, &route).await?;
             let draft = collect(
                 s,
                 m,
@@ -505,16 +533,16 @@ pub(super) async fn generate(
                     let thread = &thread;
                     let route = &route;
                     async move {
+                        context.check(&s.chat)?;
                         let reply = calendars::INVITATION
                             .scope(context.event.clone(), write_part(s, thread, text, route))
-                            .await
-                            .map_err(no_answer)?;
-                        parse_notes(&reply, indices).map_err(no_answer)
+                            .await?;
+                        parse_notes(&reply, indices).map_err(NoteAttempt::Model)
                     }
                 },
             )
             .await?;
-            Ok::<_, Unfinished>((thread, draft))
+            Ok::<_, NoteAttempt>((thread, draft))
         }
     })
     .await?;
@@ -526,24 +554,43 @@ pub(super) async fn generate(
     Ok(())
 }
 
+fn check_running(s: &Service) -> Result<()> {
+    if s.engine_child.is_closing() {
+        return Err(Failure("desktop chat is shutting down"));
+    }
+    Ok(())
+}
+
 async fn try_routes<T, F>(
+    s: &Service,
     routes: Vec<Route>,
     mut run: impl FnMut(Route) -> F,
 ) -> std::result::Result<(Route, T), Unfinished>
 where
-    F: Future<Output = std::result::Result<T, Unfinished>>,
+    F: Future<Output = std::result::Result<T, NoteAttempt>>,
 {
-    let has_fallback = routes.len() > 1;
-    for (attempt, route) in routes.into_iter().take(2).enumerate() {
-        match run(route.clone()).await {
-            Ok(result) => return Ok((route, result)),
-            Err(error) if attempt == 0 && has_fallback => {
-                eprintln!("Meeting note attempt failed: {}", error.log);
-            }
-            Err(error) => return Err(error),
+    let mut routes = routes.into_iter();
+    let first = routes.next().expect("route returns at least one model");
+    check_running(s).map_err(no_answer)?;
+    match run(first.clone()).await {
+        Ok(result) => Ok((first, result)),
+        Err(NoteAttempt::Local(error)) => Err(no_answer(error)),
+        Err(NoteAttempt::Model(error)) => {
+            let error = no_answer(error);
+            let other = routes
+                .clone()
+                .find(|r| r.model.provider != first.model.provider);
+            let Some(retry) = other.or_else(|| routes.next()) else {
+                return Err(error);
+            };
+            check_running(s).map_err(no_answer)?;
+            eprintln!("Meeting note attempt failed: {}", error.log);
+            let result = run(retry.clone())
+                .await
+                .map_err(|err| no_answer(err.failure()))?;
+            Ok((retry, result))
         }
     }
-    unreachable!("route returns at least one model")
 }
 
 pub(super) async fn manual_first_draft(
@@ -554,26 +601,26 @@ pub(super) async fn manual_first_draft(
     max_prompt: usize,
     max_answer: usize,
 ) -> Result<(NoteModel, Draft)> {
-    let routes = route(saved, || note_catalog(s))
+    let routes = route(saved, true, || note_catalog(s))
         .await
         .map_err(|err| Failure(err.reason))?;
-    let (route, draft) = try_routes(routes, |route| async move {
+    let (route, draft) = try_routes(&s.chat, routes, |route| async move {
         collect(s, m, ("", ""), typed, max_prompt, |text, indices| {
             let route = &route;
             async move {
+                check_running(&s.chat)?;
                 let reply = if let Some(call) = s.model_call.get() {
-                    call(text)
+                    call(text).map_err(NoteAttempt::Model)
                 } else {
                     super::super::turns::toolless_ranked_note(&s.chat, &text, route.selection())
                         .await
-                }
-                .map_err(no_answer)?;
+                }?;
                 if reply.trim().len() > max_answer {
-                    return Err(no_answer(Failure(
+                    return Err(NoteAttempt::Model(Failure(
                         "assistant returned an invalid meeting note",
                     )));
                 }
-                parse_note_text(&reply, indices).map_err(no_answer)
+                parse_note_text(&reply, indices).map_err(NoteAttempt::Model)
             }
         })
         .await
