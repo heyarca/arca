@@ -15,6 +15,7 @@ struct Script {
     refused: bool,
     opens: usize,
     events: VecDeque<SourceEvent>,
+    captured: Option<Duration>,
 }
 
 #[derive(Clone, Default)]
@@ -25,6 +26,14 @@ impl Scripted {
         let result = change(&mut self.0.0.lock().unwrap());
         self.0.1.notify_all();
         result
+    }
+
+    fn send_at(&self, ms: u64, samples: Vec<f32>) {
+        self.edit(|script| {
+            assert!(script.events.is_empty());
+            script.captured = Some(Duration::from_millis(ms));
+            script.events.push_back(pcm(1, samples));
+        });
     }
 
     fn send(&self, frames: usize) {
@@ -49,6 +58,9 @@ impl AudioSource for Scripted {
     }
     fn try_read(&mut self) -> io::Result<Option<SourceEvent>> {
         Ok(self.edit(|script| script.events.pop_front()))
+    }
+    fn capture_time(&self) -> Option<Duration> {
+        self.edit(|script| script.captured)
     }
     fn stop(&mut self) {}
 }
@@ -262,6 +274,69 @@ fn system_audio_that_joins_late_or_returns_after_a_stall_stays_on_the_same_timel
         artifacts.duration(Channel::SystemAudio),
         artifacts.elapsed()
     );
+}
+
+#[test]
+fn capture_times_keep_playback_before_its_echo_even_after_output_changes() {
+    let mut meeting = Meeting::start(|_| {});
+    // The microphone has already delivered 100 ms when the worker hands
+    // over a 20 ms tap buffer captured from 60 to 80 ms. The sound reached
+    // the microphone 7 ms later, at 67 ms.
+    let mut mic = vec![0.; 1600];
+    mic[67 * 16] = 0.25;
+    meeting.mic.send_at(1000, mic);
+    meeting.recording.poll().unwrap();
+    meeting.system.send_at(1060, vec![0.5; 320]);
+    meeting.wait_until_heard(320);
+    let first = meeting.heard().iter().position(|&x| x).unwrap();
+    assert_eq!(first, 60 * 16);
+
+    let opens = meeting.system.edit(|script| {
+        script.events.push_back(SourceEvent::DeviceChanged);
+        script.opens
+    });
+    meeting.wait_until("output reopens", |m| m.system.edit(|s| s.opens) > opens);
+    meeting.mic.send_at(1100, vec![0.25; 1600]);
+    meeting.recording.poll().unwrap();
+    meeting.system.send_at(1150, vec![0.5; 320]);
+    meeting.wait_until_heard(640);
+    assert_eq!(meeting.heard().len(), 170 * 16);
+    meeting.recording.stop().unwrap();
+}
+
+#[test]
+fn capture_times_let_the_decoder_remove_playback_without_changing_the_recording() {
+    use crate::transcribe::RecordingPcm;
+    let mut meeting = Meeting::start(|_| {});
+    let mut seed = 17u32;
+    let playback: Vec<_> = (0..48_000)
+        .map(|_| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            f32::from((seed >> 16) as i16 / 2) / 32768.
+        })
+        .collect();
+    // First tap frame at 60 ms, first echo at 67 ms. By the time the
+    // recorder reads both queues the microphone is 20 ms further along.
+    let mut mic = vec![0.; 48_000 + 80 * 16];
+    for (x, v) in mic[67 * 16..].iter_mut().zip(&playback) {
+        *x = *v / 4.;
+    }
+    meeting.mic.send_at(1000, mic);
+    meeting.recording.poll().unwrap();
+    let sounds = playback.iter().filter(|&&x| x != 0.).count();
+    meeting.system.send_at(1060, playback);
+    meeting.wait_until_heard(sounds);
+    let pcm = RecordingPcm::open(&[meeting.session.path().join("microphone.caf")]).unwrap();
+    let raw = pcm.read(0, 48_000).unwrap();
+    let decoded = pcm.read_for_decoder(0, 48_000).unwrap();
+    assert!(decoded.reduced_playback);
+    assert!(
+        decoded.samples[1600..]
+            .iter()
+            .all(|s| s.unsigned_abs() <= 4)
+    );
+    meeting.recording.stop().unwrap();
+    assert_eq!(pcm.read(0, 48_000).unwrap(), raw);
 }
 
 #[test]

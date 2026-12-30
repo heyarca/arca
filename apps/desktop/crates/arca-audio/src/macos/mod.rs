@@ -13,6 +13,7 @@ use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::time::Duration;
 
 /// Five seconds. The reader asks the audio server about the route between packets, and a loaded server
 /// has taken four seconds to answer.
@@ -26,7 +27,8 @@ const LOST: u8 = 1;
 const CHANGED: u8 = 2;
 
 struct PacketQueue {
-    packets: Receiver<PcmPacket>,
+    packets: Receiver<(PcmPacket, Option<Duration>)>,
+    captured: Cell<Option<Duration>>,
     waiting: Arc<AtomicUsize>,
     taking: Arc<AtomicBool>,
     status: Arc<AtomicU8>,
@@ -35,7 +37,7 @@ struct PacketQueue {
 
 #[derive(Clone)]
 struct PacketWriter {
-    packets: SyncSender<PcmPacket>,
+    packets: SyncSender<(PcmPacket, Option<Duration>)>,
     /// Samples in the queue, of all channels.
     waiting: Arc<AtomicUsize>,
     /// The reader has a packet out of the queue that `waiting` may still count.
@@ -53,6 +55,7 @@ impl PacketQueue {
         (
             Self {
                 packets: rx,
+                captured: Cell::new(None),
                 waiting: waiting.clone(),
                 taking: taking.clone(),
                 status: status.clone(),
@@ -71,12 +74,13 @@ impl PacketQueue {
     fn take(&self) -> Option<SourceEvent> {
         self.taking.store(true, Ordering::SeqCst);
         let packet = self.packets.try_recv().ok();
-        if let Some(packet) = &packet {
+        if let Some((packet, captured)) = &packet {
+            self.captured.set(*captured);
             self.waiting
                 .fetch_sub(packet.samples.len(), Ordering::SeqCst);
         }
         self.taking.store(false, Ordering::SeqCst);
-        packet.map(SourceEvent::Pcm)
+        packet.map(|(packet, _)| SourceEvent::Pcm(packet))
     }
 
     fn read(&self) -> io::Result<Option<SourceEvent>> {
@@ -115,7 +119,12 @@ impl PacketWriter {
             .compare_exchange(LIVE, reason, Ordering::AcqRel, Ordering::Acquire);
     }
 
+    #[cfg(test)]
     fn write(&self, packet: PcmPacket) {
+        self.write_at(packet, None);
+    }
+
+    fn write_at(&self, packet: PcmPacket, captured: Option<Duration>) {
         if !self.accepting() {
             return;
         }
@@ -130,7 +139,7 @@ impl PacketWriter {
         if !taking && self.waiting.load(Ordering::SeqCst) > limit.max(samples) {
             self.waiting.fetch_sub(samples, Ordering::SeqCst);
             self.interrupt(LOST);
-        } else if let Err(TrySendError::Full(_)) = self.packets.try_send(packet) {
+        } else if let Err(TrySendError::Full(_)) = self.packets.try_send((packet, captured)) {
             self.waiting.fetch_sub(samples, Ordering::SeqCst);
             self.interrupt(LOST);
         }
@@ -140,6 +149,27 @@ impl PacketWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_time_follows_the_dequeued_packet() {
+        let gate = CaptureGate::default();
+        let (queue, writer) = PacketQueue::new(gate.clone());
+        gate.open();
+        for ms in [100, 120] {
+            writer.write_at(
+                PcmPacket {
+                    sample_rate: 16_000,
+                    channels: 1,
+                    samples: vec![0.0; 320],
+                },
+                Some(Duration::from_millis(ms)),
+            );
+        }
+        for ms in [100, 120] {
+            assert!(matches!(queue.read().unwrap(), Some(SourceEvent::Pcm(_))));
+            assert_eq!(queue.captured.get(), Some(Duration::from_millis(ms)));
+        }
+    }
 
     #[test]
     fn queue_keeps_only_the_prefix_before_overflow() {
@@ -212,7 +242,7 @@ mod tests {
         }
         // The reader stopped between taking the packet and counting it off.
         queue.taking.store(true, Ordering::SeqCst);
-        let taken = queue.packets.try_recv().unwrap();
+        let (taken, _) = queue.packets.try_recv().unwrap();
         writer.write(second());
         assert!(writer.accepting(), "five seconds wait, not six");
         queue
