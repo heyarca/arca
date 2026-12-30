@@ -157,7 +157,13 @@ fn a_missing_diarizer_never_turns_invented_names_into_people() {
     m.notes = Some(draft.notes);
     persist(&s, &mut m).unwrap();
     persist(&s, &mut m).unwrap();
-    assert!(directory(&s).unwrap().is_empty());
+    assert!(
+        s.brain()
+            .list_people()
+            .unwrap()
+            .iter()
+            .all(|person| person.id == s.chat.memory.owner)
+    );
     let saved = s.brain().list_promises(None).unwrap();
     assert_eq!(saved.len(), 1);
     assert_ne!(saved[0].promisor_id, s.chat.memory.owner);
@@ -486,7 +492,13 @@ fn an_anonymous_promise_stays_in_the_note_without_creating_a_person() {
     p.beneficiary = None;
     persist(&s, &mut m).unwrap();
     persist(&s, &mut m).unwrap();
-    assert!(directory(&s).unwrap().is_empty());
+    assert!(
+        s.brain()
+            .list_people()
+            .unwrap()
+            .iter()
+            .all(|person| person.id == s.chat.memory.owner)
+    );
     assert!(s.brain().list_promises(None).unwrap().is_empty());
     let item = &m.notes.unwrap().promises[0];
     assert!(item.receipt.is_none());
@@ -1582,4 +1594,331 @@ async fn a_recording_stuck_as_failed_opens_with_its_transcript_and_is_not_rewrit
     assert_eq!(phase(empty.id), "failed");
     assert_eq!(fs::read(&path).unwrap(), before);
     assert!(s.meeting_events.lock().unwrap().is_empty());
+}
+
+#[test]
+fn m3_namesake_in_the_room_keeps_both_sides_of_promises_off_the_owner() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    let settings = dir.path().join("meetings");
+    fs::create_dir_all(&settings).unwrap();
+    fs::write(
+        settings.join("preferences.json"),
+        r#"{"ownerName":"Jordan Lee"}"#,
+    )
+    .unwrap();
+    let owner = &s.chat.memory.owner;
+    let names = super::super::super::people_identity::owner_names(&s.chat);
+    assert_eq!(
+        &s.chat
+            .memory
+            .person(&names, "Jordan Lee", None, None)
+            .unwrap()
+            .id,
+        owner
+    );
+    m.participants = Some(
+        serde_json::from_value(json!([
+            {"name":"Jordan Lee","source":"calendar","email":"jordan@other.example"}
+        ]))
+        .unwrap(),
+    );
+    let promises = &mut m.notes.as_mut().unwrap().promises;
+    promises[0].who = "Jordan Lee".into();
+    let mut second = promises[0].clone();
+    second.who = "Alex".into();
+    second.beneficiary = Some("Jordan Lee".into());
+    second.what = "Check the draft".into();
+    promises.push(second);
+    persist(&s, &mut m).unwrap();
+    let attendee = m.participants.unwrap()[0].person_id.clone().unwrap();
+    assert_ne!(&attendee, owner);
+    assert_eq!(s.brain().list_promises(Some(&attendee)).unwrap().len(), 2);
+    assert!(s.brain().list_promises(Some(owner)).unwrap().is_empty());
+}
+
+#[test]
+fn m4_a_new_ambiguous_chat_mention_cannot_replay_the_joined_page() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let memory = &s.chat.memory;
+    let mut m = fixture(&s);
+    let source = recording_event(&s, &m).unwrap().id;
+    let short = memory.person(&[], "Mina", None, None).unwrap();
+    let full = memory
+        .person(
+            &[],
+            "Mina Park",
+            Some("first@example.test"),
+            Some(arca_brain::MeetingPerson {
+                saved: None,
+                row: "a",
+                event: &source,
+                at: m.created_at,
+            }),
+        )
+        .unwrap();
+    s.brain()
+        .merge_entities(&commit("join", "join"), &short.id, &full.id, &source)
+        .unwrap();
+    assert_eq!(memory.person(&[], "Mina", None, None).unwrap(), full);
+    m.participants = Some(
+        serde_json::from_value(json!([
+            {"name":"Mina","source":"calendar","email":"other@example.test"}
+        ]))
+        .unwrap(),
+    );
+    // A different meeting supplies evidence against the confirmed name.
+    m.id = Uuid::new_v4();
+    persist(&s, &mut m).unwrap();
+    let other = m.participants.unwrap()[0].person_id.clone().unwrap();
+    assert_ne!(other, full.id);
+    assert_eq!(s.brain().list_promises(None).unwrap()[0].promisor_id, other);
+    let new = memory.person(&[], "Mina", None, None).unwrap();
+    assert_ne!(new.id, other);
+    assert_ne!(new, full);
+    assert_eq!(memory.person(&[], "Mina", None, None).unwrap(), new);
+}
+
+#[test]
+fn same_name_attendees_require_one_known_canonical_page() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    m.participants = Some(
+        serde_json::from_value(json!([
+            {"name":"Jordan","source":"calendar","email":"one@example.test"},
+            {"name":"Jordan","source":"calendar","email":"two@example.test"}
+        ]))
+        .unwrap(),
+    );
+    link_participants(&s, &mut m).unwrap();
+    let source = recording_event(&s, &m).unwrap();
+    let rows = m.participants.as_mut().unwrap();
+    let first = rows[0].person_id.as_ref().unwrap();
+    let second = rows[1].person_id.as_ref().unwrap();
+    assert!(matches!(
+        attendee_id(&s, rows, "Jordan").unwrap(),
+        Attendee::Ambiguous
+    ));
+    s.brain()
+        .merge_entities(&commit("join", "join"), first, second, &source.id)
+        .unwrap();
+    assert!(matches!(
+        attendee_id(&s, rows, "Jordan").unwrap(),
+        Attendee::Known(id) if &id == second
+    ));
+    rows[0].person_id = None;
+    assert!(matches!(
+        attendee_id(&s, rows, "Jordan").unwrap(),
+        Attendee::Ambiguous
+    ));
+}
+
+#[test]
+fn roster_name_order_and_given_names_protect_both_promise_sides() {
+    for (owner, mention, present) in [
+        ("Dana Shin", "Shin Dana", true),
+        ("Dana Shin", "Dana", true),
+        ("박서연", "서연", true),
+        ("박 서연", "서연 박", true),
+        ("Dana Shin", "Shin Dana", false),
+        ("박 서연", "서연 박", false),
+    ] {
+        let dir = tempdir().unwrap();
+        let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+        let settings = dir.path().join("meetings");
+        fs::create_dir_all(&settings).unwrap();
+        fs::write(
+            settings.join("preferences.json"),
+            json!({"ownerName":owner}).to_string(),
+        )
+        .unwrap();
+        let mut m = fixture(&s);
+        m.participants = present.then(|| {
+            serde_json::from_value(json!([
+                {"name":owner,"source":"calendar","email":"guest@other.test"}
+            ]))
+            .unwrap()
+        });
+        let promises = &mut m.notes.as_mut().unwrap().promises;
+        promises[0].who = mention.into();
+        promises[0].beneficiary = Some("Alex".into());
+        let mut other = promises[0].clone();
+        other.who = "Alex".into();
+        other.beneficiary = Some(mention.into());
+        other.what = "Confirm delivery".into();
+        promises.push(other);
+        persist(&s, &mut m).unwrap();
+        let id = if present {
+            let guest = m.participants.as_ref().unwrap()[0]
+                .person_id
+                .as_ref()
+                .unwrap();
+            assert_ne!(guest, &s.chat.memory.owner);
+            guest
+        } else {
+            &s.chat.memory.owner
+        };
+        let rows = s.brain().list_promises(Some(id)).unwrap();
+        assert_eq!(rows.len(), 2, "{owner}/{mention}");
+        assert!(rows.iter().any(|p| p.promisor_id == *id));
+        assert!(rows.iter().any(|p| p.beneficiary_id == *id));
+    }
+}
+
+#[test]
+fn note_name_priority_table_checks_both_promise_sides() {
+    use Expected::*;
+    enum Expected {
+        Guest(usize),
+        Owner,
+        Ambiguous,
+        Directory,
+        New,
+    }
+    let other = "Robin Fox";
+    for (room, mention, owner, expected) in [
+        ("Dana Lee|Dana", "Dana Lee", other, Guest(0)),
+        ("Dana Lee|Dana", "Dana", other, Guest(1)),
+        ("김민수|민수", "김민수", other, Guest(0)),
+        ("김민수|민수", "민수", other, Guest(1)),
+        ("Dana Lee|Dana Kim", "Dana", other, Ambiguous),
+        ("Dana Lee|Lee Dana", "Dana Lee", "Dana Lee", Ambiguous),
+        ("Dana Lee", "Dana", other, Guest(0)),
+        ("Dana", "Dana Lee", other, Guest(0)),
+        ("민성", "김민성", other, Guest(0)),
+        ("Dana Lee", "Dana", "Dana Shin", Ambiguous),
+        ("김민성", "민성", "박민성", Ambiguous),
+        ("Dana=Dana Kim", "Dana Lee", other, New),
+        ("Dana=Dana Kim", "Dana Kim", other, Guest(0)),
+        ("Dana=Dana Kim", "Dana Kim CEO", other, Guest(0)),
+        ("민성=김민성", "박민성", other, New),
+        ("민성=김민성", "김민성", other, Guest(0)),
+        ("Dana=Dana Kim|Dana", "Dana Lee", other, Guest(1)),
+        ("Dana~Dana Kim", "Dana Lee", other, New),
+        ("Dana~expired:Dana Kim", "Dana Lee", other, Guest(0)),
+        ("Dana~Dana Kim", "Dana Kim CEO", other, Guest(0)),
+        ("Dana", "Dana Shin", "Dana Shin", Owner),
+        ("민성", "박민성", "박민성", Owner),
+        ("Dana Shin", "Dana Shin", "Dana Shin", Guest(0)),
+        ("Dana Shin", "Shin Dana", "Dana Shin", Guest(0)),
+        ("Dana Shin", "Dana", "Dana Shin", Guest(0)),
+        ("Taylor", "Shin Dana", "Dana Shin", Owner),
+        ("Dana Lee|Dana", "Dana Lee CEO", other, Guest(0)),
+        ("Dana Lee|Dana", "LEE dana", other, Guest(0)),
+        ("김민수", "민수 팀장님", other, Guest(0)),
+        ("José García", "José", other, Guest(0)),
+        ("Lee, Dana", "Dana", other, Guest(0)),
+        ("Shin Dana", "Dana", "Dana Shin", Guest(0)),
+        ("박 민성", "민성", "박민성", Guest(0)),
+        ("Dana", "Shin Dana CEO", "Dana Shin", Owner),
+        ("김민수", "민수", other, Guest(0)),
+        ("Dana Lee", "Dana", other, Directory),
+        ("Dana", "Dana Lee", other, Directory),
+    ] {
+        let dir = tempdir().unwrap();
+        let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+        let settings = dir.path().join("meetings");
+        fs::create_dir_all(&settings).unwrap();
+        fs::write(
+            settings.join("preferences.json"),
+            json!({"ownerName":owner}).to_string(),
+        )
+        .unwrap();
+        let mut m = fixture(&s);
+        let directory = matches!(expected, Directory)
+            .then(|| s.chat.memory.person(&[], mention, None, None).unwrap().id);
+        // A row may already have a saved display name (=) or name alias (~).
+        m.participants = Some(
+            room.split('|')
+                .enumerate()
+                .map(|(index, row)| {
+                    let name = row.split(['=', '~']).next().unwrap();
+                    let mut participant: Participant = serde_json::from_value(json!({
+                        "name":name,"source":"calendar","email":format!("guest{index}@other.test")
+                    }))
+                    .unwrap();
+                    if let Some((_, display)) = row.split_once('=') {
+                        participant.person_id =
+                            Some(s.chat.memory.person(&[], display, None, None).unwrap().id);
+                    }
+                    if let Some((_, alias)) = row.split_once('~') {
+                        let valid_to = alias.starts_with("expired:").then_some(1);
+                        let alias = alias.strip_prefix("expired:").unwrap_or(alias);
+                        let page = s.chat.memory.person(&[], name, None, None).unwrap();
+                        let source = recording_event(&s, &m).unwrap();
+                        s.brain()
+                            .add_alias(
+                                &commit("alias", alias),
+                                &page.id,
+                                arca_brain::NewAlias {
+                                    kind: arca_brain::AliasKind::Name,
+                                    namespace: "local".into(),
+                                    lookup_key: alias.into(),
+                                    verified: false,
+                                    valid_from: 0,
+                                    valid_to,
+                                },
+                                &source.id,
+                            )
+                            .unwrap();
+                        participant.person_id = Some(page.id);
+                    }
+                    participant
+                })
+                .collect(),
+        );
+        let promises = &mut m.notes.as_mut().unwrap().promises;
+        promises[0].who = mention.into();
+        promises[0].beneficiary = Some("Alex".into());
+        let mut second = promises[0].clone();
+        second.who = "Alex".into();
+        second.beneficiary = Some(mention.into());
+        second.what = "Confirm delivery".into();
+        promises.push(second);
+        persist(&s, &mut m).unwrap();
+        let id = match expected {
+            Guest(i) => {
+                let id = m.participants.as_ref().unwrap()[i]
+                    .person_id
+                    .clone()
+                    .unwrap();
+                assert_ne!(id, s.chat.memory.owner);
+                id
+            }
+            Owner => s.chat.memory.owner.clone(),
+            Ambiguous => participants_topic(s.brain(), m.id).unwrap(),
+            Directory => directory.unwrap(),
+            New => {
+                let page = s
+                    .brain()
+                    .list_people()
+                    .unwrap()
+                    .into_iter()
+                    .find(|p| p.display_name == mention)
+                    .unwrap_or_else(|| panic!("missing new page for {room} / {mention}"));
+                assert_ne!(page.id, s.chat.memory.owner);
+                assert!(
+                    m.participants
+                        .as_ref()
+                        .unwrap()
+                        .iter()
+                        .all(|p| p.person_id.as_ref() != Some(&page.id))
+                );
+                page.id
+            }
+        };
+        let rows = s.brain().list_promises(Some(&id)).unwrap();
+        assert_eq!(rows.len(), 2, "{room} / {mention} / {owner}");
+        assert!(
+            rows.iter()
+                .any(|p| p.promisor_id == id && p.action != "Confirm delivery")
+        );
+        assert!(
+            rows.iter()
+                .any(|p| p.beneficiary_id == id && p.action == "Confirm delivery")
+        );
+    }
 }
