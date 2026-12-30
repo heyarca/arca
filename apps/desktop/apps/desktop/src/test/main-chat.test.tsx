@@ -398,6 +398,28 @@ describe("main chat before dispatch", () => {
     await waitFor(() => expect(field().value).toBe(question), { timeout: 3500 });
   });
 
+  it("a lost acknowledgement and a pending snapshot cannot restore a message still being stored", async () => {
+    let pending = false;
+    let confirm!: (thread: ChatThread) => void;
+    const snapshot = chat(MAIN, "Arca", [say("hello", "Earlier reply")], { isMain: true });
+    const readChatThread = vi.fn<DesktopData["readChatThread"]>(async () => {
+      if (!pending) return structuredClone(snapshot);
+      if (snapshot.sendPending) return new Promise<ChatThread>(resolve => { confirm = resolve; });
+      snapshot.sendPending = true;
+      return structuredClone(snapshot);
+    });
+    const { id, reject } = await waiting({ readChatThread });
+    pending = true;
+    reject();
+    await waitFor(() => expect(confirm).toBeDefined());
+    expect(field().value).toBe("");
+    pending = false;
+    snapshot.sendPending = false;
+    snapshot.messages.push(say(id, question, { role: "user" }));
+    await act(async () => { confirm(snapshot); });
+    expect(field().value).toBe("");
+  });
+
   it("Stop restores only the last follow-up still waiting for the first acknowledgement", async () => {
     const sendFollowUp = vi.fn(async () => {});
     const { stopChatRun, sendChatMessage } = await waiting({ sendFollowUp });

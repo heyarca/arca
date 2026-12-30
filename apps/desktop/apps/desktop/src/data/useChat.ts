@@ -335,8 +335,17 @@ export function useChat(data: DesktopData, showing = true) {
     return (thread.activeRunId ? 1 : 0) + thread.messages.filter((m) => m.delivery === "queued").length;
   }, [data]);
   /** The server stored a message under this id, so an unclear send went through. */
-  const wasStored = useCallback((id: string, messageId: string) =>
-    data.readChatThread(id).then((thread) => thread.messages.some((m) => m.id === messageId), () => false), [data]);
+  const wasStored = useCallback(async (id: string, messageId: string) => {
+    try {
+      // A lost acknowledgement can race storage just like a window reload.
+      // Each pending snapshot already waited five seconds for the send.
+      for (;;) {
+        const thread = await data.readChatThread(id);
+        if (thread.messages.some(m => m.id === messageId)) return true;
+        if (!thread.sendPending || !mounted.current) return false;
+      }
+    } catch { return false; }
+  }, [data]);
 
   const send = useCallback(async (text: string, selection?: ChatSelection, onDelta?: (delta: string) => void,
     options?: {
