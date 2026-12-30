@@ -16,6 +16,8 @@ pub(super) struct Annotations {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     analysis: Option<Analysis>,
     names: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_rename_from: Option<String>,
     voices: BTreeMap<String, Speaker>,
     turns: BTreeMap<String, String>,
     // Suggestions use existing voices for display. They never enter `turns`.
@@ -30,7 +32,7 @@ pub(super) struct Annotations {
     corrections: BTreeMap<String, Correction>,
 }
 
-pub(super) const FILE_NAME: &str = "speakers.json";
+pub(in crate::desktop_chat) const FILE_NAME: &str = "speakers.json";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -68,7 +70,7 @@ enum Correction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-enum Fallback {
+pub(super) enum Fallback {
     Microphone,
     System,
     Mixed,
@@ -169,7 +171,7 @@ fn digest(value: &impl Serialize) -> String {
     )
 }
 
-fn source(channel: Option<&str>) -> Fallback {
+pub(super) fn source(channel: Option<&str>) -> Fallback {
     match channel {
         Some("mic" | "microphone") => Fallback::Microphone,
         Some("system" | "systemAudio") => Fallback::System,
@@ -403,12 +405,17 @@ fn resolved(m: &Meeting, keys: &[String], annotations: &Annotations) -> Vec<Spea
                         Fallback::System => "source:system",
                         _ => "source:mixed",
                     };
-                    let local_fallback = sync::locally_authored(m)
-                        && speaker_key.is_some_and(|key| key == digest(&(m.id, fallback_id)));
+                    let source_key = speaker_key.filter(|key| key.starts_with("source:"));
+                    let local_fallback =
+                        speaker_key.is_some_and(|key| key == digest(&(m.id, fallback_id)));
                     let name = label.or(speaker_key).filter(|name| !name.trim().is_empty());
-                    let id = match speaker_key.or(name) {
-                        Some(key) if !local_fallback => format!("stored:{}", digest(&key)),
-                        _ => fallback_id.to_owned(),
+                    let id = if let Some(key) = source_key {
+                        key.to_owned()
+                    } else {
+                        match speaker_key.or(name) {
+                            Some(key) if !local_fallback => format!("stored:{}", digest(&key)),
+                            _ => fallback_id.to_owned(),
+                        }
                     };
                     Speaker {
                         id,
@@ -421,7 +428,7 @@ fn resolved(m: &Meeting, keys: &[String], annotations: &Annotations) -> Vec<Spea
                     }
                 });
             if let Some(name) = annotations.names.get(&speaker.id) {
-                speaker.name = Some(name.clone());
+                speaker.name = (!name.is_empty()).then(|| name.clone());
                 speaker.edited = true;
             } else if let Some(name) = annotations.turn_names.get(key) {
                 speaker.name = Some(name.clone());
@@ -555,6 +562,39 @@ fn view(s: &Meetings, m: &Meeting, annotations: &Annotations, pending: bool) -> 
         editable: editable(m),
         resplit,
     }
+}
+
+pub(super) fn ownership_turns(s: &Meetings, m: &Meeting) -> Result<Vec<(String, Option<String>)>> {
+    let annotations = load(s, m.id)?;
+    let keys = keys(m);
+    let inherited = inherited(m);
+    Ok(keys
+        .iter()
+        .zip(resolved(m, &keys, &annotations))
+        .map(|(key, speaker)| {
+            let named = speaker.edited
+                || annotations.turn_names.contains_key(key)
+                || inherited
+                    .get(key)
+                    .is_some_and(|turn| turn["speakerName"].is_string());
+            let name = if speaker.id.starts_with("source:") {
+                None
+            } else {
+                annotations
+                    .names
+                    .get(&speaker.id)
+                    .cloned()
+                    .or(speaker.name.filter(|_| named))
+            };
+            (speaker.id, name)
+        })
+        .collect())
+}
+
+pub(super) fn name_voice(s: &Meetings, id: Uuid, voice: &str, name: &str) -> Result<()> {
+    let mut annotations = load(s, id)?;
+    annotations.names.insert(voice.to_owned(), name.to_owned());
+    save(s, id, &annotations)
 }
 
 pub(super) fn detail(s: &Meetings, m: &Meeting) -> Result<View> {
@@ -711,7 +751,22 @@ fn speaker_name(input: &str) -> Result<&str> {
 pub(super) struct Rename {
     revision: String,
     speaker_id: String,
+    #[serde(default)]
     name: String,
+    #[serde(default)]
+    mine: bool,
+}
+
+fn save_voice_effects(s: &Meetings, mut m: Meeting) -> Result<()> {
+    if m.notes.is_some() && sync::locally_authored(&m) && !m.is_swift_import() {
+        notes::persist(s, &mut m)?;
+        return s.save(&m);
+    }
+    if m.relay.is_some() && !sync::locally_authored(&m) {
+        sync::filing::file(s, &mut m)?;
+        return s.save(&m);
+    }
+    s.refresh_index(&m)
 }
 
 pub(super) async fn rename(
@@ -723,10 +778,33 @@ pub(super) async fn rename(
         .worker
         .try_lock()
         .map_err(|_| Failure("speaker edit busy"))?;
-    let m = s.get(id)?;
+    let mut m = s.get(id)?;
     let mut annotations = load(&s, id)?;
     let before = view(&s, &m, &annotations, separating(&s, id));
-    if !before.editable || before.revision != request.revision {
+    if !before.editable {
+        return Err(Failure("speaker transcript changed"));
+    }
+    if annotations.pending_rename_from.is_some() {
+        let replay = annotations.pending_rename_from.as_deref() == Some(request.revision.as_str())
+            && annotations
+                .names
+                .get(&request.speaker_id)
+                .is_some_and(|name| {
+                    name == if request.mine {
+                        "Me"
+                    } else {
+                        request.name.trim()
+                    }
+                });
+        save_voice_effects(&s, m)?;
+        m = s.get(id)?;
+        annotations.pending_rename_from = None;
+        save(&s, id, &annotations)?;
+        if replay {
+            return Ok(Json(before));
+        }
+    }
+    if before.revision != request.revision {
         return Err(Failure("speaker transcript changed"));
     }
     if !before
@@ -736,17 +814,30 @@ pub(super) async fn rename(
     {
         return Err(Failure("speaker is not part of this transcript"));
     }
-    let name = speaker_name(&request.name)?;
-    if name.is_empty() {
-        annotations.names.remove(&request.speaker_id);
+    let name = if request.mine {
+        if request.speaker_id.starts_with("source:") {
+            return Err(Failure("choose a separated voice"));
+        }
+        // Me is the ledger owner's reserved voice label, independent of profile spelling.
+        "Me"
     } else {
-        annotations
-            .names
-            .insert(request.speaker_id, name.to_owned());
+        speaker_name(&request.name)?
+    };
+    if !name.is_empty()
+        && notes::anonymous_name(&s, m.participants.as_deref().unwrap_or_default(), name)?
+    {
+        return Err(Failure("enter a person's name"));
     }
+    annotations.pending_rename_from = Some(request.revision);
+    annotations
+        .names
+        .insert(request.speaker_id, name.to_owned());
     save(&s, id, &annotations)?;
-    s.refresh_index(&m)?;
-    Ok(Json(view(&s, &m, &annotations, separating(&s, id))))
+    let updated = view(&s, &m, &annotations, separating(&s, id));
+    save_voice_effects(&s, m)?;
+    annotations.pending_rename_from = None;
+    save(&s, id, &annotations)?;
+    Ok(Json(updated))
 }
 
 const TEMP_PREFIX: &str = "speaker-work-";
@@ -855,7 +946,7 @@ pub(super) async fn resplit(
             });
             annotations.analysis = Some(Analysis::Complete);
             save(&s, id, &annotations)?;
-            s.refresh_index(&m)?;
+            save_voice_effects(&s, m)?;
             Ok(Json(Outcome::Split { count }))
         }
     }
@@ -1371,7 +1462,12 @@ fn assign(
         let named: Vec<_> = old
             .values()
             .copied()
-            .filter(|speaker| annotations.names.contains_key(&speaker.id))
+            .filter(|speaker| {
+                annotations
+                    .names
+                    .get(&speaker.id)
+                    .is_some_and(|name| !name.is_empty())
+            })
             .collect();
         if named.len() > 1
             || named
@@ -1497,6 +1593,7 @@ mod tests {
             revision,
             speaker_id: speaker_id.into(),
             name: name.into(),
+            mine: false,
         })
     }
 
@@ -1731,6 +1828,7 @@ mod tests {
                 revision: local.revision,
                 speaker_id: local.turns[1].id.clone(),
                 name: "Rae".into(),
+                mine: false,
             }),
         )
         .await
@@ -1883,6 +1981,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn clearing_a_name_hides_the_inherited_archive_name_after_reload() {
+        let folder = tempdir().unwrap();
+        let (s, mut m, _) = pending_transcript(folder.path());
+        m.phase = Phase::Complete;
+        let archived = serde_json::from_value(json!([{"key":"voice-1","name":"Robin"}])).unwrap();
+        save(&s, m.id, &archive_annotations(&m, archived).unwrap()).unwrap();
+        s.save(&m).unwrap();
+        let before = detail(&s, &m).unwrap();
+        assert_eq!(before.turns[0].name.as_deref(), Some("Robin"));
+        let _ = rename(
+            State(s.clone()),
+            Path(m.id),
+            request(before.revision, &before.turns[0].id, ""),
+        )
+        .await
+        .unwrap();
+        let saved = s.get(m.id).unwrap();
+        assert_eq!(detail(&s, &saved).unwrap().turns[0].name, None);
+        assert_ne!(project(&s, &saved)[0]["speakerName"], "Robin");
+    }
+
+    #[tokio::test]
     async fn speaker_numbers_stay_put_while_a_summary_or_answer_uses_them() {
         let folder = tempdir().unwrap();
         let (s, mut m, calls) = pending_transcript(folder.path());
@@ -2023,7 +2143,12 @@ echo '[{"voice":"a","startMs":0,"endMs":1000},{"voice":"b","startMs":1000,"endMs
         let after = s.get(m.id).unwrap();
         let p = &after.notes.unwrap().promises[0];
         assert_eq!(p.who, "화자 2");
-        assert!(p.receipt.is_none());
+        let receipt = p.receipt.as_ref().unwrap();
+        let reviews = s
+            .brain()
+            .list_open_reviews(Some(super::super::ownership::KIND))
+            .unwrap();
+        assert!(reviews.iter().any(|review| &review.target_id == receipt));
     }
 
     fn pending_transcript(root: &FsPath) -> (MeetingsApp, Meeting, PathBuf) {
@@ -2555,6 +2680,7 @@ echo '{"transcription":[{"offsets":{"from":0,"to":1000},"text":"One"},{"offsets"
             segment(2000, 3000, Some("system"), "Second"),
             segment(4000, 5000, Some("mic"), "Third"),
         ];
+        notes::persist(&s, &mut m).unwrap();
         s.save(&m).unwrap();
         let original = fs::read(s.folder(m.id).join("meeting.json")).unwrap();
         let initial = detail(&s, &m).unwrap();

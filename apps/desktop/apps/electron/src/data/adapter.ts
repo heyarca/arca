@@ -15,6 +15,7 @@ import type { ArcaBridge } from "../bridge";
 import { localMeetings, localCapture, meetingContext } from "./meetings";
 import { DaemonClient, createSseParser } from "./daemon";
 import { electronBrowserData } from "./electronBrowser";
+import { electronCloudMemory } from "./electronCloudMemory";
 import { electronGmailMemory } from "./electronGmailMemory";
 import { electronConnections } from "./electronConnections";
 import { electronAgentSkillLinks, electronBriefings, electronCalendarEvents, electronDesktopData, electronRecordingData } from "./electronData";
@@ -231,7 +232,7 @@ export async function createElectronRuntime(
       // Reviewed calendar events are private-chat routes with the calendar
       // helper beside the daemon; never advertised on a configured-only daemon.
       ...(local ? { calendarEvents: electronCalendarEvents(local) } : {}),
-      ...(local ? { gmailMemory: electronGmailMemory(local) } : {}),
+      ...(local ? { gmailMemory: electronGmailMemory(local), cloudMemory: electronCloudMemory(local, resolved.saveRecordingTranscript) } : {}),
       ...(local ? { connections: electronConnections(local) } : {}),
 
     },

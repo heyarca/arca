@@ -1,7 +1,8 @@
 export type MeetingPhase = "queued" | "downloading" | "transcribing" | "transcriptReady" | "writing" | "saving" | "complete" | "failed";
 export interface MeetingRow { people?: string[]; projects?: string[]; id: string; createdAt: number; phase: MeetingPhase; title: string | null; tldr: string | null; durationMs?: number; provider: string | null; model: string | null }
-export interface Commitment { receipt?: string | null; who: string; what: string; due: string | null; segment: number; beneficiary: string | null }
+export interface Commitment { receipt?: string | null; who: string; what: string; due: string | null; segment: number; beneficiary: string | null; unclearWhose?: boolean; ownerConfirmed?: boolean }
 export interface LocalMeeting extends Pick<MeetingRow, "id" | "createdAt" | "phase" | "provider" | "model"> {
+  deviceOnly?: boolean;
   participants?: { name: string; email: string | null; source: "calendar" | "transcript" | "legacy"; personId: string | null; confirmed?: boolean }[];
   segments: { startMs: number; endMs: number; text: string; channel: string | null; speaker?: string; speakerNumber?: number; speakerUncertain?: boolean }[];
   notes: { writerModel?: string; title: string; tldr: string; topics: { title: string; body: string }[]; decisions: string[]; promises: Commitment[] } | null;
@@ -33,7 +34,15 @@ export type NoteProposal = {
   changes: { section: "summary" | "decision" | "topic"; index: number; before: string; after: string }[];
 };
 export type PersonRef = { name: string; email?: string | null };
-export type LocalDetail = { notesVersion?: string; meeting: LocalMeeting; localOnly?: boolean; downloaded: number; total: number; diagram?: DiagramSpec | null; diagramStale?: boolean; diagramNeedsDraw?: boolean; drawing?: boolean; snapshots?: MeetingSnapshot[]; speakers?: MeetingSpeakers | null; actionRevision?: string; noteModel?: MeetingModel | null; canResummarize?: boolean; canCorrectNotes?: boolean; noteCorrectionUndoable?: boolean; promiseStates?: Record<string, PromiseStateHead> };
+export type LocalDetail = { notesVersion?: string; ownership?: OwnershipReceipt[]; meeting: LocalMeeting; localOnly?: boolean; downloaded: number; total: number; diagram?: DiagramSpec | null; diagramStale?: boolean; diagramNeedsDraw?: boolean; drawing?: boolean; snapshots?: MeetingSnapshot[]; speakers?: MeetingSpeakers | null; actionRevision?: string; noteModel?: MeetingModel | null; canResummarize?: boolean; canCorrectNotes?: boolean; noteCorrectionUndoable?: boolean; promiseStates?: Record<string, PromiseStateHead> };
+export type OwnershipReceipt = { id: string; promiseId: string; action: string; reason: string;
+  /** The line it was heard in, when the recording kept it. */
+  segment?: number; quote?: string; receiptIds?: string[]; actions?: string[]; voice?: boolean; suggestedName?: string | null; meFirst?: boolean };
+export type OwnershipAnswer = { receiptIds: string[] } & (
+  | { answer: "mine" | "notTodo" }
+  | { answer: "person"; personId: string }
+  | { answer: "named"; personName: string }
+);
 
 export type MeetingConversation = { turns: { id: string; question: string; answer: string }[] };
 export interface MeetingChat {
@@ -117,6 +126,7 @@ export interface LiveEvent {
   needsAccess?: boolean;
 }
 export interface LocalMeetings {
+  deviceOnly?(id: string, on: boolean): Promise<{ deviceOnly: boolean }>;
   deviceTransfer?: MeetingDeviceTransfer;
   autoYes?: import("./autoYes").AutoYesApi;
   model?(): Promise<MeetingModel | null>;
@@ -126,6 +136,7 @@ export interface LocalMeetings {
   list(): Promise<LocalIndex>;
   library?(query?: string): Promise<MeetingRow[]>;
   detail(id: string): Promise<LocalDetail>;
+  answerOwnership?(id: string, input: OwnershipAnswer): Promise<boolean>;
   /** Null if no local recording is playable. Independent of transcript and note status. */
   getAudio?(id: string, signal?: AbortSignal): Promise<LocalMeetingAudio | null>;
   /** Side-effect-free note and transcript read for the row context menu. */
@@ -160,7 +171,7 @@ export interface LocalMeetings {
   removeParticipant?(id: string, input: { revision: string; from: PersonRef }): Promise<void>;
   /** Correct or clear one receipted promise's due date in the Brain ledger. */
   editPromiseDue?(id: string, input: { receipt: string; due: string | null; expectedSeq: number; editId: string }): Promise<PromiseStateHead>;
-  renameSpeaker?(id: string, revision: string, speakerId: string, name: string): Promise<MeetingSpeakers>;
+  renameSpeaker?(id: string, revision: string, speakerId: string, name: string, mine?: true): Promise<MeetingSpeakers>;
   /** Names one transcript line, or puts it back with null. Other lines keep their speaker. */
   correctSpeakerLine?(id: string, revision: string, segment: number, speakerId: string, name: string | null): Promise<void>;
   resplitSpeakers?(id: string, revision: string): Promise<SpeakerSplit>;

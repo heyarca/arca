@@ -41,6 +41,6 @@ let package = Package(
         .testTarget(name: "ArcaVoiceKitTests",
                     dependencies: ["ArcaVoiceKit", "ArcaVoiceCore", "Vitals", "Calling", "Intelligence",
                                    "Capture", "Transcribe", "Store", "Diarize"],
-                    resources: [.copy("Fixtures/NotesShare")]),
+                    resources: [.copy("Fixtures/NotesShare"), .copy("Fixtures/memory-page.json")]),
     ]
 )

@@ -512,7 +512,7 @@ async fn a_chunk_without_prior_context_cannot_erase_existing_items() {
 }
 
 #[test]
-fn an_anonymous_promise_stays_in_the_note_without_creating_a_person() {
+fn an_anonymous_promise_is_reviewed_without_creating_a_person() {
     let dir = tempdir().unwrap();
     let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
     let mut m = fixture(&s);
@@ -528,9 +528,17 @@ fn an_anonymous_promise_stays_in_the_note_without_creating_a_person() {
             .iter()
             .all(|person| person.id == s.chat.memory.owner)
     );
-    assert!(s.brain().list_promises(None).unwrap().is_empty());
+    let rows = s.brain().list_promises(None).unwrap();
+    assert_eq!(rows.len(), 1);
     let item = &m.notes.unwrap().promises[0];
-    assert!(item.receipt.is_none());
+    assert_eq!(item.receipt.as_deref(), Some(rows[0].id.as_str()));
+    assert_eq!(
+        s.brain()
+            .list_open_reviews(Some(ownership::KIND))
+            .unwrap()
+            .len(),
+        1
+    );
     assert_eq!(item.segment, 0);
     assert_eq!(item.what, "Send report");
 }
@@ -634,7 +642,7 @@ fn named_requests_can_resolve_one_spoken_given_name_but_never_guess_a_surname() 
             })
             .into();
         assert_eq!(
-            identity::supported(&m, &[Some(2), Some(1), Some(3)], 2, owner, &[]),
+            identity::supported(&m, &[Some(2), Some(1), Some(3)], 2, owner, &[], false),
             expected,
             "{intro} / {request} / {answer} / {owner}"
         );
@@ -663,9 +671,17 @@ fn a_role_can_bind_a_unique_voice_but_not_a_shared_microphone() {
             &[Some(1), Some(2), Some(1)],
             2,
             "장현우",
-            &[]
+            &[],
+            false,
         ));
-        assert!(!identity::supported(&m, &[Some(1); 3], 2, "장현우", &[]));
+        assert!(!identity::supported(
+            &m,
+            &[Some(1); 3],
+            2,
+            "장현우",
+            &[],
+            false
+        ));
     }
 }
 
@@ -787,7 +803,7 @@ fn a_delayed_reply_or_another_person_with_the_same_given_name_is_not_a_handoff()
             })
             .collect();
         assert_eq!(
-            identity::supported(&m, &[Some(3), Some(1), Some(2)], 2, "이나영", &[]),
+            identity::supported(&m, &[Some(3), Some(1), Some(2)], 2, "이나영", &[], false),
             expected,
             "{intro} {at}"
         );
@@ -1239,7 +1255,7 @@ fn a_request_by_name_cannot_overrule_how_a_voice_introduced_itself() {
             })
             .collect();
         assert_eq!(
-            identity::supported(&m, &voices.map(Some), 2, owner, &people),
+            identity::supported(&m, &voices.map(Some), 2, owner, &people, false),
             expected,
             "{intro} / {request} / {reply} / {owner}"
         );
@@ -1947,9 +1963,17 @@ fn roster_name_order_and_given_names_protect_both_promise_sides() {
             &s.chat.memory.owner
         };
         let rows = s.brain().list_promises(Some(id)).unwrap();
-        assert_eq!(rows.len(), 2, "{owner}/{mention}");
-        assert!(rows.iter().any(|p| p.promisor_id == *id));
+        assert_eq!(rows.len(), if present { 2 } else { 1 }, "{owner}/{mention}");
+        assert_eq!(rows.iter().any(|p| p.promisor_id == *id), present);
         assert!(rows.iter().any(|p| p.beneficiary_id == *id));
+        let reviews = s.brain().list_open_reviews(Some(ownership::KIND)).unwrap();
+        assert_eq!(reviews.len(), usize::from(!present));
+        if let Some(review) = reviews.first() {
+            assert_eq!(
+                m.notes.as_ref().unwrap().promises[0].receipt.as_ref(),
+                Some(&review.target_id)
+            );
+        }
     }
 }
 
@@ -2106,6 +2130,136 @@ fn note_name_priority_table_checks_both_promise_sides() {
                 .any(|p| p.beneficiary_id == id && p.action == "Confirm delivery")
         );
     }
+}
+
+#[test]
+fn only_standalone_roles_without_an_exact_person_need_an_owner_question() {
+    for (who, is_role, known) in [
+        ("개발 담당", true, false),
+        ("마케팅 담당", true, false),
+        ("마케팅담당", true, false),
+        ("백엔드 개발자", true, false),
+        ("PM", true, false),
+        ("디자인 팀장", true, false),
+        ("디자인팀장", true, false),
+        ("매니저", true, false),
+        ("이사", true, false),
+        ("product manager", true, false),
+        ("a designer", true, false),
+        ("the designer", true, false),
+        ("팀장님", true, false),
+        ("인사 담당", true, false),
+        ("재무 담당자", true, false),
+        ("운영팀장", true, false),
+        ("본부장", true, false),
+        ("원장", true, false),
+        ("조교", true, false),
+        ("마케터", true, false),
+        ("엔지니어", true, false),
+        ("PD", true, false),
+        ("CEO", true, false),
+        ("CTO", true, false),
+        ("director", true, false),
+        ("founder", true, false),
+        ("프로젝트 매니저", true, false),
+        ("marketing manager", true, false),
+        ("software engineer", true, false),
+        ("account manager", true, false),
+        ("누리상사 대표", false, false),
+        ("developer", true, false),
+        ("the client", true, false),
+        ("박지훈", false, false),
+        ("박지훈 팀장", false, false),
+        ("이사랑", false, false),
+        ("장대표", true, false),
+        ("장대표", true, true),
+        ("Dana Client", false, false),
+        ("Dana Lead", false, false),
+        ("Mark", false, false),
+        ("Will", false, false),
+    ] {
+        let dir = tempdir().unwrap();
+        let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+        let mut m = fixture(&s);
+        let mut draft = parse_note_text(
+            &json!({"title":"Review","tldr":"Plan","topics":[],"decisions":[],
+                    "promises":[{"who":who,"what":"Send report","segment":0}]})
+            .to_string(),
+            0..1,
+        )
+        .unwrap();
+        let saved = known.then(|| s.chat.memory.person(&[], who, None, None).unwrap().id);
+        let people = saved_role_names(&s).unwrap();
+        m.segments[0].text = if who.chars().any(|c| ('가'..='힣').contains(&c)) {
+            format!("저는 {who}입니다. 제가 보낼게요.")
+        } else {
+            format!("I am {who}. I will send it.")
+        };
+        let asks = is_role && !known;
+        assert_eq!(identity::standalone_role(who), is_role, "{who}");
+        attribute(&mut draft, &m, &[Some(1)], &people);
+        assert_eq!(
+            anonymous_with(&draft.notes.promises[0].who, |key| people
+                .iter()
+                .any(|name| name == key)),
+            asks,
+            "{who}"
+        );
+        assert_eq!(
+            draft.notes.promises[0].proposed_owner.as_deref(),
+            Some(who),
+            "{who}"
+        );
+        m.notes = Some(draft.notes);
+        persist(&s, &mut m).unwrap();
+        let rows = s.brain().list_promises(None).unwrap();
+        assert_eq!(rows.len(), 1, "{who}");
+        let person = s.brain().get_entity(&rows[0].promisor_id).unwrap();
+        let open = s.brain().list_open_reviews(Some(ownership::KIND)).unwrap();
+        assert_eq!(open.len(), usize::from(asks), "{who}");
+        if asks {
+            assert_eq!(person.display_name, "Unassigned", "{who}");
+            assert!(
+                s.brain()
+                    .list_people()
+                    .unwrap()
+                    .iter()
+                    .all(|row| row.display_name != who),
+                "{who}"
+            );
+        } else if let Some(id) = saved {
+            assert_eq!(person.id, id, "{who}");
+        } else {
+            assert_eq!(person.display_name, who, "{who}");
+        }
+    }
+
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let mut m = fixture(&s);
+    m.participants = Some(
+        serde_json::from_value(json!([
+            {"name":"장대표","source":"calendar","email":"guest@example.test"}
+        ]))
+        .unwrap(),
+    );
+    m.segments[0].text = "저는 장대표입니다. 제가 보고서를 보낼게요.".into();
+    let mut draft = parse_note_text(
+        r#"{"title":"Review","tldr":"Plan","topics":[],"decisions":[],"promises":[{"who":"장대표","what":"Send report","segment":0}]}"#,
+        0..1,
+    ).unwrap();
+    attribute(&mut draft, &m, &[Some(1)], &[]);
+    m.notes = Some(draft.notes);
+    persist(&s, &mut m).unwrap();
+    let person = &m.participants.as_ref().unwrap()[0].person_id;
+    let rows = s.brain().list_promises(None).unwrap();
+    assert_eq!(Some(&rows[0].promisor_id), person.as_ref());
+    assert!(
+        s.brain()
+            .list_open_reviews(Some(ownership::KIND))
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]

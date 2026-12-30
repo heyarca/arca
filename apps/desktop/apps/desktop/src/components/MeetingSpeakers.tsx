@@ -85,16 +85,17 @@ export function useSpeakerControls(api: LocalMeetings, id: string, view: Meeting
       </p>}
     </> : null,
     dialog: editing && api.renameSpeaker ? <SpeakerDialog editor={editing} onClose={() => setEditing(null)}
-      save={async (name) => {
+      save={async (name, mine) => {
         const { speaker, revision, line } = editing;
-        if (line === undefined) await api.renameSpeaker!(id, revision, speaker.id, name);
-        else await api.correctSpeakerLine!(id, revision, line, speaker.id, name || null);
+        if (line !== undefined) await api.correctSpeakerLine!(id, revision, line, speaker.id, name || null);
+        else if (mine) await api.renameSpeaker!(id, revision, speaker.id, "", true);
+        else await api.renameSpeaker!(id, revision, speaker.id, name);
         refresh();
       }} /> : null,
   };
 }
 
-function SpeakerDialog({ editor, onClose, save }: { editor: Editor; onClose: () => void; save: (name: string) => Promise<void> }) {
+function SpeakerDialog({ editor, onClose, save }: { editor: Editor; onClose: () => void; save: (name: string, mine?: true) => Promise<void> }) {
   const { t } = useLanguage();
   const modal = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -102,11 +103,11 @@ function SpeakerDialog({ editor, onClose, save }: { editor: Editor; onClose: () 
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => { modal.current?.showModal(); input.current?.select(); }, []);
-  async function submit(value: string) {
+  async function submit(value: string, mine?: true) {
     setBusy(true);
     setFailed(false);
     try {
-      await save(value);
+      await save(value, mine);
       modal.current?.close();
     } catch {
       setFailed(true);
@@ -123,6 +124,8 @@ function SpeakerDialog({ editor, onClose, save }: { editor: Editor; onClose: () 
           onChange={(event) => setName(event.currentTarget.value)} disabled={busy} />
       </label>
       {editor.line !== undefined && <p>{t("meetingSpeakerLineOnly")}</p>}
+      {editor.line === undefined && !editor.speaker.id.startsWith("source:") && <button type="button" className="button" disabled={busy}
+        onClick={() => void submit("", true)}>{t("meetingSpeakerMine")}</button>}
       {failed && <p role="alert">{t("meetingSpeakerSaveFailed")}</p>}
       <div className="dialog-actions">
         {(editor.line === undefined ? editor.speaker.edited : editor.speaker.correctedFrom) && <button type="button" className="button" disabled={busy} onClick={() => void submit("")}>{t("meetingSpeakerReset")}</button>}

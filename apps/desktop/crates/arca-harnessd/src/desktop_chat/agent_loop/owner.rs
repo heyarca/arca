@@ -55,6 +55,21 @@ pub(in crate::desktop_chat) fn is_owner(assignee: &str, owner: &str) -> bool {
         .any(|name| matches(&name, &owner))
 }
 
+/// Joint assignments are eligible for review, but cannot prove a solo memo.
+pub(in crate::desktop_chat) fn only_owner(assignee: &str, owners: &[String]) -> bool {
+    let mut names = normalize(assignee);
+    if names.is_empty() || owners.iter().any(|owner| normalize(owner) == names) {
+        return true;
+    }
+    for separator in SEPARATORS {
+        names = names.replace(separator, ",");
+    }
+    names.split(',').all(|name| {
+        !name.trim().is_empty()
+            && (is_owner(name, "") || owners.iter().any(|owner| is_owner(name, owner)))
+    })
+}
+
 /// Lower case, single spaces, and composed Hangul: a decomposed 민성 is the same name.
 pub(in crate::desktop_chat) fn normalize(text: &str) -> String {
     compose(text)
@@ -170,7 +185,17 @@ fn given(full: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_owner as mine;
+    use super::{is_owner as mine, only_owner};
+
+    #[test]
+    fn blank_assignee_is_allowed_but_blank_list_entries_are_not() {
+        let owners = ["Dana Lee".to_owned()];
+        assert!(only_owner(" ", &owners));
+        assert!(only_owner("Dana Lee", &owners));
+        assert!(!only_owner("Dana Lee /", &owners));
+        assert!(!only_owner(",Me", &owners));
+        assert!(!only_owner("/", &owners));
+    }
 
     #[test]
     fn the_owners_name_in_every_usual_form_is_theirs() {

@@ -7,6 +7,7 @@ use serde_json::Value;
 /// The whole answer when an event has nothing worth saying.
 pub(in crate::desktop_chat) const QUIET: &str = "[[quiet]]";
 const TASK: &str = "```arca-task";
+const PROMISE: &str = "```arca-promise";
 const CHOICE: &str = "```arca-choice";
 const CONNECT: &str = "```arca-connect";
 pub(super) const MAX_TASKS: usize = 3;
@@ -156,19 +157,101 @@ pub(in crate::desktop_chat) fn task_blocks(reply: &str) -> Vec<TaskBlock> {
         .collect()
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Answer {
+    pub id: String,
+    action: String,
+    until: Option<String>,
+}
+
+impl Answer {
+    pub fn action(
+        &self,
+        now: i64,
+        zone: &jiff::tz::TimeZone,
+    ) -> Option<super::super::todos::StateAction> {
+        use super::super::{
+            briefing::schedule,
+            todos::{MAX_SNOOZE_MS, StateAction},
+        };
+        match (self.action.as_str(), self.until.as_deref()) {
+            ("done", None) => Some(StateAction::Done),
+            ("drop", None) => Some(StateAction::Discard),
+            ("snooze", Some(date)) if date.len() == 10 => {
+                let day = date.parse::<jiff::civil::Date>().ok()?;
+                let at = schedule::at_local(day, jiff::civil::Time::MIN, zone)
+                    .ok()?
+                    .timestamp()
+                    .as_millisecond();
+                (at > now && at <= now.saturating_add(MAX_SNOOZE_MS))
+                    .then_some(StateAction::Snooze(at))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Only top-level trailing directives. A Markdown quote or a nested example is data. Work handed off
+/// in the same reply may stand on either side.
+pub(super) fn answers(reply: &str, input: &str) -> Vec<Answer> {
+    let mut rest = String::with_capacity(reply.len());
+    let mut at = 0;
+    for (start, end, _) in spans(reply, TASK) {
+        rest.push_str(&reply[at..start]);
+        at = end;
+    }
+    rest.push_str(&reply[at..]);
+    let reply = rest.as_str();
+    let mut end = reply.len();
+    let mut answers = vec![];
+    for (start, close, body) in spans(reply, PROMISE).into_iter().rev() {
+        if !reply[close..end].trim().is_empty()
+            || !reply[start..].starts_with(PROMISE)
+            || reply[..start]
+                .lines()
+                .filter(|line| {
+                    line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~")
+                })
+                .count()
+                % 2
+                != 0
+        {
+            break;
+        }
+        end = start;
+        if let Some(body) = body
+            && let Ok(answer) = serde_json::from_str::<Answer>(body)
+            && !answer.id.trim().is_empty()
+            // The input includes transcript excerpts and the person's own pasted examples.
+            && !input.contains(reply[start..close].trim())
+        {
+            answers.push(answer);
+        }
+    }
+    answers.reverse();
+    answers
+}
+
 /// A reply as every client shows it: no `arca-task` block, not even one still arriving, and no
 /// quiet marker. A fence cut in the middle of its first line (`` ```arca-t ``) is held back too.
 pub(in crate::desktop_chat) fn visible(reply: &str) -> String {
     let mut out = String::with_capacity(reply.len());
     let mut at = 0;
-    for (start, end, _) in spans(reply, TASK) {
+    let mut hidden = spans(reply, TASK);
+    hidden.extend(spans(reply, PROMISE));
+    hidden.sort_by_key(|span| span.0);
+    for (start, end, _) in hidden {
+        if start < at {
+            continue;
+        }
         out.push_str(&reply[at..start]);
         at = end;
     }
     out.push_str(&reply[at..]);
     let line = out.rfind('\n').map_or(0, |i| i + 1);
     let last = out[line..].trim_end();
-    if last.len() >= "```arca-t".len() && TASK.starts_with(last) {
+    if last.len() >= "```arca-t".len() && (TASK.starts_with(last) || PROMISE.starts_with(last)) {
         out.truncate(line);
     }
     if out.contains(QUIET) {
@@ -381,5 +464,25 @@ mod tests {
             "a block still arriving waits"
         );
         assert_eq!(choices_as_text("No block here.\n"), "No block here.\n");
+    }
+}
+
+#[cfg(test)]
+mod snooze_tests {
+    use super::Answer;
+
+    #[test]
+    fn chat_snoozes_use_the_same_limit_as_the_todo_endpoint() {
+        let now = jiff::Timestamp::UNIX_EPOCH.as_millisecond();
+        let action = |date: &str| {
+            Answer {
+                id: "promise".into(),
+                action: "snooze".into(),
+                until: Some(date.into()),
+            }
+            .action(now, &jiff::tz::TimeZone::UTC)
+        };
+        assert!(action("1971-01-02").is_some());
+        assert!(action("1971-01-03").is_none());
     }
 }

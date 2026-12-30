@@ -6,6 +6,8 @@ publish = false
 
 [features]
 relay-e2e = ["arca-relay-link/loopback-test"]
+# One test against the server code in apps/web. Needs Node, its packages and Postgres.
+memory-e2e = []
 
 [dependencies]
 rusqlite = { version = "=0.43.0", features = ["bundled"] }

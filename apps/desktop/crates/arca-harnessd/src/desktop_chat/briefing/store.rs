@@ -330,12 +330,20 @@ impl Store {
         promise_id: &str,
         due_revision: &str,
     ) -> StoreResult<bool> {
+        Ok(self.told_at(promise_id, due_revision)?.is_some())
+    }
+
+    pub(in crate::desktop_chat) fn told_at(
+        &self,
+        promise_id: &str,
+        revision: &str,
+    ) -> StoreResult<Option<i64>> {
         self.conn
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM briefing_dedup WHERE promise_id = ?1 AND due_revision = ?2)",
-                [promise_id, due_revision],
+                "SELECT recorded_at FROM briefing_dedup WHERE promise_id = ?1 AND due_revision = ?2",
+                [promise_id, revision],
                 |r| r.get(0),
-            )
+            ).optional()
             .map_err(|_| StoreError("cannot read briefing dedup"))
     }
 }

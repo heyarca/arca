@@ -8,6 +8,7 @@ import os
 struct RootView: View {
     @State private var services = AppServices.shared
     @AppStorage("onboarded") private var onboarded = false
+    @State private var memory = PhoneMemory.shared
     @State private var phoneRelay = PhoneRelay.shared
     @State private var iPhoneChatDraft: String?
     @AppStorage(AccountStore.currentAccountIdKey) private var relayAccount = "default"
@@ -88,7 +89,14 @@ struct RootView: View {
         .task(id: relayAccount) {
             if !SidebarFixtureMode.isActive { await phoneRelay.refresh() }
         }
-        .onChange(of: relayAccount) { _, _ in macLink.reset(); macLink.start() }
+        .onChange(of: relayAccount) { _, _ in memory.reset(); macLink.reset(); macLink.start() }
+        .onChange(of: memory.destination, initial: true) { _, route in
+            guard route != nil else { return }
+            memory.destination = nil
+            showSettings = false
+            showWorld = false
+            selectedTab = .actions
+        }
         .onChange(of: selectedTab) { _, tab in PhoneLastSpot.update { $0.tab = tab.rawValue } }
         // A tapped notification opens that Mac thread in Chat.
         .onChange(of: phoneRelay.destination) { _, route in
@@ -112,6 +120,18 @@ struct RootView: View {
         }
         .task {
             #if DEBUG
+            #if targetEnvironment(simulator)
+            if SidebarFixtureMode.isActive, let scenario = UserDefaults.standard.string(forKey: "arcaMemoryFixture") {
+                if scenario == "tap" || scenario == "foreign" {
+                    memory.notification(account: scenario == "tap" ? "fictional" : "unrelated", tapped: true)
+                } else {
+                    await memory.refresh()
+                    if scenario == "on" || scenario == "off" { showSettings = true }
+                    else { selectedTab = .actions }
+                }
+                return
+            }
+            #endif
             if ProcessInfo.processInfo.arguments.contains("-arcaOpenSettings") {
                 try? await Task.sleep(for: .seconds(1))
                 showSettings = true
@@ -142,11 +162,14 @@ struct RootView: View {
             guard !SidebarFixtureMode.isActive else { return }
             guard scenePhase == .active else { if scenePhase == .background { macLink.stop() }; return }
             if onboarded { macLink.start() }
+            Task { await memory.refresh() }
             NoteCenter.shared.scheduleSync()
             await NowCardSync.refresh()
         }
         .onReceive(NotificationCenter.default.publisher(for: .arcaCloudLinked)) { _ in
             if !SidebarFixtureMode.isActive {
+                // It clears itself if this is another account. Answers still waiting to be sent stay.
+                Task { await memory.refresh(force: true) }
                 Task { await phoneRelay.refresh(); await macLink.refresh(); await NowCardSync.refresh(reset: true) }
             }
         }

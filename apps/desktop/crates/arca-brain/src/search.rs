@@ -188,6 +188,16 @@ impl BrainStore {
         commit: &crate::model::Commit,
         input: NewSearchDoc,
     ) -> Result<WriteOutcome<SearchDoc>, BrainError> {
+        self.with_tx(|tx, context| self.add_search_doc_tx(tx, context, commit, input))
+    }
+
+    pub(crate) fn add_search_doc_tx(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        context: &mut crate::store::TxContext,
+        commit: &crate::model::Commit,
+        input: NewSearchDoc,
+    ) -> Result<WriteOutcome<SearchDoc>, BrainError> {
         if input.span_key.trim().is_empty() {
             return Err(BrainError::Invalid(
                 "span_key must not be empty".to_string(),
@@ -198,55 +208,53 @@ impl BrainStore {
                 "normalized_text must not be empty".to_string(),
             ));
         }
-        self.with_tx(|tx, context| {
-            if fetch_event_tx(tx, &input.event_id)?.is_none() {
-                return Err(BrainError::NotFound(format!("event {}", input.event_id)));
-            }
-            let existing: Option<SearchDoc> = tx
-                .query_row(
-                    "SELECT id, event_id, span_key, normalized_text FROM search_docs \
-                     WHERE event_id = ?1 AND span_key = ?2",
-                    params![input.event_id, input.span_key],
-                    |row| {
-                        Ok(SearchDoc {
-                            id: row.get(0)?,
-                            event_id: row.get(1)?,
-                            span_key: row.get(2)?,
-                            normalized_text: row.get(3)?,
-                        })
-                    },
-                )
-                .optional()
-                .map_err(BrainError::from)?;
-            if let Some(doc) = existing {
-                return Ok(WriteOutcome::existing(doc));
-            }
-            let receipt = self.record_commit_tx(tx, context, commit)?;
-            if receipt.replayed {
-                return Err(BrainError::Internal(format!(
-                    "commit {} replayed but its search document is missing",
-                    commit.command_id
-                )));
-            }
-            tx.execute(
-                "INSERT INTO search_docs (event_id, span_key, normalized_text) \
-                 VALUES (?1, ?2, ?3)",
-                params![input.event_id, input.span_key, input.normalized_text],
+        if fetch_event_tx(tx, &input.event_id)?.is_none() {
+            return Err(BrainError::NotFound(format!("event {}", input.event_id)));
+        }
+        let existing: Option<SearchDoc> = tx
+            .query_row(
+                "SELECT id, event_id, span_key, normalized_text FROM search_docs \
+                 WHERE event_id = ?1 AND span_key = ?2",
+                params![input.event_id, input.span_key],
+                |row| {
+                    Ok(SearchDoc {
+                        id: row.get(0)?,
+                        event_id: row.get(1)?,
+                        span_key: row.get(2)?,
+                        normalized_text: row.get(3)?,
+                    })
+                },
             )
+            .optional()
             .map_err(BrainError::from)?;
-            let doc_id = tx.last_insert_rowid();
-            tx.execute(
-                "INSERT INTO search_fts (rowid, normalized_text) VALUES (?1, ?2)",
-                params![doc_id, input.normalized_text],
-            )
-            .map_err(BrainError::from)?;
-            Ok(WriteOutcome::fresh(SearchDoc {
-                id: doc_id,
-                event_id: input.event_id,
-                span_key: input.span_key,
-                normalized_text: input.normalized_text,
-            }))
-        })
+        if let Some(doc) = existing {
+            return Ok(WriteOutcome::existing(doc));
+        }
+        let receipt = self.record_commit_tx(tx, context, commit)?;
+        if receipt.replayed {
+            return Err(BrainError::Internal(format!(
+                "commit {} replayed but its search document is missing",
+                commit.command_id
+            )));
+        }
+        tx.execute(
+            "INSERT INTO search_docs (event_id, span_key, normalized_text) \
+             VALUES (?1, ?2, ?3)",
+            params![input.event_id, input.span_key, input.normalized_text],
+        )
+        .map_err(BrainError::from)?;
+        let doc_id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO search_fts (rowid, normalized_text) VALUES (?1, ?2)",
+            params![doc_id, input.normalized_text],
+        )
+        .map_err(BrainError::from)?;
+        Ok(WriteOutcome::fresh(SearchDoc {
+            id: doc_id,
+            event_id: input.event_id,
+            span_key: input.span_key,
+            normalized_text: input.normalized_text,
+        }))
     }
 
     /// Read one indexed span by its source, excluding revoked documents.

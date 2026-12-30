@@ -11,13 +11,14 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::SystemTime;
 
 #[derive(Debug, Default)]
-pub(super) struct Recording {
+pub(in crate::desktop_chat) struct Recording {
     pub id: String,
     pub created_at: i64,
     pub duration_ms: i64,
     pub phase: String,
     /// It came out of the older app's archive.
     pub imported: bool,
+    pub device_only: bool,
     /// The phone made it and sent it here.
     pub from_phone: bool,
     /// The phone may still be writing its notes.
@@ -28,12 +29,20 @@ pub(super) struct Recording {
     pub tldr: String,
     pub decisions: Vec<String>,
     pub actions: Vec<Action>,
+    pub participants: Vec<Participant>,
     /// What was said, in order, each with its start in milliseconds.
     pub said: Vec<(i64, String)>,
 }
 
+#[derive(Debug)]
+pub(in crate::desktop_chat) struct Participant {
+    pub name: String,
+    pub email: String,
+    pub person_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Default)]
-pub(super) struct Action {
+pub(in crate::desktop_chat) struct Action {
     pub who: String,
     pub what: String,
     pub due: Option<String>,
@@ -102,6 +111,7 @@ impl Recording {
             duration_ms: v["durationMs"].as_i64().unwrap_or(0),
             phase: text(&v["phase"]),
             imported: !v["origin"].is_null(),
+            device_only: v["deviceOnly"].as_bool().unwrap_or(false),
             // A recording of this Mac has a `relay` too, once the phone has edited it.
             from_phone: !relay.is_null() && relay["local_author"] != true,
             waiting: !relay["announce_by"].is_null(),
@@ -113,6 +123,19 @@ impl Recording {
             tldr: text(&notes["tldr"]),
             decisions: list(&notes["decisions"]).iter().map(text).collect(),
             actions,
+            participants: list(&v["participants"])
+                .iter()
+                // A calendar invitation by itself is not proof that someone attended.
+                .filter(|p| p["source"] != "calendar" || p["confirmed"] == true)
+                .filter_map(|p| {
+                    let email = text(&p["email"]);
+                    (!email.is_empty()).then(|| Participant {
+                        name: text(&p["name"]),
+                        email,
+                        person_id: p["personId"].as_str().map(str::to_owned),
+                    })
+                })
+                .collect(),
             said: list(&v["segments"])
                 .iter()
                 .map(|s| (s["startMs"].as_i64().unwrap_or(0), text(&s["text"])))
@@ -172,7 +195,7 @@ pub(super) fn one(state: &Path, id: &str) -> Option<Arc<Recording>> {
 }
 
 /// Every readable recording, newest first.
-pub(super) fn all(state: &Path) -> Vec<Arc<Recording>> {
+pub(in crate::desktop_chat) fn all(state: &Path) -> Vec<Arc<Recording>> {
     let folder = folder(state);
     let mut rows: Vec<_> = std::fs::read_dir(&folder)
         .into_iter()
@@ -189,6 +212,36 @@ pub(super) fn all(state: &Path) -> Vec<Arc<Recording>> {
         .retain(|path, _| !path.starts_with(&folder) || kept.contains(path));
     rows.sort_by_key(|r| std::cmp::Reverse(r.created_at));
     rows
+}
+
+/// Recordings that are there and were not read into `rows`: damaged, or out of reach for a moment.
+pub(in crate::desktop_chat) fn unread(
+    state: &Path,
+    rows: &[Arc<Recording>],
+) -> std::io::Result<BTreeSet<String>> {
+    let dir = match std::fs::read_dir(folder(state)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
+        dir => dir?,
+    };
+    let read: BTreeSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+    let mut out = BTreeSet::new();
+    for entry in dir {
+        let entry = entry?;
+        let Some(id) = entry
+            .file_name()
+            .to_str()
+            .and_then(|n| n.parse::<uuid::Uuid>().ok())
+        else {
+            continue;
+        };
+        let id = id.to_string();
+        if !read.contains(id.as_str())
+            && !matches!(entry.path().join("meeting.json").try_exists(), Ok(false))
+        {
+            out.insert(id);
+        }
+    }
+    Ok(out)
 }
 
 pub(super) fn clip(text: &str, max: usize) -> String {

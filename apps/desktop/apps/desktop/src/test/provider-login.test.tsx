@@ -140,7 +140,8 @@ describe("first run: sign in inside Arca", () => {
     fireEvent.click(await screen.findByRole("button", { name: en.firstRunConnectChatGPT }));
     set({ phase, reason: phase === "failed" ? "exited" : undefined, detail: phase === "failed" ? "exit 1" : undefined });
     await screen.findByText(en[line].replace("{name}", "ChatGPT"), undefined, { timeout: 3000 });
-    expect(onConnect).toHaveBeenLastCalledWith(null);
+    // It is called in an effect, after the text is there.
+    await waitFor(() => expect(onConnect).toHaveBeenLastCalledWith(null));
     if (phase === "failed") expect(screen.getByText("exit 1")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: en[button] }));
     await waitFor(() => expect(api.start).toHaveBeenCalledTimes(2));

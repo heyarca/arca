@@ -56,7 +56,7 @@ export async function meetingPdfHtml(meeting: LocalMeeting, diagram: DiagramSpec
     parts.push(`<h2>${escape(labels.summary)}</h2>${markdown(notes.tldr)}`);
     if (notes.promises.length) {
       parts.push(`<h2>${escape(labels.promises)}</h2><ul>${notes.promises.map((p) =>
-        `<li class="promise"><strong>${escape(p.who)}</strong> · ${escape(p.what)} <small>${escape(p.due ?? labels.noDue)}</small></li>`).join("")}</ul>`);
+        `<li class="promise">${p.who ? `<strong>${escape(p.who)}</strong> · ` : ""}${escape(p.what)} <small>${escape(p.due ?? labels.noDue)}</small></li>`).join("")}</ul>`);
     }
     if (notes.decisions.length) parts.push(`<h2>${escape(labels.decisions)}</h2><ul>${notes.decisions.map((d) => `<li>${escape(d)}</li>`).join("")}</ul>`);
     for (const topic of notes.topics) parts.push(`<h2>${escape(topic.title)}</h2>${markdown(topic.body)}`);

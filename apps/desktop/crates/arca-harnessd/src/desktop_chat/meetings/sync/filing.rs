@@ -2,6 +2,7 @@
 //! The phone's list decides: each item is filed once, follows the phone's later edits, and
 //! leaves the open promises when the phone removes it or gives it to someone else. The phone
 //! does not say what is done, so an old recording files only what is still ahead.
+use super::super::ownership;
 use super::*;
 use crate::desktop_chat::people_identity::{
     assignment_matches, exact_assignment, full_assignment, given_assignment,
@@ -18,6 +19,10 @@ pub(in super::super) struct FiledItem {
     pub(in super::super) receipt: String,
     /// Whose it was then. The owner's own name can change; only the phone gives it away.
     assignee: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in super::super) voice_promisor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in super::super) voice_name: Option<String>,
 }
 
 fn ledger(_: arca_brain::BrainError) -> Failure {
@@ -96,8 +101,7 @@ fn unnamed(name: &str) -> bool {
     numbered || name.contains(':') || generic.contains(&name.as_str())
 }
 
-/// The phone's rule for whose to-do an item becomes (`MeetingOwner` in ArcaVoiceKit): named
-/// after the owner, "me", or nobody in particular.
+/// Eligibility for filing is broader than evidence that this is the owner's.
 fn is_mine(assignee: Option<&str>, owners: &[String]) -> bool {
     const SELF: [&str; 5] = ["me", "owner", "나", "저", "본인"];
     let whole = normalized(assignee.unwrap_or_default());
@@ -120,9 +124,26 @@ fn commit(m: &Meeting, item: Uuid, change: &str) -> arca_brain::Commit {
     notes::commit(&format!("{}/phone/{item}/{change}", m.id), change)
 }
 
+pub(in super::super) fn unassigned_voice_segment<'a>(
+    m: &'a Meeting,
+    receipt: &str,
+) -> Option<(usize, Option<&'a str>)> {
+    let replica = m.relay.as_ref()?;
+    let (id, filed) = replica
+        .filed
+        .as_ref()?
+        .iter()
+        .find(|(_, item)| item.receipt == receipt)?;
+    let items = actions_wire::decode(&replica.wire[actions_wire::KEY])?;
+    let item = items
+        .iter()
+        .find(|item| actions_wire::id(item) == Some(*id))?;
+    Some((actions_wire::cited(m, item)?, filed.assignee.as_deref()))
+}
+
 /// Brings the ledger in line with the phone's list. Every write is keyed by the item, so an
 /// upload that is sent again after a crash files nothing twice.
-pub(super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
+pub(in super::super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
     let Some(replica) = m.relay.as_ref().filter(|_| !locally_authored(m)) else {
         return Ok(());
     };
@@ -154,7 +175,18 @@ pub(super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
     let open =
         |p: &arca_brain::Promise| matches!(p.status, PromiseStatus::Open | PromiseStatus::Snoozed);
     let recent = is_recent(m);
+    let evidence = ownership::phone_evidence(&replica.wire, &items, &owners);
+    let turns = speakers::ownership_turns(s, m)?;
+    let voices = ownership::Voices {
+        meeting: m.id,
+        segments: &m.segments,
+        turns: &turns,
+    };
+    let ordinals = speakers::ordinals(s, m);
     let mut filed = Filed::new();
+    let people = notes::saved_role_names(s)?;
+    let known_name = |key: &str| notes::exact_role_name(&roster, &people, key);
+    let anonymous = |name: &str| notes::anonymous_with(name, known_name);
     for item in &items {
         let text = item["text"].as_str().unwrap_or_default().trim();
         let assignee = item["assigneeName"].as_str();
@@ -170,24 +202,86 @@ pub(super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
                     .unwrap_or_else(|| is_mine(assignee, &owners))
             }
         };
+        let segment = actions_wire::cited(m, item);
+        let voice = segment
+            .and_then(|index| turns.get(index))
+            .and_then(|(id, name)| Some((id.as_str(), name.as_deref()?)));
+        let ordinal = segment.and_then(|index| ordinals.get(index).copied().flatten());
+        let voice = voice.filter(|(_, name)| name.is_empty() || !anonymous(name));
+        let needs_review = assignee.is_some_and(anonymous);
+        let named_unassigned =
+            assignee.is_none() && voice.is_some_and(|(_, name)| !name.is_empty());
         let Some(id) = actions_wire::id(item).filter(|id| {
             let mine = match before.get(id) {
                 Some(filed) => {
-                    (matches!(attendee, notes::Attendee::Absent)
+                    ((matches!(attendee, notes::Attendee::Absent) || filed.voice_name.is_some())
                         && filed.assignee.as_deref() == assignee)
                         || mine_now
                 }
-                None => (recent || is_ahead(m, item)) && mine_now,
+                None => {
+                    (recent || is_ahead(m, item)) && (mine_now || needs_review || named_unassigned)
+                }
             };
             !text.is_empty() && mine
         }) else {
             continue;
         };
         let current = before.get(&id).and_then(|item| known.get(&item.receipt));
-        let promise = match current.filter(|p| p.status != PromiseStatus::Discarded) {
-            Some(promise) => promise.clone(),
-            None => add(s, m, id, item, text)?,
+        let decision =
+            if assignee.is_none_or(anonymous) || voice.is_some_and(|(_, name)| !name.is_empty()) {
+                ownership::Decision::Ask("the phone item names nobody")
+            } else {
+                evidence.clone()
+            };
+        // A resolved ownership question records an explicit "Not a to-do".
+        // Keep that answer on ordinary resync; a ledger discard has no such answer.
+        let keep_discarded = match current {
+            Some(p) if p.status == PromiseStatus::Discarded => s
+                .brain()
+                .ownership_resolved_at(&p.id, p.seq)
+                .map_err(ledger)?,
+            _ => false,
         };
+        let mut promise =
+            match current.filter(|p| p.status != PromiseStatus::Discarded || keep_discarded) {
+                Some(promise) => promise.clone(),
+                None => add(s, m, id, item, text, &decision)?,
+            };
+        let mut voice_promisor = before.get(&id).and_then(|item| item.voice_promisor.clone());
+        let mut voice_name = before.get(&id).and_then(|item| item.voice_name.clone());
+        // A later transcript can reveal a second voice. A resolved review is
+        // an explicit answer and always wins over that automatic decision.
+        if open(&promise)
+            && promise.promisor_id == s.chat.memory.owner
+            && voice_promisor.is_none()
+            && let ownership::Decision::Ask(reason) = decision
+            && ownership::ask(s.brain(), &promise.id, reason)?
+        {
+            let unassigned = ownership::unassigned(s.brain())?;
+            promise = s
+                .brain()
+                .change_promisor(
+                    &commit(m, id, &format!("uncertain/{}", promise.id)),
+                    &promise.id,
+                    &unassigned,
+                )
+                .map_err(ledger)?
+                .value;
+        }
+        if voice.is_some() || needs_review {
+            ownership::reconcile_voice(
+                s,
+                (
+                    &voices,
+                    m.participants.as_deref().unwrap_or_default(),
+                    &owners,
+                ),
+                &promise,
+                (&mut voice_promisor, &mut voice_name),
+                voice,
+                (assignee, ordinal),
+            )?;
+        }
         if promise.action != text && open(&promise) {
             // The wording itself says whether this is done. A commit of its own each time, so that
             // going back to an earlier wording is a change too, and the Wiki reads it.
@@ -199,6 +293,8 @@ pub(super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
         let item = FiledItem {
             receipt: promise.id,
             assignee: assignee.map(str::to_owned),
+            voice_promisor,
+            voice_name,
         };
         filed.insert(id, item);
     }
@@ -212,6 +308,12 @@ pub(super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
                 )
                 .map_err(ledger)?;
         }
+        s.brain()
+            .resolve_review(
+                &commit(m, *id, &format!("removed/{receipt}")),
+                &format!("review/promise_owner/{receipt}"),
+            )
+            .map_err(ledger)?;
     }
     if let Some(replica) = &mut m.relay {
         replica.filed = Some(filed);
@@ -224,6 +326,15 @@ pub(super) fn file(s: &Meetings, m: &mut Meeting) -> Result<()> {
 pub(in super::super) fn library(s: &MeetingsApp, all: bool) {
     let app = s.clone();
     tokio::spawn(async move {
+        if all {
+            let _guard = app.worker.lock().await;
+            if let Err(e) = ownership::backfill(&app) {
+                eprintln!(
+                    "Arca meetings: could not classify promise ownership ({})",
+                    e.0
+                );
+            }
+        }
         for id in app.ids().unwrap_or_default() {
             let _guard = app.worker.lock().await;
             let Ok(mut m) = app.get(id) else { continue };
@@ -269,6 +380,7 @@ fn add(
     id: Uuid,
     item: &Value,
     text: &str,
+    decision: &ownership::Decision,
 ) -> Result<arca_brain::Promise> {
     let brain = s.brain();
     let meeting = m.id.to_string();
@@ -302,11 +414,15 @@ fn add(
     let due = due(m, item);
     let beneficiary = notes::participants_topic(brain, m.id)?;
     // An item the phone took away and gave back starts over as a new promise.
+    let promisor = match decision {
+        ownership::Decision::Mine => s.chat.memory.owner.clone(),
+        ownership::Decision::Ask(_) => ownership::unassigned(brain)?,
+    };
     let mut round = 0;
     loop {
         let input = NewPromise {
             commitment_key: format!("{meeting}/phone/{id}/{round}"),
-            promisor_id: s.chat.memory.owner.clone(),
+            promisor_id: promisor.clone(),
             beneficiary_id: beneficiary.clone(),
             action: text.to_owned(),
             source_event_id: event.id.clone(),
@@ -320,6 +436,11 @@ fn add(
         if promise.status == PromiseStatus::Discarded {
             round += 1;
             continue;
+        }
+        if let ownership::Decision::Ask(reason) = decision
+            && promise.promisor_id == promisor
+        {
+            ownership::ask(brain, &promise.id, reason)?;
         }
         // A crash can lose the receipt of a promise that was filed. The phone may have moved
         // the deadline since, and this Mac could not tell which promise it meant.

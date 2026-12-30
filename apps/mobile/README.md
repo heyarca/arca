@@ -69,3 +69,9 @@ For a release intended to support GitHub sync, the release operator must:
    Run the archive check before export/upload for TestFlight workflows that
    upload directly. This check verifies packaging only. It does not verify
    GitHub App installation, device authorization, or two-device sync.
+
+## Cloud memory on iPhone
+
+Enable the copy on the Mac. Actions shows up to five due promises and the full list opens from See all. An answer waits five seconds for Undo, then retries in order on refresh. The protected cache and pending answers belong to one linked account and one copy. Arca account → Cloud memory shows the status, Markdown export, reads and the two server deletion options. Neither removes memory from the Mac.
+
+The simulator-only `MemoryUITests` in the ArcaSidebarUITests scheme use `-arcaUITestFixture -arcaMemoryFixture` with synthetic responses. Set `TEST_RUNNER_ARCA_SHOTS` to a writable screenshot directory. The Kit and the web route tests share `Packages/ArcaVoiceKit/Tests/ArcaVoiceKitTests/Fixtures/memory-page.json`.

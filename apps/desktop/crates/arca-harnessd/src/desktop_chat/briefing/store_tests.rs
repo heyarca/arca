@@ -135,6 +135,7 @@ fn a_message_and_its_events_settle_together_or_not_at_all() {
     assert!(store.add_event("b", EventKind::Task, "2", 12).unwrap());
     let told = Told {
         deadlines: vec![("p".into(), "at:1".into())],
+        signals: vec![("q".into(), "fade:2".into())],
         content: vec!["print".into()],
     };
     let both = ["a".to_owned(), "b".to_owned()];
@@ -144,11 +145,13 @@ fn a_message_and_its_events_settle_together_or_not_at_all() {
     assert!(store.arca_messages("main").unwrap().is_empty());
     assert_eq!(store.waiting_events(20).unwrap().len(), 1);
     assert!(!store.dedup_seen("p", "at:1").unwrap());
+    assert!(!store.dedup_seen("q", "fade:2").unwrap());
 
     assert!(store.say(&message("m1", 14), &both[..1], &told).unwrap());
     assert!(!store.say(&message("m1", 15), &both[..1], &told).unwrap());
     assert_eq!(store.arca_messages("main").unwrap().len(), 1);
     assert!(store.dedup_seen("p", "at:1").unwrap());
+    assert_eq!(store.told_at("q", "fade:2").unwrap(), Some(14));
     assert!(
         !store.dedup_seen("p", "at:2").unwrap(),
         "a new date is news"

@@ -31,6 +31,8 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
     list: () => client.json("GET", base),
     library: (query) => client.json("GET", base + "/library" + (query ? "?" + new URLSearchParams({ q: query }) : "")),
     detail: (id) => client.json("GET", base + "/" + encodeURIComponent(id)),
+    deviceOnly: (id, on) => client.json("POST", `${base}/${encodeURIComponent(id)}/device-only`, { on }),
+    answerOwnership: (id, input) => client.json("POST", `${base}/${encodeURIComponent(id)}/ownership`, input),
     ...(baseUrl ? { getAudio: async (id: string, signal?: AbortSignal): Promise<LocalMeetingAudio | null> => {
       const path = `${base}/${encodeURIComponent(id)}/audio`;
       const audio = await client.json<Omit<LocalMeetingAudio, "url"> | null>("GET", path, undefined, signal);
@@ -67,7 +69,7 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
     editParticipant: (id, input) => client.json("POST", base + "/" + encodeURIComponent(id) + "/participants/edit", input),
     removeParticipant: (id, input) => client.json("POST", base + "/" + encodeURIComponent(id) + "/participants/remove", input),
     editPromiseDue: (id, input) => client.json("POST", base + "/" + encodeURIComponent(id) + "/promises/due", input),
-    renameSpeaker: (id, revision, speakerId, name) => client.json("POST", base + "/" + encodeURIComponent(id) + "/speakers/rename", { revision, speakerId, name }),
+    renameSpeaker: (id, revision, speakerId, name, mine) => client.json("POST", base + "/" + encodeURIComponent(id) + "/speakers/rename", { revision, speakerId, name, mine }),
     correctSpeakerLine: async (id, revision, segment, speakerId, name) => {
       await client.json("POST", base + "/" + encodeURIComponent(id) + "/speakers/turn", { revision, segment, speakerId, choice: name === null ? null : { name } });
     },

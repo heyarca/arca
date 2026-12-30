@@ -47,6 +47,7 @@ final class GoogleSignIn: NSObject, ASWebAuthenticationPresentationContextProvid
             if let name = account.name { AccountDefaults.set(name, for: "cloudAccountName") }
             Analytics.signedIn(email: account.email)
             BrainClient.track("account_linked")
+            NotificationCenter.default.post(name: .arcaCloudLinked, object: nil)
         }
         return account
     }

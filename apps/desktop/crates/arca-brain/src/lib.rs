@@ -71,6 +71,7 @@ mod person_reviews;
 mod person_views;
 
 mod promises;
+mod reviews;
 mod schema;
 mod search;
 mod signals;
@@ -93,7 +94,8 @@ pub use model::{
     TEMPERATURE_MIN_SAMPLES, TEMPERATURE_WINDOW_DAYS, WriteOutcome, rrf_fuse,
 };
 pub use notes::{NOTE_MAX_BYTES, Note, note_search_text, note_title};
+pub use reviews::ReviewCandidate;
 pub use store::{BrainStore, ChangeSubscription};
 
-pub use entities::{MeetingPerson, person_name_key};
+pub use entities::{MeetingPerson, PersonLookup, person_name_key};
 pub use person_reviews::{compatible_person_names, given_name, same_person_name};

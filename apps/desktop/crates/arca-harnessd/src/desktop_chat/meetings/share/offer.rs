@@ -810,6 +810,9 @@ mod tests {
                     due_segment: None,
                     segment: 0,
                     receipt: None,
+                    proposed_owner: None,
+                    voice_promisor: None,
+                    voice_name: None,
                 },
                 Promise {
                     who: "Alex".into(),
@@ -819,6 +822,9 @@ mod tests {
                     due_segment: None,
                     segment: 0,
                     receipt: None,
+                    proposed_owner: None,
+                    voice_promisor: None,
+                    voice_name: None,
                 },
             ],
         };
@@ -833,6 +839,22 @@ mod tests {
             summary(&notes, true).unwrap().0,
             "Release this week.\n\n## 약속\n- Mina · Send report · 2026-12-04\n- Alex · Book room\n\n## 결정\n- We decided to ship."
         );
+    }
+
+    #[tokio::test]
+    async fn outgoing_notes_do_not_name_the_guessed_owner_of_an_open_question() {
+        let dir = tempdir().unwrap();
+        let s = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
+        let mut m = complete(&s);
+        let item = &mut m.notes.as_mut().unwrap().promises[0];
+        item.who = "Speaker 1".into();
+        item.proposed_owner = Some("Dana Lee".into());
+        crate::desktop_chat::meetings::notes::persist(&s, &mut m).unwrap();
+        let notes = promises::effective_notes(&s, &m).unwrap().unwrap();
+        assert!(notes.promises[0].who.is_empty());
+        let outgoing = summary(&notes, false).unwrap().0;
+        assert!(outgoing.contains(&notes.promises[0].what));
+        assert!(!outgoing.contains("Dana Lee") && !outgoing.contains("Speaker 1"));
     }
 
     fn topic(title: &str, body: &str) -> Topic {
@@ -862,6 +884,9 @@ mod tests {
                 due_segment: None,
                 segment: 0,
                 receipt: None,
+                proposed_owner: None,
+                voice_promisor: None,
+                voice_name: None,
             }],
         };
         assert_eq!(

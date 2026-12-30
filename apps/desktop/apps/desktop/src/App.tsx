@@ -438,9 +438,9 @@ function Workspace(props: WorkspaceProps & { relay: ReturnType<typeof useRelay> 
         <ChatCanvas data={data} chat={chat} onOpenMain={() => props.onAskAgent()} draft={props.draft} onDraftUsed={props.onDraftUsed} onAskAbout={props.onAskAbout} onAgentSkills={props.onAgentSkills}
           onCalendarDraft={data.calendarEvents ? () => setCalendarRequest({ draft: emptyDraft() }) : undefined}
           welcomeExtra={<PhoneOffer signIn={signIn} />} owner={props.owner} onOpenNote={props.onOpenNote} />
-        <QuestPanel key={signIn.ownerGeneration} data={data} onOpenPromise={props.onOpenPromise} onOpenChat={props.onOpenChat} />
+        <QuestPanel key={signIn.ownerGeneration} data={data} onOpenPromise={props.onOpenPromise} onOpenChat={props.onOpenChat} onOpenRecording={props.onOpenRecording} />
       </div>
-        : <Library key={props.notetaker.entry} data={data} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord}
+        : <Library key={props.notetaker.entry} data={data} account={signIn.state.status === "linked" ? signIn.state.identity.userId : undefined} relay={relay} openProfile={props.openProfile} onRecord={props.onRecord}
           recording={props.recordingState} recordingControl={props.recordingControl} focus={props.notetaker.focus} startWiki={props.wiki} onWiki={props.onWiki}
           promiseId={props.notetaker.promiseId} noteId={props.notetaker.noteId} newNote={props.newNote} onNewNoteTaken={props.onNewNoteTaken} onOpenChat={props.onOpenChat} />}
     </Suspense>

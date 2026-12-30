@@ -46,8 +46,8 @@ fn open_commitments_come_soonest_first_with_whose_they_are_and_where_from() {
         seen,
         [
             ("도면 확인", Some(false)),
-            // The notes name them, and the ledger keeps that name instead of the owner's page.
-            ("견적서 보내기", Some(true)),
+            // A recording needs the owner entity, even when the names match.
+            ("견적서 보내기", Some(false)),
             ("언젠가 할 일", Some(true)),
         ]
     );
@@ -56,7 +56,11 @@ fn open_commitments_come_soonest_first_with_whose_they_are_and_where_from() {
     assert_eq!(rows[1].day.as_deref(), Some("2026-12-24"));
     assert_eq!(rows[2].from, None, "a to-do they typed names itself");
     let unknown = commitments(&memory, &[], NOW).unwrap();
-    assert_eq!(unknown[1].mine, None, "nobody told Arca their name yet");
+    assert_eq!(
+        unknown[1].mine,
+        Some(false),
+        "a recording needs the owner entity"
+    );
 }
 
 #[test]

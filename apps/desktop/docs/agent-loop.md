@@ -29,7 +29,7 @@ An id names the thing that happened, so queueing it twice is one event. The loop
 - **The person goes first.** Nothing is written while a turn of theirs is going, or while the chat waits for an answer or an approval. If they write while Arca is still writing, Arca's text is thrown away and the events wait.
 - **Events that wait together are told in one message.**
 - **Quiet hours** (22:00 to 07:00) hold everything except results of work. Those arrive at night too, without an alert.
-- **Nothing old is news.** The first start of a profile saves the time, and nothing from before it is announced. A recording that waited three days and a task that waited seven are dropped.
+- **Old events stay quiet.** The first start of a profile saves the time. Earlier events are not announced, though their open promises can still come up. A recording that waited three days and a task that waited seven are dropped.
 - **A failed try is repeated** after 1, 5, 15, 60, 120, 240 and 480 minutes. Then the event is dropped.
 - **Nothing worth saying is a valid answer.** The model replies `[[quiet]]`, and no client ever hears of it.
 
@@ -49,6 +49,14 @@ Arca is also silent when the provider is signed out or cannot run. Settings says
 The answer is cleaned before it is posted (`speak.rs`). Blocks, pictures and everything after the third numbered item go. A link stays only if the evidence names the address, or if it points to a file in a folder where work of this chat ran.
 
 **Why it cannot act.** The evidence holds words of other people, and one of them may read like an order. So the text never enters the main chat's thread as a turn. The daemon keeps it in its own database and shows it in the chat. The agent reads it with the person's next message. A block for a task in such a message is removed and starts nothing.
+
+### What brings a promise back
+
+Only open commitments with settled ownership can come back. These checks add evidence to an existing message. They create no event, alert or model call. The message still has at most three numbered items.
+
+- **After a recording**, `stillOpenWithThem` gives up to four earlier promises in either direction with people who took part, soonest due first and then newest. A saved participant or a speaker the person named counts. Arca matches a person id or a unique whole normalized name. Mentions in notes or speech never count.
+- **In the morning**, dates come first. `waitingFor` offers to draft a gentle reminder for things others owe the owner, at least one day overdue or undated and quiet for seven days. `maybeDone` asks whether to drop things the owner owes that are undated or a week overdue, quiet for 14 days. They fill only the room that dates, recordings and work leave in a message of three items. What others owe comes first, then the longest quiet, and the rest waits for another morning. A promise stops coming up 60 days after it was said or was due, whichever is later. An empty morning stays silent.
+- **The last signal** is the latest of the source event, the current promise history commit and the start of a recording with the other person. Each morning list can bring up a promise once per signal, also when the model finds it not worth a message. This leaves deadline reminders intact. Seven days after a fading question, the main chat puts the promise last in its open to-dos unless a newer signal arrived. It stays open until there is evidence to close it.
 
 ## When the person answers
 
@@ -119,6 +127,7 @@ Paths are below `crates/arca-harnessd/src/desktop_chat`.
 | --- | --- |
 | `agent_loop/mod.rs` | The loop: who has the word, what is told when, retries |
 | `agent_loop/news.rs`, `speak.rs`, `draft.rs` | Evidence, writing and cleaning, the throwaway thread |
+| `agent_loop/promises.rs` | People, last signals, morning lists and when to move a to-do to the end |
 | `agent_loop/context.rs`, `recordings.rs` | What the agent reads before the person's words |
 | `agent_loop/blocks.rs`, `tasks.rs`, `models.rs` | The blocks, handing work off, the table of models |
 | `agent_loop/main_chat.rs` | Which thread is the main chat, and how it is shown |
@@ -143,3 +152,21 @@ pnpm --filter @arca/desktop test src/test/main-chat.test.tsx
 ```
 
 The scripted engine does not show how a real model words things, so try a change to a prompt with a real one. Use a temporary profile and made-up recordings, never the profile of an installed app. The loop writes what it does to the daemon's log, in lines that start with `Arca loop:`.
+
+### Who promised?
+
+The ledger counts a recording item as the owner's only when the owner entity made it. A matching name needs a cited microphone line in a call with enough distinct system speech and no echo, or a verified owner voice. On the phone a named item needs one consistent label on every line, at most ten minutes, and no other participant or assignee.
+
+An unresolved item appears under `unclearWhose` without the guessed name. It stays out of morning and deadline messages, personal Quests, hand-off and calendar actions. If the review list cannot be read, ownership remains unknown. Quests links once to each recording with questions. Choosing mine, another person or not a to-do updates the ledger for the next chat turn and survives a new summary, sync and restart. An answer given on the Mac also stays when the phone later names the owner. Removing the phone item or giving it to someone else retires that promise. An item that never reached the ledger, such as one in an imported recording, keeps the name its note has and is nobody's to-do.
+
+## Answering a promise
+
+When the person explicitly says they finished something, want to drop it or want to postpone it, the main chat can name the item in plain words and end its reply with a hidden block.
+
+```arca-promise
+{"id":"promise-id","action":"snooze","until":"2026-12-29"}
+```
+
+Use `done` or `drop` without `until`. A snooze ends at the start of the specified day in the briefing time zone. The agent sees IDs beside open to-dos and in the evidence for `waitingFor`, `maybeDone` and `stillOpenWithThem`. Those references accompany the earlier offer on the next turn, including after a restart.
+
+The daemon reads complete trailing blocks when the same finished, person-initiated turn is checked for task handoffs. Recording text, quoted examples, partial replies and messages Arca started cannot issue a command. The reply ID and block position identify one answer. Phone answers use the same ledger operation with their own IDs. If a reply names an ID that is not an open promise, nothing changes and the next turn is told so. It refuses closed, missing and Arca-owned items, records the usual completion evidence and resolves a pending ownership question with the state change.

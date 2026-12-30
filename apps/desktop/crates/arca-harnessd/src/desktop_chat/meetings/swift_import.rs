@@ -122,6 +122,7 @@ fn save(s: &Meetings, input: Import) -> Result<Imported> {
         .map(|turn| (turn.segment, turn.speaker))
         .unzip();
     let meeting = Meeting {
+        device_only: false,
         origin: Some(Origin::SwiftArchive {
             source_key: input.source_key,
         }),

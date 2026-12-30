@@ -13,6 +13,7 @@ enum ActionsRoute: Hashable {
     case reviewTask(UUID)
     case receiptProposal(UUID)
     case receiptTask(UUID)
+    case promises
     case completedHistory
     case recording(String)
 }
@@ -78,6 +79,15 @@ struct TaskListView: View {
                     }
                 }
         }
+        .onChange(of: PhoneMemory.shared.focus, initial: true) { _, id in
+            guard id != nil else { return }
+            path = []
+            taskSheet = nil
+            resultSheet = nil
+            showAdd = false
+            showToday = false
+            TaskListView.todayShown = true
+        }
         .sheet(item: $taskSheet) { reference in
             ActionsTaskResolver(id: reference.id, inSheet: true) { task in
                 ActionsTaskSheet(task: task) { reviewed in
@@ -107,7 +117,7 @@ struct TaskListView: View {
             #if DEBUG
             if TodayFixture.isActive { showToday = true; return }
             #endif
-            guard !TaskListView.todayShown,
+            guard PhoneMemory.shared.focus == nil, !TaskListView.todayShown,
                   TodayModel.hasWaiting(tasks: tasks, replies: allProposals, proposals: actionProposals) else { return }
             TaskListView.todayShown = true
             showToday = true
@@ -289,6 +299,8 @@ struct TaskListView: View {
             ActionsTaskResolver(id: id) { ActionsReceiptScreen(subject: .task($0), onEvent: handle) }
         case .recording(let directory):
             RecordingDestination(directory: directory) { ActionsGoneView() }
+        case .promises:
+            AllPromises(openTitles: board.openTitles)
         case .completedHistory:
             ActionsCompletedList(tasks: completedTasks,
                                  proposals: allProposals.filter { $0.stateRaw == "sent" }, onEvent: handle)

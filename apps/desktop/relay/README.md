@@ -1,6 +1,6 @@
 # Arca phone link
 
-One outbound TLS WebSocket per signed-in Mac connects to a single workers.dev host. The Worker asks the existing Arca identity endpoint to verify the install credential on every connection and HTTP operation. Only the returned user ID selects the account Durable Object. Phones discover online hosts inside that object. A host routes list, open, send, answer and thumbnail requests, and chat, meeting and note library sync, to its account’s desktop-chat router. The phone uses the existing chat drawer. Chat contents pass through Cloudflare in transit. Only registrations and short-lived notification jobs are persisted. Notifications contain a fixed title and routing identifiers.
+One outbound TLS WebSocket per signed-in Mac connects to a single workers.dev host. The Worker asks the existing Arca identity endpoint to verify the install credential on every device connection and device HTTP operation. Only the returned user ID selects the account Durable Object. Phones discover online hosts inside that object. A host routes list, open, send, answer and thumbnail requests, and chat, meeting and note library sync, to its account’s desktop-chat router. The phone uses the existing chat drawer. Chat contents pass through Cloudflare in transit. Only registrations and short-lived notification jobs are persisted. Notifications contain a fixed title and routing identifiers.
 
 The disposable deployment is `arca-phone-link-test` on `arca-phone-link-test.arca-labs.workers.dev`. No per-host DNS records, tunnels, database subscription or Clerk tenant. WebSockets use hibernation. Macs revalidate sign-in on the open socket every 270 seconds. The relay accepts a renewal only for the same authenticated account and device before the five-minute authentication deadline. If renewal fails, the Mac closes and backs off before reconnecting. Local sign-out or expiry of the 45-second desktop lease also closes the socket. Phone sockets retain their five-minute authentication limit. An authenticated DELETE to `/revoke?device=<device-id>` immediately rejects the target in the current account, closes its connections and removes its push registration. A revoked installation must use a fresh Arca device credential to rejoin.
 
@@ -53,3 +53,9 @@ For the enhanced phone, the final reopen adds two inbound frames (0.10 DO equiva
 Deploy the updated Worker before rolling out detailed snapshots, answers and thumbnails. The new protocol requires the updated Mac daemon as well. Local Worker tests exercise renewals and revocations using synthetic identities.
 
 [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) · [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+
+## Cloud memory
+
+Set a separate Worker secret `WAKE_KEY` matching the web cron’s `ARCA_RELAY_WAKE_KEY`. Only the cron uses `POST /wake` with that bearer token and exactly `{account, event}`. The account object retains a receipt for 24 hours and retries delivery for up to 15 minutes. HTTP 202 means queued. The cron passes no content.
+
+Phones can include `lang` (`ko` or `en`) in `PUT /push`. Only those registrations receive the fixed promise title and `{kind:"promise", account}`. Older registrations still receive Mac chat notifications. The isolated Worker tests run with `node --test relay.test.mjs phone-engine.test.mjs` after `npm ci`; they use Miniflare and a fake APNs receiver.

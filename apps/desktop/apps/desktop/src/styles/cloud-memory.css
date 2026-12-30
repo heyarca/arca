@@ -1,0 +1,9 @@
+.cloud-status { display: grid; gap: 8px; }
+.cloud-dialog[open] { display: grid; gap: 16px; width: min(460px, calc(100vw - 32px)); max-height: 80vh; overflow-y: auto; }
+.cloud-choice { display: grid; gap: 6px; justify-items: start; border-top: 1px solid var(--line); padding-top: 14px; }
+.cloud-dialog .sa-table :is(th, td):last-child { text-align: end; }
+.cloud-dialog .sa-table :is(th, td):nth-child(2) { white-space: nowrap; }
+.cloud-actions:empty { display: none; }
+.cloud-actions .button { padding-inline: 10px; }
+.cloud-offer, .auto-exclusion { word-break: keep-all; }
+.cloud-offer .memory-notes-text p { margin-top: 4px; text-wrap: pretty; }

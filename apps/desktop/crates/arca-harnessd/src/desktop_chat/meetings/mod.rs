@@ -26,6 +26,7 @@ mod language;
 mod live;
 mod live_event;
 mod notes;
+mod ownership;
 mod participants;
 use participants::Participant;
 mod promises;
@@ -120,6 +121,12 @@ struct Promise {
     who: String,
     what: String,
     beneficiary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    proposed_owner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) voice_promisor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) voice_name: Option<String>,
     due: Option<String>,
     #[serde(
         default,
@@ -196,6 +203,9 @@ enum Origin {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Meeting {
+    /// Nothing from it goes to Arca's server. The person's own iPhone still has it.
+    #[serde(default)]
+    device_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     origin: Option<Origin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -404,6 +414,7 @@ impl Meetings {
             .map_err(|_| Failure("could not index local meetings"))?;
         write(&self.folder(m.id).join("meeting.json"), m)?;
         rows.insert((m.created_at, m.id), IndexedMeeting::new(self, m));
+        self.chat.briefing.cloud_changed.notify_one();
         Ok(())
     }
     fn refresh_index(&self, m: &Meeting) -> Result<()> {
@@ -468,6 +479,7 @@ impl Meetings {
         labels: Vec<live::Label>,
     ) -> Result<()> {
         self.save(&Meeting {
+            device_only: false,
             origin: None,
             relay: None,
             participants: None,
@@ -617,6 +629,21 @@ pub(super) fn account_router(chat: App, account: &FsPath) -> std::result::Result
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
     // The saved audio-retention policy applies on its own, like the Swift app's janitor.
+    if let Err(error) = ownership::backfill(&app) {
+        eprintln!(
+            "Arca meetings: could not classify existing promise ownership ({})",
+            error.0
+        );
+    }
+    let recovery = app.clone();
+    tokio::spawn(async move {
+        let _guard = recovery.worker.lock().await;
+        let worker = recovery.clone();
+        match tokio::task::spawn_blocking(move || ownership::recover_notes(&worker)).await {
+            Ok(Ok(())) => {}
+            _ => eprintln!("Arca meetings: could not finish ownership recovery"),
+        }
+    });
     sync::filing::library(&app, false);
     retention::autorun(&app);
     gmail::autorun(&app);
@@ -637,6 +664,7 @@ pub(super) fn account_router(chat: App, account: &FsPath) -> std::result::Result
             "/v3/meetings/{id}/exclude",
             get(auto_yes::exclusion).post(auto_yes::exclude),
         )
+        .route("/v3/meetings/{id}/device-only", post(device_only))
         .route("/v3/meetings", get(list))
         .route("/v3/meetings/sync", post(sync::exchange))
         .route(
@@ -670,6 +698,10 @@ pub(super) fn account_router(chat: App, account: &FsPath) -> std::result::Result
         .route("/v3/meetings/storage", get(retention::measure))
         .route("/v3/meetings/storage/clean", post(retention::clean))
         .route("/v3/meetings/{id}", get(detail))
+        .route(
+            "/v3/meetings/{id}/ownership",
+            post(ownership::answer).layer(DefaultBodyLimit::max(64 * 1024)),
+        )
         .route(
             "/v3/meetings/{id}/recording-text",
             get(recording_tools::text),
@@ -1007,14 +1039,23 @@ async fn list(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
             .into_iter()
             .map(|p| (p.id.clone(), p))
             .collect();
+        let reviews = s.chat.memory.review_ids();
         open.retain(|(receipt, _)| {
-            ledger
-                .get(receipt)
-                .is_some_and(|p| p.status == arca_brain::PromiseStatus::Open)
+            reviews.as_ref().is_some_and(|ids| !ids.contains(receipt))
+                && ledger
+                    .get(receipt)
+                    .is_some_and(|p| p.status == arca_brain::PromiseStatus::Open)
         });
         for (receipt, row) in open.iter_mut() {
             if let Some(saved) = ledger.get(receipt.as_str()) {
                 row["promise"]["due"] = json!(saved.due_local_date);
+                let mine = saved.promisor_id == s.chat.memory.owner;
+                row["promise"]["ownerConfirmed"] = json!(mine);
+                if mine {
+                    row["promise"]["who"] = json!("Me");
+                } else if let Ok(person) = s.brain().get_entity(&saved.promisor_id) {
+                    row["promise"]["who"] = json!(person.display_name);
+                }
             }
         }
     }
@@ -1022,6 +1063,25 @@ async fn list(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
         json!({"meetings":rows,"promises":open.into_iter().map(|(_,v)|v).collect::<Vec<_>>()}),
     ))
 }
+#[derive(Deserialize)]
+struct DeviceOnly {
+    on: bool,
+}
+
+async fn device_only(
+    State(s): State<MeetingsApp>,
+    Path(id): Path<Uuid>,
+    phone: Option<Extension<super::idle::FromPhone>>,
+    Json(change): Json<DeviceOnly>,
+) -> Result<Json<Value>> {
+    require_local(phone)?;
+    let _guard = s.worker.lock().await;
+    let mut m = s.get(id)?;
+    m.device_only = change.on;
+    s.save(&m)?;
+    Ok(Json(json!({"deviceOnly":m.device_only})))
+}
+
 async fn detail(
     State(s): State<MeetingsApp>,
     Path(id): Path<Uuid>,
@@ -1038,12 +1098,16 @@ async fn detail(
     let mut meeting = json!(m);
     meeting.as_object_mut().unwrap().remove("origin");
     if m.notes.is_some() {
-        meeting["notes"]["promises"] = json!(sync::effective_actions(&m, &heads));
+        meeting["notes"]["promises"] =
+            json!(promises::effective_notes(&s, &m)?.map(|notes| notes.promises));
     }
     if let Some(view) = &speakers {
         meeting["segments"] = view.segments(&m);
     }
     let mut detail = json!({"meeting":meeting,"localOnly":m.is_swift_import(),"downloaded":downloaded,"total":total,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":heads});
+    if m.notes.is_some() {
+        detail["ownership"] = ownership::project(&s, &heads, &m, &mut detail["meeting"]);
+    }
     if phone.is_none() && !m.is_swift_import() && m.notes.is_some() {
         detail["notesVersion"] = json!(share::notes_version(&meeting["notes"]));
         detail["summaryLength"] = json!(notes::length(&s));
@@ -1287,9 +1351,79 @@ async fn process_notes(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[tokio::test]
+    async fn saved_encounters_follow_email_through_person_join_and_undo() {
+        use super::super::agent_loop::{promises::Signals, recordings};
+        let folder = tempdir().unwrap();
+        let s = service(folder.path());
+        let save = |name, email: Option<&str>, source, confirmed| {
+            let mut m = fixture(&s);
+            m.phase = Phase::TranscriptReady;
+            m.notes = None;
+            m.segments[0].text = format!("Thanks, {name}.");
+            m.participants = serde_json::from_value(json!([
+                {"name":name,"email":email,"source":source,"confirmed":confirmed}
+            ]))
+            .unwrap();
+            notes::link_participants(&s, &mut m).unwrap();
+            s.save(&m).unwrap();
+            let person = m.participants.unwrap()[0].person_id.clone().unwrap();
+            (m.id.to_string(), person)
+        };
+        let (old_call, old_page) = save("Ari Finch", Some("old@example.test"), "typed", false);
+        let (transcript, transcript_page) = save("Ari Finch", None, "transcript", false);
+        let (_, new_page) = save("Ari Finch", Some("new@example.test"), "typed", false);
+        let (confirmed, confirmed_page) =
+            save("Ari Finch", Some("old@example.test"), "calendar", true);
+        let (invited, _) = save("Ari Finch", Some("old@example.test"), "calendar", false);
+        let mut conflict = fixture(&s);
+        conflict.phase = Phase::TranscriptReady;
+        conflict.participants = serde_json::from_value(json!([
+            {"name":"Ari Finch","email":"new@example.test","source":"typed","personId":old_page}
+        ]))
+        .unwrap();
+        s.save(&conflict).unwrap();
+        assert_ne!(old_page, new_page);
+        assert_eq!(transcript_page, old_page);
+        assert_eq!(confirmed_page, old_page);
+        let attended = || {
+            let rows = recordings::all(folder.path());
+            Signals::read(&s.chat.memory, &[], &rows).attended
+        };
+        let before = attended();
+        assert_eq!(
+            before[&old_call],
+            std::collections::HashSet::from([old_page.clone()])
+        );
+        assert_eq!(before[&confirmed], before[&old_call]);
+        assert!(!before.contains_key(&transcript));
+        assert!(!before.contains_key(&invited));
+        assert!(!before.contains_key(&conflict.id.to_string()));
+
+        let brain = s.brain();
+        let source = brain.list_aliases(&old_page).unwrap();
+        brain
+            .merge_entities(
+                &notes::commit("join", "fixture"),
+                &old_page,
+                &new_page,
+                &source[0].source_event_id,
+            )
+            .unwrap();
+        let join = brain.latest_person_merge(&new_page).unwrap().unwrap();
+        assert_eq!(
+            attended()[&old_call],
+            std::collections::HashSet::from([new_page.clone()])
+        );
+        brain
+            .undo_person_merge(&notes::commit("undo", "fixture"), &new_page, join)
+            .unwrap();
+        assert_eq!(attended(), before);
+    }
 
     fn service(path: &FsPath) -> MeetingsApp {
         service_with(path, share::Share::new(Arc::new(share::Offline)))
@@ -1367,6 +1501,7 @@ mod tests {
         let id = Uuid::new_v4();
         fs::create_dir(s.folder(id)).unwrap();
         Meeting {
+            device_only: false,
             origin: None,
             relay: None,
             participants: None,
@@ -1391,6 +1526,9 @@ mod tests {
                 topics: vec![],
                 decisions: vec!["We decided to ship.".into()],
                 promises: vec![Promise {
+                    proposed_owner: None,
+                    voice_promisor: None,
+                    voice_name: None,
                     who: "Mina".into(),
                     what: "Send report".into(),
                     beneficiary: Some("Alex".into()),
@@ -1410,6 +1548,55 @@ mod tests {
             next_step: None,
             error: None,
         }
+    }
+
+    pub(in crate::desktop_chat) fn save_test_decision(
+        path: &FsPath,
+        text: &str,
+        private: bool,
+    ) -> Uuid {
+        let s = service(path);
+        let mut m = fixture(&s);
+        let notes = m.notes.as_mut().unwrap();
+        notes.promises.clear();
+        notes.decisions = vec![text.into()];
+        m.device_only = private;
+        notes::persist(&s, &mut m).unwrap();
+        m.phase = Phase::Complete;
+        s.save(&m).unwrap();
+        m.id
+    }
+
+    #[tokio::test]
+    async fn device_only_is_local_persistent_and_visible_in_detail() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        m.notes = None;
+        s.save(&m).unwrap();
+        let change = |phone| {
+            device_only(
+                State(s.clone()),
+                Path(m.id),
+                phone,
+                Json(DeviceOnly { on: true }),
+            )
+        };
+        assert!(
+            change(Some(Extension(super::super::idle::FromPhone)))
+                .await
+                .is_err()
+        );
+        assert!(!s.get(m.id).unwrap().device_only);
+        let _ = change(None).await.unwrap();
+        let reloaded = service(dir.path());
+        let kept = reloaded.get(m.id).unwrap();
+        assert!(kept.device_only);
+        // It is about the server. Refusing the person's own iPhone made every sync a conflict.
+        assert!(sync::index(&reloaded, &kept).is_some());
+        let detail = detail(State(reloaded), Path(m.id), None).await.unwrap();
+        assert_eq!(detail.0["meeting"]["deviceOnly"], true);
     }
 
     #[tokio::test]
@@ -2107,6 +2294,12 @@ mod tests {
         let owner = s.chat.memory.owner.clone();
         let rows = s.brain().list_promises(None).unwrap();
         assert_eq!(rows.len(), 3);
+        let reviews = s.brain().list_open_reviews(Some(ownership::KIND)).unwrap();
+        assert_eq!(reviews.len(), 3);
+        assert!(
+            rows.iter()
+                .all(|r| reviews.iter().any(|review| review.target_id == r.id))
+        );
         assert!(
             rows.iter()
                 .all(|r| r.promisor_id != owner && r.beneficiary_id != owner)
@@ -2583,6 +2776,9 @@ mod tests {
             text: "Alex will book the venue for the offsite.".into(),
         });
         m.notes.as_mut().unwrap().promises.push(Promise {
+            proposed_owner: None,
+            voice_promisor: None,
+            voice_name: None,
             who: "Alex".into(),
             what: "Book the venue".into(),
             beneficiary: Some("Mina".into()),
@@ -2644,3 +2840,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod ownership_tests;

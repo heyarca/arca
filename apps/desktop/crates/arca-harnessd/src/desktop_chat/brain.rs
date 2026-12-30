@@ -14,7 +14,7 @@ use arca_brain::{
 };
 use sha2_11::{Digest, Sha256};
 
-const DEVICE: &str = "desktop-memory";
+pub(super) const DEVICE: &str = "desktop-memory";
 const ORIGIN: &str = "desktop";
 const EXTRACTOR: &str = "desktop-chat-extract-v1";
 
@@ -33,6 +33,15 @@ pub(super) fn commit(op: &str, key: &str) -> Commit {
     let id = hash(key);
     Commit::new(DEVICE, format!("{op}:{id}"), id)
 }
+pub(super) fn person_commit(name: &str, email: Option<&str>, location: &str) -> Commit {
+    let key = arca_brain::person_name_key(name);
+    let email = email.unwrap_or_default().to_lowercase();
+    commit(
+        "person",
+        &format!("{key}\u{1f}{}\u{1f}{email}\u{1f}{location}", name.trim()),
+    )
+}
+
 pub(super) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -258,16 +267,11 @@ impl Memory {
             .any(|owner| super::people_identity::full_owner_match(&key, owner));
         // The directory decides whether two observations belong together.
         // Only retrying this observation may replay the page-creation receipt.
-        let identity = format!(
-            "{key}\u{1f}{}\u{1f}{}\u{1f}{}",
-            name.trim(),
-            email.unwrap_or_default().to_lowercase(),
-            observation
-                .map(|o| format!("{}/{}", o.event, o.row))
-                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
-        );
+        let location = observation
+            .map(|o| format!("{}/{}", o.event, o.row))
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         self.store.resolve_person(
-            &commit("person", &identity),
+            &person_commit(name, email, &location),
             name,
             email,
             (&self.owner, exact_owner),
@@ -845,7 +849,13 @@ TURN>>>"#,
 
     // ---- reads ----
 
-    fn source(&self, event_id: &str, span: &SourceSpan) -> Value {
+    pub(super) fn meeting_title(&self, id: &str) -> Option<String> {
+        let raw = std::fs::read(self.meetings.join(id).join("meeting.json")).ok()?;
+        let m: Value = serde_json::from_slice(&raw).ok()?;
+        m["notes"]["title"].as_str().map(str::to_owned)
+    }
+
+    pub(super) fn source(&self, event_id: &str, span: &SourceSpan) -> Value {
         let Ok(event) = self.store.get_event(event_id) else {
             return Value::Null;
         };
@@ -871,11 +881,7 @@ TURN>>>"#,
         // A meeting's event carries only its id; the title is the notes' own, so a to-do can link to the notes page.
         let meeting_id = event.source_ref["meetingId"].as_str();
         let title = meeting_id
-            .and_then(|id| {
-                let raw = std::fs::read(self.meetings.join(id).join("meeting.json")).ok()?;
-                let m: Value = serde_json::from_slice(&raw).ok()?;
-                m["notes"]["title"].as_str().map(str::to_owned)
-            })
+            .and_then(|id| self.meeting_title(id))
             .map_or_else(|| event.source_ref["title"].clone(), Value::String);
         json!({"eventId": event.id, "channel": event.channel.as_str(), "occurredAt": event.occurred_at,
                "threadId": event.source_ref["threadId"], "meetingId": meeting_id, "title": title,
@@ -883,14 +889,26 @@ TURN>>>"#,
     }
 
     pub(super) fn promise_json(&self, p: &Promise) -> Value {
-        self.promise_json_cached(p, &mut std::collections::HashMap::new())
+        self.promise_json_cached(
+            p,
+            &mut std::collections::HashMap::new(),
+            self.review_ids().as_ref(),
+        )
+    }
+
+    pub(super) fn review_ids(&self) -> Option<std::collections::HashSet<String>> {
+        self.store
+            .list_open_reviews(Some("promise_owner"))
+            .ok()
+            .map(|rows| rows.into_iter().map(|row| row.target_id).collect())
     }
 
     /// Promises as page rows. Meeting transcripts are read once per call.
     fn promises_json<'a>(&self, ps: impl IntoIterator<Item = &'a Promise>) -> Vec<Value> {
         let mut transcripts = std::collections::HashMap::new();
+        let reviews = self.review_ids();
         ps.into_iter()
-            .map(|p| self.promise_json_cached(p, &mut transcripts))
+            .map(|p| self.promise_json_cached(p, &mut transcripts, reviews.as_ref()))
             .collect()
     }
 
@@ -898,6 +916,7 @@ TURN>>>"#,
         &self,
         p: &Promise,
         transcripts: &mut std::collections::HashMap<String, Option<Value>>,
+        review_ids: Option<&std::collections::HashSet<String>>,
     ) -> Value {
         let mut projects: Vec<Entity> = self
             .store
@@ -918,14 +937,12 @@ TURN>>>"#,
         }
         let projects: Vec<String> = projects.into_iter().map(|e| e.id).collect();
         // A to-do the owner typed: only these can be discarded or reopened.
-        let todo = self
-            .store
-            .get_event(&p.source_event_id)
-            .map(|e| super::todos::is_todo_event(&e))
-            .unwrap_or(false);
+        let event = self.store.get_event(&p.source_event_id);
+        let todo = event.as_ref().is_ok_and(super::todos::is_todo_event);
+        let unclear = event.is_err() || review_ids.is_none_or(|ids| ids.contains(&p.id));
         json!({"id": p.id, "projectIds": projects, "promisorId": p.promisor_id, "beneficiaryId": p.beneficiary_id, "action": p.action,
                "status": p.status.as_str(), "dueAt": p.due_at, "dueLocalDate": p.due_local_date, "dueTimezone": p.due_timezone, "snoozeUntil": p.snooze_until,
-               "todo": todo,
+               "todo": todo, "unclearWhose": unclear,
                "source": self.source(&p.source_event_id, &p.source_span)})
     }
 
@@ -933,7 +950,7 @@ TURN>>>"#,
     /// in a local meeting. A meeting promise cites exactly the segment it was
     /// said in; if any other segment overlaps that span, none is chosen. The
     /// saved transcript is parsed once per meeting.
-    fn meeting_words(
+    pub(super) fn meeting_words(
         &self,
         event_id: &str,
         start_ms: i64,

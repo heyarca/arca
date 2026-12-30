@@ -48,8 +48,8 @@ async fn a_finished_recording_is_told_once_and_the_main_thread_is_not_touched() 
     assert!(prompt.contains("Two to-dos of theirs are two items"));
     assert!(prompt.contains("End every item with one offer"));
     let data: Value = serde_json::from_str(prompt.split_once("DATA:\n").unwrap().1).unwrap();
-    assert_eq!(data["news"][0]["theirToDos"][0]["what"], "견적서 보내기");
-    assert_eq!(data["news"][0]["theirToDos"][0]["due"], "2026-12-24");
+    assert_eq!(data["news"][0]["unclearWhose"][0]["what"], "견적서 보내기");
+    assert_eq!(data["news"][0]["unclearWhose"][0]["due"], "2026-12-24");
     assert_eq!(data["news"][0]["otherPeoplesToDos"][0]["who"], "지현");
 
     // Hearing of it again, or looking again, tells nothing again.
@@ -422,6 +422,32 @@ async fn nothing_in_a_message_of_arcas_can_start_work_or_load_anything() {
     // Reading the chat for tasks later finds none either.
     turn_ended(&f.s, &main, &messages[0].id).await;
     assert!(captain::load(f.dir.path()).runs.is_empty());
+}
+
+#[tokio::test]
+async fn only_attempted_promise_writes_appear_in_the_next_reply_context() {
+    let f = Fixture::new(json!([codex()]));
+    f.rules(json!([{"when":"Update the estimate","reply":concat!(
+        "I updated it.\n\n",
+        "```arca-promise\n{\"id\":\"invalid-promise\",\"action\":\"snooze\",\"until\":\"invalid\"}\n```\n",
+        "```arca-promise\n{\"id\":\"missing-promise\",\"action\":\"done\"}\n```",
+    )}]));
+    let main = f.main("codex").await;
+    let message = f.say(&main, "Update the estimate", false).await;
+    f.idle().await;
+    turn_ended(&f.s, &main, &message).await;
+    assert_eq!(captain::load(f.dir.path()).refused, ["missing-promise"]);
+    let next = context::context(&f.s, &main, "Did it work?", &json!({})).await;
+    assert!(
+        next.lines
+            .iter()
+            .any(|line| line.contains("nothing changed: missing-promise"))
+    );
+    assert!(
+        next.lines
+            .iter()
+            .all(|line| !line.contains("invalid-promise"))
+    );
 }
 
 /// The engine's own database, as far as search, the phone's history and a marked passage read it.

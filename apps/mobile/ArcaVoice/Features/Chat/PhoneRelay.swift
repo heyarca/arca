@@ -67,6 +67,7 @@ final class PhoneRelay {
     private var pushToken: String?
     private var lastCredential: String?
     private var registeredCredential: String?
+    private var registeredLanguage: String?
     private var currentAccount: String?
     private var pending: RelayDestination?
     var hasPendingRoute: Bool { pending != nil }
@@ -132,7 +133,7 @@ final class PhoneRelay {
 
     private func registerToken() async {
         guard let token = pushToken, let credential = lastCredential, currentAccount != nil,
-              credential == ArcaCloudAccount.storedToken, registeredCredential != credential,
+              credential == ArcaCloudAccount.storedToken, (registeredCredential != credential || registeredLanguage != ArcaLang.code),
               var req = try? request("push", credential: credential) else { return }
         #if DEBUG
         let sandbox = true
@@ -140,9 +141,13 @@ final class PhoneRelay {
         let sandbox = false
         #endif
         req.httpMethod = "PUT"
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["token": token, "sandbox": sandbox])
+        let lang = ArcaLang.code
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["token": token, "sandbox": sandbox, "lang": lang])
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if (try? await data(req)) != nil, credential == lastCredential, token == pushToken { registeredCredential = credential }
+        if (try? await data(req)) != nil, credential == lastCredential, token == pushToken {
+            registeredCredential = credential
+            registeredLanguage = lang
+        }
     }
 
     func tapped(host: String, thread: String, account: String) {

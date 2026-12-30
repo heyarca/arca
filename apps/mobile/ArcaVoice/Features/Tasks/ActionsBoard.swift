@@ -78,6 +78,7 @@ struct ActionsBoard {
         return projects
     }
 
+    let openTitles: [String]
     let needsYou: [NeedsYou]
     /// Delegated work in flight plus suggestions still asking to be tossed.
     let workingTasks: [TodoTask]
@@ -95,6 +96,7 @@ struct ActionsBoard {
 
     init(proposals: [ReplyProposal], tasks: [TodoTask], completedTasks: [TodoTask],
          sessions: [RecordingSession], now: Date = .now) {
+        openTitles = tasks.filter { $0.state != .done && $0.state != .trashed }.map(\.title)
         // MARK: projects — meetings that produced open work. Meeting tasks
         // live on their project card; everything else fills the sections.
         let projects = Self.projects(sessions: sessions, tasks: tasks + completedTasks)

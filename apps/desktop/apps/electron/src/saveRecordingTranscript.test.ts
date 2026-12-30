@@ -39,3 +39,21 @@ it("does not save on cancel; rejects invalid arguments, rejected suffixes and fa
     expect(await readdir(dir)).toEqual(["folder.md"]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+it("keeps the dialog and suffix checks for both memory formats", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "arca-memory-export-"));
+  try {
+    for (const format of ["json", "md"]) {
+      const filePath = join(dir, "chosen." + format);
+      const choose = vi.fn(async () => ({ canceled: false, filePath }));
+      const text = format === "json" ? '{"name":"예시"}' : "# 예시";
+      expect(await saveRecordingTranscript({ kind: "memory", text, format }, choose)).toBe("saved");
+      expect(await readFile(filePath, "utf8")).toBe(text);
+      expect(choose).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: "Arca-Memory." + format }));
+    }
+    const choose = vi.fn();
+    await expect(saveRecordingTranscript({ ...request, format: "json" }, choose)).rejects.toThrow();
+    await expect(saveRecordingTranscript({ ...request, kind: "memory", format: "txt" }, choose)).rejects.toThrow();
+    expect(choose).not.toHaveBeenCalled();
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
