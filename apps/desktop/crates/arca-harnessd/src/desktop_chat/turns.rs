@@ -557,7 +557,9 @@ async fn dispatch(
     if requested.access.is_none() && requested.provider.as_deref() == Some(original_provider) {
         requested.access = p["thread"]["runtimeMode"].as_str().map(str::to_owned);
     }
-    let (mut selection, mode) = choose(&rpc, &requested).await.map_err(NoteAttempt::engine)?;
+    let (mut selection, mode) = choose(&rpc, &requested)
+        .await
+        .map_err(NoteAttempt::engine)?;
     if let Some(picked) = picked {
         agent_loop::pick(&s.state, picked);
     }
@@ -601,7 +603,8 @@ async fn dispatch(
     let (dispatch_mode, auto) = match input.dispatch_mode {
         DispatchMode::SteerActive { ref target_run_id } => (
             DispatchMode::QueueAfterActive,
-            active_run(&s.detail(id).await.map_err(NoteAttempt::engine)?).is_some_and(|run| run["id"] == target_run_id.as_str()),
+            active_run(&s.detail(id).await.map_err(NoteAttempt::engine)?)
+                .is_some_and(|run| run["id"] == target_run_id.as_str()),
         ),
         mode => (mode, false),
     };
@@ -892,7 +895,9 @@ pub(super) async fn toolless_ranked_note(
     }
     selection.toolless = true;
     let rpc = s.rpc().await.map_err(NoteAttempt::engine)?;
-    let (model, _) = choose(&rpc, &selection).await.map_err(NoteAttempt::engine)?;
+    let (model, _) = choose(&rpc, &selection)
+        .await
+        .map_err(NoteAttempt::engine)?;
     let mut request = toolless_request(&model, text);
     if let Some(effort) = selection.reasoning {
         request["effort"] = json!(effort);
@@ -1767,7 +1772,9 @@ pub(super) async fn only_write(
 ) -> Result<String> {
     let _turn = s.admit_turn()?;
     let writing = async {
-        let (rpc, mut stream, mid) = start(s, id, text, selection).await.map_err(NoteAttempt::failure)?;
+        let (rpc, mut stream, mid) = start(s, id, text, selection)
+            .await
+            .map_err(NoteAttempt::failure)?;
         let watch = Watch {
             tx: None,
             notify_phone: false,

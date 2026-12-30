@@ -684,7 +684,9 @@ impl<'a> ProtectedLaunches<'a> {
     }
 
     pub(super) async fn prepare(&mut self, launch: LaunchThread<'_>) -> Result<Value> {
-        self.prepare_classified(launch).await.map_err(super::turns::NoteAttempt::failure)
+        self.prepare_classified(launch)
+            .await
+            .map_err(super::turns::NoteAttempt::failure)
     }
 
     pub(super) async fn prepare_classified(
@@ -698,7 +700,9 @@ impl<'a> ProtectedLaunches<'a> {
         }
         let LaunchWorkspace { strategy, selected } = launch.workspace;
         let expected = match &strategy {
-            WorkspaceStrategy::Root { .. } if self.group.is_some() => return Err(Failure(PENDING).into()),
+            WorkspaceStrategy::Root { .. } if self.group.is_some() => {
+                return Err(Failure(PENDING).into());
+            }
             WorkspaceStrategy::Root { .. } | WorkspaceStrategy::Worktree { .. } => None,
             WorkspaceStrategy::ExistingWorktree { .. } => {
                 Some(selected.ok_or(Failure(UNAVAILABLE))?)
@@ -802,7 +806,10 @@ impl<'a> ProtectedLaunches<'a> {
         Ok(())
     }
 
-    pub(super) async fn finish<T, E>(self, outcome: std::result::Result<T, E>) -> std::result::Result<T, E> {
+    pub(super) async fn finish<T, E>(
+        self,
+        outcome: std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
         if outcome.is_err() {
             for id in &self.pending {
                 if !std::fs::read_to_string(worktree_record(&self.app.state, id))

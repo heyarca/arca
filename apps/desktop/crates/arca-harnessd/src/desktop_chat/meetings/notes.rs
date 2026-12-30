@@ -480,11 +480,14 @@ async fn start_thread(s: &Meetings, route: &Route) -> std::result::Result<String
     let pick = route.selection();
     let thread = super::super::start_thread_classified(&s.chat, pick).await?;
     if thread["provider"] != model.provider || thread["model"] != model.model {
-        return Err(NoteAttempt::Model(Failure("the engine started another model")));
+        return Err(NoteAttempt::Model(Failure(
+            "the engine started another model",
+        )));
     }
     let id = thread["id"].as_str();
-    id.map(str::to_owned)
-        .ok_or(NoteAttempt::Model(Failure("engine did not return a thread")))
+    id.map(str::to_owned).ok_or(NoteAttempt::Model(Failure(
+        "engine did not return a thread",
+    )))
 }
 
 async fn write_part(

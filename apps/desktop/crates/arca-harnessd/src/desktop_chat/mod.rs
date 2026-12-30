@@ -1291,7 +1291,9 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
 }
 /// Makes an empty chat on the chosen model and returns its view.
 async fn start_thread(s: &App, sel: Selection) -> Result<Value> {
-    start_thread_classified(s, sel).await.map_err(turns::NoteAttempt::failure)
+    start_thread_classified(s, sel)
+        .await
+        .map_err(turns::NoteAttempt::failure)
 }
 
 async fn start_thread_classified(
@@ -1324,7 +1326,13 @@ async fn start_thread_classified(
         sel.worktree_path.as_deref(),
     )
     .await
-    .map_err(|error| if sel.project.is_none() { NoteAttempt::engine(error) } else { error.into() })?;
+    .map_err(|error| {
+        if sel.project.is_none() {
+            NoteAttempt::engine(error)
+        } else {
+            error.into()
+        }
+    })?;
     let id = random_id();
     let title: String = sel
         .title

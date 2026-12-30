@@ -2100,14 +2100,21 @@ async fn a_generated_note_says_at_once_that_memory_is_owed_its_decisions() {
 
 const PRIVATE_PROVIDER_ERROR: &str = "Provider allowance exhausted: sample private detail";
 
-fn note_engine() -> (crate::desktop_chat::agent_loop::fixture::Fixture, MeetingsApp, Meeting) {
+fn note_engine() -> (
+    crate::desktop_chat::agent_loop::fixture::Fixture,
+    MeetingsApp,
+    Meeting,
+) {
     use crate::desktop_chat::agent_loop::fixture::Fixture;
     use crate::desktop_chat::meetings::tests::service_with_chat;
 
     let mut codex = chatgpt();
     codex["models"] = json!([{"slug":"gpt-6.2-sol","isDefault":true}]);
     let engine = Fixture::new(json!([claude(), codex]));
-    let s = service_with_chat(engine.s.clone(), share::Share::new(Arc::new(share::Offline)));
+    let s = service_with_chat(
+        engine.s.clone(),
+        share::Share::new(Arc::new(share::Offline)),
+    );
     let mut m = fixture(&s);
     m.notes = None;
     (m.provider, m.model) = (None, None);
@@ -2127,36 +2134,65 @@ async fn engine_rejections_fall_back_once_and_save_the_actual_writer() {
     for boundary in ["orchestration.launchThread", "message.dispatch", "run"] {
         let (engine, s, mut m) = note_engine();
         if boundary == "run" {
-            engine.rules(json!([{"when":"I will send the report.","provider":"claudeAgent",
-                "fail":PRIVATE_PROVIDER_ERROR}, model_reply()]));
+            engine.rules(
+                json!([{"when":"I will send the report.","provider":"claudeAgent",
+                "fail":PRIVATE_PROVIDER_ERROR}, model_reply()]),
+            );
         } else {
-            engine.set("reject", json!([{"kind":boundary,"provider":"claudeAgent",
-                "message":PRIVATE_PROVIDER_ERROR}]));
+            engine.set(
+                "reject",
+                json!([{"kind":boundary,"provider":"claudeAgent",
+                "message":PRIVATE_PROVIDER_ERROR}]),
+            );
             engine.rules(json!([model_reply()]));
         }
         run_job(&s, &mut m, NotesRun::Automatic).await;
         let saved = s.get(m.id).unwrap();
-        assert!(saved.phase == Phase::Complete, "{boundary}: {:?}", saved.error);
+        assert!(
+            saved.phase == Phase::Complete,
+            "{boundary}: {:?}",
+            saved.error
+        );
         assert_eq!(saved.provider.as_deref(), Some("codex"));
-        assert_eq!(saved.notes.unwrap().writer_model.as_deref(), Some("gpt-6.2-sol"));
+        assert_eq!(
+            saved.notes.unwrap().writer_model.as_deref(),
+            Some("gpt-6.2-sol")
+        );
         assert_eq!(outcomes(&s), ["notes"]);
         let launches = engine.requests("orchestration.launchThread");
         assert_eq!(launches.len(), 2);
         assert_eq!(launches[0]["modelSelection"]["instanceId"], "claudeAgent");
         assert_eq!(launches[1]["modelSelection"]["instanceId"], "codex");
         let sends = engine.requests("orchestration.dispatchCommand");
-        let sends: Vec<_> = sends.iter().filter(|row| row["type"] == "message.dispatch").collect();
-        assert_eq!(sends.len(), if boundary == "orchestration.launchThread" { 1 } else { 2 });
-        assert!(!serde_json::to_string(&m).unwrap().contains(PRIVATE_PROVIDER_ERROR));
+        let sends: Vec<_> = sends
+            .iter()
+            .filter(|row| row["type"] == "message.dispatch")
+            .collect();
+        assert_eq!(
+            sends.len(),
+            if boundary == "orchestration.launchThread" {
+                1
+            } else {
+                2
+            }
+        );
+        assert!(
+            !serde_json::to_string(&m)
+                .unwrap()
+                .contains(PRIVATE_PROVIDER_ERROR)
+        );
     }
 }
 
 #[tokio::test]
 async fn two_engine_rejections_keep_the_transcript_and_allow_a_new_note_attempt() {
     let (engine, s, mut m) = note_engine();
-    engine.set("reject", json!(["claudeAgent","codex"].map(|provider| json!({
-        "kind":"message.dispatch","provider":provider,"message":PRIVATE_PROVIDER_ERROR
-    }))));
+    engine.set(
+        "reject",
+        json!(["claudeAgent", "codex"].map(|provider| json!({
+            "kind":"message.dispatch","provider":provider,"message":PRIVATE_PROVIDER_ERROR
+        }))),
+    );
     run_job(&s, &mut m, NotesRun::Automatic).await;
     let mut saved = s.get(m.id).unwrap();
     assert!(saved.phase == Phase::TranscriptReady);
@@ -2171,7 +2207,10 @@ async fn two_engine_rejections_keep_the_transcript_and_allow_a_new_note_attempt(
     run_job(&s, &mut saved, NotesRun::Automatic).await;
     let saved = s.get(m.id).unwrap();
     assert!(saved.phase == Phase::Complete);
-    assert_eq!(saved.notes.unwrap().writer_model.as_deref(), Some(DEFAULT_NOTE_MODEL));
+    assert_eq!(
+        saved.notes.unwrap().writer_model.as_deref(),
+        Some(DEFAULT_NOTE_MODEL)
+    );
     assert_eq!(outcomes(&s), ["transcript", "notes"]);
 }
 
@@ -2194,9 +2233,14 @@ async fn local_shutdown_or_calendar_change_stops_before_note_dispatch() {
             if closing {
                 s.chat.engine_child.close();
             } else {
-                fs::write(engine.dir.path().join("calendar-choices.json"), json!({
-                    "MACCALENDAR":{"id":null,"generation":uuid::Uuid::new_v4(),"name":null}
-                }).to_string()).unwrap();
+                fs::write(
+                    engine.dir.path().join("calendar-choices.json"),
+                    json!({
+                        "MACCALENDAR":{"id":null,"generation":uuid::Uuid::new_v4(),"name":null}
+                    })
+                    .to_string(),
+                )
+                .unwrap();
                 assert!(context.check(&s.chat).is_err());
             }
             fs::write(engine.dir.path().join("send-note"), "").unwrap();
@@ -2205,7 +2249,11 @@ async fn local_shutdown_or_calendar_change_stops_before_note_dispatch() {
         assert!(result.is_err());
         assert!(m.notes.is_none());
         assert_eq!(engine.requests("orchestration.launchThread").len(), 1);
-        assert!(engine.requests("orchestration.dispatchCommand").iter()
-            .all(|row| row["type"] != "message.dispatch"));
+        assert!(
+            engine
+                .requests("orchestration.dispatchCommand")
+                .iter()
+                .all(|row| row["type"] != "message.dispatch")
+        );
     }
 }
