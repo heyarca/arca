@@ -75,11 +75,11 @@ struct OfferView: View {
 
     private func titleAndSummary(_ offer: SendOffer) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            if model.offerShowAll, let text = offer.text, offer.canSend {
+            if model.offerShowAll, offer.canSend {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(verbatim: offer.title).font(.system(size: 13, weight: .semibold))
-                        Text(verbatim: text).font(.system(size: 12)).lineSpacing(3).textSelection(.enabled)
+                        Text(offer.preview).font(.system(size: 12)).lineSpacing(5).textSelection(.enabled)
                     }
                     .foregroundStyle(ink)
                     .frame(maxWidth: .infinity, alignment: .leading)

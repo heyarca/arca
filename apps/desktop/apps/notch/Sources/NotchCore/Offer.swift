@@ -40,6 +40,34 @@ public struct SendOffer: Decodable, Equatable, Sendable {
     public var text: String?
     public var itemCount: Int?
 
+    /// Match share.rs html() without interpreting links, inline Markdown, or other user text.
+    /// The approval still uses the daemon's untouched text and fingerprint.
+    public var preview: AttributedString {
+        var result = AttributedString()
+        for raw in (text ?? "").split(whereSeparator: { $0 == "\n" || $0 == "\r\n" }) {
+            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { continue }
+            let scalars = line.unicodeScalars
+            let heading = scalars.drop(while: { $0 == "#" })
+            var row = AttributedString(line)
+            if heading.startIndex != scalars.startIndex, heading.first == " " {
+                row = AttributedString(String(heading).trimmingCharacters(in: .whitespacesAndNewlines))
+                row.inlinePresentationIntent = .stronglyEmphasized
+            } else if scalars.starts(with: "- ".unicodeScalars) {
+                row = AttributedString("• " + String(scalars.dropFirst(2)))
+            } else if line.hasPrefix("**"), line.hasSuffix("**"), scalars.count > 4 {
+                let inner = String(scalars.dropFirst(2).dropLast(2))
+                if !inner.contains("**") {
+                    row = AttributedString(inner)
+                    row.inlinePresentationIntent = .stronglyEmphasized
+                }
+            }
+            if !result.characters.isEmpty { result.append(AttributedString("\n")) }
+            result.append(row)
+        }
+        return result
+    }
+
     public var canSend: Bool {
         guard mode == "send", !fingerprint.isEmpty, let text,
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, (itemCount ?? 0) > 0,

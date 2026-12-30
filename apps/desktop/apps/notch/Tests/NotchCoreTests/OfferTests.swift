@@ -18,6 +18,28 @@ final class OfferTests: XCTestCase {
                   offer: nil, reason: nil)
     }
 
+    func testPreviewUsesEmailHeadingsBulletsAndWholeLineBoldWithoutEditingApproval() {
+        var note = offer()
+        let raw = "  ## 약속 & <일정>  \r\n- Mina · 계획 🗓️ · 2026-12-04\n\n**Ship on Friday**\n• Keep this\n# Next"
+        note.text = raw
+        let preview = note.preview
+        XCTAssertEqual(String(preview.characters), "약속 & <일정>\n• Mina · 계획 🗓️ · 2026-12-04\nShip on Friday\n• Keep this\nNext")
+        let bold = preview.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }
+            .map { String(preview[$0.range].characters) }
+        XCTAssertEqual(bold, ["약속 & <일정>", "Ship on Friday", "Next"])
+        XCTAssertEqual(note.text, raw)
+        XCTAssertEqual(note.fingerprint, "f1")
+    }
+
+    func testPreviewKeepsLiteralLinksInlineStarsAndAllOtherText() {
+        var note = offer()
+        let raw = "##ticket\n**one** and **two**\n****\n- **literal**\n[link](https://example.org) <@U123> **fine**\n한글 e\u{301} 👩🏽‍💻"
+        note.text = raw
+        let preview = note.preview
+        XCTAssertEqual(Array(String(preview.characters).utf8), Array(raw.replacingOccurrences(of: "- **", with: "• **").utf8))
+        XCTAssertTrue(preview.runs.allSatisfy { $0.inlinePresentationIntent == nil && $0.link == nil })
+    }
+
     func testDoubleClickIsOneSend() {
         var flow = OfferFlow()
         flow.present(offer())
