@@ -50,7 +50,7 @@ index e97a9988..5cca787f 100644
  import { HttpClient } from "effect/http";
  import { ChildProcessSpawner } from "effect/process";
  
-+import { refusedTurn, claudeOptions, claudeText } from "../../textGeneration/ToollessTurn.ts";
++import { refusedTurn, claudeOptions, claudeText, type ToollessEffort } from "../../textGeneration/ToollessTurn.ts";
  import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
  import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
  import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -67,7 +67,7 @@ index e97a9988..5cca787f 100644
          ),
        orchestrationAdapter,
 +      toollessTurn: Effect.fn("ClaudeDriver.toollessTurn")(
-+        function* (model: string, text: string) {
++        function* (model: string, text: string, effort?: ToollessEffort) {
 +          const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "arca-toolless-" });
 +          const apiModel = resolveClaudeCatalogApiModelId(yield* modelCatalog, {
 +            instanceId,
@@ -76,7 +76,7 @@ index e97a9988..5cca787f 100644
 +          const options = claudeOptions(apiModel, cwd, effectiveConfig.binaryPath || "claude", {
 +            ...processEnv,
 +            CLAUDE_CONFIG_DIR: configDir,
-+          });
++          }, effort);
 +          return yield* claudeText(options, text);
 +        },
 +        Effect.scoped,
@@ -93,7 +93,7 @@ index 2b2842c0..4f17fc8b 100644
  import { ChildProcessSpawner } from "effect/process";
  
  import type * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
-+import { refusedTurn, codexAuthArgs, codexText } from "../../textGeneration/ToollessTurn.ts";
++import { refusedTurn, codexAuthArgs, codexText, type ToollessEffort } from "../../textGeneration/ToollessTurn.ts";
  import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
  import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
  import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -102,7 +102,7 @@ index 2b2842c0..4f17fc8b 100644
        consumeResetCredit,
        orchestrationAdapter,
 +      toollessTurn: Effect.fn("CodexDriver.toollessTurn")(
-+        function* (model: string, text: string) {
++        function* (model: string, text: string, effort?: ToollessEffort) {
 +          // Only use app-server as the CLI's auth broker. A normal turn/start
 +          // registers built-ins even with read-only sandbox and approvals never.
 +          const { client } = yield* withCodexAppServerClient({
@@ -116,7 +116,7 @@ index 2b2842c0..4f17fc8b 100644
 +          if (auth.authMethod !== "chatgpt" || !auth.authToken)
 +            return yield* refusedTurn(instanceId);
 +          const { workspaceId } = (yield* snapshot.getSnapshot).auth;
-+          return yield* codexText("cli", auth.authToken, model, text, workspaceId);
++          return yield* codexText("cli", auth.authToken, model, text, workspaceId, effort);
 +        },
 +        Effect.scoped,
 +        Effect.mapError(() => refusedTurn(instanceId)),
@@ -141,11 +141,11 @@ index f182245f..c1a2779e 100644
      snapshot,
      orchestrationAdapter,
      textGeneration,
-+    toollessTurn: (model, text) =>
++    toollessTurn: (model, text, effort) =>
 +      runtime.auth.controller.withAccess!(
 +        runtime.auth.access.pipe(
 +          Effect.flatMap((credentials) =>
-+            codexText("sharing", credentials.accessToken, model, text),
++            codexText("sharing", credentials.accessToken, model, text, undefined, effort),
 +          ),
 +        ),
 +      ).pipe(
@@ -237,7 +237,7 @@ new file mode 100644
 index 00000000..fa1c6010
 --- /dev/null
 +++ b/apps/server/src/textGeneration/ToollessTurn.test.ts
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,188 @@
 +import * as NodeServices from "@effect/platform-node/NodeServices";
 +import * as FileSystem from "effect/FileSystem";
 +import { FetchHttpClient } from "effect/http";
@@ -263,6 +263,13 @@ index 00000000..fa1c6010
 +      tool_choice: "none",
 +      store: false,
 +    });
++  });
++  it("preserves explicitly requested note reasoning while leaving the default unset", () => {
++    expect(codexBody("model", "quote")).not.toHaveProperty("reasoning");
++    expect(codexBody("model", "quote", "low").reasoning).toEqual({ effort: "low" });
++    expect(claudeOptions("model", "/tmp/example", "claude", {}, "low").effort).toBe("low");
++    expect(claudeOptions("model", "/tmp/example", "claude", {}).effort).toBeUndefined();
++    expect(codexBody("model", "quote", "medium").reasoning).toEqual({ effort: "medium" });
 +  });
 +  it("reads only a completed text result, rejecting tool output", async () => {
 +    const fetch = vi.fn<typeof globalThis.fetch>();
@@ -424,7 +431,7 @@ new file mode 100644
 index 00000000..de265777
 --- /dev/null
 +++ b/apps/server/src/textGeneration/ToollessTurn.ts
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,244 @@
 +import {
 +  query,
 +  type Options,
@@ -450,7 +457,9 @@ index 00000000..de265777
 +// never starts or resumes an agent thread, including when the caller retries.
 +export const codexAuthArgs =
 +  '-c sandbox_mode="read-only" -c approval_policy="never" -c forced_login_method="chatgpt"';
-+export const codexBody = (model: string, input: string) => ({
++export type ToollessEffort = "low" | "medium";
++export const codexBody = (model: string, input: string, effort?: ToollessEffort) => ({
++  ...(effort === undefined ? {} : { reasoning: { effort } }),
 +  model,
 +  input: [{ role: "user", content: [{ type: "input_text", text: input }] }],
 +  instructions: "Respond to the user's text.",
@@ -486,6 +495,7 @@ index 00000000..de265777
 +  model: string,
 +  prompt: string,
 +  workspaceId?: string,
++  effort?: ToollessEffort,
 +) {
 +  // Sharing uses the same subscription OAuth audience as CodexManagedRuntime.
 +  // Never consult a configurable base URL, credential helper or API key.
@@ -499,7 +509,7 @@ index 00000000..de265777
 +      HttpClientRequest.bearerToken(token),
 +      HttpClientRequest.accept("text/event-stream"),
 +      HttpClientRequest.setHeaders(workspaceId ? { "ChatGPT-Account-Id": workspaceId } : {}),
-+      HttpClientRequest.bodyJson(codexBody(model, prompt)),
++      HttpClientRequest.bodyJson(codexBody(model, prompt, effort)),
 +    );
 +    const response = yield* http
 +      .execute(request)
@@ -551,6 +561,7 @@ index 00000000..de265777
 +  cwd: string,
 +  binary: string,
 +  source: NodeJS.ProcessEnv,
++  effort?: ToollessEffort,
 +): Options {
 +  const env: NodeJS.ProcessEnv = {};
 +  for (const key of [
@@ -580,7 +591,7 @@ index 00000000..de265777
 +    skills: [],
 +    settingSources: [],
 +    settings: { disableAllHooks: true, env: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" } },
-+    extraArgs: { "disable-slash-commands": null },
++    extraArgs: { "disable-slash-commands": null }, ...(effort ? { effort } : {}),
 +    env: {
 +      ...env,
 +      ENABLE_CLAUDEAI_MCP_SERVERS: "false",
@@ -770,7 +781,7 @@ index 645942fb..0428a7d2 100644
 +          )
 +            return yield* refused();
 +          const text = yield* instance
-+            .toollessTurn(input.model, input.text)
++            .toollessTurn(input.model, input.text, input.effort)
 +            .pipe(Effect.timeout("180 seconds"), Effect.mapError(refused));
 +          return { text };
 +        }),
@@ -789,7 +800,7 @@ index f10819d2..8ebd273d 100644
    serverListTextGeneratorModels: "server.listTextGeneratorModels",
    serverPrepareTriage: "server.prepareTriage",
    serverSignalProcess: "server.signalProcess",
-@@ -1179,6 +1180,18 @@ const WsServerCheckOtlpEndpointRpc = Rpc.make(WS_METHODS.serverCheckOtlpEndpoint
+@@ -1179,6 +1180,19 @@ const WsServerCheckOtlpEndpointRpc = Rpc.make(WS_METHODS.serverCheckOtlpEndpoint
    error: EnvironmentAuthorizationError,
  });
  
@@ -798,6 +809,7 @@ index f10819d2..8ebd273d 100644
 +    instanceId: ProviderInstanceId,
 +    model: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256)),
 +    text: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(131072)),
++    effort: Schema.optional(Schema.Literals(["low", "medium"])),
 +    toolless: Schema.Literal(true),
 +    subscriptionOnly: Schema.Literal(true),
 +  }),
@@ -808,7 +820,7 @@ index f10819d2..8ebd273d 100644
  const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGeneratorModels, {
    payload: ListTextGeneratorModelsInput,
    success: ListTextGeneratorModelsResult,
-@@ -2574,6 +2587,7 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2574,6 +2588,7 @@ export const WsRpcGroup = RpcGroup.make(
    WsServerGetResourceTelemetryHistoryRpc,
    WsServerRetryResourceTelemetryRpc,
    WsServerCheckOtlpEndpointRpc,
@@ -840,13 +852,14 @@ index 192a1497..b81d0d11 100644
    ProviderConsumeResetCreditOutcome,
    AcpRegistryListSessionsResult,
    AcpRegistryListProvidersResult,
-@@ -72,6 +73,10 @@ export interface ProviderInstance {
+@@ -72,6 +73,11 @@ export interface ProviderInstance {
      creditId: string | undefined,
    ) => Effect.Effect<ProviderConsumeResetCreditOutcome, ProviderDriverError>;
    readonly orchestrationAdapter: ProviderAdapter.ProviderAdapterV2["Service"];
 +  readonly toollessTurn?: (
 +    model: string,
 +    text: string,
++    effort?: "low" | "medium",
 +  ) => Effect.Effect<string, ProviderSetupError>;
    readonly textGeneration: ProviderTextGeneration;
    readonly auth?: ProviderAuthController;

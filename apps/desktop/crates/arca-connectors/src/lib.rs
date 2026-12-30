@@ -45,6 +45,9 @@ struct CalendarRow {
     start: i64,
     end: i64,
     recorder: Option<Value>,
+    uid: Option<String>,
+    date: Option<String>,
+    response: Option<String>,
     participants: Vec<Value>,
 }
 
@@ -91,7 +94,7 @@ impl Calendar {
                 participants: row.participants,
                 candidates: vec![],
                 reference: if recording.is_some() {
-                    json!({"endAt":row.end,"recorder":row.recorder})
+                    json!({"endAt":row.end,"recorder":row.recorder,"uid":row.uid,"date":row.date,"response":row.response})
                 } else {
                     json!({"endAt":row.end})
                 },

@@ -90,6 +90,21 @@ pub(super) enum ModelAction<'a> {
     Summary(Option<&'a NoteModel>),
 }
 
+async fn admit_model_action(s: &Meetings) -> Result<tokio::sync::MutexGuard<'_, ()>> {
+    // Share the same exclusion as automatic diagram and Brain jobs. An explicit action
+    // reports busy instead of silently queuing behind a running chat or background job.
+    let _one = s
+        .chat
+        .memory
+        .extracting
+        .try_lock()
+        .map_err(|_| Failure("a model task is already running"))?;
+    if diagram::foreground_busy(s).await {
+        return Err(Failure("a model task is already running"));
+    }
+    Ok(_one)
+}
+
 /// Recording actions are stateless text calls, never general chat turns. They do not create
 /// a general chat, run extraction, or attach calendar/screen data.
 pub(super) async fn run_model(
@@ -102,17 +117,7 @@ pub(super) async fn run_model(
             "saved transcript or notes exceed the model input limit",
         ));
     }
-    // Share the same exclusion as automatic diagram and Brain jobs. An explicit action
-    // reports busy instead of silently queuing behind a running chat or background job.
-    let _one = s
-        .chat
-        .memory
-        .extracting
-        .try_lock()
-        .map_err(|_| Failure("a model task is already running"))?;
-    if diagram::foreground_busy(s).await {
-        return Err(Failure("a model task is already running"));
-    }
+    let _one = admit_model_action(s).await?;
     // Never forward a raw provider error, which may repeat private input.
     let native_failure = |_| Failure("could not use a signed-in subscription for this recording");
     let paid = matches!(&action, ModelAction::Summary(Some(model)) if model.allow_metered);
@@ -463,7 +468,21 @@ pub(super) async fn resummarize(
         .notes
         .as_ref()
         .map(|n| resummary_prompt(&transcript(&s, &m), n, &typed));
-    if prompt.as_ref().is_none_or(|p| p.len() > MAX_PROMPT_BYTES) {
+    let mut writer = paid_model.cloned();
+    if m.notes.is_none() && paid_model.is_none() {
+        let _one = admit_model_action(&s).await?;
+        let (model, first) = notes::manual_first_draft(
+            &s,
+            &m,
+            selection.as_ref(),
+            &typed,
+            MAX_PROMPT_BYTES,
+            MAX_ANSWER_BYTES,
+        )
+        .await?;
+        writer = Some(model);
+        draft = Some(first);
+    } else if prompt.as_ref().is_none_or(|p| p.len() > MAX_PROMPT_BYTES) {
         draft = Some(
             notes::collect(
                 &s,
@@ -504,13 +523,15 @@ pub(super) async fn resummarize(
             "the recording changed; try again with its latest notes",
         ));
     }
+    context.check(&s.chat)?;
     let Some(notes) = current.notes.as_mut() else {
-        let draft = draft.ok_or(Failure("missing generated notes"))?;
+        let mut draft = draft.ok_or(Failure("missing generated notes"))?;
         context.collect(&mut current, draft.participants);
         participants::apply_user_overrides(&mut current, &participants::load_overrides(&s, id)?);
         // Persist the draft before Brain writes. Its ordered commitments are the idempotency
         // keys for recovery after an interruption. Never go back to ASR or to the model on save retry.
         diagram::before_resummarize(&s, id, &draft.notes)?;
+        draft.notes.writer_model = writer.as_ref().map(|model| model.model.clone());
         current.notes = Some(draft.notes);
         current.notes_ms = started.elapsed().as_millis() as u64;
         current.phase = Phase::Saving;
@@ -518,8 +539,8 @@ pub(super) async fn resummarize(
         current.next_step = None;
         // The failed attempt did not write these notes. The toolless turn has no thread.
         current.thread = None;
-        current.provider = paid_model.map(|model| model.provider.clone());
-        current.model = paid_model.map(|model| model.model.clone());
+        current.provider = writer.as_ref().map(|model| model.provider.clone());
+        current.model = writer.map(|model| model.model);
         s.save(&current)?;
         if let Err(err) = notes::persist(&s, &mut current) {
             current.phase = Phase::Failed;
@@ -569,11 +590,13 @@ pub(super) async fn resummarize(
         diagram::before_resummarize(&s, id, notes)?;
     }
     let replaced = notes.clone();
+    let decisions_changed = notes.decisions != decisions;
     notes.tldr = summary;
     notes.decisions = decisions;
     for (index, body) in topics {
         notes.topics[index].body = body;
     }
+    current.decisions_filed |= decisions_changed;
     let previous = current.participants.clone();
     context.collect(
         &mut current,
@@ -601,6 +624,7 @@ pub(super) async fn resummarize(
         corrections::remember(&s, &replaced, &current)?;
     }
     s.save(&current)?;
+    decisions::follow(&s, &current);
     Ok(Json(true))
 }
 
@@ -1154,6 +1178,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn resummary_replaces_the_decision_in_memory() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        notes::persist(&s, &mut m).unwrap();
+        m.phase = Phase::Complete;
+        s.save(&m).unwrap();
+        let notes = m.notes.as_ref().unwrap();
+        let reply = repeated_summary(&arca_hashline::tag(1, &notes.tldr), &notes.decisions[0]);
+        s.set_model_call(move |_| Ok(reply.clone()));
+        let Json(changed) = resummarize(
+            State(s.clone()),
+            Path(m.id),
+            None,
+            Json(Resummarize {
+                expected_revision: revision(&m).unwrap(),
+                expected_note_model: None,
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(changed);
+        let decisions = s
+            .brain()
+            .claims_by_predicate(arca_brain::ClaimPredicate::Decision)
+            .unwrap();
+        assert_eq!(decisions.len(), 1);
+        assert_eq!(
+            decisions[0].value,
+            Some(json!({"text": "Ship the report this Friday."}))
+        );
+    }
+
+    #[tokio::test]
     async fn resummary_refuses_wrong_tags_and_preserves_human_changes_during_the_turn() {
         let dir = tempdir().unwrap();
         let s = service(dir.path());
@@ -1294,6 +1352,15 @@ mod tests {
                 },
             )
             .unwrap();
+            *s.note_catalog.lock().unwrap() = Some(json!({"providers": [{
+                "instanceId":"claude","driver":"claudeAgent","enabled":true,"installed":true,"status":"ready",
+                "auth":{"status":"authenticated","type":"max"},
+                "models":[{"slug":"claude-sonnet-5-6","isDefault":true}]
+            }, {
+                "instanceId":"codex","driver":"codex","enabled":true,"installed":true,"status":"ready",
+                "auth":{"status":"authenticated","type":"chatgpt","subscriptionSharing":true},
+                "models":[{"slug":"gpt-6-luna","isDefault":true}]
+            }]}));
             let mut m = fixture(&s);
             m.phase = phase;
             m.notes = None;
@@ -1305,7 +1372,10 @@ mod tests {
             let count = Arc::new(AtomicUsize::new(0));
             let calls = count.clone();
             s.set_model_call(move |prompt| {
-                calls.fetch_add(1, Ordering::SeqCst);
+                let attempt = calls.fetch_add(1, Ordering::SeqCst);
+                if attempt == 0 {
+                    return Err(Failure("test provider failure"));
+                }
                 assert!(prompt.contains("I will send the report."));
                 assert!(!prompt.contains("Not decodable audio"));
                 Ok(json!({"title":"Report handoff","tldr":"The report will go out.","topics":[],"decisions":[],
@@ -1356,6 +1426,11 @@ mod tests {
             );
             let mut after = s.get(m.id).unwrap();
             assert!(after.phase == Phase::Complete);
+            assert_eq!(
+                after.notes.as_ref().unwrap().writer_model.as_deref(),
+                Some("gpt-6-luna")
+            );
+            assert!(after.thread.is_none());
             assert!(after.error.is_none() && after.next_step.is_none());
             assert_eq!(after.transcription_ms, m.transcription_ms);
             assert_eq!(
@@ -1370,7 +1445,7 @@ mod tests {
                 .to_owned();
             assert_ne!(receipt, "invented");
             assert_eq!(s.brain().list_promises(None).unwrap().len(), 1);
-            assert_eq!(count.load(Ordering::SeqCst), 1);
+            assert_eq!(count.load(Ordering::SeqCst), 2);
             assert!(s.prefs().unwrap().disabled);
             // Simulate restart just after the Brain write and before the meeting receipt is saved.
             after.phase = Phase::Saving;
@@ -1389,7 +1464,7 @@ mod tests {
             diagram::ensure(&s, &after, false);
             let (_, drawing, _, needs_draw) = diagram::for_detail(&s, &after);
             assert!(!drawing && needs_draw);
-            assert_eq!(count.load(Ordering::SeqCst), 1);
+            assert_eq!(count.load(Ordering::SeqCst), 2);
         }
     }
 

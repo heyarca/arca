@@ -616,6 +616,8 @@
   "meetingNoSpeech": "녹음에서 말소리를 찾지 못했어요.",
   "meetingNotesWaiting": "전사문은 저장했는데 회의록을 작성하지 못했어요. 다시 시도해 주세요.",
   "meetingNotesNeedAi": "전사문은 저장했어요. AI 구독을 연결하면 회의록을 만들 수 있어요.",
+  "meetingNotesWrittenBy": "{model} 작성",
+  "meetingNotesConnectClaude": "Claude를 연결하면 더 자세한 회의록을 쓸 수 있어요",
   "meetingNotesConnect": "AI 연결하기",
   "meetingNotesChooseModel": "모델 고르기",
   "meetingMissingPart": "전사하지 못한 부분이 있어요: {times}. 녹음 오디오는 그대로 있어요.",
@@ -1139,6 +1141,7 @@
   "settingsUi.sections": "설정 항목",
   "settingsUi.account": "계정",
   "settingsUi.providers": "AI 연결",
+  "settingsUi.connections": "연결된 앱",
   "settingsUi.recording": "녹음과 회의록",
   "settingsUi.devices": "기기와 휴대폰",
   "settingsUi.appearance": "화면과 언어",
@@ -2052,5 +2055,15 @@
   "liveInvitedRename": "{person} 이름 바꾸기",
   "liveInvitedPrompt": "{email}의 이름을 알려주세요. 다음 회의부터 이 이름으로 보여요.",
   "liveInvitedFailed": "이름을 저장하지 못했어요. 다시 시도해 주세요.",
-  "liveInvitedConnect": "캘린더를 연결하면 회의 제목과 초대된 사람이 여기에 보여요."
+  "liveInvitedConnect": "캘린더를 연결하면 회의 제목과 초대된 사람이 여기에 보여요.",
+  "memorySamePersonQuestion": "{name} 님과 같은 사람인가요?",
+  "memorySamePerson": "같은 사람",
+  "memoryDifferentPeople": "다른 사람",
+  "memoryJoinPerson": "합칠 사람 고르기",
+  "memoryChoosePerson": "사람 선택",
+  "memoryOtherNames": "다른 이름 · {names}",
+  "memoryUndoJoin": "합치기 취소",
+  "memoryJoinPromiseConflict": "두 사람 사이에 약속이 있어 페이지를 합칠 수 없어요.",
+  "memoryUndoNewerFirst": "최근에 합친 기록부터 취소해 주세요.",
+  "memoryUndoConflict": "합친 기록이 바뀌었어요. 페이지를 새로고침한 뒤 최근에 합친 기록부터 취소해 주세요."
 }

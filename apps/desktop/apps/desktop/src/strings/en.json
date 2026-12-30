@@ -616,6 +616,8 @@
   "meetingNoSpeech": "No speech was found in this recording.",
   "meetingNotesWaiting": "The transcript is saved, but the notes could not be written. Try again.",
   "meetingNotesNeedAi": "The transcript is saved. Connect an AI subscription, and Arca can write the notes.",
+  "meetingNotesWrittenBy": "Written by {model}",
+  "meetingNotesConnectClaude": "Connect Claude for fuller notes",
   "meetingNotesConnect": "Connect an AI",
   "meetingNotesChooseModel": "Choose a model",
   "meetingMissingPart": "Part of this recording has no transcript: {times}. The audio is still saved.",
@@ -1139,6 +1141,7 @@
   "settingsUi.sections": "Settings sections",
   "settingsUi.account": "Account",
   "settingsUi.providers": "AI providers",
+  "settingsUi.connections": "Connected apps",
   "settingsUi.recording": "Recording & notes",
   "settingsUi.devices": "Devices & phone",
   "settingsUi.appearance": "Appearance & language",
@@ -2052,5 +2055,15 @@
   "liveInvitedRename": "Rename {person}",
   "liveInvitedPrompt": "Who is {email}? Later meetings will show this name.",
   "liveInvitedFailed": "Could not save the name. Try again.",
-  "liveInvitedConnect": "Connect your calendar to see the meeting title and who was invited."
+  "liveInvitedConnect": "Connect your calendar to see the meeting title and who was invited.",
+  "memorySamePersonQuestion": "Is this the same person as {name}?",
+  "memorySamePerson": "Same person",
+  "memoryDifferentPeople": "Different people",
+  "memoryJoinPerson": "Pick someone to join",
+  "memoryChoosePerson": "Choose a person",
+  "memoryOtherNames": "Other names · {names}",
+  "memoryUndoJoin": "Undo join",
+  "memoryJoinPromiseConflict": "These people have a promise between them. Their pages are still separate.",
+  "memoryUndoNewerFirst": "Undo the more recent join first.",
+  "memoryUndoConflict": "The join has changed. Refresh the page and undo the latest join."
 }

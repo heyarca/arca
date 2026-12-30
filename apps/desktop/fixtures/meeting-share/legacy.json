@@ -1,0 +1,19 @@
+{
+  "shared": {
+    "approvedAt": 42,
+    "subject": "Planning",
+    "summary": "Review Friday’s plan.",
+    "emails": [
+      { "to": "sent@example.org", "startedAt": 44, "sentAt": 45, "error": null, "receipt": "ok" },
+      { "to": "retry@example.org", "startedAt": 44, "sentAt": null, "error": "refused", "receipt": null },
+      { "to": "waiting@example.org", "startedAt": null, "sentAt": null, "error": null, "receipt": null }
+    ],
+    "slack": null,
+    "attachment": { "name": "old-plan.pdf", "bytes": 13, "sha256": "fixture" }
+  },
+  "settings": { "autoSend": true, "recipients": "attendees", "slackChannel": "U0SELF" },
+  "notes": {
+    "title": "Planning", "tldr": "Check the plan.", "decisions": [], "topics": [],
+    "promises": [{ "who": "Mina", "what": "Review plan", "due": "2027-01-02", "segment": 0, "beneficiary": null }]
+  }
+}

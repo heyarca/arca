@@ -11,11 +11,13 @@
 //!   `context.rs`; work its reply hands off (`tasks.rs`) comes back here as the next event.
 //!
 //! `docs/agent-loop.md` describes the whole loop, with what the clients show.
+#[cfg(target_os = "macos")]
+pub(super) mod agenda;
 mod blocks;
 mod context;
 mod draft;
 #[cfg(test)]
-mod fixture;
+pub(super) mod fixture;
 mod main_chat;
 pub(super) mod models;
 mod news;
@@ -24,13 +26,13 @@ mod recordings;
 mod speak;
 mod tasks;
 
-pub(super) use blocks::{Kind, choices_as_text, task_blocks, visible};
+pub(super) use blocks::{Kind, choices_as_text, task_blocks, visible, without_connect};
 pub(super) use context::context;
 pub(super) use main_chat::{
     Picked, claim_main, forget, is_main, messages, model as main_model, one_line, open_main,
     own_message, pick, pick_for, pick_model, show_main, show_row,
 };
-pub(super) use owner::is_owner;
+pub(super) use owner::{is_owner, normalize as normalize_name};
 pub(super) use tasks::{
     End, Job, ended_work, follow_job, label_work, launch, open_turn, progress, settle_turn,
     task_text, turn_ended, without_rules, working_on,
@@ -67,7 +69,12 @@ const ASKED: &str = "morning:ask:";
 /// Who is talking in the main chat. A person's message always goes first: it waits for nothing,
 /// and a message Arca was still writing when it arrived is thrown away.
 #[derive(Default)]
-pub(super) struct Conversation(std::sync::Mutex<Talk>);
+pub(super) struct Conversation {
+    talk: std::sync::Mutex<Talk>,
+    // There is one main thread. Hold the FIFO only through storage, never through a reply.
+    pub(super) sending: Arc<tokio::sync::Mutex<()>>,
+    pub(super) waiting: std::sync::Mutex<Vec<turns::SendSlot>>,
+}
 
 #[derive(Default)]
 struct Talk {
@@ -81,7 +88,7 @@ struct Talk {
 
 impl Conversation {
     fn talk(&self) -> std::sync::MutexGuard<'_, Talk> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.talk.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// How much the person has said, while none of their turns is going.

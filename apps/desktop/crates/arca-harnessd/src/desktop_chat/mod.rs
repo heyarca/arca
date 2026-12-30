@@ -21,6 +21,7 @@ mod memory_import;
 mod notes;
 mod ops;
 mod overlap;
+mod people_identity;
 mod picker;
 mod projects;
 mod questions;
@@ -95,9 +96,19 @@ impl From<T3Error> for Failure {
         }
     }
 }
+/// A send was refused because what the caller saw is no longer what is on record: nothing left,
+/// and the caller reads the record again. A 409 instead of the generic 503.
+const SHARE_CHANGED: &str = "the shared notes changed since they were shown";
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         eprintln!("Arca chat: {}", self.0);
+        if self.0 == SHARE_CHANGED {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({"code":"changed","message":self.0})),
+            )
+                .into_response();
+        }
         (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({"code":"unavailable","message":self.0})),
@@ -245,6 +256,7 @@ pub async fn serve(args: Vec<OsString>) -> std::result::Result<(), Error> {
     #[cfg(target_os = "macos")]
     let routes = routes.merge(meeting_media::router(&state));
     // Desktop-only routes stay off the phone relay's copy of the router.
+    let routes = routes.merge(people_identity::router(app.clone()));
     let routes = routes
         .route(
             "/v3/chat/threads/{id}/saved",
@@ -338,7 +350,7 @@ fn chat_router(app: App) -> Router {
             post(approvals::respond),
         )
         .route("/v3/chat/threads/{id}/asks/{ask}", post(asks::act))
-        .route("/v3/chat/threads/{id}/stop", post(turns::stop))
+        .route("/v3/chat/threads/{id}/stop", post(turns::stop_from))
         .route("/v3/chat/threads/{id}/force-stop", post(runs::force_stop))
         .route(
             "/v3/chat/threads/{id}/queue-resume",
@@ -951,8 +963,20 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
         view["messages"] = json!(phone);
         return Ok(Json(view));
     }
+    // A reopening composer reconciles a pending draft with this snapshot. Don't return
+    // the gap between receipt and storage as evidence that the send was lost.
+    let pending = agent_loop::is_main(&s.state, &id)
+        && tokio::time::timeout(
+            Duration::from_secs(5),
+            s.briefing.conversation.sending.lock(),
+        )
+        .await
+        .is_err();
     let p = s.detail(&id).await?;
     let mut view = thread(&p["thread"], &p);
+    if pending {
+        view["sendPending"] = json!(true);
+    }
     schedules::decorate(&s.state, std::slice::from_mut(&mut view));
     merge_phone_messages(&mut view, phone)?;
     let receipts = s
@@ -995,6 +1019,54 @@ async fn detail(State(s): State<App>, Path(id): Path<String>) -> Result<Json<Val
     captain::label_notes(&mut view);
     agent_loop::label_work(&s, &id, &mut view);
     agent_loop::show_main(&s, &id, &mut view);
+    #[cfg(target_os = "macos")]
+    if view["isMain"] == true {
+        let book = captain::load(&s.state);
+        let protected: std::collections::HashSet<_> = p["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| m["role"] == "user")
+            .filter_map(|m| {
+                let mid = m["id"].as_str()?;
+                let raw = m["text"].as_str()?;
+                (captain::has_calendar(raw)
+                    && book
+                        .calendar_questions
+                        .contains(&agent_loop::agenda::receipt(&id, mid, raw)))
+                .then_some(mid)
+            })
+            .collect();
+        let runs: std::collections::HashSet<_> = p["runs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| {
+                r["userMessageId"]
+                    .as_str()
+                    .is_some_and(|id| protected.contains(id))
+            })
+            .filter_map(|r| r["id"].as_str())
+            .collect();
+        for m in view["messages"].as_array_mut().into_iter().flatten() {
+            if m["runId"].as_str().is_some_and(|id| runs.contains(id)) {
+                m["calendarReply"] = json!(true)
+            }
+            if m["markdown"]
+                .as_str()
+                .is_some_and(|text| text.contains("arca-connect"))
+                && let Some((key, _)) = agent_loop::agenda::offer(
+                    &s.owner,
+                    &id,
+                    &book,
+                    &p,
+                    m["id"].as_str().unwrap_or_default(),
+                )
+            {
+                m["connectKey"] = json!(key);
+            }
+        }
+    }
     view["runInProgress"] = json!(
         p["runs"]
             .as_array()
@@ -1170,7 +1242,7 @@ async fn choose(rpc: &T3Client, sel: &Selection) -> Result<(Value, String)> {
                     } else {
                         picker::subscription(p)
                     })
-                && (!sel.toolless || matches!(p["driver"].as_str(), Some("codex" | "claudeAgent")))
+                && (!sel.toolless || picker::supports_toolless(p))
                 && sel
                     .provider
                     .as_ref()
@@ -1229,10 +1301,23 @@ async fn create(State(s): State<App>, Json(sel): Json<Selection>) -> Result<Json
 }
 /// Makes an empty chat on the chosen model and returns its view.
 async fn start_thread(s: &App, sel: Selection) -> Result<Value> {
+    start_thread_classified(s, sel)
+        .await
+        .map_err(turns::NoteAttempt::failure)
+}
+
+async fn start_thread_classified(
+    s: &App,
+    sel: Selection,
+) -> std::result::Result<Value, turns::NoteAttempt> {
+    use turns::NoteAttempt;
     let _turn = s.admit_turn()?;
+    if sel.meeting_notes {
+        NoteAttempt::check_running(s)?;
+    }
     let interaction = threads::interaction_mode(&sel)?.unwrap_or("default");
-    let rpc = s.rpc().await?;
-    let (model, mode) = choose(&rpc, &sel).await?;
+    let rpc = s.rpc().await.map_err(NoteAttempt::engine)?;
+    let (model, mode) = choose(&rpc, &sel).await.map_err(NoteAttempt::engine)?;
     // A folder another thread already works in gets this chat its own worktree (Settings can turn it off).
     let auto_worktree = sel.workspace.as_deref() != Some("worktree")
         && sel.worktree_path.is_none()
@@ -1250,7 +1335,14 @@ async fn start_thread(s: &App, sel: Selection) -> Result<Value> {
         sel.base_ref.as_deref(),
         sel.worktree_path.as_deref(),
     )
-    .await?;
+    .await
+    .map_err(|error| {
+        if sel.project.is_none() {
+            NoteAttempt::engine(error)
+        } else {
+            error.into()
+        }
+    })?;
     let id = random_id();
     let title: String = sel
         .title
@@ -1261,8 +1353,11 @@ async fn start_thread(s: &App, sel: Selection) -> Result<Value> {
         .take(80)
         .collect();
     let mut launches = projects::ProtectedLaunches::new(s, &rpc);
+    if sel.meeting_notes {
+        NoteAttempt::check_running(s)?;
+    }
     let prepared = launches
-        .prepare(projects::LaunchThread {
+        .prepare_classified(projects::LaunchThread {
             thread_id: &id,
             project,
             title: &title,
@@ -1275,7 +1370,11 @@ async fn start_thread(s: &App, sel: Selection) -> Result<Value> {
     let projection = launches.finish(prepared).await?;
     // The chat exists now, whether or not the sidebar's copy of the list could be renewed.
     if let Err(error) = list(State(s.clone())).await {
-        eprintln!("Arca chat: could not refresh the chat list: {}", error.0);
+        if sel.meeting_notes {
+            eprintln!("Arca chat: could not refresh the chat list");
+        } else {
+            eprintln!("Arca chat: could not refresh the chat list: {}", error.0);
+        }
     }
     let mut view = thread(&projection["thread"], &projection);
     if auto_worktree {

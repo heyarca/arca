@@ -8,6 +8,18 @@ use crate::model::derived_id;
 use crate::model::{Event, EventChannel, EventRole, EventTrust, NewEvent, WriteOutcome};
 use crate::store::{BrainStore, bad_stored};
 
+const AFFECTED_BY_REVOCATION: &str = "WITH affected_claims AS (
+    SELECT subject_id, object_entity_id FROM claims
+    WHERE source_event_id = ?1 OR id IN (
+        SELECT claim_id FROM claim_evidence WHERE event_id = ?1)
+)
+SELECT entity_id FROM event_entities WHERE event_id = ?1
+UNION SELECT entity_id FROM entity_aliases WHERE source_event_id = ?1
+UNION SELECT viewer_id FROM relationship_signals WHERE event_id = ?1
+UNION SELECT person_id FROM relationship_signals WHERE event_id = ?1
+UNION SELECT subject_id FROM affected_claims
+UNION SELECT object_entity_id FROM affected_claims WHERE object_entity_id IS NOT NULL";
+
 pub(crate) const EVENT_COLUMNS: &str = "id, channel, source_account, source_object, source_revision, \
      segment_key, thread_key, occurred_at, recorded_seq, trust, source_ref, content_hash";
 
@@ -100,51 +112,59 @@ impl BrainStore {
         commit: &crate::model::Commit,
         input: NewEvent,
     ) -> Result<WriteOutcome<Event>, BrainError> {
+        self.with_tx(|tx, context| self.record_event_tx(tx, context, commit, input))
+    }
+
+    pub(crate) fn record_event_tx(
+        &self,
+        tx: &Transaction<'_>,
+        context: &mut crate::store::TxContext,
+        commit: &crate::model::Commit,
+        input: NewEvent,
+    ) -> Result<WriteOutcome<Event>, BrainError> {
         validate_event_input(&input)?;
         let event_id = derived_id(
             "event",
             &format!("{}\u{1f}{}", commit.device_id, commit.command_id),
         );
         let source_ref_text = serde_json::to_string(&input.source_ref)?;
-        self.with_tx(|tx, context| {
-            let receipt = self.record_commit_tx(tx, context, commit)?;
-            if receipt.replayed {
-                return match fetch_event_tx(tx, &event_id)? {
-                    Some(existing) => Ok(WriteOutcome::existing(existing)),
-                    None => Err(BrainError::Internal(format!(
-                        "commit {} replayed but its event is missing",
-                        commit.command_id
-                    ))),
-                };
-            }
-            if let Some(existing) = fetch_event_by_natural_key_tx(tx, &input)? {
-                return Ok(WriteOutcome::existing(existing));
-            }
-            tx.execute(
-                &format!(
-                    "INSERT INTO events ({EVENT_COLUMNS}) VALUES \
+        let receipt = self.record_commit_tx(tx, context, commit)?;
+        if receipt.replayed {
+            return match fetch_event_tx(tx, &event_id)? {
+                Some(existing) => Ok(WriteOutcome::existing(existing)),
+                None => Err(BrainError::Internal(format!(
+                    "commit {} replayed but its event is missing",
+                    commit.command_id
+                ))),
+            };
+        }
+        if let Some(existing) = fetch_event_by_natural_key_tx(tx, &input)? {
+            return Ok(WriteOutcome::existing(existing));
+        }
+        tx.execute(
+            &format!(
+                "INSERT INTO events ({EVENT_COLUMNS}) VALUES \
                      (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
-                ),
-                params![
-                    event_id,
-                    input.channel.as_str(),
-                    input.source_account,
-                    input.source_object,
-                    input.source_revision,
-                    input.segment_key,
-                    input.thread_key,
-                    input.occurred_at,
-                    receipt.seq,
-                    input.trust.as_str(),
-                    source_ref_text,
-                    input.content_hash
-                ],
-            )
-            .map_err(BrainError::from)?;
-            let stored = fetch_event_tx(tx, &event_id)?
-                .ok_or_else(|| BrainError::Internal("inserted event is missing".to_string()))?;
-            Ok(WriteOutcome::fresh(stored))
-        })
+            ),
+            params![
+                event_id,
+                input.channel.as_str(),
+                input.source_account,
+                input.source_object,
+                input.source_revision,
+                input.segment_key,
+                input.thread_key,
+                input.occurred_at,
+                receipt.seq,
+                input.trust.as_str(),
+                source_ref_text,
+                input.content_hash
+            ],
+        )
+        .map_err(BrainError::from)?;
+        let stored = fetch_event_tx(tx, &event_id)?
+            .ok_or_else(|| BrainError::Internal("inserted event is missing".to_string()))?;
+        Ok(WriteOutcome::fresh(stored))
     }
 
     /// Recent import revisions for one exact source or one exact imported object.
@@ -246,26 +266,9 @@ impl BrainStore {
                 params![event_id, receipt.seq],
             )
             .map_err(BrainError::from)?;
-            let mut linked: Vec<String> = tx
-                .prepare("SELECT entity_id FROM event_entities WHERE event_id = ?1")
-                .map_err(BrainError::from)?
-                .query_map(params![event_id], |row| row.get(0))
-                .map_err(BrainError::from)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(BrainError::from)?;
-            let subjects: Vec<String> = tx
-                .prepare(
-                    "SELECT DISTINCT subject_id FROM claims WHERE source_event_id = ?1 \
-                     UNION SELECT DISTINCT object_entity_id FROM claims \
-                     WHERE source_event_id = ?1 AND object_entity_id IS NOT NULL",
-                )
-                .map_err(BrainError::from)?
-                .query_map(params![event_id], |row| row.get(0))
-                .map_err(BrainError::from)?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(BrainError::from)?;
-            for entity_id in linked.drain(..).chain(subjects) {
-                context.touch(&entity_id);
+            let mut affected = tx.prepare(AFFECTED_BY_REVOCATION)?;
+            for entity in affected.query_map([event_id], |row| row.get::<_, String>(0))? {
+                context.touch(&entity?);
             }
             Ok(WriteOutcome::fresh(()))
         })
@@ -286,6 +289,8 @@ impl BrainStore {
             if fetch_event_tx(tx, event_id)?.is_none() {
                 return Err(BrainError::NotFound(format!("event {event_id}")));
             }
+            let canonical = crate::entities::resolve_redirect_tx(tx, entity_id)?;
+            let entity_id = canonical.as_str();
             if crate::entities::fetch_entity_tx(tx, entity_id)?.is_none() {
                 return Err(BrainError::NotFound(format!("entity {entity_id}")));
             }
@@ -325,4 +330,37 @@ pub(crate) fn event_revoked_tx(tx: &Transaction<'_>, event_id: &str) -> Result<b
         .optional()
         .map_err(BrainError::from)?;
     Ok(revoked.is_some())
+}
+
+#[test]
+fn revocation_looks_up_evidence_by_event_without_table_scans() {
+    let store = BrainStore::open_in_memory().unwrap();
+    let conn = store.lock_conn().unwrap();
+    let mut stmt = conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {AFFECTED_BY_REVOCATION}"))
+        .unwrap();
+    let plan = stmt
+        .query_map(["source"], |row| row.get::<_, String>(3))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    for table in [
+        "entity_aliases",
+        "relationship_signals",
+        "claims",
+        "claim_evidence",
+        "event_entities",
+    ] {
+        assert!(
+            plan.iter()
+                .any(|step| step.starts_with(&format!("SEARCH {table} "))),
+            "{plan:?}"
+        );
+        assert!(
+            !plan
+                .iter()
+                .any(|step| step.starts_with(&format!("SCAN {table} "))),
+            "{plan:?}"
+        );
+    }
 }

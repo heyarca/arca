@@ -66,6 +66,10 @@ mod gestures;
 mod memory;
 mod model;
 mod notes;
+mod person_merges;
+mod person_reviews;
+mod person_views;
+
 mod promises;
 mod schema;
 mod search;
@@ -90,3 +94,6 @@ pub use model::{
 };
 pub use notes::{NOTE_MAX_BYTES, Note, note_search_text, note_title};
 pub use store::{BrainStore, ChangeSubscription};
+
+pub use entities::{MeetingPerson, person_name_key};
+pub use person_reviews::{compatible_person_names, given_name, same_person_name};

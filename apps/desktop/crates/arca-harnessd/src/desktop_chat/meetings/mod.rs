@@ -15,6 +15,7 @@ mod actions;
 mod auto_yes;
 mod capture;
 mod corrections;
+mod decisions;
 mod device;
 mod diagram;
 mod draft;
@@ -32,6 +33,7 @@ mod recording_tools;
 mod retention;
 mod scribe;
 mod share;
+pub(super) use share::calendars;
 mod snapshots;
 mod speakers;
 mod swift_import;
@@ -131,6 +133,12 @@ struct Promise {
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Notes {
+    #[serde(
+        default,
+        rename = "writerModel",
+        skip_serializing_if = "Option::is_none"
+    )]
+    writer_model: Option<String>,
     title: String,
     tldr: String,
     topics: Vec<Topic>,
@@ -205,6 +213,10 @@ struct Meeting {
     model: Option<String>,
     thread: Option<String>,
     notes: Option<Notes>,
+    /// These notes' decisions belong in Memory (decisions.rs). Saved with the notes, so a write
+    /// Memory refused is still known to be owed. Unset on notes older than that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    decisions_filed: bool,
     transcription_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     transcription: Option<scribe::Processing>,
@@ -469,6 +481,7 @@ impl Meetings {
             model: None,
             thread: None,
             notes: None,
+            decisions_filed: false,
             transcription_ms: 0,
             transcription: None,
             notes_ms: 0,
@@ -494,6 +507,14 @@ impl Meetings {
     }
     #[cfg(test)]
     fn set_model_call(&self, call: impl Fn(String) -> Result<String> + Send + Sync + 'static) {
+        let mut catalog = self.note_catalog.lock().unwrap();
+        if catalog.is_none() {
+            *catalog = Some(json!({"providers": [{
+                "instanceId":"claudeAgent","driver":"claudeAgent","enabled":true,"installed":true,"status":"ready",
+                "auth":{"status":"authenticated","type":"max"},
+                "models":[{"slug":DEFAULT_NOTE_MODEL,"isDefault":true}]
+            }]}));
+        }
         let _ = self.model_call.set(Arc::new(call));
     }
 }
@@ -563,6 +584,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
                 if m.is_swift_import() {
                     continue;
                 }
+                decisions::follow(&app, &m);
                 if m.phase == Phase::Writing {
                     let reason = if m.thread.is_some() {
                         "Notes interrupted. Check the saved AI thread before requesting another run."
@@ -597,6 +619,7 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
     gmail::autorun(&app);
     let gmail = gmail::router(app.clone());
     Ok(Router::new()
+        .route("/v3/connections/{action}", post(calendars::route))
         .route("/v3/talk/prepare", post(inference::prepare))
         .route(
             "/v3/talk/transcribe",
@@ -714,6 +737,26 @@ pub(super) fn router(chat: App) -> std::result::Result<Router, Error> {
             get(share::state)
                 .post(share::approve)
                 .layer(DefaultBodyLimit::max(share::MAX_APPROVAL_BYTES)),
+        )
+        .route(
+            "/v3/meetings/{id}/offer",
+            get(share::offer::read).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/v3/meetings/{id}/offer/shown",
+            post(share::offer::shown).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/v3/meetings/{id}/offer/send",
+            post(share::offer::send).layer(DefaultBodyLimit::max(32 * 1024)),
+        )
+        .route(
+            "/v3/meetings/{id}/offer/status",
+            get(share::offer::status).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/v3/meetings/{id}/offer/slack",
+            post(share::offer::slack).layer(DefaultBodyLimit::max(1024)),
         )
         .route(
             "/v3/meetings/capture/snapshot",
@@ -868,8 +911,40 @@ fn language_setting(value: &Value) -> Result<Option<String>> {
         _ => Err(Failure("invalid meeting settings")),
     }
 }
-async fn recent(State(s): State<MeetingsApp>) -> Result<Json<Vec<Value>>> {
-    indexed_rows(&s, 3, "")
+#[derive(Deserialize)]
+struct RecentQuery {
+    #[serde(default)]
+    offers: bool,
+}
+async fn recent(
+    State(s): State<MeetingsApp>,
+    Query(query): Query<RecentQuery>,
+) -> Result<Json<Vec<Value>>> {
+    if !query.offers {
+        return indexed_rows(&s, 3, "");
+    }
+    let at = now();
+    let rows = s
+        .recent
+        .read()
+        .map_err(|_| Failure("could not read local meetings"))?;
+    let mut candidates = vec![];
+    for (&(created, id), entry) in rows.iter().rev() {
+        if created < at - share::offer::FRESH_FOR {
+            break;
+        }
+        if !entry.local_only
+            && entry.row["phase"] == "complete"
+            && share::offer::blocked(&s, id, at).is_none()
+            && !s.folder(id).join("share.json").try_exists()?
+        {
+            candidates.push(entry.row.clone());
+            if candidates.len() == 32 {
+                break;
+            }
+        }
+    }
+    Ok(Json(candidates))
 }
 #[derive(Default, Deserialize)]
 struct LibraryQuery {
@@ -967,6 +1042,7 @@ async fn detail(
     }
     let mut detail = json!({"meeting":meeting,"localOnly":m.is_swift_import(),"downloaded":downloaded,"total":total,"diagram":diagram,"diagramStale":diagram_stale,"diagramNeedsDraw":needs_draw,"drawing":drawing,"snapshots":snapshots::list(&s, id),"speakers":speakers,"actionRevision":action_revision,"canResummarize":actions::can_resummarize(&m),"canCorrectNotes":corrections::correctable(&m),"noteCorrectionUndoable":corrections::undoable(&s, &m)?,"promiseStates":heads});
     if phone.is_none() && !m.is_swift_import() && m.notes.is_some() {
+        detail["notesVersion"] = json!(share::notes_version(&meeting["notes"]));
         detail["summaryLength"] = json!(notes::length(&s));
     }
     // A malformed preference blocks model work, but must not hide the saved transcript.
@@ -1171,6 +1247,7 @@ async fn process_notes(
                 }
             );
         let context = participants::Context::load(s, m).await?;
+        context.check(&s.chat)?;
         context.collect(m, vec![]);
         participants::apply_user_overrides(m, &participants::load_overrides(s, m.id)?);
         if !manual_notes && s.prefs()?.disabled {
@@ -1215,6 +1292,10 @@ mod tests {
         service_with(path, share::Share::new(Arc::new(share::Offline)))
     }
     pub(super) fn service_with(path: &FsPath, share: share::Share) -> MeetingsApp {
+        service_as(path, share, "local")
+    }
+    /// The same service for a signed-in owner: the only kind that can start connecting.
+    pub(super) fn service_as(path: &FsPath, share: share::Share, owner: &str) -> MeetingsApp {
         let memory = Arc::new(
             super::super::brain::Memory::open(
                 &path.join("brain.sqlite3"),
@@ -1225,7 +1306,7 @@ mod tests {
         let chat = Arc::new(Service {
             voice_sessions: Default::default(),
             state: path.to_owned(),
-            owner: "local".into(),
+            owner: owner.into(),
             binary: path.join("unused"),
             git_card_engine: false,
             checkpoint_writes: Default::default(),
@@ -1301,6 +1382,7 @@ mod tests {
             model: Some("example".into()),
             thread: None,
             notes: Some(Notes {
+                writer_model: None,
                 title: "Review".into(),
                 tldr: "Release this week.".into(),
                 topics: vec![],
@@ -1315,6 +1397,7 @@ mod tests {
                     receipt: None,
                 }],
             }),
+            decisions_filed: false,
             transcription_ms: 10,
             transcription: None,
             notes_ms: 30,
@@ -2092,7 +2175,7 @@ mod tests {
     }
 
     #[test]
-    fn a_retry_after_chat_adds_a_same_name_page_keeps_the_saved_promise() {
+    fn a_retry_after_chat_uses_the_same_person_and_keeps_the_saved_promise() {
         let dir = tempdir().unwrap();
         let s = service(dir.path());
         let mut m = fixture(&s);
@@ -2116,8 +2199,15 @@ mod tests {
         assert_eq!(rows[0].id, saved[0].id);
         assert_eq!(rows[0].promisor_id, saved[0].promisor_id);
         assert_eq!(rows[0].beneficiary_id, saved[0].beneficiary_id);
-        // The retry adds no page: the owner, both Mina pages and Alex.
-        assert_eq!(s.brain().list_people().unwrap().len(), 4);
+        assert!(
+            s.brain()
+                .event_entities(&event)
+                .unwrap()
+                .iter()
+                .any(|person| person.id == saved[0].promisor_id)
+        );
+        // The owner, Mina shared across both sources, and Alex.
+        assert_eq!(s.brain().list_people().unwrap().len(), 3);
     }
 
     /// A chat that already built the project Pilot; returns its page id.

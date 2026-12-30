@@ -35,6 +35,13 @@ final class NotchModel: ObservableObject {
     /// The 📸 button's result, shown for a moment.
     @Published var snapshotFlash: Bool?
     weak var meeting: MeetingAgent?
+    /// "Send these notes?": the one-click popup and what it is doing.
+    @Published var offer = OfferFlow()
+    @Published var offerReady = false
+    /// The entire outgoing message, including the subject.
+    @Published var offerShowAll = false
+    @Published var offerHeight: CGFloat = 150
+    weak var offers: OfferAgent?
     /// Escape in the message field.
     var onEscape: (() -> Void)?
     weak var poller: Poller?
@@ -72,7 +79,10 @@ final class NotchModel: ObservableObject {
         } else {
             recordingStart = nil
         }
-        if next.capture != nil { recordRequested = false }
+        if let capture = next.capture {
+            if !capture.starting, capture.phase != "stopping" { recordRequested = false }
+            offers?.captureChanged(capture)
+        }
         if next != previous { snap = next }
     }
 
@@ -96,6 +106,8 @@ final class NotchModel: ObservableObject {
     func toggleRecording() {
         guard capture?.phase != "stopping" else { return }
         let start = capture == nil
+        if start { offers?.recordingRequested() }
+        else if recordRequested { offers?.recordAnswered(.startFailed) }
         recordRequested = start
         recordFailure = nil
         send(.record(start: start))
@@ -103,6 +115,7 @@ final class NotchModel: ObservableObject {
 
     func recordAnswered(_ failure: RecordFailure?) {
         recordRequested = false
+        offers?.recordAnswered(failure)
         recordFailure = failure
         failureTimer?.cancel()
         guard failure != nil else { return }
@@ -132,10 +145,14 @@ final class NotchModel: ObservableObject {
     var bandWidth: CGFloat { geometry.notchWidth + leftFlank + rightFlank }
     var openWidth: CGFloat { max(bandWidth, 400) }
     /// The band, the open panel, or the drop well, whichever is showing.
+    var surface: Surface { NotchCore.surface(dropping: dropping, prompt: meetingPrompt != nil, offer: offer, expanded: expanded) }
     var shapeSize: CGSize {
-        if dropping { return CGSize(width: max(bandWidth, 300), height: bandHeight + 64) }
-        if meetingPrompt != nil, !expanded { return CGSize(width: max(bandWidth, 360), height: bandHeight + 86) }
-        if expanded { return CGSize(width: openWidth, height: bandHeight + panelHeight) }
-        return CGSize(width: bandWidth, height: bandHeight)
+        switch surface {
+        case .drop: return CGSize(width: max(bandWidth, 300), height: bandHeight + 64)
+        case .prompt: return CGSize(width: max(bandWidth, 360), height: bandHeight + 86)
+        case .hold, .offer: return CGSize(width: max(bandWidth, 400), height: bandHeight + offerHeight)
+        case .panel: return CGSize(width: openWidth, height: bandHeight + panelHeight)
+        case .band: return CGSize(width: bandWidth, height: bandHeight)
+        }
     }
 }

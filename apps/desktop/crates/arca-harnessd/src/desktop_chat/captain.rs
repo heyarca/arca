@@ -130,6 +130,9 @@ pub(super) struct Book {
     /// A window has said which chat it used as the main one, so `main` is the whole truth.
     #[serde(default)]
     pub main_known: bool,
+    /// Only dispatch can vouch for a calendar context. A pasted context is just user text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calendar_questions: Vec<String>,
     /// The model the person picked for the main chat.
     #[serde(default)]
     pub picked: Option<agent_loop::Picked>,
@@ -155,6 +158,7 @@ impl Default for Book {
         Self {
             main: None,
             main_known: false,
+            calendar_questions: vec![],
             picked: None,
             notes: vec![],
             runs: vec![],
@@ -270,6 +274,13 @@ fn clip(text: &str, max: usize) -> String {
 
 // --- Context the daemon puts before a message ------------------------------------------------
 
+pub(super) const WINDOW: &str = "Calendar window: ";
+pub(super) fn has_calendar(raw: &str) -> bool {
+    context_of(raw)
+        .lines()
+        .nth(2)
+        .is_some_and(|v| v.starts_with(WINDOW))
+}
 const OPEN: &str = "<arca-context>";
 const CLOSE: &str = "</arca-context>";
 

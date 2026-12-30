@@ -209,7 +209,7 @@ function syncNotch(): void {
   const found = resolveNotch({ isPackaged: app.isPackaged, resourcesPath: app.isPackaged ? process.resourcesPath : null, env: process.env, appPath: app.getAppPath() });
   if (!found) { log("no notch helper; Arca stays out of the notch"); return; }
   const control = startNotch({ ...found, target: chatBackend.target, bearer: chatBackend.bearer, language: notchLanguage(), color: notchColor,
-    askMeetings: notchEnabled(meetingPromptFile()), onMessage: onNotchMessage, log: line => logs.write("main.log", line) });
+    askMeetings: notchEnabled(meetingPromptFile()), offerSend: alertsEnabled(), onMessage: onNotchMessage, log: line => logs.write("main.log", line) });
   control.child.once("exit", (code, signal) => {
     if (notch === control) { notch = null; log(`notch helper exited (code=${String(code)} signal=${String(signal)})`); }
   });
@@ -395,6 +395,7 @@ function registerIpc(signInStore: SignInStore, browserManager: BrowserManager): 
     if (typeof value !== "boolean") throw new Error("invalid preference");
     writeFileSync(alertFile(), value ? "on" : "off", { mode: 0o600 });
     if (!value) alerts.clear();
+    notch?.setOfferSend(value);
     return value;
   });
   // The window tells the notch which chat is the main chat and what its voice session is doing.

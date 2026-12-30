@@ -73,7 +73,7 @@ pub(in crate::desktop_chat) fn owner_names(
         .list_aliases(&memory.owner)
         .unwrap_or_default()
         .into_iter()
-        .filter(|a| a.valid_to.is_none())
+        .filter(|a| a.kind == arca_brain::AliasKind::Name && a.valid_to.is_none())
         .map(|a| a.lookup_key);
     std::iter::once(settings.display_name.clone())
         .chain(account_name(state))
@@ -199,15 +199,16 @@ pub(in crate::desktop_chat) fn interests(
     let mut sources = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for keyword in interest_keywords(&settings.interests) {
-        let claims = memory.store.search_claims(&keyword).unwrap_or_default();
+        let kinds = [
+            arca_brain::ClaimPredicate::Note,
+            arca_brain::ClaimPredicate::Preference,
+        ];
+        let claims = memory
+            .store
+            .search_claims_only(&keyword, &kinds)
+            .unwrap_or_default();
         let fresh = claims
             .into_iter()
-            .filter(|c| {
-                matches!(
-                    c.predicate,
-                    arca_brain::ClaimPredicate::Note | arca_brain::ClaimPredicate::Preference
-                )
-            })
             .filter_map(|c| {
                 let text = claim_text(memory, &c);
                 (!text.trim().is_empty()).then_some((c.id, text))

@@ -431,7 +431,9 @@ fn prompt(
         .decisions
         .iter()
         .filter(|d| d.replaced_by.is_none())
-        .map(|d| json!({"key": d.claim.slot_key.rsplit('\u{1f}').next()}))
+        // Only a topic key can be reused; a meeting's decision has none.
+        .filter_map(|d| d.claim.slot_key.rsplit_once('\u{1f}'))
+        .map(|(_, key)| json!({"key": key}))
         .take(100)
         .collect();
     Ok(format!(
@@ -479,6 +481,7 @@ async fn extract(
     imp: &Arc<Importer>,
     memory: &Arc<brain::Memory>,
     sources: &[String],
+    owner_names: &[String],
     ask: &Ask,
     pause: Duration,
     cap: usize,
@@ -507,7 +510,10 @@ async fn extract(
         };
         if let Some(x) = reading(&reply, row.mtime, now_ms()) {
             let (m, event) = (memory.clone(), row.event.clone());
-            let _ = tokio::task::spawn_blocking(move || m.apply(&event, &body, x)).await;
+            let owners = owner_names.to_owned();
+            let _ =
+                tokio::task::spawn_blocking(move || m.apply_with_owners(&event, &body, x, &owners))
+                    .await;
         }
         imp.ledger.mark_extracted(&row.key);
         imp.set(|s| s.extracted += 1);
@@ -523,9 +529,9 @@ async fn run(
     home: PathBuf,
     memory: Arc<brain::Memory>,
     sources: Vec<String>,
+    owner_names: Vec<String>,
     ask: &Ask,
-    pause: Duration,
-    cap: usize,
+    (pause, cap): (Duration, usize),
 ) {
     imp.save(&sources, "running");
     imp.set(|s| {
@@ -581,7 +587,7 @@ async fn run(
             s.state = "extracting".into();
             s.current = None;
         });
-        error = extract(&imp, &memory, &sources, ask, pause, cap).await;
+        error = extract(&imp, &memory, &sources, &owner_names, ask, pause, cap).await;
     }
     let left = imp.ledger.counts(&sources).1;
     let canceled = imp.cancelled();
@@ -767,9 +773,9 @@ pub(super) async fn start(
             home(),
             app.memory.clone(),
             sources,
+            super::people_identity::owner_names(&app),
             &*ask,
-            EXTRACT_PAUSE,
-            EXTRACT_CAP,
+            (EXTRACT_PAUSE, EXTRACT_CAP),
         )
         .await;
         runner.running.store(false, Ordering::SeqCst);

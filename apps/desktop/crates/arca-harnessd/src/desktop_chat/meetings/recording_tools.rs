@@ -129,6 +129,9 @@ fn purge(s: &Meetings, id: Uuid) -> Result<()> {
     if read::<Meeting>(&metadata)?.id != id {
         return Err(Failure("invalid local recording identity"));
     }
+    // Tried first, so a file that cannot be removed never keeps the decisions in Memory. Required
+    // only at the end, so a store that cannot be written (a full disk) never keeps the audio.
+    let forgotten = decisions::remove(s, id);
     if let Some(sessions) = capture_sessions(s)? {
         sessions.remove_recording(&id.to_string())?;
     }
@@ -142,6 +145,9 @@ fn purge(s: &Meetings, id: Uuid) -> Result<()> {
         } else {
             fs::remove_file(entry.path())?;
         }
+    }
+    if forgotten.is_err() {
+        decisions::remove(s, id)?;
     }
     // The metadata identifies the selected recording until cleanup has finished.
     fs::remove_file(metadata)?;
@@ -181,6 +187,9 @@ pub(super) async fn delete(
     let busy = || Failure("a recording operation is in progress");
     let _worker = s.worker.try_lock().map_err(|_| busy())?;
     let _share = s.share.lock.try_lock().map_err(|_| busy())?;
+    if s.share.sending(id) {
+        return Err(busy());
+    }
     let _action = s.recording_action.try_lock().map_err(|_| busy())?;
     let _speakers = s.speaker_worker.try_lock().map_err(|_| busy())?;
     let capture = s.capture.try_lock().map_err(|_| busy())?;
