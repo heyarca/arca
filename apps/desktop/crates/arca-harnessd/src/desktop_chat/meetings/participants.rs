@@ -1063,7 +1063,10 @@ mod tests {
         m.phase = Phase::Complete;
         m.participants = Some(vec![calendar_row("Kim", Some("kim@first.example"))]);
         s.save(&m).unwrap();
-        let card = share::state(State(s.clone()), AxumPath(m.id)).await.unwrap().0;
+        let card = share::state(State(s.clone()), AxumPath(m.id))
+            .await
+            .unwrap()
+            .0;
         let approval: share::Approval = serde_json::from_value(json!({
             "accounts": card["accounts"],
             "notesVersion": card["notesVersion"],

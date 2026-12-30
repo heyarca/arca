@@ -129,9 +129,9 @@ pub(super) fn summary(notes: &Notes, korean: bool) -> Option<(String, usize)> {
 
 pub(super) struct Offer {
     accounts: Accounts,
-    version:String,
-    source:Value,
-    item_count:usize,
+    version: String,
+    source: Value,
+    item_count: usize,
     id: Uuid,
     title: String,
     line: String,
@@ -160,12 +160,33 @@ pub(super) struct Offer {
     suggested: usize,
 }
 impl Offer {
-    pub(super) fn matches(&self, fingerprint:&str, subject:&str, text:&str, emails:&[String], slack:Option<&str>, accounts:&Accounts)->bool {
-        self.mode=="send" && self.fingerprint==fingerprint && self.subject==subject && self.text==text && self.emails==emails &&
-        self.slack.as_ref().map(|a|a.0.as_str())==slack && &self.accounts==accounts
+    pub(super) fn matches(
+        &self,
+        fingerprint: &str,
+        subject: &str,
+        text: &str,
+        emails: &[String],
+        slack: Option<&str>,
+        accounts: &Accounts,
+    ) -> bool {
+        self.mode == "send"
+            && self.fingerprint == fingerprint
+            && self.subject == subject
+            && self.text == text
+            && self.emails == emails
+            && self.slack.as_ref().map(|a| a.0.as_str()) == slack
+            && &self.accounts == accounts
     }
-    pub(super) fn current(&self,m:&Meeting,settings:&Settings,made:Option<&(String,usize)>,version:&str)->bool {
-        self.version==version && self.source==recipients_source(m,settings) && made.is_some_and(|(text,_)| &self.text==text)
+    pub(super) fn current(
+        &self,
+        m: &Meeting,
+        settings: &Settings,
+        made: Option<&(String, usize)>,
+        version: &str,
+    ) -> bool {
+        self.version == version
+            && self.source == recipients_source(m, settings)
+            && made.is_some_and(|(text, _)| &self.text == text)
     }
     fn json(&self) -> Value {
         json!({
@@ -270,8 +291,14 @@ pub(super) async fn build(s: &MeetingsApp, id: Uuid) -> Result<Built> {
         // Even without the topics the notes do not fit one message: the person looks at it.
         why = Some("long");
         "card"
-    } else if emails.len()>4 || emails.iter().any(|e|e.len()>40 || !valid_email(e)) ||
-        slack.as_ref().is_some_and(|(_,name,me)| !me && (name.is_empty() || name.chars().count()>24 || name.chars().any(char::is_control))) {
+    } else if emails.len() > 4
+        || emails.iter().any(|e| e.len() > 40 || !valid_email(e))
+        || slack.as_ref().is_some_and(|(_, name, me)| {
+            !me && (name.is_empty()
+                || name.chars().count() > 24
+                || name.chars().any(char::is_control))
+        })
+    {
         why = Some("many");
         "card"
     } else if suggested > 0 && gmail {
@@ -287,13 +314,25 @@ pub(super) async fn build(s: &MeetingsApp, id: Uuid) -> Result<Built> {
         .filter_map(|(absent, name)| absent.then_some(name))
         .collect();
     let me = if gmail { s.share.owner(s).await } else { None };
-    let accounts=s.share.accounts(s).await;
-    if state["accounts"]!=json!(accounts) || targets.as_ref().is_some_and(|t| Some(&t.account)!=accounts.1.as_ref()) {
+    let accounts = s.share.accounts(s).await;
+    if state["accounts"] != json!(accounts)
+        || targets
+            .as_ref()
+            .is_some_and(|t| Some(&t.account) != accounts.1.as_ref())
+    {
         return Ok(Built::None("changed"));
     }
-    let version=notes_version(&json!(notes));
-    let source=state["recipientSource"].clone();
-    let item_count=usize::from(!notes.tldr.trim().is_empty())+notes.promises.len()+notes.decisions.len()+notes.topics.iter().filter(|t|!t.title.trim().is_empty() || !t.body.trim().is_empty()).count().saturating_sub(left_out);
+    let version = notes_version(&json!(notes));
+    let source = state["recipientSource"].clone();
+    let item_count = usize::from(!notes.tldr.trim().is_empty())
+        + notes.promises.len()
+        + notes.decisions.len()
+        + notes
+            .topics
+            .iter()
+            .filter(|t| !t.title.trim().is_empty() || !t.body.trim().is_empty())
+            .count()
+            .saturating_sub(left_out);
     let line = notes
         .tldr
         .lines()
@@ -318,7 +357,10 @@ pub(super) async fn build(s: &MeetingsApp, id: Uuid) -> Result<Built> {
         text,
         mode,
         sorted,
-        slack,accounts,version,source,
+        slack,
+        accounts,
+        version,
+        source,
         me.as_ref().map(|m| m.to_lowercase()),
     ]);
     let fingerprint = format!("{:x}", Sha256::digest(identity.to_string().as_bytes()));
@@ -339,7 +381,10 @@ pub(super) async fn build(s: &MeetingsApp, id: Uuid) -> Result<Built> {
         fingerprint,
         left_out,
         suggested,
-        accounts,version,source,item_count,
+        accounts,
+        version,
+        source,
+        item_count,
     })))
 }
 
@@ -475,8 +520,13 @@ pub(in super::super) struct SendBody {
 async fn report(s: &MeetingsApp, id: Uuid, already: bool) -> Result<Json<Value>> {
     let shared = load(s, id)?.ok_or(Failure("meeting was not shared"))?;
     let targets = if shared.slack.is_some() {
-        slack_targets(s).await.ok().filter(|t|shared.accounts.as_ref().and_then(|a|a.1.as_ref())==Some(&t.account))
-    } else {None};
+        slack_targets(s)
+            .await
+            .ok()
+            .filter(|t| shared.accounts.as_ref().and_then(|a| a.1.as_ref()) == Some(&t.account))
+    } else {
+        None
+    };
     let list: Vec<(&str, &Delivery)> = shared
         .emails
         .iter()
@@ -560,7 +610,8 @@ pub(in super::super) async fn send(
         return Ok(Json(json!({"outcome":"changed","offer":offer.json()})));
     }
     let approval = Approval {
-        accounts:offer.accounts.clone(), notes_version:offer.version.clone(),
+        accounts: offer.accounts.clone(),
+        notes_version: offer.version.clone(),
         subject: offer.subject.clone(),
         summary: offer.text.clone(),
         recipients: offer.emails.clone(),
@@ -612,7 +663,7 @@ pub(in super::super) async fn slack(
         return Err(Failure("invalid Slack channel"));
     }
     {
-        let _worker=s.worker.lock().await;
+        let _worker = s.worker.lock().await;
         let mut settings = load_settings(&s)?;
         settings.slack_channel = Some(body.channel);
         write(&settings_path(&s), &settings)?;
@@ -645,7 +696,6 @@ mod tests {
             Json(SendBody {
                 fingerprint: fingerprint.into(),
                 retry,
-
             }),
         )
         .await
@@ -654,9 +704,23 @@ mod tests {
     }
     // Exercise a legacy payload, including its original list of failed targets.
     async fn click_retry(s: &MeetingsApp, id: Uuid, shown: &Value) -> Value {
-        let to: Vec<_>=shown["deliveries"].as_array().unwrap().iter().filter(|d| d["state"]=="failed").map(|d|&d["to"]).collect();
-        let payload=json!({"fingerprint":"","retry":true,"to":to,"receipt":shown["receipt"]});
-        send(State(s.clone()),Path(id),None,Json(serde_json::from_value(payload).unwrap())).await.unwrap().0
+        let to: Vec<_> = shown["deliveries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["state"] == "failed")
+            .map(|d| &d["to"])
+            .collect();
+        let payload = json!({"fingerprint":"","retry":true,"to":to,"receipt":shown["receipt"]});
+        send(
+            State(s.clone()),
+            Path(id),
+            None,
+            Json(serde_json::from_value(payload).unwrap()),
+        )
+        .await
+        .unwrap()
+        .0
     }
     /// What the helper does with a lease: say the popup is on screen.
     async fn mark(s: &MeetingsApp, id: Uuid, lease: &str) -> Value {
@@ -1053,13 +1117,23 @@ mod tests {
         fake.fail.lock().unwrap().clear();
         let before = sends(&fake).len();
         let retried = click_retry(&s, m.id, &reply).await;
-        assert_eq!(retried["outcome"],"card");
-        assert_eq!(sends(&fake).len(),before);
-        let approval=card_approval(&s,m.id,&load(&s,m.id).unwrap().unwrap().summary,&["bad@example.com"]);
-        let _=approve(State(s.clone()),Path(m.id),Json(approval)).await.unwrap();
-        assert_eq!(&sends(&fake)[before..],["GMAIL_SEND_EMAIL:bad@example.com"]);
-        click_retry(&s,m.id,&reply).await;
-        assert_eq!(sends(&fake).len(),before+1);
+        assert_eq!(retried["outcome"], "card");
+        assert_eq!(sends(&fake).len(), before);
+        let approval = card_approval(
+            &s,
+            m.id,
+            &load(&s, m.id).unwrap().unwrap().summary,
+            &["bad@example.com"],
+        );
+        let _ = approve(State(s.clone()), Path(m.id), Json(approval))
+            .await
+            .unwrap();
+        assert_eq!(
+            &sends(&fake)[before..],
+            ["GMAIL_SEND_EMAIL:bad@example.com"]
+        );
+        click_retry(&s, m.id, &reply).await;
+        assert_eq!(sends(&fake).len(), before + 1);
 
         // Cut off after the request may have left: unknown, never sent again from here.
         let dir = tempdir().unwrap();
@@ -1110,8 +1184,8 @@ mod tests {
             State(s.clone()),
             Path(carded.id),
             Json(Approval {
-                accounts:(Some("GMAIL-0".into()),Some("SLACK-0".into())),
-                notes_version:notes_version(&json!(carded.notes)),
+                accounts: (Some("GMAIL-0".into()), Some("SLACK-0".into())),
+                notes_version: notes_version(&json!(carded.notes)),
                 subject: "Review".into(),
                 summary: "Ship it.".into(),
                 recipients: vec!["owner@example.com".into()],
@@ -1202,10 +1276,13 @@ mod tests {
         let dir = tempdir().unwrap();
         let s = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
         let m = complete(&s);
-        let fake = Arc::new(Fake { switch_after_claim: Some(s.folder(m.id).join("share.json")), ..Default::default() });
+        let fake = Arc::new(Fake {
+            switch_after_claim: Some(s.folder(m.id).join("share.json")),
+            ..Default::default()
+        });
         let s = service_with(dir.path(), Share::new(fake.clone()));
-        let offer = fresh(&s,m.id).await;
-        let reply = click(&s,m.id,offer["fingerprint"].as_str().unwrap(),false).await;
+        let offer = fresh(&s, m.id).await;
+        let reply = click(&s, m.id, offer["fingerprint"].as_str().unwrap(), false).await;
         assert!(sends(&fake).is_empty());
         assert_eq!(reply["outcome"], "failed");
         assert_eq!(reply["reason"], "account");
@@ -1218,43 +1295,61 @@ mod tests {
         let s = service_with(dir.path(), Share::new(fake.clone()));
         let m = complete(&s);
         fake.fail.lock().unwrap().push("guest@example.com".into());
-        let approval = || Json(card_approval(&s,m.id,"Body", &["guest@example.com"]));
-        let _ = approve(State(s.clone()),Path(m.id),approval()).await.unwrap();
+        let approval = || Json(card_approval(&s, m.id, "Body", &["guest@example.com"]));
+        let _ = approve(State(s.clone()), Path(m.id), approval())
+            .await
+            .unwrap();
         fake.switch.store(1, std::sync::atomic::Ordering::SeqCst);
-        assert!(approve(State(s.clone()),Path(m.id),approval()).await.is_err());
-        assert_eq!(sends(&fake).len(),1);
+        assert!(
+            approve(State(s.clone()), Path(m.id), approval())
+                .await
+                .is_err()
+        );
+        assert_eq!(sends(&fake).len(), 1);
     }
 
     #[tokio::test]
     async fn review_no_slack_identity_never_uses_a_gmail_match() {
         let dir = tempdir().unwrap();
-        let fake = Arc::new(Fake { no_slack_id:true, ..Default::default() });
+        let fake = Arc::new(Fake {
+            no_slack_id: true,
+            ..Default::default()
+        });
         let s = service_with(dir.path(), Share::new(fake.clone()));
         let m = complete(&s);
-        let offer = fresh(&s,m.id).await;
+        let offer = fresh(&s, m.id).await;
         assert!(offer["choices"]["me"].is_null());
-        let mut a = card_approval(&s,m.id,"Body",&[]);
+        let mut a = card_approval(&s, m.id, "Body", &[]);
         a.slack_channel = Some("U0SELF".into());
-        let _ = approve(State(s.clone()),Path(m.id),Json(a)).await;
+        let _ = approve(State(s.clone()), Path(m.id), Json(a)).await;
         assert!(sends(&fake).is_empty());
     }
 
     #[tokio::test]
     async fn review_worker_compares_due_body_and_recipient_settings_at_commit() {
-        for edit in ["due","text","recipients"] {
+        for edit in ["due", "text", "recipients"] {
             let dir = tempdir().unwrap();
             let s0 = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
             let m = with_event(&s0);
             let fake = Arc::new(fake_with_guest("guest@example.com", &m));
             let s = service_with(dir.path(), Share::new(fake.clone()));
-            let offer = fresh(&s,m.id).await;
-            let a = card_approval(&s,m.id,state_json(&s,m.id).await.unwrap()["text"].as_str().unwrap(), &["owner@example.com","guest@example.com"]);
+            let offer = fresh(&s, m.id).await;
+            let a = card_approval(
+                &s,
+                m.id,
+                state_json(&s, m.id).await.unwrap()["text"]
+                    .as_str()
+                    .unwrap(),
+                &["owner@example.com", "guest@example.com"],
+            );
             let fingerprint = offer["fingerprint"].as_str().unwrap().to_string();
-            let (ready,wait) = tokio::sync::oneshot::channel();
-            let (resume,paused) = tokio::sync::oneshot::channel();
-            *fake.calendar_gate.lock().unwrap() = Some((ready,paused));
+            let (ready, wait) = tokio::sync::oneshot::channel();
+            let (resume, paused) = tokio::sync::oneshot::channel();
+            *fake.calendar_gate.lock().unwrap() = Some((ready, paused));
             let task = s.clone();
-            let send = tokio::spawn(async move { approve_now(&task,m.id,a,Mode::First{fingerprint}).await });
+            let send = tokio::spawn(async move {
+                approve_now(&task, m.id, a, Mode::First { fingerprint }).await
+            });
             wait.await.unwrap();
             {
                 let _worker = s.worker.try_lock().unwrap();
@@ -1263,13 +1358,23 @@ mod tests {
                 match edit {
                     "due" => notes.promises[0].due = Some("2027-01-01".into()),
                     "text" => notes.tldr = "New body".into(),
-                    _ => write(&settings_path(&s), &Settings{recipients:Rule::Me, ..Default::default()}).unwrap(),
+                    _ => write(
+                        &settings_path(&s),
+                        &Settings {
+                            recipients: Rule::Me,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap(),
                 }
                 s.save(&edited).unwrap();
             }
             resume.send(()).unwrap();
-            assert!(matches!(send.await.unwrap(),Ok(Sent::Changed(_))), "{edit}");
-            assert!(load(&s,m.id).unwrap().is_none());
+            assert!(
+                matches!(send.await.unwrap(), Ok(Sent::Changed(_))),
+                "{edit}"
+            );
+            assert!(load(&s, m.id).unwrap().is_none());
             assert!(sends(&fake).is_empty());
         }
     }
@@ -1280,14 +1385,20 @@ mod tests {
         let fake = Arc::new(Fake::default());
         let s = service_with(dir.path(), Share::new(fake.clone()));
         let m = complete(&s);
-        let offer = fresh(&s,m.id).await;
+        let offer = fresh(&s, m.id).await;
         fake.fail.lock().unwrap().push("other@example.com".into());
-        let _ = approve(State(s.clone()),Path(m.id),Json(card_approval(&s,m.id,"Private B",&["other@example.com"]))).await.unwrap();
-        let reply = click(&s,m.id,offer["fingerprint"].as_str().unwrap(),false).await;
-        assert_eq!(reply["already"],true);
+        let _ = approve(
+            State(s.clone()),
+            Path(m.id),
+            Json(card_approval(&s, m.id, "Private B", &["other@example.com"])),
+        )
+        .await
+        .unwrap();
+        let reply = click(&s, m.id, offer["fingerprint"].as_str().unwrap(), false).await;
+        assert_eq!(reply["already"], true);
         fake.fail.lock().unwrap().clear();
-        assert_eq!(click_retry(&s,m.id,&reply).await["outcome"],"card");
-        assert_eq!(sends(&fake).len(),1);
+        assert_eq!(click_retry(&s, m.id, &reply).await["outcome"], "card");
+        assert_eq!(sends(&fake).len(), 1);
     }
 
     #[tokio::test]
@@ -1295,11 +1406,19 @@ mod tests {
         let dir = tempdir().unwrap();
         let s0 = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
         let m = with_event(&s0);
-        let fake = Fake { address: Some("owner@gmail.com"), events:vec![event(m.created_at-3_000_000,m.created_at,&["first@gmail.com","other@gmail.com"])], ..Default::default() };
+        let fake = Fake {
+            address: Some("owner@gmail.com"),
+            events: vec![event(
+                m.created_at - 3_000_000,
+                m.created_at,
+                &["first@gmail.com", "other@gmail.com"],
+            )],
+            ..Default::default()
+        };
         let s = service_with(dir.path(), Share::new(Arc::new(fake)));
-        let offer = fresh(&s,m.id).await;
-        assert_eq!(offer["emails"].as_array().unwrap().len(),3);
-        assert_eq!(offer["showAll"],true);
+        let offer = fresh(&s, m.id).await;
+        assert_eq!(offer["emails"].as_array().unwrap().len(), 3);
+        assert_eq!(offer["showAll"], true);
     }
 
     #[tokio::test]
@@ -1311,18 +1430,42 @@ mod tests {
         s.save(&old).unwrap();
         for _ in 0..4 {
             let m = complete(&s);
-            write(&marker_path(&s,m.id),&Marker{shown_at:Some(now()),..Default::default()}).unwrap();
+            write(
+                &marker_path(&s, m.id),
+                &Marker {
+                    shown_at: Some(now()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         }
         let router = super::super::super::router(s.chat.clone()).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}/v3/meetings", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener,router).await.unwrap() });
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let client = reqwest::Client::new();
-        let rows:Vec<Value> = client.get(format!("{base}/recent?offers=true")).send().await.unwrap().json().await.unwrap();
-        let to:Vec<_> = (0..25).map(|i| format!("{}{}@example.org","x".repeat(170),i)).collect();
-        let answer = client.post(format!("{base}/{}/offer/send",old.id)).json(&json!({"retry":true,"fingerprint":"","to":to})).send().await.unwrap();
-        assert_eq!((rows.len(),rows[0]["id"].clone(),answer.status().as_u16()),(1,json!(old.id),200));
-        assert_eq!(answer.json::<Value>().await.unwrap()["outcome"],"card");
+        let rows: Vec<Value> = client
+            .get(format!("{base}/recent?offers=true"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let to: Vec<_> = (0..25)
+            .map(|i| format!("{}{}@example.org", "x".repeat(170), i))
+            .collect();
+        let answer = client
+            .post(format!("{base}/{}/offer/send", old.id))
+            .json(&json!({"retry":true,"fingerprint":"","to":to}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            (rows.len(), rows[0]["id"].clone(), answer.status().as_u16()),
+            (1, json!(old.id), 200)
+        );
+        assert_eq!(answer.json::<Value>().await.unwrap()["outcome"], "card");
     }
 
     // ---- Review round: one test per finding, each written so it fails on b013afaa2. ----
@@ -1334,10 +1477,12 @@ mod tests {
             Built::None(reason) => json!({"none": reason}),
         }
     }
-    fn card_approval(s:&MeetingsApp,id:Uuid,summary: &str, to: &[&str]) -> Approval {
+    fn card_approval(s: &MeetingsApp, id: Uuid, summary: &str, to: &[&str]) -> Approval {
         Approval {
-            accounts:(Some("GMAIL-0".into()),Some("SLACK-0".into())),
-            notes_version:notes_version(&json!(promises::effective_notes(s,&s.get(id).unwrap()).unwrap())),
+            accounts: (Some("GMAIL-0".into()), Some("SLACK-0".into())),
+            notes_version: notes_version(&json!(
+                promises::effective_notes(s, &s.get(id).unwrap()).unwrap()
+            )),
             subject: "Review".into(),
             summary: summary.into(),
             recipients: to.iter().map(|t| t.to_string()).collect(),
@@ -1358,14 +1503,16 @@ mod tests {
         let _ = approve(
             State(s.clone()),
             Path(m.id),
-            Json(card_approval(&s,m.id,"Original text", &["a@example.com"])),
+            Json(card_approval(&s, m.id, "Original text", &["a@example.com"])),
         )
         .await
         .unwrap();
         let refused = approve(
             State(s.clone()),
             Path(m.id),
-            Json(card_approval(&s,m.id,
+            Json(card_approval(
+                &s,
+                m.id,
                 "Edited text",
                 &["a@example.com", "b@example.com"],
             )),
@@ -1381,7 +1528,9 @@ mod tests {
         let _ = approve(
             State(s.clone()),
             Path(m.id),
-            Json(card_approval(&s,m.id,
+            Json(card_approval(
+                &s,
+                m.id,
                 "Original text",
                 &["a@example.com", "b@example.com"],
             )),
@@ -1405,8 +1554,7 @@ mod tests {
 
     // Legacy retries are refused, even for an exact match.
     #[tokio::test]
-    async fn legacy_retry_always_opens_the_card_even_for_the_exact_failure_record()
-    {
+    async fn legacy_retry_always_opens_the_card_even_for_the_exact_failure_record() {
         let dir = tempdir().unwrap();
         let s0 = service_with(dir.path(), Share::new(Arc::new(Fake::default())));
         let m = with_event(&s0);
@@ -1434,7 +1582,9 @@ mod tests {
             Path(m.id),
             Json(Approval {
                 send: false,
-                ..card_approval(&s,m.id,
+                ..card_approval(
+                    &s,
+                    m.id,
                     &load(&s, m.id).unwrap().unwrap().summary,
                     &["owner@example.com", "bad@example.com", "later@example.com"],
                 )
@@ -1453,8 +1603,11 @@ mod tests {
         ]);
         assert_eq!(click_retry(&s, m.id, &greedy).await["outcome"], "card");
         assert_eq!(sends(&fake).len(), before);
-        assert_eq!(click_retry(&s,m.id,&now_on_record).await["outcome"],"card");
-        assert_eq!(sends(&fake).len(),before);
+        assert_eq!(
+            click_retry(&s, m.id, &now_on_record).await["outcome"],
+            "card"
+        );
+        assert_eq!(sends(&fake).len(), before);
     }
 
     #[tokio::test]
@@ -1471,10 +1624,10 @@ mod tests {
             Json(Approval {
                 attachment: Some(AttachmentInput {
                     name: "notes".into(),
-                    notes_version:notes_version(&json!(m.notes)),
+                    notes_version: notes_version(&json!(m.notes)),
                     data: STANDARD.encode(b"%PDF-1.4 test"),
                 }),
-                ..card_approval(&s,m.id,"Text", &["x@example.com"])
+                ..card_approval(&s, m.id, "Text", &["x@example.com"])
             }),
         )
         .await
@@ -1542,9 +1695,9 @@ mod tests {
         let m = complete(&s);
         let offer = fresh(&s, m.id).await;
         let print = offer["fingerprint"].as_str().unwrap().to_owned();
-        let (ready,wait) = tokio::sync::oneshot::channel();
-        let (resume,paused) = tokio::sync::oneshot::channel();
-        *fake.calendar_gate.lock().unwrap() = Some((ready,paused));
+        let (ready, wait) = tokio::sync::oneshot::channel();
+        let (resume, paused) = tokio::sync::oneshot::channel();
+        *fake.calendar_gate.lock().unwrap() = Some((ready, paused));
         let held = s.share.lock.lock().await;
         let click_task = {
             let s = s.clone();
@@ -1780,7 +1933,11 @@ mod tests {
         for (body, outcome, sends_expected) in [
             ("garbage", "unknown", 1),
             ("{}", "unknown", 1),
-            (r#"{"successful":false,"error":"upstream response lost"}"#, "unknown", 1),
+            (
+                r#"{"successful":false,"error":"upstream response lost"}"#,
+                "unknown",
+                1,
+            ),
             (r#"{"successful":false}"#, "unknown", 1),
             (r#"{"successful":true,"data":{"id":"m1"}}"#, "sent", 1),
         ] {
