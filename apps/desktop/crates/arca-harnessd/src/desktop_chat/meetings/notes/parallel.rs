@@ -87,8 +87,8 @@ fn open_questions(title: &str) -> bool {
         "open issue",
         "unresolved",
         "확인할 점",
-        "미결",
-        "미정",
+        "미결 사항",
+        "미정 사항",
     ]
     .iter()
     .any(|known| title.contains(known))
@@ -180,7 +180,9 @@ mod tests {
             assert_eq!(draft.notes.topics.len(), 2, "{title}");
             assert_eq!(draft.notes.topics[1].body, "Which plan ships?");
         }
-        assert!(!open_questions("Opening hours"));
+        for title in ["Opening hours", "미결제 금액", "미정산 내역"] {
+            assert!(!open_questions(title), "{title}");
+        }
     }
 
     #[tokio::test]
