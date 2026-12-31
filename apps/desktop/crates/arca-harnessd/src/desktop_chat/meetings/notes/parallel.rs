@@ -2,6 +2,8 @@ use super::*;
 
 const GUIDE: &str = include_str!("parallel-topics.txt");
 const KO_GUIDE: &str = include_str!("ko-parallel-topics.txt");
+/// How long a finished note waits for the longer topics.
+const GRACE: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub(in crate::desktop_chat::meetings) async fn write<E, F, G>(
     prompt: String,
@@ -19,9 +21,18 @@ where
     let Some(extra) = extra.filter(|_| !matches!(length, SummaryLength::Brief)) else {
         return main(prompt, indices).await;
     };
-    let (draft, topics) = tokio::join!(main(prompt, indices), topics(extra));
-    let mut draft = draft?;
-    draft.additional_topics = topics.ok().and_then(|reply| parse_topics(&reply).ok());
+    let (main, topics) = (main(prompt, indices), topics(extra));
+    tokio::pin!(main, topics);
+    let (mut draft, reply) = tokio::select! {
+        draft = &mut main => (draft?, tokio::time::timeout(GRACE, topics).await.ok()),
+        reply = &mut topics => (main.await?, Some(reply)),
+    };
+    draft.additional_topics = reply
+        .and_then(|reply| reply.ok())
+        .and_then(|reply| parse_topics(&reply).ok());
+    if draft.additional_topics.is_none() {
+        eprintln!("Longer meeting topics unavailable; keeping the first note whole");
+    }
     Ok(draft)
 }
 
@@ -34,6 +45,13 @@ fn topic_prompt(prompt: &str) -> Option<String> {
     } else {
         ("", rest)
     };
+    // Each part of a long meeting gets its own topics. The earlier draft and what to
+    // replace in it are the first call's business.
+    let own = transcript.rfind(EARLIER).and_then(|from| {
+        let to = from + transcript[from..].rfind(EARLIER_END)? + EARLIER_END.len();
+        Some([&transcript[..from], &transcript[to..]].concat())
+    });
+    let transcript = own.as_deref().unwrap_or(transcript);
     Some(format!("{GUIDE}{local}{transcript}"))
 }
 
@@ -58,20 +76,22 @@ fn parse_topics(reply: &str) -> Result<Vec<Topic>> {
     Ok(topics)
 }
 
+/// The Korean guide fixes this title, the English one only asks for a final topic.
 fn open_questions(title: &str) -> bool {
-    matches!(
-        title
-            .trim()
-            .trim_end_matches([':', '?'])
-            .to_ascii_lowercase()
-            .as_str(),
-        "open questions"
-            | "open question"
-            | "unresolved questions"
-            | "확인할 점"
-            | "미결 사항"
-            | "미정 사항"
-    )
+    let title = title.to_lowercase();
+    [
+        "open question",
+        "open point",
+        "open item",
+        "open matter",
+        "open issue",
+        "unresolved",
+        "확인할 점",
+        "미결",
+        "미정",
+    ]
+    .iter()
+    .any(|known| title.contains(known))
 }
 
 pub(super) fn replace_topics(notes: &mut Notes, mut topics: Vec<Topic>) {
@@ -119,6 +139,48 @@ mod tests {
         assert!(draft.additional_topics.is_none());
         assert_eq!(draft.notes.tldr, "Reviewed");
         assert_eq!(draft.notes.topics.len(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn topics_that_never_arrive_do_not_hold_the_note() {
+        let started = tokio::time::Instant::now();
+        let draft = write(
+            prompt(),
+            0..1,
+            SummaryLength::Standard,
+            128 * 1024,
+            main_note,
+            |_| std::future::pending(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(started.elapsed(), GRACE);
+        assert!(draft.additional_topics.is_none());
+        assert_eq!(draft.notes.topics.len(), 2);
+    }
+
+    #[test]
+    fn a_later_part_asks_for_its_own_topics_only() {
+        let first = prompt();
+        let items = r#"{"topics":[]}. Output only new or changed items. "#;
+        let later = format!("{first}{EARLIER}{items}{EARLIER_END}\nDetailed minutes.");
+        let topics = topic_prompt(&later).unwrap();
+        assert_eq!(
+            topics,
+            format!("{}\nDetailed minutes.", topic_prompt(&first).unwrap())
+        );
+    }
+
+    #[test]
+    fn open_questions_survive_under_other_titles() {
+        for title in ["Open matters", "Next steps and open questions", "미결 사항"] {
+            let mut draft = parse_note_text(&NOTE.replace("Open questions", title), 0..1).unwrap();
+            let Topics { topics } = serde_json::from_str(TOPICS).unwrap();
+            replace_topics(&mut draft.notes, topics);
+            assert_eq!(draft.notes.topics.len(), 2, "{title}");
+            assert_eq!(draft.notes.topics[1].body, "Which plan ships?");
+        }
+        assert!(!open_questions("Opening hours"));
     }
 
     #[tokio::test]
