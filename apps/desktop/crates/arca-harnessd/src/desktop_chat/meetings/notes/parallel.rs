@@ -2,7 +2,7 @@ use super::*;
 
 const GUIDE: &str = include_str!("parallel-topics.txt");
 const KO_GUIDE: &str = include_str!("ko-parallel-topics.txt");
-const STATUS: &str = " For each point, preserve its final status: agreed, proposed, conditional or uncertain. A decision or promise requires clear acceptance of that exact scope. Keep any condition, uncertainty, exception or quantitative boundary in the claim it qualifies, including in the summary. Preserve the exact scope and strength of comparisons. Do not infer a calendar year for prose dates.";
+const STATUS: &str = " Keep the stated degree of agreement, conditions, and exact bounds in every claim. Keep any proposal or uncertainty visible. Do not infer a year in prose.";
 
 pub(in crate::desktop_chat::meetings) async fn write<E, F, G>(
     mut prompt: String,
