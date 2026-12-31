@@ -509,7 +509,7 @@ pub(super) async fn resummarize(
     }
     let edits = match prompt {
         Some(mut text) => {
-            notes::length(&s).apply(&mut text, MAX_PROMPT_BYTES);
+            notes::Shape::load(&s).apply(&mut text, MAX_PROMPT_BYTES);
             Some(parse_edits(&run_model(&s, &text, action()).await?).map_err(invalid_reply)?)
         }
         None => None,
@@ -990,6 +990,41 @@ mod tests {
             json!(s.get(m.id).unwrap().notes.unwrap().promises),
             json!(m.notes.unwrap().promises)
         );
+    }
+
+    #[tokio::test]
+    async fn rewriting_notes_follows_the_owners_style_only_when_there_is_one() {
+        let dir = tempdir().unwrap();
+        let s = service(dir.path());
+        let mut m = fixture(&s);
+        m.phase = Phase::Complete;
+        s.save(&m).unwrap();
+        let wanted = Arc::new(std::sync::Mutex::new(false));
+        let seen = wanted.clone();
+        s.set_model_call(move |prompt| {
+            assert_eq!(prompt.contains("decisions first"), *seen.lock().unwrap());
+            Ok(json!({"summary":[],"decisions":[],"topics":[]}).to_string())
+        });
+        for style in [None, Some("decisions first"), None] {
+            *wanted.lock().unwrap() = style.is_some();
+            write(
+                &s.dir.join("preferences.json"),
+                &json!({ "noteStyle": style }),
+            )
+            .unwrap();
+            let current = s.get(m.id).unwrap();
+            let _ = resummarize(
+                State(s.clone()),
+                Path(m.id),
+                None,
+                Json(Resummarize {
+                    expected_revision: revision(&current).unwrap(),
+                    expected_note_model: None,
+                }),
+            )
+            .await
+            .unwrap();
+        }
     }
 
     #[tokio::test]

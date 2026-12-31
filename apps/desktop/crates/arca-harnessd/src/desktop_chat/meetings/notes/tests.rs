@@ -59,6 +59,149 @@ async fn summary_length_is_local_and_applies_only_to_the_next_note() {
     );
 }
 
+const WISH: &str = "decisions first, short lines";
+const NOTE: &str = r#"{"title":"Plan","tldr":"Summary","decisions":[],"topics":[],"promises":[]}"#;
+
+async fn style(s: &MeetingsApp, value: Value, phone: bool) -> Result<Value> {
+    let phone = phone.then_some(Extension(crate::desktop_chat::idle::FromPhone));
+    Ok(
+        set_settings_route(State(s.clone()), phone, Json(json!({ "noteStyle": value })))
+            .await?
+            .0,
+    )
+}
+
+#[tokio::test]
+async fn note_style_is_saved_trimmed_cleared_limited_and_kept_on_this_mac() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let _ = set_settings(State(s.clone()), Json(json!({"ownerName":"Jordan Lee"})))
+        .await
+        .unwrap();
+    let saved = style(&s, json!(format!("  {WISH}\n")), false)
+        .await
+        .unwrap();
+    assert_eq!(saved["noteStyle"], WISH);
+    assert_eq!(saved["ownerName"], "Jordan Lee");
+    let on_disk: Value = read(&s.dir.join("preferences.json")).unwrap();
+    assert_eq!(on_disk["noteStyle"], WISH);
+    let Json(mine) = settings_route(State(s.clone()), None).await.unwrap();
+    assert_eq!(mine["noteStyle"], WISH);
+    assert_eq!(mine["summaryLength"], "standard");
+    let Json(phone) = settings_route(
+        State(s.clone()),
+        Some(Extension(crate::desktop_chat::idle::FromPhone)),
+    )
+    .await
+    .unwrap();
+    assert!(phone.get("noteStyle").is_none() && phone.get("summaryLength").is_none());
+    assert!(style(&s, json!("other"), true).await.is_err());
+    assert_eq!(s.prefs().unwrap().note_style.as_deref(), Some(WISH));
+    let other = set_settings_route(
+        State(s.clone()),
+        Some(Extension(crate::desktop_chat::idle::FromPhone)),
+        Json(json!({"appLanguage":"en"})),
+    )
+    .await
+    .unwrap();
+    assert!(other.0.get("noteStyle").is_none());
+    assert!(style(&s, json!("가".repeat(501)), false).await.is_err());
+    assert!(style(&s, json!(7), false).await.is_err());
+    assert_eq!(s.prefs().unwrap().note_style.as_deref(), Some(WISH));
+    assert!(style(&s, json!("가".repeat(500)), false).await.is_ok());
+    for empty in [json!(""), json!("  \n"), Value::Null] {
+        let _ = style(&s, json!(WISH), false).await.unwrap();
+        let cleared = style(&s, empty, false).await.unwrap();
+        assert!(cleared.get("noteStyle").is_none());
+        assert!(s.prefs().unwrap().note_style.is_none());
+    }
+    assert_eq!(s.prefs().unwrap().owner_name.as_deref(), Some("Jordan Lee"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn settings_saved_at_the_same_time_keep_each_other() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    for round in 0..40 {
+        let code = ["en", "ko"][round % 2];
+        let one = |body: Value| {
+            let s = s.clone();
+            tokio::spawn(async move { set_settings(State(s), Json(body)).await.is_ok() })
+        };
+        let wish = one(json!({"noteStyle":format!("wish {round}")}));
+        let language = one(json!({ "appLanguage": code }));
+        assert!(wish.await.unwrap() && language.await.unwrap());
+        let saved = s.prefs().unwrap();
+        assert_eq!(saved.note_style, Some(format!("wish {round}")));
+        assert_eq!(saved.app_language.as_deref(), Some(code));
+    }
+}
+
+#[tokio::test]
+async fn note_style_reaches_both_calls_and_never_changes_a_prompt_without_it() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    let m = fixture(&s);
+    let plain = chunk(&m, 0, "", "", 128 * 1024, "").unwrap().1;
+    for choice in [
+        SummaryLength::Brief,
+        SummaryLength::Standard,
+        SummaryLength::Detailed,
+    ] {
+        let _ = set_length(State(s.clone()), None, Json(choice))
+            .await
+            .unwrap();
+        let _ = style(&s, Value::Null, false).await.unwrap();
+        let mut expected = plain.clone();
+        choice.apply(&mut expected, 128 * 1024);
+        let mut got = plain.clone();
+        Shape::load(&s).apply(&mut got, 128 * 1024);
+        assert_eq!(got, expected);
+        let _ = style(&s, json!(WISH), false).await.unwrap();
+        let mut with = plain.clone();
+        Shape::load(&s).apply(&mut with, 128 * 1024);
+        assert!(with.starts_with(&expected) && with.contains(WISH) && with.len() > expected.len());
+        // No room left: the prompt stays as it was.
+        let mut full = plain.clone();
+        Shape::load(&s).apply(&mut full, expected.len());
+        assert!(!full.contains(WISH));
+        let _ = style(&s, Value::Null, false).await.unwrap();
+        let expected_topics = usize::from(!matches!(choice, SummaryLength::Brief));
+        assert_eq!(calls(&s, &m, false).await, (1, expected_topics));
+        let _ = style(&s, json!(WISH), false).await.unwrap();
+        assert_eq!(calls(&s, &m, true).await, (1, expected_topics));
+    }
+}
+
+/// Runs the notes with the saved settings and counts the first and the topics calls, each of which
+/// must carry the wish exactly when `wished`.
+async fn calls(s: &MeetingsApp, m: &Meeting, wished: bool) -> (usize, usize) {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let (main, topics) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    collect(s, m, ("", ""), "", 128 * 1024, |text, indices| {
+        let (main, topics) = (&main, &topics);
+        parallel::write(
+            text,
+            indices,
+            length(s),
+            128 * 1024,
+            move |text, indices| async move {
+                main.fetch_add(1, SeqCst);
+                assert_eq!(text.contains(WISH), wished);
+                parse_note_text(NOTE, indices)
+            },
+            move |text| async move {
+                topics.fetch_add(1, SeqCst);
+                assert_eq!(text.contains(WISH), wished);
+                Ok::<_, Failure>(r#"{"topics":[{"title":"A","body":"b"}]}"#.to_owned())
+            },
+        )
+    })
+    .await
+    .unwrap();
+    (main.load(SeqCst), topics.load(SeqCst))
+}
+
 #[test]
 fn mixed_language_names_require_a_matching_intro_or_an_addressed_handoff() {
     let dir = tempdir().unwrap();

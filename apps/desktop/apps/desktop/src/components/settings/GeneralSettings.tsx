@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { DesktopData } from "../../data/contract";
 import type { EngineSettings, UpdateStatus } from "../../data/admin";
+import type { LocalMeetings, NoteLength } from "../../data/localMeetings";
 import { useLoad } from "../../data/useLoad";
 import { dateAndTime } from "../../strings/format";
 import { useLanguage } from "../../strings/language";
@@ -25,6 +26,39 @@ function Switch({ label, note, value, disabled, onSave }: { label: string; note?
     </label>
     {failed && <p className="sa-error" role="alert">{t("saSaveFailed")}</p>}
   </>;
+}
+
+const LENGTHS: { id: NoteLength; label: "saNoteBrief" | "saNoteStandard" | "saNoteDetailed" }[] = [
+  { id: "brief", label: "saNoteBrief" }, { id: "standard", label: "saNoteStandard" }, { id: "detailed", label: "saNoteDetailed" },
+];
+
+/** How notes are written: the length, and the owner's own wish. A failed save keeps what was typed, to try again. */
+function MeetingNotes({ api }: { api: LocalMeetings }) {
+  const { t } = useLanguage();
+  const saved = useLoad<{ length: NoteLength; style: string }>(() => api.noteStyle!());
+  const [draft, setDraft] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const current = saved.value;
+  const text = draft ?? current?.style ?? "";
+  const change = async (run: () => Promise<void>) => {
+    setBusy(true); setFailed(false);
+    try { await run(); } catch { setFailed(true); } finally { setBusy(false); }
+  };
+  return <section className="sa-section" aria-label={t("saNotes")}>
+    <h3>{t("saNotes")}</h3>
+    <div className="sa-row"><span>{t("saNoteLength")}</span>
+      <div className="sa-seg" role="group" aria-label={t("saNoteLength")}>{LENGTHS.map(({ id, label }) =>
+        <button key={id} type="button" aria-pressed={current?.length === id} disabled={busy || !current}
+          onClick={() => change(async () => { saved.setValue({ ...current!, length: await api.setNoteLength!(id) }); })}>{t(label)}</button>)}</div></div>
+    <label className="sa-field">{t("saNoteStyle")}
+      <textarea rows={3} maxLength={500} value={text} placeholder={t("saNoteStyleHint")} disabled={busy || !current}
+        onChange={event => setDraft(event.currentTarget.value)} /></label>
+    <p className="sa-note">{t("saNoteStyleNote")}</p>
+    <div className="sa-actions"><button type="button" className="button" disabled={busy || !current || text.trim() === current.style}
+      onClick={() => change(async () => { saved.setValue({ ...current!, style: await api.setNoteStyle!(text) }); setDraft(undefined); })}>{t("saSave")}</button></div>
+    {(failed || saved.failed) && <p className="sa-error" role="alert">{t(failed ? "saSaveFailed" : "loadError")}</p>}
+  </section>;
 }
 
 export function GeneralSettings({ data }: { data: DesktopData }) {
@@ -54,6 +88,7 @@ export function GeneralSettings({ data }: { data: DesktopData }) {
         onSave={next => save({ askFollowUp: next })} />}
       {settings.failed && !settings.value && <p className="sa-error" role="alert">{t("loadError")}</p>}
     </section>}
+    {data.localMeetings?.noteStyle && <MeetingNotes api={data.localMeetings} />}
     {captain && <section className="sa-section" aria-label={t("mapTitle")}>
       <h3>{t("mapTitle")}</h3>
       <Switch label={t("saWorktreeWhenBusy")} note={t("saWorktreeWhenBusyNote")} value={worktrees.value?.worktreeWhenBusy}
