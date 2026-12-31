@@ -2290,3 +2290,32 @@ async fn local_shutdown_or_calendar_change_stops_before_note_dispatch() {
         );
     }
 }
+
+#[test]
+fn merged_notes_remove_unspoken_date_years_but_keep_grounded_due_dates() {
+    let dir = tempdir().unwrap();
+    let s = service(dir.path());
+    let mut meeting = fixture(&s);
+    meeting.segments[0].text = "1월 20일에 만나요. 2028년에는 계약을 갱신해요.".into();
+    let mut draft = parse_note_text(&json!({
+        "title":"Project 2026",
+        "tldr":"2026년 1월 20일에 만나요. January 20, 2026. 20 January 2026.",
+        "topics":[{"title":"2026-01-20","body":"Keep 2028년 3월 1일 and ticket #2026."}],
+        "decisions":["Book the hall Jan. 20, 2026."],
+        "promises":[{"who":"Unknown","what":"Book the hall on January 20, 2026","due":"2027-01-20","segment":0}]
+    }).to_string(), 0..1).unwrap();
+    ground_note_years(&mut draft.notes, &meeting.segments);
+    assert_eq!(draft.notes.title, "Project 2026");
+    assert_eq!(
+        draft.notes.tldr,
+        "1월 20일에 만나요. January 20. 20 January."
+    );
+    assert_eq!(draft.notes.topics[0].title, "01-20");
+    assert_eq!(
+        draft.notes.topics[0].body,
+        "Keep 2028년 3월 1일 and ticket #2026."
+    );
+    assert_eq!(draft.notes.decisions, ["Book the hall Jan. 20."]);
+    assert_eq!(draft.notes.promises[0].what, "Book the hall on January 20");
+    assert_eq!(draft.notes.promises[0].due.as_deref(), Some("2027-01-20"));
+}

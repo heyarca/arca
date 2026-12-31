@@ -5,6 +5,7 @@ use crate::desktop_chat::people_identity::{
 };
 mod deadline;
 pub(super) mod identity;
+pub(super) mod parallel;
 mod reconcile;
 use arca_brain::{
     Commit, DueSpec, EntityKind, EventChannel, EventRole, EventTrust, NewEvent, NewPromise,
@@ -27,6 +28,8 @@ pub(super) struct Draft {
     pub participants: Vec<Named>,
     #[serde(skip)]
     replaces: Replacements,
+    #[serde(skip)]
+    additional_topics: Option<Vec<Topic>>,
     // Only an omitted date may be recovered. Never repair a rejected citation.
     #[serde(skip)]
     undated: Vec<usize>,
@@ -535,13 +538,31 @@ pub(super) async fn generate(
                 |text, indices| {
                     let thread = &thread;
                     let route = &route;
-                    async move {
-                        context.check(&s.chat)?;
-                        let reply = calendars::INVITATION
-                            .scope(context.event.clone(), write_part(s, thread, text, route))
-                            .await?;
-                        parse_notes(&reply, indices).map_err(NoteAttempt::Model)
-                    }
+                    parallel::write(
+                        text,
+                        indices,
+                        length(s),
+                        128 * 1024,
+                        |text, indices| async move {
+                            context.check(&s.chat)?;
+                            let reply = calendars::INVITATION
+                                .scope(context.event.clone(), write_part(s, thread, text, route))
+                                .await?;
+                            parse_notes(&reply, indices).map_err(NoteAttempt::Model)
+                        },
+                        |text| async move {
+                            context.check(&s.chat)?;
+                            if s.model_call.get().is_some() {
+                                return Err(Failure("no auxiliary model in this fixture").into());
+                            }
+                            super::super::turns::toolless_ranked_note(
+                                &s.chat,
+                                &text,
+                                route.selection(),
+                            )
+                            .await
+                        },
+                    )
                 },
             )
             .await?;
@@ -738,7 +759,75 @@ pub(super) async fn collect<
         append(&mut collected, draft);
         offset = end;
     }
-    collected.ok_or(Failure("no saved transcript is available").into())
+    let mut draft = collected.ok_or(Failure("no saved transcript is available"))?;
+    if let Some(topics) = draft.additional_topics.take() {
+        parallel::replace_topics(&mut draft.notes, topics);
+        ground_note_years(&mut draft.notes, &m.segments);
+    }
+    Ok(draft)
+}
+
+fn ground_note_years(notes: &mut Notes, segments: &[Segment]) {
+    use regex::{Captures, Regex};
+    use std::sync::LazyLock;
+
+    static YEAR: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\b(?:19|20)[0-9]{2}(?:\b|년)").unwrap());
+    static DATE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?ix)\b(?:(?P<ko_year>(?:19|20)[0-9]{2})\s*년\s*",
+            r"(?P<ko>(?:0?[1-9]|1[0-2])\s*월\s*(?:0?[1-9]|[12][0-9]|3[01])\s*일)",
+            r"|(?P<iso_year>(?:19|20)[0-9]{2})-(?P<iso>(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01]))\b",
+            r"|(?P<en>(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|",
+            r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+",
+            r"(?:0?[1-9]|[12][0-9]|3[01])(?:st|nd|rd|th)?|",
+            r"(?:0?[1-9]|[12][0-9]|3[01])(?:st|nd|rd|th)?\s+",
+            r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|",
+            r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?))",
+            r",?\s+(?P<en_year>(?:19|20)[0-9]{2})\b)",
+        ))
+        .unwrap()
+    });
+    let spoken: std::collections::HashSet<_> = segments
+        .iter()
+        .flat_map(|segment| YEAR.find_iter(&segment.text).map(|m| &m.as_str()[..4]))
+        .collect();
+    let clean = |text: &mut String| {
+        if let std::borrow::Cow::Owned(updated) = DATE.replace_all(text, |c: &Captures<'_>| {
+            let matched = c.get(0).unwrap();
+            let before = text[..matched.start()].chars().next_back();
+            let after = text[matched.end()..].chars().next();
+            let (year, date) = [("ko_year", "ko"), ("iso_year", "iso"), ("en_year", "en")]
+                .into_iter()
+                .find_map(|(year, date)| Some((c.name(year)?.as_str(), c.name(date)?.as_str())))
+                .unwrap();
+            // An ISO-looking component of a URL, identifier or timestamp is not prose.
+            if spoken.contains(year)
+                || before.is_some_and(|ch| matches!(ch, '-' | '/' | '@' | '_'))
+                || after.is_some_and(|ch| {
+                    matches!(ch, '-' | '/' | '@' | '_') || ch.is_ascii_alphanumeric()
+                })
+            {
+                matched.as_str().to_owned()
+            } else {
+                date.to_owned()
+            }
+        }) {
+            *text = updated;
+        }
+    };
+    clean(&mut notes.title);
+    clean(&mut notes.tldr);
+    for topic in &mut notes.topics {
+        clean(&mut topic.title);
+        clean(&mut topic.body);
+    }
+    for decision in &mut notes.decisions {
+        clean(decision);
+    }
+    for promise in &mut notes.promises {
+        clean(&mut promise.what);
+    }
 }
 
 /// Prior draft items are quoted for reconciliation in the existing next
@@ -848,6 +937,15 @@ fn supersede<T: PartialEq>(into: &mut Vec<T>, remove: &[usize], additions: Vec<T
 
 fn append(collected: &mut Option<Draft>, mut part: Draft) {
     if let Some(draft) = collected {
+        draft.additional_topics = draft
+            .additional_topics
+            .take()
+            .zip(part.additional_topics.take())
+            .filter(|_| part.replaces.topics.is_empty())
+            .map(|(mut topics, additional)| {
+                merge(&mut topics, &[], additional);
+                topics
+            });
         let n = &mut draft.notes;
         let old = part.replaces;
         let mut lines: Vec<_> = n.tldr.lines().collect();
