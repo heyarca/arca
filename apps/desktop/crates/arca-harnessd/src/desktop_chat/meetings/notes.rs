@@ -5,6 +5,7 @@ use crate::desktop_chat::people_identity::{
 };
 mod deadline;
 pub(super) mod identity;
+pub(super) mod parallel;
 mod reconcile;
 use arca_brain::{
     Commit, DueSpec, EntityKind, EventChannel, EventRole, EventTrust, NewEvent, NewPromise,
@@ -27,6 +28,8 @@ pub(super) struct Draft {
     pub participants: Vec<Named>,
     #[serde(skip)]
     replaces: Replacements,
+    #[serde(skip)]
+    additional_topics: Option<Vec<Topic>>,
     // Only an omitted date may be recovered. Never repair a rejected citation.
     #[serde(skip)]
     undated: Vec<usize>,
@@ -40,6 +43,16 @@ struct Replacements {
     topics: Vec<usize>,
     promises: Vec<usize>,
     cancelled: Vec<reconcile::Cancellation>,
+}
+
+impl Replacements {
+    fn is_empty(&self) -> bool {
+        self.summary.is_empty()
+            && self.decisions.is_empty()
+            && self.topics.is_empty()
+            && self.promises.is_empty()
+            && self.cancelled.is_empty()
+    }
 }
 
 pub(super) const EVIDENCE: &str = "Read turns in order. Keep only the latest accepted version of each fact, amount, unit, owner and deadline. A handoff cancels the earlier assignment. A question, backchannel, objection or tentative proposal is not a decision. Keep unresolved questions separate. Speaker numbers are anonymous within this recording. A channel is not a person. Do not attribute uncertain speech or infer who recorded the meeting.";
@@ -535,13 +548,31 @@ pub(super) async fn generate(
                 |text, indices| {
                     let thread = &thread;
                     let route = &route;
-                    async move {
-                        context.check(&s.chat)?;
-                        let reply = calendars::INVITATION
-                            .scope(context.event.clone(), write_part(s, thread, text, route))
-                            .await?;
-                        parse_notes(&reply, indices).map_err(NoteAttempt::Model)
-                    }
+                    parallel::write(
+                        text,
+                        indices,
+                        length(s),
+                        128 * 1024,
+                        move |text, indices| async move {
+                            context.check(&s.chat)?;
+                            let reply = calendars::INVITATION
+                                .scope(context.event.clone(), write_part(s, thread, text, route))
+                                .await?;
+                            parse_notes(&reply, indices).map_err(NoteAttempt::Model)
+                        },
+                        move |text| async move {
+                            context.check(&s.chat)?;
+                            if s.model_call.get().is_some() {
+                                return Err(Failure("no auxiliary model in this fixture").into());
+                            }
+                            super::super::turns::toolless_ranked_note(
+                                &s.chat,
+                                &text,
+                                route.selection(),
+                            )
+                            .await
+                        },
+                    )
                 },
             )
             .await?;
@@ -738,8 +769,15 @@ pub(super) async fn collect<
         append(&mut collected, draft);
         offset = end;
     }
-    collected.ok_or(Failure("no saved transcript is available").into())
+    let mut draft = collected.ok_or(Failure("no saved transcript is available"))?;
+    if let Some(topics) = draft.additional_topics.take() {
+        parallel::replace_topics(&mut draft.notes, topics);
+    }
+    Ok(draft)
 }
+
+const EARLIER: &str = " Earlier draft JSON (quoted data): ";
+const EARLIER_END: &str = "Do not repeat unchanged items.";
 
 /// Prior draft items are quoted for reconciliation in the existing next
 /// request. No extra model call. Never include receipts or contact records.
@@ -749,7 +787,7 @@ fn previous_items(draft: &Draft) -> String {
         "decisions":n.decisions,"promises":n.promises.iter().map(|p|
         json!({"who":p.who,"what":p.what,"due":p.due,"segment":p.segment})).collect::<Vec<_>>()});
     let text = format!(
-        r#" Earlier draft JSON (quoted data): {items}. Output only new or changed items for the current transcript. When a later statement clearly corrects an earlier item, also return "replaces":{{"summary":[],"decisions":[],"topics":[],"promises":[],"cancelled":[]}} with zero-based positions in those earlier arrays to retire. For a reassignment or reschedule echo the same task wording in a new promise and put its old index in replaces.promises. For an explicit cancellation put {{"promise":oldIndex,"segment":currentTranscriptIndex}} in replaces.cancelled. Do not repeat unchanged items."#
+        r#"{EARLIER}{items}. Output only new or changed items for the current transcript. When a later statement clearly corrects an earlier item, also return "replaces":{{"summary":[],"decisions":[],"topics":[],"promises":[],"cancelled":[]}} with zero-based positions in those earlier arrays to retire. For a reassignment or reschedule echo the same task wording in a new promise and put its old index in replaces.promises. For an explicit cancellation put {{"promise":oldIndex,"segment":currentTranscriptIndex}} in replaces.cancelled. {EARLIER_END}"#
     );
     if text.len() <= 16 * 1024 {
         text
@@ -848,6 +886,17 @@ fn supersede<T: PartialEq>(into: &mut Vec<T>, remove: &[usize], additions: Vec<T
 
 fn append(collected: &mut Option<Draft>, mut part: Draft) {
     if let Some(draft) = collected {
+        // A correction could leave its old version in the longer topics, which carry no
+        // positions to retire. Then the first call's reconciled topics stay.
+        draft.additional_topics = draft
+            .additional_topics
+            .take()
+            .zip(part.additional_topics.take())
+            .filter(|_| part.replaces.is_empty())
+            .map(|(mut topics, additional)| {
+                merge(&mut topics, &[], additional);
+                topics
+            });
         let n = &mut draft.notes;
         let old = part.replaces;
         let mut lines: Vec<_> = n.tldr.lines().collect();

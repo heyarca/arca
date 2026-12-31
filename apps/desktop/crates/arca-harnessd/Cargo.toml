@@ -55,5 +55,5 @@ security-framework = "3.7"
 
 [dev-dependencies]
 arca-core = { path = "../arca-core" }
-tokio = { version = "1", features = ["time"] }
+tokio = { version = "1", features = ["test-util", "time"] }
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect"] }

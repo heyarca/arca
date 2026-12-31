@@ -2290,3 +2290,28 @@ async fn local_shutdown_or_calendar_change_stops_before_note_dispatch() {
         );
     }
 }
+
+#[test]
+fn a_later_correction_or_a_part_without_topics_drops_the_longer_topics() {
+    let part = |replaces: Value, longer: bool| {
+        let mut draft = parse_note_text(
+            &json!({"title":"Plan","tldr":"A plan.","topics":[],"decisions":[],"promises":[],
+                "replaces":replaces})
+            .to_string(),
+            0..1,
+        )
+        .unwrap();
+        let topic = json!({"title":"Budget","body":"40"});
+        draft.additional_topics = longer.then(|| vec![serde_json::from_value(topic).unwrap()]);
+        draft
+    };
+    for (replaces, longer, kept) in [
+        (json!({}), true, true),
+        (json!({}), false, false),
+        (json!({"decisions":[0]}), true, false),
+    ] {
+        let mut collected = Some(part(json!({}), true));
+        append(&mut collected, part(replaces, longer));
+        assert_eq!(collected.unwrap().additional_topics.is_some(), kept);
+    }
+}
