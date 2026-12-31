@@ -32,7 +32,7 @@ const LENGTHS: { id: NoteLength; label: "saNoteBrief" | "saNoteStandard" | "saNo
   { id: "brief", label: "saNoteBrief" }, { id: "standard", label: "saNoteStandard" }, { id: "detailed", label: "saNoteDetailed" },
 ];
 
-/** How notes are written: the length, and the owner's own wish. A failed save leaves the saved value on screen. */
+/** How notes are written: the length, and the owner's own wish. A failed save keeps what was typed, to try again. */
 function MeetingNotes({ api }: { api: LocalMeetings }) {
   const { t } = useLanguage();
   const saved = useLoad<{ length: NoteLength; style: string }>(() => api.noteStyle!());
@@ -43,7 +43,7 @@ function MeetingNotes({ api }: { api: LocalMeetings }) {
   const text = draft ?? current?.style ?? "";
   const change = async (run: () => Promise<void>) => {
     setBusy(true); setFailed(false);
-    try { await run(); } catch { setFailed(true); setDraft(undefined); } finally { setBusy(false); }
+    try { await run(); } catch { setFailed(true); } finally { setBusy(false); }
   };
   return <section className="sa-section" aria-label={t("saNotes")}>
     <h3>{t("saNotes")}</h3>

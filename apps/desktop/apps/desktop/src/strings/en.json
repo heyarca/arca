@@ -1912,7 +1912,7 @@
   "saNoteDetailed": "Detailed",
   "saNoteStyle": "How you like your notes",
   "saNoteStyleHint": "Short lines. List what we did not agree on.",
-  "saNoteStyleNote": "Applies from the next note on. Stays on this Mac.",
+  "saNoteStyleNote": "Applies from the next note on. Saved only on this Mac.",
   "saWorktreeWhenBusy": "Give a new chat its own worktree when another thread works in the folder",
   "saWorktreeWhenBusyNote": "Two threads in one folder overwrite each other's files.",
   "memoryMine": "My notes",

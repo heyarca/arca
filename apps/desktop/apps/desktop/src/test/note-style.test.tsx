@@ -49,17 +49,19 @@ describe("Settings → General → Meeting notes", () => {
     await waitFor(() => expect(box.value).toBe(""));
   });
 
-  it("shows an error and puts the saved wish and length back when saving fails", async () => {
+  it("shows an error when saving fails, with the saved length and the text as typed", async () => {
     const meetings = show({ setNoteStyle: vi.fn(async () => { throw new Error("down"); }), setNoteLength: vi.fn(async () => { throw new Error("down"); }) });
     const box = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: en.saNoteStyle });
     await waitFor(() => expect(box.value).toBe("Short lines."));
+    fireEvent.change(box, { target: { value: "Something else" } });
     fireEvent.click(screen.getByRole("button", { name: en.saNoteBrief }));
     expect((await screen.findByRole("alert")).textContent).toBe(en.saSaveFailed);
     expect(screen.getByRole("button", { name: en.saNoteStandard }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.change(box, { target: { value: "Something else" } });
+    expect(box.value).toBe("Something else");
     fireEvent.click(screen.getByRole("button", { name: en.saSave }));
     await waitFor(() => expect(meetings.setNoteStyle).toHaveBeenCalled());
-    await waitFor(() => expect(box.value).toBe("Short lines."));
+    await waitFor(() => expect(box.disabled).toBe(false));
+    expect(box.value).toBe("Something else");
     expect((await screen.findByRole("alert")).textContent).toBe(en.saSaveFailed);
   });
 
