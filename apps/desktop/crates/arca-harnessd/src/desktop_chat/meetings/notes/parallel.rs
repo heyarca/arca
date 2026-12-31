@@ -3,6 +3,7 @@ use super::*;
 const GUIDE: &str = include_str!("parallel-topics.txt");
 const KO_GUIDE: &str = include_str!("ko-parallel-topics.txt");
 const STATUS: &str = " Keep the stated degree of agreement, conditions, and exact bounds in every claim. Keep any proposal or uncertainty visible. Do not infer a year in prose.";
+const COMPACT: &str = " Use up to three fallback discussion topics with one short line each, plus the final open-questions topic. Keep decisions, promises, participants and open questions complete.";
 
 pub(in crate::desktop_chat::meetings) async fn write<E, F, G>(
     mut prompt: String,
@@ -22,6 +23,9 @@ where
     };
     if prompt.len() + STATUS.len() <= limit {
         prompt.push_str(STATUS);
+        if matches!(length, SummaryLength::Standard) && prompt.len() + COMPACT.len() <= limit {
+            prompt.push_str(COMPACT);
+        }
     }
     let (draft, topics) = tokio::join!(main(prompt, indices), topics(extra));
     let mut draft = draft?;
@@ -104,7 +108,7 @@ mod tests {
     }
 
     async fn main_note(text: String, indices: std::ops::Range<usize>) -> Result<Draft> {
-        assert!(text.ends_with(STATUS));
+        assert!(text.ends_with(&format!("{STATUS}{COMPACT}")));
         parse_note_text(NOTE, indices)
     }
 
