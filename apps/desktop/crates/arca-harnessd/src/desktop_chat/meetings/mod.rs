@@ -57,6 +57,10 @@ struct Preferences {
     /// on the owner's lines and action items.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     owner_name: Option<String>,
+    /// How the owner wants their notes to look, in their own words. Only this Mac sets it and
+    /// only note prompts read it; the phone and the cloud never see it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note_style: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -665,7 +669,10 @@ pub(super) fn account_router(chat: App, account: &FsPath) -> std::result::Result
         )
         .route("/v3/meetings/model", get(note_model).post(set_note_model))
         .route("/v3/meetings/gateway", get(gateway::get).post(gateway::set))
-        .route("/v3/meetings/settings", get(settings).post(set_settings))
+        .route(
+            "/v3/meetings/settings",
+            get(settings_route).post(set_settings_route),
+        )
         .route("/v3/meetings/summary-length", post(notes::set_length))
         .route("/v3/meetings/storage", get(retention::measure))
         .route("/v3/meetings/storage/clean", post(retention::clean))
@@ -866,6 +873,34 @@ async fn settings(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
     view["transcriptionLanguages"] = json!(language::choices(&prefs));
     Ok(Json(view))
 }
+/// The phone reads the settings too, but never the owner's wish for their notes.
+async fn settings_route(
+    State(s): State<MeetingsApp>,
+    phone: Option<Extension<super::idle::FromPhone>>,
+) -> Result<Json<Value>> {
+    let Json(mut view) = settings(State(s.clone())).await?;
+    if phone.is_some() {
+        notes::hide_style(&mut view);
+    } else {
+        view["summaryLength"] = json!(notes::length(&s));
+    }
+    Ok(Json(view))
+}
+async fn set_settings_route(
+    State(s): State<MeetingsApp>,
+    phone: Option<Extension<super::idle::FromPhone>>,
+    Json(p): Json<Value>,
+) -> Result<Json<Value>> {
+    if p.get("noteStyle").is_some() {
+        require_local(phone)?;
+    }
+    let Json(saved) = set_settings(State(s), Json(p)).await?;
+    let mut view = json!(saved);
+    if phone.is_some() {
+        notes::hide_style(&mut view);
+    }
+    Ok(Json(view))
+}
 /// A write merges into the saved settings, so a caller updating one switch
 /// never resets the other (the automatic-notes toggle and audio retention
 /// share this file).
@@ -894,6 +929,7 @@ async fn set_settings(
                 }
                 merged.owner_name = name.map(str::to_owned);
             }
+            "noteStyle" => merged.note_style = notes::note_style(value)?,
             _ => return Err(Failure("unknown meeting setting")),
         }
     }

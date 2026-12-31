@@ -12,6 +12,7 @@ export interface LocalMeeting extends Pick<MeetingRow, "id" | "createdAt" | "pha
   /** What the person can do about a saved transcript without notes. */
   nextStep?: "connectAi" | "chooseModel" | "tryAgain";
 }
+export type NoteLength = "brief" | "standard" | "detailed";
 export type LocalIndex = { meetings: MeetingRow[]; promises: { id: string; createdAt: number; promise: Commitment }[] };
 /** One per meeting, drawn once from the summary by the daemon; laid out and drawn in the app. */
 export interface DiagramSpec {
@@ -183,6 +184,11 @@ export interface LocalMeetings {
   /** Saved audio retention in days; 0 keeps audio until the user cleans it. */
   audioRetention?(): Promise<number>;
   setAudioRetention?(days: number): Promise<number>;
+  /** How this Mac writes notes: how long they are and the owner's own wish for how they look. */
+  noteStyle?(): Promise<{ length: NoteLength; style: string }>;
+  setNoteLength?(length: NoteLength): Promise<NoteLength>;
+  /** Empty text clears it. Applies from the next note on. */
+  setNoteStyle?(text: string): Promise<string>;
   share?: MeetingSharing;
 }
 export interface ShareDelivery { attachment?: PdfRecord | null; to: string; startedAt: number | null; sentAt: number | null; error: string | null; receipt: string | null }

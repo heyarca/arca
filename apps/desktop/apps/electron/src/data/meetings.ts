@@ -1,5 +1,5 @@
 import type { LiveRecordingStatus, RecordingData } from "../../../desktop/src/data/recording";
-import type { LocalMeetingAudio, LocalMeetings, RecordingTranscription, ScribeSettings } from "../../../desktop/src/data/localMeetings";
+import type { LocalMeetingAudio, LocalMeetings, NoteLength, RecordingTranscription, ScribeSettings } from "../../../desktop/src/data/localMeetings";
 import { recordingRefusal, type RecordingRefusal } from "../recordingRefusal";
 import type { DaemonClient } from "./daemon";
 
@@ -95,6 +95,13 @@ export function localMeetings(client: DaemonClient, baseUrl?: string, saveTransc
     setAudioRetention: async (days) =>
       (await client.json<{ audioRetentionDays: number }>("POST", base + "/settings", { audioRetentionDays: days }))
         .audioRetentionDays,
+    noteStyle: async () => {
+      const saved = await client.json<{ summaryLength?: NoteLength; noteStyle?: string }>("GET", base + "/settings");
+      return { length: saved.summaryLength ?? "standard", style: saved.noteStyle ?? "" };
+    },
+    setNoteLength: choice => client.json("POST", base + "/summary-length", choice),
+    setNoteStyle: async text =>
+      (await client.json<{ noteStyle?: string }>("POST", base + "/settings", { noteStyle: text.trim() || null })).noteStyle ?? "",
     share: {
       state: (id) => client.json("GET", base + "/" + encodeURIComponent(id) + "/share"),
       approve: (id, approval) => client.json("POST", base + "/" + encodeURIComponent(id) + "/share", approval),
