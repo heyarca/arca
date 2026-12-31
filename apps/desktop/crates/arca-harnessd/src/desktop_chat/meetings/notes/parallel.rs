@@ -46,10 +46,14 @@ fn topic_prompt(prompt: &str) -> Option<String> {
         ("", rest)
     };
     // Each part of a long meeting gets its own topics. The earlier draft and what to
-    // replace in it are the first call's business.
-    let own = transcript.rfind(EARLIER).and_then(|from| {
-        let to = from + transcript[from..].rfind(EARLIER_END)? + EARLIER_END.len();
-        Some([&transcript[..from], &transcript[to..]].concat())
+    // replace in it are the first call's business. Everything around that block is quoted
+    // as JSON, where neither a bare quote nor a line break can follow the same words.
+    let own = transcript.find(&format!("{EARLIER}{{\"")).and_then(|from| {
+        let block = &transcript[from..];
+        let to = block
+            .find(&format!("{EARLIER_END}\n"))
+            .or_else(|| block.strip_suffix(EARLIER_END).map(str::len))?;
+        Some([&transcript[..from], &block[to + EARLIER_END.len()..]].concat())
     });
     let transcript = own.as_deref().unwrap_or(transcript);
     Some(format!("{GUIDE}{local}{transcript}"))
@@ -163,12 +167,15 @@ mod tests {
     fn a_later_part_asks_for_its_own_topics_only() {
         let first = prompt();
         let items = r#"{"topics":[]}. Output only new or changed items. "#;
-        let later = format!("{first}{EARLIER}{items}{EARLIER_END}\nDetailed minutes.");
-        let topics = topic_prompt(&later).unwrap();
-        assert_eq!(
-            topics,
-            format!("{}\nDetailed minutes.", topic_prompt(&first).unwrap())
-        );
+        // The same words, said in the meeting or quoted after the block, stay where they are.
+        let said = json!(format!("{EARLIER}{{\"a\":1}} {EARLIER_END}\n"));
+        for after in ["", "\nDetailed minutes.", &format!("\nQuoted: {said}.")] {
+            let later = format!("{first}{said}{EARLIER}{items}{EARLIER_END}{after}");
+            assert_eq!(
+                topic_prompt(&later).unwrap(),
+                format!("{}{said}{after}", topic_prompt(&first).unwrap())
+            );
+        }
     }
 
     #[test]
