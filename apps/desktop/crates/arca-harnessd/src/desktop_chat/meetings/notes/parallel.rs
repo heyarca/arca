@@ -2,11 +2,9 @@ use super::*;
 
 const GUIDE: &str = include_str!("parallel-topics.txt");
 const KO_GUIDE: &str = include_str!("ko-parallel-topics.txt");
-const STATUS: &str = " Keep the stated degree of agreement, conditions, and exact bounds in every claim. Keep any proposal or uncertainty visible. Do not infer a year in prose.";
-const COMPACT: &str = " Use up to three fallback discussion topics with one short line each, plus the final open-questions topic. Keep decisions, promises, participants and open questions complete.";
 
 pub(in crate::desktop_chat::meetings) async fn write<E, F, G>(
-    mut prompt: String,
+    prompt: String,
     indices: std::ops::Range<usize>,
     length: SummaryLength,
     limit: usize,
@@ -21,12 +19,6 @@ where
     let Some(extra) = extra.filter(|_| !matches!(length, SummaryLength::Brief)) else {
         return main(prompt, indices).await;
     };
-    if prompt.len() + STATUS.len() <= limit {
-        prompt.push_str(STATUS);
-        if matches!(length, SummaryLength::Standard) && prompt.len() + COMPACT.len() <= limit {
-            prompt.push_str(COMPACT);
-        }
-    }
     let (draft, topics) = tokio::join!(main(prompt, indices), topics(extra));
     let mut draft = draft?;
     draft.additional_topics = topics.ok().and_then(|reply| parse_topics(&reply).ok());
@@ -108,7 +100,7 @@ mod tests {
     }
 
     async fn main_note(text: String, indices: std::ops::Range<usize>) -> Result<Draft> {
-        assert!(text.ends_with(&format!("{STATUS}{COMPACT}")));
+        assert_eq!(text, prompt());
         parse_note_text(NOTE, indices)
     }
 
@@ -161,6 +153,28 @@ mod tests {
         replace_topics(&mut draft.notes, draft.additional_topics.take().unwrap());
         assert_eq!(draft.notes.topics[0].title, "New topic");
         assert_eq!(draft.notes.topics[1].body, "Which plan ships?");
+    }
+
+    #[tokio::test]
+    async fn standard_and_detailed_keep_the_original_main_prompt() {
+        for length in [SummaryLength::Standard, SummaryLength::Detailed] {
+            let mut original = prompt();
+            length.apply(&mut original, 128 * 1024);
+            let draft = write(
+                original.clone(),
+                0..1,
+                length,
+                128 * 1024,
+                |text, indices| async move {
+                    assert_eq!(text, original);
+                    parse_note_text(NOTE, indices)
+                },
+                |_| async { Ok(TOPICS.into()) },
+            )
+            .await
+            .unwrap();
+            assert!(draft.additional_topics.is_some());
+        }
     }
 
     #[tokio::test]
