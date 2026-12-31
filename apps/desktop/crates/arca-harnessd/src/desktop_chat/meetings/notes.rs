@@ -239,7 +239,7 @@ pub(super) fn note_style(value: &Value) -> Result<Option<String>> {
     Ok((!text.is_empty()).then(|| text.to_owned()))
 }
 
-/// The wish stays on this Mac: a view meant for the phone drops it.
+/// Settings read by the phone leave the wish out.
 pub(super) fn hide_style(view: &mut Value) {
     if let Some(fields) = view.as_object_mut() {
         fields.remove("noteStyle");

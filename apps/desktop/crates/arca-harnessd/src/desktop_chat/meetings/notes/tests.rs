@@ -118,6 +118,25 @@ async fn note_style_is_saved_trimmed_cleared_limited_and_kept_on_this_mac() {
     assert_eq!(s.prefs().unwrap().owner_name.as_deref(), Some("Jordan Lee"));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn settings_saved_at_the_same_time_keep_each_other() {
+    let dir = tempdir().unwrap();
+    let s = service_with(dir.path(), share::Share::new(Arc::new(share::Offline)));
+    for round in 0..40 {
+        let code = ["en", "ko"][round % 2];
+        let one = |body: Value| {
+            let s = s.clone();
+            tokio::spawn(async move { set_settings(State(s), Json(body)).await.is_ok() })
+        };
+        let wish = one(json!({"noteStyle":format!("wish {round}")}));
+        let language = one(json!({ "appLanguage": code }));
+        assert!(wish.await.unwrap() && language.await.unwrap());
+        let saved = s.prefs().unwrap();
+        assert_eq!(saved.note_style, Some(format!("wish {round}")));
+        assert_eq!(saved.app_language.as_deref(), Some(code));
+    }
+}
+
 #[tokio::test]
 async fn note_style_reaches_both_calls_and_never_changes_a_prompt_without_it() {
     let dir = tempdir().unwrap();

@@ -57,8 +57,8 @@ struct Preferences {
     /// on the owner's lines and action items.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     owner_name: Option<String>,
-    /// How the owner wants their notes to look, in their own words. Only this Mac sets it and
-    /// only note prompts read it; the phone and the cloud never see it.
+    /// How the owner wants their notes to look, in their own words. Only this Mac sets it. It goes
+    /// to the model that writes the notes, so the chat they are written in shows it as well.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     note_style: Option<String>,
 }
@@ -873,7 +873,7 @@ async fn settings(State(s): State<MeetingsApp>) -> Result<Json<Value>> {
     view["transcriptionLanguages"] = json!(language::choices(&prefs));
     Ok(Json(view))
 }
-/// The phone reads the settings too, but never the owner's wish for their notes.
+/// The phone reads the settings too, but has no use for the owner's wish for their notes.
 async fn settings_route(
     State(s): State<MeetingsApp>,
     phone: Option<Extension<super::idle::FromPhone>>,
@@ -908,9 +908,12 @@ async fn set_settings(
     State(s): State<MeetingsApp>,
     Json(p): Json<Value>,
 ) -> Result<Json<Preferences>> {
+    let fields = p.as_object().ok_or(Failure("invalid meeting settings"))?;
+    // The window sends the owner's name on its own. Two merges at once would undo one of them.
+    static MERGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let merging = MERGE.lock().unwrap_or_else(|e| e.into_inner());
     let mut merged = s.prefs()?;
     let known_name = merged.owner_name.clone();
-    let fields = p.as_object().ok_or(Failure("invalid meeting settings"))?;
     for (key, value) in fields {
         match key.as_str() {
             "disabled" => {
@@ -934,6 +937,7 @@ async fn set_settings(
         }
     }
     write(&s.dir.join("preferences.json"), &merged)?;
+    drop(merging);
     if merged.owner_name.is_some() && merged.owner_name != known_name {
         sync::filing::library(&s, true);
     }
